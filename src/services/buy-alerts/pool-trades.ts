@@ -91,6 +91,7 @@ const geckoTradesResponseSchema = z
   .passthrough();
 
 function parseFiniteNumber(value: number | string | undefined): number | null {
+  if (typeof value === "string" && value.trim() === "") return null;
   const numeric = Number(value ?? NaN);
   if (!Number.isFinite(numeric) || numeric < 0) {
     return null;
@@ -180,6 +181,9 @@ export type PoolTradePoller = BuyFeed & {
   pollNow: () => Promise<void>;
 };
 
+type MintWatch = { since: number };
+type PollTarget = { mint: string; pair: PairStats; watch: MintWatch };
+
 export function createPoolTradePoller(options: PoolTradePollerOptions = {}): PoolTradePoller {
   const fetchPoolStats =
     options.fetchPoolStats ??
@@ -227,7 +231,8 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   const primed = new Map<string, Set<string>>();
   const discoveredPools = new Map<string, Set<string>>();
   const baselinePools = new Map<string, Set<string>>();
-  const watchedAtByMint = new Map<string, number>();
+  const watches = new Map<string, MintWatch>();
+  const stillWatching = (mint: string, watch: MintWatch) => watches.get(mint) === watch;
   let poolQueue: Array<{ mint: string; pairAddress: string }> = [];
   let nextTradeFetchAt = 0;
   let consecutiveTradeFailures = 0;
@@ -288,6 +293,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   const pollPool = async (
     mint: string,
     pair: PairStats,
+    watch: MintWatch,
     firstPassCutoffMs: number | null,
   ): Promise<boolean> => {
     // Only targets with a non-empty pair address are queued (see the target filter).
@@ -296,7 +302,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     let payload: unknown;
     try {
       await waitForTradeSlot();
-      if (!mints.includes(mint)) {
+      if (!stillWatching(mint, watch)) {
         return false;
       }
       payload = await fetchTrades(pairAddress);
@@ -305,6 +311,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       reportError(error);
       return false;
     }
+    if (!stillWatching(mint, watch)) return false;
 
     const parsed = geckoTradesResponseSchema.safeParse(payload);
     if (!parsed.success) {
@@ -336,6 +343,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
         tradeTimestamp >= firstPassCutoffMs;
       if (!isFirstPass || firstPassCutoffMs == null || occurredAfterWatchStarted) {
         emit(event);
+        if (!stillWatching(mint, watch)) return false;
       }
     }
 
@@ -346,7 +354,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     return true;
   };
 
-  const discoverMintPools = async (mint: string): Promise<PairStats[]> => {
+  const discoverMintPools = async (mint: string, watch: MintWatch): Promise<PairStats[]> => {
     let pools: PairStats[];
     try {
       pools = await fetchPoolStats(mint);
@@ -354,6 +362,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       reportError(error);
       return [];
     }
+    if (!stillWatching(mint, watch)) return [];
     const uniquePools = new Map<string, PairStats>();
     for (const pool of pools) {
       const pairAddress = pool.pairAddress?.trim();
@@ -387,11 +396,10 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
 
   const targetKey = (mint: string, pairAddress: string): string => `${mint}:${pairAddress}`;
 
-  const refreshPoolQueue = (
-    targets: Array<{ mint: string; pair: PairStats }>,
-  ): Map<string, { mint: string; pair: PairStats }> => {
-    const targetByKey = new Map<string, { mint: string; pair: PairStats }>();
+  const refreshPoolQueue = (targets: PollTarget[]): Map<string, PollTarget> => {
+    const targetByKey = new Map<string, PollTarget>();
     for (const target of targets) {
+      if (!stillWatching(target.mint, target.watch)) continue;
       const pairAddress = target.pair.pairAddress?.trim();
       if (!pairAddress) continue;
       targetByKey.set(targetKey(target.mint, pairAddress), target);
@@ -416,13 +424,15 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     queuedPolls += 1;
     const run = async () => {
       if (mints.length === 0) return;
-      const poolsByMint = await Promise.all(
-        mints.map(async (mint) => ({ mint, pools: await discoverMintPools(mint) })),
+      const targetsByMint = await Promise.all(
+        mints.map(async (mint) => {
+          const watch = watches.get(mint);
+          if (!watch) return [];
+          const pools = await discoverMintPools(mint, watch);
+          return pools.map((pair) => ({ mint, pair, watch }));
+        }),
       );
-      const targets = poolsByMint.flatMap(({ mint, pools }) =>
-        pools.map((pair) => ({ mint, pair })),
-      );
-      const targetByKey = refreshPoolQueue(targets);
+      const targetByKey = refreshPoolQueue(targetsByMint.flat());
 
       // Use the initial queue only to bound the cycle. Awaited requests can change the live queue.
       for (const _ of poolQueue.slice(0, poolsPerCycle)) {
@@ -430,16 +440,14 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
         if (!queuedTarget) break;
         const key = targetKey(queuedTarget.mint, queuedTarget.pairAddress);
         const target = targetByKey.get(key);
-        if (!target) continue;
+        if (!target || !stillWatching(target.mint, target.watch)) continue;
         poolQueue.push(queuedTarget);
 
-        const { mint, pair } = target;
+        const { mint, pair, watch } = target;
         const pairAddress = queuedTarget.pairAddress;
         const isBaselinePool = baselinePools.get(mint)?.has(pairAddress) ?? false;
-        const firstPassCutoffMs = isBaselinePool
-          ? (watchedAtByMint.get(mint) ?? Number.POSITIVE_INFINITY)
-          : null;
-        const succeeded = await pollPool(mint, pair, firstPassCutoffMs);
+        const firstPassCutoffMs = isBaselinePool ? watch.since : null;
+        const succeeded = await pollPool(mint, pair, watch, firstPassCutoffMs);
         if (succeeded) {
           baselinePools.get(mint)?.delete(pairAddress);
         }
@@ -489,12 +497,12 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
           primed.delete(mint);
           discoveredPools.delete(mint);
           baselinePools.delete(mint);
-          watchedAtByMint.delete(mint);
+          watches.delete(mint);
         }
       }
       for (const mint of nextSet) {
         if (!previousSet.has(mint)) {
-          watchedAtByMint.set(mint, now());
+          watches.set(mint, { since: now() });
         }
       }
       mints = Array.from(nextSet);
@@ -515,7 +523,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       primed.clear();
       discoveredPools.clear();
       baselinePools.clear();
-      watchedAtByMint.clear();
+      watches.clear();
       poolQueue = [];
       nextTradeFetchAt = 0;
       consecutiveTradeFailures = 0;

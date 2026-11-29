@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
 import {
+  GeckoRateLimitError,
   createPoolTradePoller,
   parseGeckoPoolTrade,
   rememberSignature,
@@ -91,6 +92,13 @@ describe("parseGeckoPoolTrade rejects unusable payloads", () => {
     expect(event).toMatchObject({ signature: "sig", solAmount: null, inputAmount: null });
   });
 
+  test("keeps explicit zero amounts but treats a blank provider amount as unavailable", () => {
+    const blank = parseGeckoPoolTrade(mint, trade("blank", undefined, { from_token_amount: "  " }));
+    const zero = parseGeckoPoolTrade(mint, trade("zero", undefined, { from_token_amount: "0" }));
+    expect(blank).toMatchObject({ signature: "blank", inputAmount: null, solAmount: null });
+    expect(zero).toMatchObject({ signature: "zero", inputAmount: 0, solAmount: null });
+  });
+
   test("requires a real signature and normalizes the wallet, mint, ticker, and venue", () => {
     expect(parseGeckoPoolTrade(mint, trade("   "))).toBeNull();
     expect(
@@ -127,6 +135,109 @@ describe("pool trade poller", () => {
     minRequestIntervalMs: 0,
     now: () => 0,
   };
+
+  test.each([
+    ["removed", false],
+    ["re-added", true],
+  ] as const)("drops stale trades when the watched mint is %s", async (_label, readd) => {
+    const pending = Promise.withResolvers<unknown>();
+    const signatures: string[] = [];
+    let requests = 0;
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        fetchPoolStats: async () => [pool("test-pool")],
+        fetchTrades: async () => {
+          requests += 1;
+          return requests === 1 ? pending.promise : { data: [trade("current", 1)] };
+        },
+      }),
+    );
+    poller.onTrade((event) => signatures.push(event.signature));
+    try {
+      poller.setMints([mint]);
+      for (let tick = 0; tick < 16; tick += 1) await Promise.resolve();
+      expect(requests).toBe(1);
+      poller.setMints([]);
+      if (readd) poller.setMints([mint]);
+      const finished = poller.pollNow();
+      pending.resolve({ data: [trade("removed", 1)] });
+      await finished;
+      expect(signatures).toEqual(readd ? ["current"] : []);
+    } finally {
+      pending.resolve({ data: [] });
+      poller.stop();
+    }
+  });
+
+  test("does not poll an obsolete pool discovered after restarting a mint watch", async () => {
+    const firstDiscovery = Promise.withResolvers<PairStats[]>();
+    const requestedPools: string[] = [];
+    let discoveries = 0;
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        fetchPoolStats: async () =>
+          ++discoveries === 1 ? firstDiscovery.promise : [pool("current")],
+        fetchTrades: async (pair) => {
+          requestedPools.push(pair);
+          return { data: [] };
+        },
+      }),
+    );
+    try {
+      poller.setMints([mint]);
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+      expect(discoveries).toBe(1);
+      poller.setMints([]);
+      poller.setMints([mint]);
+      const finished = poller.pollNow();
+      firstDiscovery.resolve([pool("obsolete")]);
+      await finished;
+      expect(requestedPools).toEqual(["current"]);
+    } finally {
+      firstDiscovery.resolve([]);
+      poller.stop();
+    }
+  });
+
+  test.each([
+    [299_999, 120_000],
+    [300_000, 60_000],
+  ] as const)(
+    "restarts rate-limit backoff only after the required healthy time (%i ms)",
+    async (healthyMs, lastDelay) => {
+      let now = 0;
+      let calls = 0;
+      const delays: number[] = [];
+      const poller = track(
+        createPoolTradePoller({
+          ...base,
+          minRequestIntervalMs: 1_000,
+          now: () => now,
+          fetchPoolStats: async () => [pool("test-pool")],
+          fetchTrades: async () => {
+            calls += 1;
+            if (calls === 1 || calls === 4) throw new GeckoRateLimitError(null);
+            return { data: [] };
+          },
+          onError: () => {},
+          wait: async (delay) => {
+            delays.push(delay);
+            now += delay;
+          },
+        }),
+      );
+      poller.setMints([mint]);
+      await poller.pollNow(); // The next successful response starts the healthy window.
+      now += healthyMs;
+      await poller.pollNow();
+      await poller.pollNow();
+      await poller.pollNow();
+      expect(calls).toBe(5);
+      expect(delays).toEqual([60_000, 1_000, lastDelay]);
+    },
+  );
 
   test("includes the exact watch start boundary but skips earlier and undated buys", async () => {
     const start = Date.parse("2026-09-03T20:00:00Z");
