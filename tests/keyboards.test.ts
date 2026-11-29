@@ -114,6 +114,10 @@ describe("keyboards: main and wallet", () => {
 
 test("positions keyboard pages tokens without a DexScreener button", () => {
   const onePage = createPositionsKeyboard({ page: 0, pageCount: 1 });
+  expect(onePage.inline_keyboard[0]).toEqual([
+    expect.objectContaining({ callback_data: "cmd_swap" }),
+    expect.objectContaining({ callback_data: "wallet_pos_r_0" }),
+  ]);
   expect(extractCallbacks(onePage)).not.toContain("wallet_pos_1");
   expect(extractCallbacks(onePage)).toContain("wallet_pos_r_0");
   expect(extractTexts(onePage)).toContain("🔁 Refresh");
@@ -151,11 +155,41 @@ test("wallet keyboard adds page arrows only when more than one page exists", () 
   expect(last.at(-1)).toEqual(["wallet_page_1"]);
 });
 
-test("positions keyboard shows a back arrow on later pages", () => {
-  const callbacks = extractCallbacks(createPositionsKeyboard({ page: 1, pageCount: 2 }));
-  expect(callbacks).toContain("wallet_pos_0");
-  expect(callbacks).not.toContain("wallet_pos_2");
-  expect(callbacks).toContain("wallet_pos_r_1");
+test.each([
+  [0, [{ text: "→", callback_data: "wallet_pos_1" }]],
+  [
+    1,
+    [
+      { text: "←", callback_data: "wallet_pos_0" },
+      { text: "→", callback_data: "wallet_pos_2" },
+    ],
+  ],
+  [2, [{ text: "←", callback_data: "wallet_pos_1" }]],
+])("positions page %i keeps navigation and actions on separate rows", (page, navigation) => {
+  const keyboard = createPositionsKeyboard({ page, pageCount: 3 });
+  expect(keyboard.inline_keyboard[0]).toEqual(navigation);
+  expect(keyboard.inline_keyboard[1]).toEqual([
+    expect.objectContaining({ callback_data: "cmd_swap" }),
+    expect.objectContaining({ callback_data: `wallet_pos_r_${page}` }),
+  ]);
+  expect(keyboard.inline_keyboard[2]).toEqual([
+    expect.objectContaining({ callback_data: "main_wallet" }),
+  ]);
+});
+
+test("wallet actions do not offer Solana callbacks on the EVM wallet", () => {
+  const keyboard = createWalletKeyboard(undefined, {
+    swap: "",
+    positions: "",
+    withdraw: "evm_wallet_withdraw",
+    refresh: "evm_wallet_refresh",
+    settings: "game_network",
+  });
+  expect(keyboard.inline_keyboard).toEqual([
+    [expect.objectContaining({ callback_data: "evm_wallet_withdraw" })],
+    [expect.objectContaining({ callback_data: "evm_wallet_refresh" })],
+    [expect.objectContaining({ callback_data: "game_network" })],
+  ]);
 });
 
 test("back to settings keyboard returns wallet_settings callback", () => {
