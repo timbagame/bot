@@ -196,13 +196,15 @@ describe("getUserGamesHistory fallbacks", () => {
     expect(errorSpy.mock.calls[0]![0]).toBe("Error processing game Bad:");
   });
 
-  test("looks up per-ticker prices and ignores lookup failures and non-positive prices", async () => {
+  const distinctGames = () => [
+    baseGame({ game_address: "A", token_ticker: "AAA", token_mint: "SOL" }),
+    baseGame({ game_address: "B", token_ticker: "BBB", token_mint: "B_MINT" }),
+    baseGame({ game_address: "C", token_ticker: "CCC", token_mint: "C_MINT" }),
+  ];
+
+  test("keeps the game rows and primary ticker when no history totals are available", async () => {
     const { gm } = await build({
-      games: [
-        baseGame({ game_address: "A", token_ticker: "AAA", token_mint: "SOL" }),
-        baseGame({ game_address: "B", token_ticker: "BBB", token_mint: "B_MINT" }),
-        baseGame({ game_address: "C", token_ticker: "CCC", token_mint: "C_MINT" }),
-      ],
+      games: distinctGames(),
     });
     priceSpy.mockImplementation((async ({ tokenMint }: { tokenMint: string }) => {
       if (tokenMint === "B_MINT") throw new Error("price api down");
@@ -212,9 +214,31 @@ describe("getUserGamesHistory fallbacks", () => {
 
     const result = await gm.getUserGamesHistory(CTX, 12345n);
 
+    expect(result).toMatchObject({
+      primaryTicker: "AAA",
+      primaryDecimals: 6,
+      lost: { totalAmount: 15_000_000, totalUsd: 0 },
+      won: { totalAmount: 0, totalUsd: 0 },
+    });
+    expect(
+      result.lost.games.map(({ gameAddress, tokenTicker, amount }) => [
+        gameAddress,
+        tokenTicker,
+        amount,
+      ]),
+    ).toEqual([
+      ["A", "AAA", 5_000_000],
+      ["B", "BBB", 5_000_000],
+      ["C", "CCC", 5_000_000],
+    ]);
+  });
+
+  test("does not request unused prices for recent history entries", async () => {
+    const { gm } = await build({ games: distinctGames() });
+    const result = await gm.getUserGamesHistory(CTX, 12345n);
+
     expect(result.lost.games).toHaveLength(3);
-    const asked = priceSpy.mock.calls.map((call: any[]) => call[0].tokenMint);
-    expect(asked).toEqual([WSOL_MINT, "B_MINT", "C_MINT"]);
+    expect(priceSpy).not.toHaveBeenCalled();
   });
 
   test("converts aggregated won and lost amounts to USD", async () => {

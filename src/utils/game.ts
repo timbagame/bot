@@ -6339,7 +6339,7 @@ export class GameManager {
 
     const entries: GameHistoryEntry[] = [];
     const tickerCounts = new Map<string, number>();
-    const tickerInfo = new Map<string, { mint: string; decimals: number }>();
+    const tickerDecimals = new Map<string, number>();
 
     for (const gameData of recentGamesData) {
       try {
@@ -6374,11 +6374,8 @@ export class GameManager {
 
         // Track token frequency and info
         tickerCounts.set(tokenTicker, (tickerCounts.get(tokenTicker) || 0) + 1);
-        if (!tickerInfo.has(tokenTicker)) {
-          tickerInfo.set(tokenTicker, {
-            mint: tokenMint,
-            decimals: tokenDecimals,
-          });
+        if (!tickerDecimals.has(tokenTicker)) {
+          tickerDecimals.set(tokenTicker, tokenDecimals);
         }
 
         // Get participant count
@@ -6456,25 +6453,7 @@ export class GameManager {
       if (count > maxCount) {
         maxCount = count;
         primaryTicker = ticker;
-        primaryDecimals = tickerInfo.get(ticker)?.decimals ?? 6;
-      }
-    }
-
-    // Get USD prices for all unique tokens
-    const tokenPrices = new Map<string, number>();
-    for (const [ticker, info] of tickerInfo) {
-      if (info.mint) {
-        try {
-          const priceMint = info.mint === "SOL" ? WSOL_MINT : info.mint;
-          const priceResult = await getUsdPrice({
-            tokenMint: priceMint,
-          });
-          if (priceResult?.price != null && priceResult.price > 0) {
-            tokenPrices.set(ticker, priceResult.price);
-          }
-        } catch {
-          // ignore
-        }
+        primaryDecimals = tickerDecimals.get(ticker) ?? 6;
       }
     }
 
