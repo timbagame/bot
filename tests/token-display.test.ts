@@ -50,3 +50,18 @@ test("adds the mint only to tickers that collide after normalization", () => {
     ]),
   ).toEqual(["ABC (1234…8901)", "ABC (mnop…tuvw)", "XYZ"]);
 });
+
+test("uses a stable fallback when a token is removed during display name resolution", () => {
+  const tokens: Array<{ ticker: string; mint: string }> = [
+    { ticker: "XYZ", mint: "12345678901" },
+    {
+      get ticker() {
+        tokens.pop();
+        return "XYZ";
+      },
+      mint: "temporary-token",
+    },
+  ];
+
+  expect(resolveTokenDisplaySymbols(tokens)).toEqual(["XYZ (1234…8901)", "XYZ (TOKEN)"]);
+});
