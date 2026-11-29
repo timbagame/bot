@@ -23,6 +23,16 @@ function isMissingMintAccount(error: unknown): boolean {
   );
 }
 
+export function detectTokenProgram(
+  connection: AccountInfoLoader,
+  mint: string | PublicKey,
+  preloadedAccountInfo: AccountInfoLike,
+): Promise<TokenProgramDetection>;
+export function detectTokenProgram(
+  connection: AccountInfoLoader,
+  mint: string | PublicKey,
+  preloadedAccountInfo?: AccountInfoLike | null,
+): Promise<TokenProgramDetection | null>;
 export async function detectTokenProgram(
   connection: AccountInfoLoader,
   mint: string | PublicKey,

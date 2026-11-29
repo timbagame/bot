@@ -1806,12 +1806,7 @@ export class WalletManager {
       throw new Error("Token mint account not found or has no data");
     }
 
-    const detection = await detectTokenProgram(this.connection, mintPublicKey, accountInfo as any);
-    if (!detection) {
-      this.logMissingMintWarning(tokenMint);
-      throw new Error("Token mint account not found or has no data");
-    }
-
+    const detection = await detectTokenProgram(this.connection, mintPublicKey, accountInfo);
     const mint = unpackMint(mintPublicKey, accountInfo, detection.programId);
     return mint.decimals;
   }
