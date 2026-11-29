@@ -265,6 +265,10 @@ describe("JupiterClient", () => {
 });
 
 describe("fetchJupiterTokenMetadata", () => {
+  const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const otherMint = "EPjfWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const exact = { id: mint, symbol: "EXACT", decimals: 6 };
+  const other = { id: otherMint, symbol: "OTHER", decimals: 9 };
   let errorSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
@@ -293,5 +297,47 @@ describe("fetchJupiterTokenMetadata", () => {
     };
     expect(await fetchJupiterTokenMetadata("SOL", fetchImpl as any)).toBeNull();
     expect(errorSpy).toHaveBeenCalledWith("Failed to fetch Jupiter token metadata:", failure);
+  });
+
+  test("uses an exact mint even if a case-different mint appears first", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return Response.json([other, exact]);
+    };
+    const prior = process.env.JUPITER_API_KEY;
+    process.env.JUPITER_API_KEY = "fake-test-key";
+    try {
+      expect(await fetchJupiterTokenMetadata(` ${mint} `, fetchImpl)).toMatchObject(exact);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.url).toBe(`https://api.jup.ag/tokens/v2/search?query=${mint}`);
+      expect(calls[0]?.init?.method).toBe("GET");
+      expect(new Headers(calls[0]?.init?.headers).get("accept")).toBe("application/json");
+      expect(new Headers(calls[0]?.init?.headers).get("x-api-key")).toBe("fake-test-key");
+      expect(calls[0]?.init?.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      if (prior === undefined) delete process.env.JUPITER_API_KEY;
+      else process.env.JUPITER_API_KEY = prior;
+    }
+  });
+
+  test("does not substitute a different token for a valid mint search", async () => {
+    expect(await fetchJupiterTokenMetadata(mint, async () => Response.json([other]))).toBeNull();
+  });
+
+  test("keeps symbol search case-insensitive and falls back to the first textual match", async () => {
+    const fetchImpl = async () => Response.json([other, exact]);
+    expect(await fetchJupiterTokenMetadata(" exACT ", fetchImpl)).toMatchObject(exact);
+    expect(await fetchJupiterTokenMetadata("text search", fetchImpl)).toMatchObject(other);
+  });
+
+  test("ignores HTTP failures, empty results, and missing fields without throwing", async () => {
+    expect(
+      await fetchJupiterTokenMetadata("SOL", async () => new Response("busy", { status: 503 })),
+    ).toBeNull();
+    expect(await fetchJupiterTokenMetadata("SOL", async () => Response.json([]))).toBeNull();
+    expect(
+      await fetchJupiterTokenMetadata("SOL", async () => Response.json([{ id: mint }])),
+    ).toBeNull();
   });
 });

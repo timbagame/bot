@@ -21,9 +21,24 @@ describe("jupiter utils", () => {
     ).toContain("EPjF");
   });
 
+  test.each([
+    ["SOL", "So11111111111111111111111111111111111111112"],
+    ["So11111111111111111111111111111111111111112", "So11111111111111111111111111111111111111112"],
+    [
+      "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    ],
+    ["sol", "sol"],
+    ["", ""],
+  ] as const)("maps only the exact native SOL alias %j", (input, expected) => {
+    expect(getJupiterMint(input)).toBe(expected);
+  });
+
   test("isPriceImpactTooHigh compares numeric percent", () => {
     expect(isPriceImpactTooHigh("4.99", 5)).toBe(false);
     expect(isPriceImpactTooHigh("5.01", 5)).toBe(true);
+    expect(isPriceImpactTooHigh("5")).toBe(false);
+    expect(isPriceImpactTooHigh("5.01")).toBe(true);
   });
 
   test("validateSlippage enforces min and max bounds", () => {
@@ -31,6 +46,8 @@ describe("jupiter utils", () => {
     expect(validateSlippage(500).valid).toBe(true);
     expect(validateSlippage(9).valid).toBe(false);
     expect(validateSlippage(501).valid).toBe(false);
+    expect(validateSlippage(9).error).toBe("Slippage too low. Minimum: 0.1%");
+    expect(validateSlippage(501).error).toBe("Slippage too high. Maximum: 5%");
   });
 });
 

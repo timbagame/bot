@@ -89,6 +89,18 @@ describe("resolveTokenMetadata", () => {
     expect(result).toEqual({ symbol: "USDC", name: "USDC", decimals: 6 });
   });
 
+  test("does not use another mint's ticker or decimals after its metadata account is unavailable", async () => {
+    const result = await resolveTokenMetadata({
+      connection: connectionWith(null) as unknown as Connection,
+      mintAddress: MINT,
+      fetch: jupiterFetch([
+        { id: "EPjfWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "OTHER", decimals: 4 },
+      ]),
+      defaultDecimals: 9,
+    });
+    expect(result).toEqual({ decimals: 9 });
+  });
+
   test("survives a failing metadata RPC lookup", async () => {
     const connection = {
       getAccountInfo: async () => {

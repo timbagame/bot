@@ -829,15 +829,7 @@ export class JupiterClient {
  * Convert SOL to WSOL mint for Jupiter
  */
 export function getJupiterMint(mint: string): string {
-  // SOL should be represented as WSOL mint for Jupiter
-  if (mint === "SOL") {
-    return WSOL_MINT; // WSOL mint
-  }
-  // WSOL mint is already correct
-  if (mint === WSOL_MINT) {
-    return mint;
-  }
-  return mint;
+  return mint === "SOL" ? WSOL_MINT : mint;
 }
 
 /**
@@ -887,17 +879,26 @@ export interface JupiterTokenMetadata {
   decimals: number;
 }
 
+const isCanonicalMintQuery = (query: string): boolean => {
+  try {
+    return new PublicKey(query).toBase58() === query;
+  } catch {
+    return false;
+  }
+};
+
 export async function fetchJupiterTokenMetadata(
   query: string,
   fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike,
 ): Promise<JupiterTokenMetadata | null> {
-  if (!query || !query.trim()) {
+  const trimmedQuery = query?.trim();
+  if (!trimmedQuery) {
     return null;
   }
 
   try {
     const url = new URL("https://api.jup.ag/tokens/v2/search");
-    url.searchParams.set("query", query.trim());
+    url.searchParams.set("query", trimmedQuery);
 
     const apiKey = process.env.JUPITER_API_KEY;
 
@@ -919,20 +920,16 @@ export async function fetchJupiterTokenMetadata(
       return null;
     }
 
-    const normalizedQuery = query.trim().toLowerCase();
     const entries = parsed.data;
-
-    const exactId = entries.find(
-      (item) => typeof item.id === "string" && item.id.trim().toLowerCase() === normalizedQuery,
-    );
-
-    const exactSymbol = entries.find(
-      (item) =>
-        typeof item.symbol === "string" && item.symbol.trim().toLowerCase() === normalizedQuery,
-    );
-
-    // `entries` is non-empty: an empty result returned null above.
-    const candidate = exactId ?? exactSymbol ?? entries[0]!;
+    const exactId = entries.find((item) => item.id.trim() === trimmedQuery);
+    // Mint addresses are case-sensitive. Text search can still use fuzzy results.
+    if (!exactId && isCanonicalMintQuery(trimmedQuery)) return null;
+    const normalizedQuery = trimmedQuery.toLowerCase();
+    const candidate =
+      exactId ??
+      entries.find((item) => item.id.trim().toLowerCase() === normalizedQuery) ??
+      entries.find((item) => item.symbol.trim().toLowerCase() === normalizedQuery) ??
+      entries[0]!;
 
     return {
       id: candidate.id,
