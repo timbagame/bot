@@ -1554,6 +1554,112 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatGameSettings(99)).toBeNull();
   });
 
+  test("a command without a chat does not attempt to clear a default token", async () => {
+    const h = setup();
+    h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
+    const ctx = h.ctxFor();
+    delete ctx.chat;
+
+    await h.module.handleDefaultCommand(ctx, ["/default", "CLEAR"]);
+
+    expect(h.tokenManager.getChatDefaultToken(99)?.token_ticker).toBe("AAA");
+    expect(h.refreshes()).toBe(0);
+    expect(h.replies).toEqual([]);
+  });
+
+  test("without a usable actor the group command leaves settings intact", async () => {
+    const h = setup();
+    h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
+    const ctx = h.ctxFor();
+    delete ctx.from;
+
+    await h.module.handleDefaultCommand(ctx, ["/default", "CLEAR"]);
+
+    expect(h.tokenManager.getChatDefaultToken(99)?.token_ticker).toBe("AAA");
+    expect(h.refreshes()).toBe(0);
+    expect(h.replies).toEqual([]);
+  });
+
+  test("does not consume a reply to a different kind of prompt", async () => {
+    const h = setup();
+    expect(
+      await h.module.handleSettingsInput(h.ctxFor(), { type: "withdraw", chatId: 99 }, "5"),
+    ).toBe(false);
+    expect(h.replies).toEqual([]);
+    expect(h.menus).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+  });
+
+  test("all guarded callbacks reject a missing chat before editing settings", async () => {
+    const h = setup();
+    const actions = [
+      "chat_defaults_game_coinflip",
+      "chat_defaults_clear_token",
+      "chat_defaults_token",
+      "chat_defaults_set_public_game_feed_on",
+      "chat_defaults_set_buy_alerts_on",
+      "chat_defaults_set_buy_alerts_min_05",
+      "chat_defaults_set_buy_alerts_min_custom",
+      "chat_defaults_buy_alerts_media",
+      "chat_defaults_set_video_coinflip",
+      "chat_defaults_set_privacy_giveaway_public",
+      "chat_defaults_set_join_external_on",
+      "chat_defaults_set_join_rate_5",
+      "chat_defaults_set_join_rate_custom",
+      "chat_defaults_clear_join_notifications",
+      "chat_defaults_cancel",
+    ];
+    for (const action of actions) {
+      const ctx = h.ctxFor(action);
+      delete ctx.chat;
+      await h.mockBot.dispatch(action, ctx);
+    }
+    expect(h.menus).toEqual([]);
+    expect(h.replies).toEqual([]);
+    expect(h.answers).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+    expect(chatDb.getChatBuyAlerts(99)).toBeNull();
+  });
+
+  test("routes the token and network buttons to their enabled settings", () => {
+    const original = process.env["EVM_BOT_CONFIG_FILE"];
+    const callbacks = (isEvm: boolean) =>
+      __test_buildMenuKeyboard(isEvm)
+        .inline_keyboard.flat()
+        .flatMap((button) => ("callback_data" in button ? [button.callback_data] : []));
+    try {
+      delete process.env["EVM_BOT_CONFIG_FILE"];
+      expect(callbacks(false)).toContain("chat_defaults_token");
+      expect(callbacks(false)).not.toContain("game_network");
+      process.env["EVM_BOT_CONFIG_FILE"] = "test-only-evm-settings";
+      expect(callbacks(false)).toContain("game_network");
+      expect(callbacks(true)).toContain("game_network_token");
+      expect(callbacks(true)).not.toContain("chat_defaults_token");
+    } finally {
+      if (original === undefined) delete process.env["EVM_BOT_CONFIG_FILE"];
+      else process.env["EVM_BOT_CONFIG_FILE"] = original;
+    }
+  });
+
+  test("the join notification menu shows the current cap and the opposite action", async () => {
+    const h = setup();
+    chatDb.upsertChatGameSettings(99, {
+      join_notifications_per_minute: 5,
+      join_notifications_external: true,
+    });
+
+    await h.press("chat_defaults_join_notifications");
+    expect(h.lastMenu().text).toContain("<b>Limit:</b> up to 5/min");
+    expect(h.lastMenu().text).toContain("<b>Games from other groups:</b> On");
+    expect(h.lastCallbacks()).toContain("chat_defaults_set_join_external_off");
+    expect(h.lastCallbacks()).not.toContain("chat_defaults_set_join_external_on");
+    await h.press("chat_defaults_set_join_external_off");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      join_notifications_per_minute: 5,
+      join_notifications_external: 0,
+    });
+  });
+
   test("the public game feed can be toggled", async () => {
     const h = setup();
 

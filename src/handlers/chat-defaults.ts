@@ -230,7 +230,6 @@ const ensureAdmin = async (ctx: Context, deps: ChatDefaultsModuleDeps) => {
 };
 
 const checkCallbackAdmin = async (ctx: Context, deps: ChatDefaultsModuleDeps): Promise<boolean> => {
-  if (!ctx.chat) return false;
   const isAdmin = await ensureAdmin(ctx, deps);
   if (!isAdmin) {
     await safeAnswerCallbackQuery(ctx, "Only admins can change chat defaults");
@@ -690,7 +689,9 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
   };
 
   const handleDefaultCommand = async (ctx: Context, args: string[] = []): Promise<void> => {
-    if (ctx.chat?.type === "private") {
+    const chat = ctx.chat;
+    if (!chat) return;
+    if (chat.type === "private") {
       await deps.replyToMessage(ctx, "🚫 Default tokens can only be set in groups or channels.");
       return;
     }
@@ -710,7 +711,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     }
 
     if (tokenInput.toUpperCase() === "CLEAR" || tokenInput.toUpperCase() === "REMOVE") {
-      deps.getTokenManager().removeChatDefaultToken(ctx.chat!.id);
+      deps.getTokenManager().removeChatDefaultToken(chat.id);
       notifyBuyAlertsChanged(deps);
       await deps.replyToMessage(
         ctx,
