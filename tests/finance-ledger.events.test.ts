@@ -302,6 +302,121 @@ describe("program finance events", () => {
   });
 });
 
+describe("Jupiter finance events", () => {
+  const address = REFERRAL_TOKEN.toBase58();
+  const source: Source = {
+    ...programSource,
+    sourceKey: `jupiter:${address}`,
+    sourceType: "jupiter",
+    address,
+  };
+  const balance = (amount: string) => ({
+    accountIndex: 1,
+    mint: MINT.toBase58(),
+    uiTokenAmount: { amount },
+  });
+
+  test.each([
+    [
+      "earnings use the transaction timestamp",
+      "100",
+      "125",
+      PAYER,
+      200,
+      150,
+      "earned",
+      "25",
+      null,
+      200_000,
+    ],
+    [
+      "a claim uses the signature timestamp and fee of the configured payer",
+      "125",
+      "100",
+      PAYER,
+      null,
+      150,
+      "claimed",
+      "25",
+      "5",
+      150_000,
+    ],
+    [
+      "a claim can use the clock but not another payer's fee",
+      "25",
+      "0",
+      PLAYER,
+      null,
+      null,
+      "claimed",
+      "25",
+      null,
+      999_000,
+    ],
+  ] as const)(
+    "records %s",
+    async (
+      _label,
+      pre,
+      post,
+      payer,
+      blockTime,
+      signatureTime,
+      kind,
+      amountRaw,
+      networkFeeLamports,
+      timestamp,
+    ) => {
+      const history = createHistory(source);
+      const transaction = {
+        blockTime,
+        transaction: { message: { staticAccountKeys: [payer] } },
+        meta: {
+          err: null,
+          fee: 5,
+          loadedAddresses: { writable: [REFERRAL_TOKEN], readonly: [] },
+          preTokenBalances: [balance(pre)],
+          postTokenBalances: [balance(post)],
+        },
+      };
+      await serviceFor(history, singleTransaction(transaction, signatureTime), {
+        payer: PAYER,
+      }).backfillNextBatch(0);
+
+      expect(history.events).toEqual([
+        {
+          eventId: `jupiter:sig-1:${address}:${kind}`,
+          source: "jupiter",
+          category: "swap_fee",
+          kind,
+          signature: "sig-1",
+          account: address,
+          mint: MINT.toBase58(),
+          amountRaw,
+          networkFeeLamports,
+          timestamp,
+          slot: 7,
+        },
+      ]);
+    },
+  );
+
+  test("advances the cursor without recording a fee when the balance did not change", async () => {
+    const history = createHistory(source);
+    const transaction = {
+      transaction: { message: { staticAccountKeys: [PAYER, REFERRAL_TOKEN] } },
+      meta: { err: null, preTokenBalances: [balance("20")], postTokenBalances: [balance("20")] },
+    };
+    await serviceFor(history, singleTransaction(transaction)).backfillNextBatch(0);
+
+    expect(history.events).toEqual([]);
+    expect(history.advances).toEqual([
+      [source.sourceKey, "sig-1", false, 1],
+      [source.sourceKey, "sig-1", true, 0],
+    ]);
+  });
+});
+
 describe("backfill source handling", () => {
   test("reports completion when every source is done", async () => {
     const history = createHistory(null, { total: 3, completed: 3 });
