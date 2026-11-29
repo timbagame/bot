@@ -6150,11 +6150,10 @@ export class GameManager {
         return { success: false, error: this.completedGameErrorMessage };
       }
 
-      const maxAttempts = 2;
+      const attempts = [0, 1];
       let lastSignature: string | undefined;
 
-      // The last attempt always returns or throws, so the loop has no exit condition.
-      for (let attempt = 0; ; attempt++) {
+      for (const attempt of attempts) {
         let setupInstructions: TransactionInstruction[] = [];
         let joinInstructions: TransactionInstruction[] = [];
         try {
@@ -6227,7 +6226,7 @@ export class GameManager {
           const isExpiration =
             normalized.includes("expired before confirmation") ||
             normalized.includes("last valid block height");
-          const isLastAttempt = attempt === maxAttempts - 1;
+          const isLastAttempt = attempt === attempts.length - 1;
 
           if ((isTimeout || isExpiration) && !isLastAttempt) {
             const alreadyJoined = await this.isPlayerInGame(gamePda, playerKp.publicKey).catch(
@@ -6255,6 +6254,7 @@ export class GameManager {
           throw joinError;
         }
       }
+      throw new Error("Private join retry ended without an outcome");
     } catch (error: any) {
       console.error("Error joining private game:", error);
       if (isMissingAccountError(error)) {

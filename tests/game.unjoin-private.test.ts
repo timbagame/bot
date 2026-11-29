@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
 
@@ -395,15 +395,44 @@ describe("joinPrivateGame failure branches", () => {
 
   test("a second timeout on the last attempt is rethrown to the friendly mapper", async () => {
     let sends = 0;
+    let membershipReads = 0;
     const { join } = await setup({
       sendTransaction: async () => {
         sends += 1;
-        throw new Error("timeout again");
+        if (sends > 2) throw new Error("Unexpected third private join attempt");
+        throw new Error(sends === 1 ? "first timeout" : "timeout again");
       },
-      isPlayerInGame: async () => false,
+      isPlayerInGame: async () => {
+        membershipReads += 1;
+        return false;
+      },
     });
     expect(await join()).toEqual({ success: false, error: "friendly: timeout again" });
     expect(sends).toBe(2);
+    expect(membershipReads).toBe(1);
+  });
+
+  test("a known first failure never submits again or reloads the game", async () => {
+    let loads = 0;
+    const failure = new Error("insufficient funds");
+    const send = vi.fn(async () => {
+      throw failure;
+    });
+    const membershipRead = vi.fn(async () => false);
+    const { join } = await setup({
+      gameApi: {
+        fetchNullable: async () => {
+          loads += 1;
+          return { ok: 1 };
+        },
+      },
+      sendTransaction: send,
+      isPlayerInGame: membershipRead,
+    });
+    expect(await join()).toEqual({ success: false, error: "friendly: insufficient funds" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(loads).toBe(1);
+    expect(membershipRead).not.toHaveBeenCalled();
   });
 
   test("an oracle failure that reports a missing account maps to the expired message", async () => {
