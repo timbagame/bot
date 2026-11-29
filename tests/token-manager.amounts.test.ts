@@ -75,6 +75,47 @@ describe("parseAmount argument validation", () => {
       unknownToken: "AB1C",
     });
   });
+
+  test("rejects a numeric following argument only when it has more than 18 digits", async () => {
+    const tm = makeManager();
+    expect(await tm.parseAmount(["/cf", "1", " 123456789.123456789 "], 1, 1, "game")).toMatchObject(
+      { success: true, data: { amount: 1_000_000, tokenWasSpecified: false } },
+    );
+    expect(await tm.parseAmount(["/cf", "1", "123456789.1234567890"], 1, 1, "game")).toEqual({
+      success: false,
+      error: "invalid_amount",
+    });
+  });
+});
+
+describe("parseAmount USD conversion", () => {
+  test.each([
+    ["leading marker", ["$ 7.000003"], false],
+    ["trailing marker", ["7.000003 $"], false],
+    ["currency code", ["7.000003", " usd "], true],
+    ["dollar token", ["7.000003", "$"], true],
+    ["US dollar token", ["7.000003", "US$"], true],
+    ["both marker and code", ["$7.000003", "USD"], true],
+  ] as const)("floors to whole token units once for a %s", async (_label, args, explicit) => {
+    const quote = priceLookup(2.5);
+    const lookup = spyOn(priceService, "getUsdPrice").mockResolvedValue(quote);
+
+    expect(await makeManager().parseAmount(["/cf", ...args], 1, 1, "game")).toEqual({
+      success: true,
+      data: {
+        amount: 2_800_001,
+        isSol: false,
+        formattedAmount: "2.800001 DISC",
+        tokenMint: "MINT",
+        tokenTicker: "DISC",
+        decimals: 6,
+        tokenWasSpecified: explicit,
+        requestedNativeSol: false,
+        priceLookup: quote,
+      },
+    });
+    expect(lookup.mock.calls).toEqual([[{ tokenMint: "MINT" }]]);
+  });
 });
 
 describe("parseAmount USD conversion failures", () => {

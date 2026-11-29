@@ -445,12 +445,6 @@ export class TokenManager {
               error: "unsupported_token",
               unknownToken: candidateUpper,
             };
-          } else if (candidateLooksLikeTicker) {
-            return {
-              success: false,
-              error: "unknown_token",
-              unknownToken: candidateUpper,
-            };
           } else {
             return {
               success: false,
@@ -622,44 +616,7 @@ export class TokenManager {
       return { ok: true, amount: Number(rawAmountBigInt), priceLookup };
     };
 
-    if (isFiatHint) {
-      const usdResult = await toRawAmountFromUsd();
-      if (!usdResult.ok) {
-        if (usdResult.reason === "unsupported_token") {
-          return {
-            success: false,
-            error: "unsupported_token",
-            unknownToken: "USD",
-            reason: "fiat_pricing_unavailable",
-          };
-        }
-        return {
-          success: false,
-          error: usdResult.reason,
-          reason: usdResult.detail,
-        };
-      }
-
-      const formattedAmount =
-        this.wallet.formatTokenBalance(usdResult.amount, targetDecimals) + " " + tokenTicker;
-
-      return {
-        success: true,
-        data: {
-          amount: usdResult.amount,
-          isSol,
-          formattedAmount,
-          tokenMint,
-          tokenTicker,
-          decimals: targetDecimals,
-          tokenWasSpecified,
-          requestedNativeSol,
-          priceLookup: usdResult.priceLookup,
-        },
-      };
-    }
-
-    if (amountHasFiatMarker) {
+    if (isFiatHint || amountHasFiatMarker) {
       const usdResult = await toRawAmountFromUsd();
       if (!usdResult.ok) {
         if (usdResult.reason === "unsupported_token") {
