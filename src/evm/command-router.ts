@@ -8,20 +8,22 @@ export function routeNetworkCommand(text: string, username: string, network: "so
   )
     return null;
   const name = parsed[1]!.toLowerCase();
-  const command =
-    (
-      {
-        cf: "ecf",
-        coinflip: "ecf",
-        ga: "egiveaway",
-        giveaway: "egiveaway",
-        balance: "evm",
-        wallet: "evm",
-        invite: "einvite",
-        withdraw: "ewithdraw",
-        wh: "ewithdraw",
-      } as Record<string, string>
-    )[name] ?? (name === "start" && !parsed[3] ? "evm" : undefined);
+  const aliases = {
+    cf: "ecf",
+    coinflip: "ecf",
+    ga: "egiveaway",
+    giveaway: "egiveaway",
+    balance: "evm",
+    wallet: "evm",
+    invite: "einvite",
+    withdraw: "ewithdraw",
+    wh: "ewithdraw",
+  };
+  const command = Object.hasOwn(aliases, name)
+    ? aliases[name as keyof typeof aliases]
+    : name === "start" && !parsed[3]
+      ? "evm"
+      : undefined;
   if (!command) return null;
   let args = parsed[3] ?? "";
   if (command === "ewithdraw") {
