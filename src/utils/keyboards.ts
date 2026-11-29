@@ -370,18 +370,24 @@ export const createAmountSelectionKeyboard = (
   return result;
 };
 
-const PLAYER_SELECTION_LAYOUTS: Record<string, number[][]> = {
-  coinflip: [
-    [2, 3, 4],
-    [5, 10, 15],
-    [20, 25, 50],
+const PLAYER_SELECTION_LAYOUTS = new Map<string, number[][]>([
+  [
+    "coinflip",
+    [
+      [2, 3, 4],
+      [5, 10, 15],
+      [20, 25, 50],
+    ],
   ],
-  giveaway: [
-    [1, 2, 3],
-    [5, 10, 15],
-    [20, 25, 50],
+  [
+    "giveaway",
+    [
+      [1, 2, 3],
+      [5, 10, 15],
+      [20, 25, 50],
+    ],
   ],
-};
+]);
 
 export const createPlayerSelectionKeyboard = (
   gameType: string,
@@ -391,7 +397,7 @@ export const createPlayerSelectionKeyboard = (
   const keyboard = new InlineKeyboard();
   const typedGameType = gameType as GameType;
   const { guard, hasOverflow } = createCallbackGuard();
-  const layout = PLAYER_SELECTION_LAYOUTS[gameType] ?? [];
+  const layout = PLAYER_SELECTION_LAYOUTS.get(gameType) ?? [];
 
   for (const row of layout) {
     for (const count of row) {
