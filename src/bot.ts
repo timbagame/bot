@@ -197,6 +197,7 @@ import { getRetryAfterSeconds, isMessageNotModified, isRateLimited } from "./uti
 import { FaucetDatabase } from "./utils/faucet-database";
 import { outboundErrorGuard } from "./utils/outbound-error-guard";
 import { sendMediaWithFallback } from "./utils/media";
+import { isMintDecimals } from "./utils/token-decimals";
 export type { CreateGameViaCommandOptions } from "./handlers/game-commands";
 
 // ================================
@@ -428,7 +429,7 @@ const getCachedTokenMetadata = async (mint: string) => {
   const fetchPromise = (async () => {
     try {
       const metadata = await wallet.getTokenMetadata(normalizedMint);
-      if (!metadata || typeof metadata.decimals !== "number") {
+      if (!isMintDecimals(metadata?.decimals)) {
         throw new Error("Token metadata missing decimals");
       }
       const entry: CachedTokenMetadata = {

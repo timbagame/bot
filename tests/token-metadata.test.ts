@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { getMetadataAccountDataSerializer } from "@metaplex-foundation/mpl-token-metadata";
+import type { Connection } from "#solana";
 import { resolveTokenMetadata } from "../src/utils/token-metadata";
 
 const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -187,10 +188,29 @@ describe("resolveTokenMetadata", () => {
     expect(result).toEqual({ decimals: 2 });
   });
 
+  test.each([
+    ["a negative value", -1],
+    ["a fractional value", 9.5],
+    ["a value outside the mint byte range", 256],
+  ] as const)("uses a valid RPC scale when metadata gives %s", async (_label, invalid) => {
+    const getDecimals = mock(async () => 9);
+    const result = await resolveTokenMetadata({
+      connection: connectionWith(null) as unknown as Connection,
+      mintAddress: MINT,
+      fetch: jupiterFetch([{ id: MINT, symbol: "USDC", name: "USD Coin", decimals: invalid }]),
+      getDecimals,
+    });
+    expect(result).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 9 });
+    expect(getDecimals).toHaveBeenCalledTimes(1);
+  });
+
   test("uses the default decimals when the resolver fails or returns nothing useful", async () => {
     for (const getDecimals of [
       async () => null,
       async () => Number.NaN,
+      async () => -1,
+      async () => 256,
+      async () => 9.5,
       async () => {
         throw new Error("mint missing");
       },

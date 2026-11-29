@@ -187,6 +187,20 @@ describe("WalletManager dependency injection", () => {
     expect((conn as any).calls.getLatestBlockhash).toBe(1);
   });
 
+  test("uses RPC mint decimals instead of caching an invalid local scale", async () => {
+    const conn = makeMockConnection();
+    const mint = "11111111111111111111111111111111";
+    conn.setDecimals(mint, 9);
+    const wallet = WalletManager.createForTest("test mnemonic", {
+      connection: conn,
+      fetch: async () => Response.json([]),
+      tokenMetadataResolver: async () => ({ decimals: -1, symbol: "UNUSABLE" }),
+    });
+
+    expect(await wallet.getTokenMetadata(mint)).toEqual({ decimals: 9 });
+    expect(await wallet.getTokenMetadata(mint)).toEqual({ decimals: 9 });
+  });
+
   test("getFullTokenMetadata falls back to Jupiter and reads decimals via RPC", async () => {
     const conn = makeMockConnection();
     const mint = "11111111111111111111111111111111"; // valid base58, not in knownTokens

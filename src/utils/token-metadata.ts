@@ -2,6 +2,7 @@ import { Connection, PublicKey } from "#solana";
 import { fetchJupiterTokenMetadata } from "./jupiter";
 import type { FetchLike } from "../types";
 import { deserializeMetadata } from "@metaplex-foundation/mpl-token-metadata";
+import { isMintDecimals } from "./token-decimals";
 
 export interface TokenMetadataResult {
   decimals: number;
@@ -79,7 +80,7 @@ export async function resolveTokenMetadata({
 }: ResolveTokenMetadataParams): Promise<TokenMetadataResult> {
   let cachedDecimals: number | null = null;
   const ensureDecimals = async (value?: number | null): Promise<number> => {
-    if (typeof value === "number" && Number.isFinite(value)) {
+    if (isMintDecimals(value)) {
       cachedDecimals = value;
       return value;
     }
@@ -91,7 +92,7 @@ export async function resolveTokenMetadata({
     if (getDecimals) {
       try {
         const resolved = await getDecimals();
-        if (typeof resolved === "number" && Number.isFinite(resolved)) {
+        if (isMintDecimals(resolved)) {
           cachedDecimals = resolved;
           return resolved;
         }

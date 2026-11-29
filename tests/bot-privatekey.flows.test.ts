@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { Keypair } from "#solana";
 import {
   answers,
@@ -125,6 +125,26 @@ describe("private key export", () => {
     expect(answers().at(-1)).toBe("❌ Confirmation expired. Try again.");
     expect(callsTo("sendMessage")).toHaveLength(0);
   });
+
+  test.each([
+    [60_000, 1],
+    [60_001, 0],
+  ] as const)(
+    "sends the private reply the expected number of times at %i ms",
+    async (age, sends) => {
+      vi.useFakeTimers();
+      const clock = spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+      try {
+        await at("cmd_privatekey");
+        clock.mockReturnValue(1_700_000_000_000 + age);
+        await at("confirm_privatekey");
+        expect(callsTo("sendMessage")).toHaveLength(sends);
+      } finally {
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   test("at most three exports are allowed per hour", async () => {
     const timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(

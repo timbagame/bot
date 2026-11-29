@@ -89,6 +89,7 @@ import { formatAmount } from "./format-amount";
 import { isMissingAccountError } from "./account-errors";
 import { WSOL_MINT } from "./token-registry";
 import { resolveTokenMetadata } from "./token-metadata";
+import { isMintDecimals } from "./token-decimals";
 import { detectTokenProgram, type TokenProgramDetection } from "./token-programs";
 import { createExpiringCache, type ExpiringCache } from "./expiring-cache";
 import { TokenDatabase } from "./token-database";
@@ -1725,7 +1726,7 @@ export class WalletManager {
       }
       try {
         const result = await this.tokenMetadataResolver(tokenMint);
-        if (result && typeof result.decimals === "number") {
+        if (result && isMintDecimals(result.decimals)) {
           this.tokenMetadataCache.setWithTTL(tokenMint, result);
           return result;
         }
@@ -1774,7 +1775,7 @@ export class WalletManager {
       try {
         const parsedInfo = await getParsedAccountInfo(mintPublicKey);
         const parsedDecimals = parsedInfo?.value?.data?.parsed?.info?.decimals ?? null;
-        if (typeof parsedDecimals === "number") {
+        if (isMintDecimals(parsedDecimals)) {
           decimals = parsedDecimals;
         }
       } catch (parsedError) {

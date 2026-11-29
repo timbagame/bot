@@ -1,13 +1,12 @@
 import type { GameType } from "../types";
 import { formatAmount } from "./format-amount";
+import { MAX_MINT_DECIMALS } from "./token-decimals";
 
 export const CALLBACK_DATA_LIMIT = 64;
 
 const CALLBACK_SEPARATOR = "|";
 const AMOUNT_SEPARATOR = ":";
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
-// A Solana token stores the decimal count in one unsigned byte.
-const MAX_AMOUNT_SCALE = 255;
 
 const CALLBACK_PREFIX = {
   confirmGame: "cg",
@@ -71,7 +70,7 @@ const normalizeAmount = (amount: string): { digits: bigint; scale: number } | nu
   const decimalPoint = trimmed.indexOf(".");
   if (decimalPoint === -1) return { digits: BigInt(trimmed), scale: 0 };
   const fraction = trimmed.slice(decimalPoint + 1).replace(/0+$/, "");
-  if (fraction.length > MAX_AMOUNT_SCALE) return null;
+  if (fraction.length > MAX_MINT_DECIMALS) return null;
   return { digits: BigInt(trimmed.slice(0, decimalPoint) + fraction), scale: fraction.length };
 };
 
@@ -88,7 +87,7 @@ const decodeAmount = (encoded: string | undefined): string | null => {
   const separator = raw.indexOf(AMOUNT_SEPARATOR);
   if (separator < 1) return null;
   const scale = decodeUnsigned(raw.slice(0, separator));
-  if (scale === null || scale > MAX_AMOUNT_SCALE) return null;
+  if (scale === null || scale > MAX_MINT_DECIMALS) return null;
   const digits = decodeBase36ToBigInt(raw.slice(separator + 1));
   if (digits === null) return null;
 
