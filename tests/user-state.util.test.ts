@@ -33,6 +33,24 @@ test("pending transactions store/get with remove option", () => {
   expect(tx2).toBeUndefined();
 });
 
+test("default reads retain user state and consume pending transactions with the same key", () => {
+  const key = "shared-user-and-transaction";
+  try {
+    setUserState(key, { type: "settings" });
+    storePendingTransaction(key, { type: "swap" });
+    expect(getUserState(key)).toMatchObject({ type: "settings" });
+    expect(getPendingTransaction(key, false)).toMatchObject({ type: "swap" });
+    expect(getPendingTransaction(key)).toMatchObject({ type: "swap" });
+    expect(getPendingTransaction(key)).toBeUndefined();
+    expect(getUserState(key)).toMatchObject({ type: "settings" });
+    expect(getUserState(key, true)).toMatchObject({ type: "settings" });
+    expect(getUserState(key)).toBeUndefined();
+  } finally {
+    getPendingTransaction(key);
+    getUserState(key, true);
+  }
+});
+
 test("setUserState prunes stale entries when adding new state", () => {
   const originalNow = Date.now;
   try {

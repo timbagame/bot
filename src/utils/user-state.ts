@@ -51,60 +51,49 @@ const clearNamespace = (namespace: string): void => {
   }
 };
 
-export function setUserState(userId: string, state: Record<string, any>): void {
+const storeTimedEntry = (
+  entries: Map<string, GenericState>,
+  key: string,
+  fields: Record<string, unknown>,
+): void => {
   const now = Date.now();
-  pruneExpiredEntries(userStates, now);
-  userStates.set(userId, { ...state, timestamp: now });
+  pruneExpiredEntries(entries, now);
+  entries.set(key, { ...fields, timestamp: now });
+};
+
+const readTimedEntry = <T>(
+  entries: Map<string, GenericState>,
+  key: string,
+  consume: boolean,
+): (T & { timestamp: number }) | undefined => {
+  const entry = entries.get(key) as (T & { timestamp: number }) | undefined;
+  if (!entry) return undefined;
+
+  const expired = Date.now() - entry.timestamp > USER_STATE_TIMEOUT;
+  if (expired || consume) entries.delete(key);
+  return expired ? undefined : entry;
+};
+
+export function setUserState(userId: string, state: Record<string, any>): void {
+  storeTimedEntry(userStates, userId, state);
 }
 
 export function getUserState<T = any>(
   userId: string,
   clear = false,
 ): (T & { timestamp: number }) | undefined {
-  const entry = userStates.get(userId) as (T & { timestamp: number }) | undefined;
-  if (!entry) {
-    return undefined;
-  }
-
-  const now = Date.now();
-  if (now - entry.timestamp > USER_STATE_TIMEOUT) {
-    userStates.delete(userId);
-    return undefined;
-  }
-
-  if (clear) {
-    userStates.delete(userId);
-  }
-
-  return entry;
+  return readTimedEntry<T>(userStates, userId, clear);
 }
 
 export function storePendingTransaction(txId: string, transaction: Record<string, any>): void {
-  const now = Date.now();
-  pruneExpiredEntries(pendingTransactions, now);
-  pendingTransactions.set(txId, { ...transaction, timestamp: now });
+  storeTimedEntry(pendingTransactions, txId, transaction);
 }
 
 export function getPendingTransaction<T = any>(
   txId: string,
   remove = true,
 ): (T & { timestamp: number }) | undefined {
-  const tx = pendingTransactions.get(txId) as (T & { timestamp: number }) | undefined;
-  if (!tx) {
-    return undefined;
-  }
-
-  const now = Date.now();
-  if (now - tx.timestamp > USER_STATE_TIMEOUT) {
-    pendingTransactions.delete(txId);
-    return undefined;
-  }
-
-  if (remove) {
-    pendingTransactions.delete(txId);
-  }
-
-  return tx;
+  return readTimedEntry<T>(pendingTransactions, txId, remove);
 }
 
 export type GameSetupSessionState = {

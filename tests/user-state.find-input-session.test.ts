@@ -1,5 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
-import { clearAllInputSessions, findInputSession, setInputSession } from "../src/utils/user-state";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { INPUT_TIMEOUT_MS } from "../src/utils/constants";
+import {
+  clearAllGameSetupSessions,
+  clearAllInputSessions,
+  findInputSession,
+  getGameSetupSession,
+  setInputSession,
+  upsertGameSetupSession,
+} from "../src/utils/user-state";
 
 afterEach(() => {
   clearAllInputSessions();
@@ -36,4 +44,32 @@ test("findInputSession returns the newest matching prompt", () => {
 
   expect(found?.key).toBe("chat_new");
   expect(found?.session["setting"]).toBe("video_buy_alerts");
+});
+
+test("selects the last matching prompt on a clock tie without inspecting other namespaces", () => {
+  const clock = spyOn(Date, "now").mockReturnValue(10_000);
+  try {
+    setInputSession("expired", { type: "send" });
+    clock.mockReturnValue(10_010);
+    setInputSession("first", { type: "send", messageId: 1 });
+    upsertGameSetupSession("first", {});
+    setInputSession("latest", { type: "send", messageId: 2 });
+    setInputSession("wrong-kind", { type: "withdraw" });
+    clock.mockReturnValue(10_001 + INPUT_TIMEOUT_MS);
+
+    const candidates: string[] = [];
+    const selected = findInputSession((key, session) => {
+      candidates.push(key);
+      return session.type === "send";
+    });
+
+    expect(candidates).toEqual(["first", "latest", "wrong-kind"]);
+    expect(selected).toEqual({ key: "latest", session: { type: "send", messageId: 2 } });
+    clearAllInputSessions();
+    expect(findInputSession(() => true)).toBeUndefined();
+    expect(getGameSetupSession("first")).toMatchObject({ waitingFor: "setup", gameType: "" });
+  } finally {
+    clearAllGameSetupSessions();
+    clock.mockRestore();
+  }
 });
