@@ -45,6 +45,10 @@ describe("telegram error helpers", () => {
     expect(getErrorDescription({ message: "From message" })).toBe("From message");
     expect(getErrorDescription({ description: "From description" })).toBe("From description");
     expect(getErrorDescription(42)).toBe("");
+    expect(getErrorDescription({ description: null, message: "Message fallback" })).toBe(
+      "Message fallback",
+    );
+    expect(getErrorDescription({ description: 429, message: "Message fallback" })).toBe("");
   });
 
   test("message predicates are case-insensitive", () => {
@@ -149,6 +153,8 @@ describe("telegram error helpers", () => {
     expect(getRetryAfterSeconds({ parameters: { retry_after: NaN }, description })).toBe(123);
     expect(getRetryAfterSeconds({ retry_after: Infinity, description })).toBe(123);
     expect(getRetryAfterSeconds({ description })).toBe(123);
+    expect(getRetryAfterSeconds({ description: null, message: description })).toBe(123);
+    expect(getRetryAfterSeconds({ description: "Please retry after lunch" })).toBeNull();
     expect(getRetryAfterSeconds(null)).toBeNull();
   });
 });

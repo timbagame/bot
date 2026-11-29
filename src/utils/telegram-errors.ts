@@ -1,5 +1,7 @@
 import { retrySecondsToMilliseconds } from "./retry-delay";
 
+type ErrorText = { description?: unknown; message?: unknown };
+
 const getErrorString = (value: unknown): string => {
   if (typeof value === "string") {
     return value;
@@ -9,17 +11,13 @@ const getErrorString = (value: unknown): string => {
     return "";
   }
 
-  const description = (value as any).description ?? (value as any).message;
+  const error = value as ErrorText;
+  const description = error.description ?? error.message;
   return typeof description === "string" ? description : "";
 };
 
-const normalize = (value: unknown): string => getErrorString(value).toLowerCase();
-
 const matchesAny = (value: unknown, phrases: string[]): boolean => {
-  const description = normalize(value);
-  if (!description) {
-    return false;
-  }
+  const description = getErrorString(value).toLowerCase();
   return phrases.some((phrase) => description.includes(phrase));
 };
 
@@ -102,8 +100,9 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
   }
 
   const description = getErrorString(error);
-  const match = description.match(/retry after (\d+)/i);
-  const seconds = Number.parseInt(match?.[1] ?? "", 10);
+  const capturedSeconds = description.match(/retry after (\d+)/i)?.[1];
+  if (capturedSeconds === undefined) return null;
+  const seconds = Number.parseInt(capturedSeconds, 10);
   return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
 
