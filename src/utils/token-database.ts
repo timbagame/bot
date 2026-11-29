@@ -65,7 +65,7 @@ export class TokenDatabase extends BaseDatabase {
     try {
       const columns = this.all<{ name: string }>(
         "PRAGMA table_info(known_tokens)",
-        [],
+        undefined,
         "reading known_tokens schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
@@ -73,7 +73,7 @@ export class TokenDatabase extends BaseDatabase {
       if (!columnNames.has("token_program_id")) {
         this.run(
           "ALTER TABLE known_tokens ADD COLUMN token_program_id TEXT",
-          [],
+          undefined,
           "adding token_program_id column to known_tokens",
         );
       }
@@ -101,7 +101,7 @@ export class TokenDatabase extends BaseDatabase {
   public getAllKnownTokens(): KnownToken[] {
     return this.all<KnownToken>(
       "SELECT * FROM known_tokens ORDER BY token_ticker",
-      [],
+      undefined,
       "getting all known tokens",
     );
   }
@@ -115,6 +115,10 @@ export class TokenDatabase extends BaseDatabase {
   // ================================
 
   public getTokenCount(): number {
-    return this.getCount("SELECT COUNT(*) as count FROM known_tokens", [], "getting token count");
+    return this.getCount(
+      "SELECT COUNT(*) as count FROM known_tokens",
+      undefined,
+      "getting token count",
+    );
   }
 }
