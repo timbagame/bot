@@ -13,6 +13,7 @@ import {
   getBuiltinTokenMetadataByTicker,
 } from "../utils/token-registry";
 import type { SwapStatRecord } from "../utils/transaction-history";
+import { isMintDecimals } from "../utils/token-decimals";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -120,7 +121,7 @@ export function createDecimalResolver(
   const byMint = new Map<string, number>();
   for (const token of known) {
     const mint = token.mint ?? token.token_mint;
-    if (mint && Number.isFinite(token.decimals) && token.decimals >= 0 && token.decimals <= 18) {
+    if (mint && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 18) {
       byMint.set(mint, token.decimals);
     }
   }
@@ -128,7 +129,7 @@ export function createDecimalResolver(
 }
 
 export function rawAmountToNumber(raw: string | undefined, decimals: number): number {
-  if (!raw || decimals < 0) {
+  if (!raw || !isMintDecimals(decimals)) {
     return 0;
   }
 
@@ -137,7 +138,8 @@ export function rawAmountToNumber(raw: string | undefined, decimals: number): nu
     const base = 10n ** BigInt(decimals);
     const whole = value / base;
     const frac = value % base;
-    return Number(whole) + Number(frac) / Number(base);
+    const amount = Number(whole) + Number(frac) / Number(base);
+    return Number.isFinite(amount) ? amount : 0;
   } catch {
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) {
@@ -148,7 +150,7 @@ export function rawAmountToNumber(raw: string | undefined, decimals: number): nu
 }
 
 export function quoteAmountToSol(quoteMint: string, quoteAmount: number): number {
-  if (quoteAmount <= 0 || quoteMint !== WSOL_MINT) {
+  if (!Number.isFinite(quoteAmount) || quoteAmount <= 0 || quoteMint !== WSOL_MINT) {
     return 0;
   }
   return quoteAmount;

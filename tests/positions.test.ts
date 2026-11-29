@@ -142,6 +142,22 @@ test("resolveTokenDecimals does not invent 6 decimals for an unknown mint", () =
   expect(fillsFromSwaps([swap({ output_mint: UNKNOWN_MINT, output_ticker: "NOPE" })])).toEqual([]);
 });
 
+test("position metadata accepts the whole-number endpoints and skips invalid scales", () => {
+  const resolve = createDecimalResolver([
+    { mint: "zero", decimals: 0 },
+    { token_mint: "maximum", decimals: 18 },
+    { mint: "negative", decimals: -1 },
+    { mint: "fractional", decimals: 5.5 },
+    { mint: "too-large", decimals: 19 },
+    { mint: "infinite", decimals: Infinity },
+  ]);
+  expect(resolve("zero", "NOPE")).toBe(0);
+  expect(resolve("maximum", "NOPE")).toBe(18);
+  for (const invalid of ["negative", "fractional", "too-large", "infinite"]) {
+    expect(resolve(invalid, "NOPE")).toBeNull();
+  }
+});
+
 test("buildTokenPositions does not treat a small bot buy as the cost of a larger bag", () => {
   const magaiba = "A6rSPi9JmJgVkW6BatsA6MjFYLseizPM2Fnt92coFjf4";
   const fills = fillsFromSwaps(
@@ -780,6 +796,10 @@ test("quoteAmountToSol only counts native SOL", () => {
   expect(quoteAmountToSol(WSOL_MINT, 0.42)).toBeCloseTo(0.42, 8);
 });
 
+test.each([0, -1, Infinity, NaN])("ignores invalid or empty SOL cost %p", (amount) => {
+  expect(quoteAmountToSol(WSOL_MINT, amount)).toBe(0);
+});
+
 test("format helpers match the wallet PNL style", () => {
   expect(formatSignedPercent(0.184)).toBe("+18.4%");
   expect(formatSignedPercent(-0.0646)).toBe("-6.46%");
@@ -1039,6 +1059,19 @@ test("rawAmountToNumber handles missing, invalid and non-integer raw values", ()
   expect(rawAmountToNumber("100", -1)).toBe(0);
   expect(rawAmountToNumber("1.5e3", 3)).toBe(1.5);
   expect(rawAmountToNumber("not-a-number", 3)).toBe(0);
+});
+
+test("rawAmountToNumber preserves zero-decimal balances and signed amounts", () => {
+  expect(rawAmountToNumber("9007199254740991", 0)).toBe(9_007_199_254_740_991);
+  expect(rawAmountToNumber("-100", 2)).toBe(-1);
+});
+
+test.each([NaN, Infinity, 8.5, 256])("rawAmountToNumber rejects unusable scale %p", (decimals) => {
+  expect(rawAmountToNumber("100", decimals)).toBe(0);
+});
+
+test("rawAmountToNumber does not return infinity for a malformed provider amount", () => {
+  expect(rawAmountToNumber("9".repeat(400), 0)).toBe(0);
 });
 
 test("same-timestamp rotations apply the sell before the buy", () => {
