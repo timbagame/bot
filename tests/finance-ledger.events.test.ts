@@ -589,6 +589,51 @@ describe("finance snapshot", () => {
     expect(snapshot.swapClaimable).toEqual([{ mint: MINT.toBase58(), amountRaw: 25n }]);
   });
 
+  test("uses listed legacy and Token-2022 balances without fetching the same account again", async () => {
+    __test_setReferralConfig({
+      referralAccount: REFERRAL.toBase58(),
+      buildFeeAccount: BUILD_FEE.toBase58(),
+    });
+    const history = createHistory(null, { total: 2, completed: 2 });
+    const requestedAccounts: string[] = [];
+    const directlyFetched: string[] = [];
+    const snapshot = await serviceFor(
+      history,
+      {
+        getParsedAccountInfo: async (account: PublicKey) => {
+          directlyFetched.push(account.toBase58());
+          return { value: null };
+        },
+      },
+      {
+        referralReader: {
+          getReferralTokenAccountsV2: async (referral: string) => {
+            requestedAccounts.push(referral);
+            return {
+              tokenAccounts: [
+                { pubkey: REFERRAL_TOKEN, account: { mint: MINT, amount: 25n } },
+                { pubkey: PLAYER, account: { mint: PLAYER, amount: 0n } },
+              ],
+              token2022Accounts: [
+                { pubkey: BUILD_FEE, account: { mint: GAME, amount: 9_007_199_254_740_993n } },
+              ],
+            };
+          },
+        },
+      },
+    ).getSnapshot();
+
+    expect(requestedAccounts).toEqual([REFERRAL.toBase58()]);
+    expect(directlyFetched).toEqual([]);
+    expect(snapshot).toMatchObject({
+      coverage: "complete",
+      swapClaimable: [
+        { mint: MINT.toBase58(), amountRaw: 25n },
+        { mint: GAME.toBase58(), amountRaw: 9_007_199_254_740_993n },
+      ],
+    });
+  });
+
   test("falls back to empty balances when claimable lookups fail", async () => {
     const history = createHistory(null, { total: 2, completed: 2 });
     const failingReader = {

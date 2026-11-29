@@ -35,6 +35,35 @@ describe("referral delta amount parsing", () => {
       delta: -10n,
     });
   });
+
+  test.each([
+    [
+      "only the post amount is present",
+      undefined,
+      { amount: "9007199254740993" },
+      9_007_199_254_740_993n,
+    ],
+    [
+      "only the pre amount is present",
+      { amount: "9007199254740993" },
+      undefined,
+      -9_007_199_254_740_993n,
+    ],
+    [
+      "both sides exceed safe number precision",
+      { amount: "9007199254740992" },
+      { amount: "9007199254740993" },
+      1n,
+    ],
+  ])("keeps the exact referral delta when %s", (_label, pre, post, delta) => {
+    const transaction = tokenTransaction("0", "0");
+    transaction.meta.preTokenBalances[0].uiTokenAmount = pre;
+    transaction.meta.postTokenBalances[0].uiTokenAmount = post;
+    expect(referralDeltaFromTransaction(transaction, ACCOUNT.toBase58())).toEqual({
+      mint: MINT,
+      delta,
+    });
+  });
 });
 
 describe("program event identifiers", () => {
