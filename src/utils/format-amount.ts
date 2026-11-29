@@ -103,9 +103,8 @@ export function formatTokenDisplay(value: number, options: FormatTokenDisplayOpt
   if (Number.isFinite(decimals)) {
     precision = Math.max(0, Math.min(Math.trunc(decimals), 6));
   } else {
-    const decimal = value.toString();
-    // A negative exponent here means more fractional places than we can display.
-    precision = decimal.includes("e-") ? 6 : Math.min(decimal.split(".")[1]?.length ?? 0, 6);
+    const [, fractional = ""] = value.toString().split(".");
+    precision = Math.min(fractional.replace(/0+$/, "").length, 6);
   }
 
   const maximumFractionDigits = precision;
