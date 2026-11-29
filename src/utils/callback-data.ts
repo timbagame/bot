@@ -65,7 +65,6 @@ const decodeSigned = (value: string | undefined): number | null => {
 };
 
 const normalizeAmount = (amount: string): { digits: bigint; scale: number } | null => {
-  if (typeof amount !== "string") return null;
   const trimmed = amount.trim();
   if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const decimalPoint = trimmed.indexOf(".");
@@ -84,12 +83,12 @@ const encodeAmount = (amount: string): string | null => {
 };
 
 const decodeAmount = (encoded: string | undefined): string | null => {
-  if (!encoded) return null;
-  const separator = encoded.indexOf(AMOUNT_SEPARATOR);
+  const raw = encoded ?? "";
+  const separator = raw.indexOf(AMOUNT_SEPARATOR);
   if (separator < 1) return null;
-  const scale = decodeUnsigned(encoded.slice(0, separator));
+  const scale = decodeUnsigned(raw.slice(0, separator));
   if (scale === null || scale > MAX_AMOUNT_SCALE) return null;
-  const digits = decodeBase36ToBigInt(encoded.slice(separator + 1));
+  const digits = decodeBase36ToBigInt(raw.slice(separator + 1));
   if (digits === null) return null;
 
   return formatAmount(digits, scale);
@@ -106,18 +105,17 @@ const encodeCreatorId = (creatorId?: string): string | null => {
 };
 
 const decodeCreatorId = (encoded: string | undefined): string | null => {
-  if (!encoded || encoded.length < 2) return null;
-  const mode = encoded.charAt(0);
-  const value = encoded.slice(1);
+  const mode = encoded?.charAt(0);
+  const value = encoded?.slice(1) ?? "";
 
   if (mode === "n") {
     const decoded = decodeBase36ToBigInt(value);
-    return decoded !== null ? decoded.toString(10) : null;
+    return decoded?.toString(10) ?? null;
   }
 
   if (mode === "s") {
     // base64url decoding never throws; invalid characters are skipped.
-    return Buffer.from(value, "base64url").toString("utf8");
+    return Buffer.from(value, "base64url").toString("utf8") || null;
   }
 
   return null;

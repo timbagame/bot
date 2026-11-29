@@ -1,4 +1,4 @@
-import { describe, test, expect } from "bun:test";
+import { describe, mock, spyOn, test, expect } from "bun:test";
 import { createHmac } from "node:crypto";
 import {
   FixedFloatClient,
@@ -33,8 +33,113 @@ describe("Lightning deposits", () => {
   test("formats sats without floating point rounding", () => {
     expect(satsToBtc("1")).toBe("0.00000001");
     expect(satsToBtc("10000")).toBe("0.00010000");
-    for (const invalid of ["0", "-1", "1.2", "1e8", " 1"])
+    expect(satsToBtc("2100000000000000")).toBe("21000000.00000000");
+    for (const invalid of ["0", "-1", "1.2", "1e8", " 1", "2100000000000001"])
       expect(() => satsToBtc(invalid)).toThrow();
+  });
+
+  test("an existing quote avoids repeat provider calls and invalid sats never reach the provider", async () => {
+    const db = store();
+    const getQuote = mock(async () => quote);
+    const deposits = new LightningDeposits(
+      db,
+      { getQuote, create: async () => order(), order: async () => order() },
+      async () => false,
+    );
+    try {
+      const first = await deposits.quote("1", destination, "10000");
+      expect(await deposits.quote("1", destination, "10000")).toEqual(first);
+      await expect(deposits.quote("2", destination, "0")).rejects.toThrow(
+        "positive whole number of sats",
+      );
+      expect(getQuote).toHaveBeenCalledTimes(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  test.each<[string, (fixture: FixedFloatOrder) => FixedFloatOrder]>([
+    [
+      "wrong payment network",
+      (fixture) => ({ ...fixture, from: { ...fixture.from, code: "BTC" } }),
+    ],
+    ["wrong settlement asset", (fixture) => ({ ...fixture, to: { ...fixture.to, code: "ETH" } })],
+    [
+      "wrong quoted amount",
+      (fixture) => ({ ...fixture, from: { ...fixture.from, amount: "0.00015000" } }),
+    ],
+    [
+      "expired at the current second",
+      (fixture) => ({ ...fixture, time: { expiration: 1720000000 } }),
+    ],
+  ])("keeps the recovery order but hides the invoice for %s", async (_label, change) => {
+    const db = store();
+    const clock = spyOn(Date, "now").mockReturnValue(1_720_000_000_000);
+    const fixture = change(order());
+    const deposits = new LightningDeposits(
+      db,
+      { getQuote: async () => quote, create: async () => fixture, order: async () => fixture },
+      async () => false,
+    );
+    try {
+      const pending = await deposits.quote("1", destination, "10000");
+      const created = await deposits.create(pending.id, "1");
+      expect(created.state).toBe("unknown");
+      expect(created.order).toEqual(fixture);
+      expect(depositMessage(created).text).not.toContain(fixture.from.address);
+    } finally {
+      clock.mockRestore();
+      db.close();
+    }
+  });
+
+  test("a provider rejection is recorded as a retry-safe failure, not an ambiguous invoice", async () => {
+    const db = store();
+    const deposits = new LightningDeposits(
+      db,
+      {
+        getQuote: async () => quote,
+        create: async () => {
+          throw new FixedFloatError(true);
+        },
+        order: async () => order(),
+      },
+      async () => false,
+    );
+    try {
+      const quoted = await deposits.quote("1", destination, "10000");
+      expect(await deposits.create(quoted.id, "1")).toMatchObject({ state: "failed", order: null });
+    } finally {
+      db.close();
+    }
+  });
+
+  test("does not overlap pollers and waits for a confirmed transfer when an order has no payout transaction", async () => {
+    const db = store();
+    const response = Promise.withResolvers<FixedFloatOrder>();
+    const getOrder = mock(() => response.promise);
+    const confirm = mock(async () => true);
+    const deposits = new LightningDeposits(
+      db,
+      { getQuote: async () => quote, create: async () => order(), order: getOrder },
+      confirm,
+    );
+    try {
+      const missingOrder = db.quote("missing", destination, "10000", "0.02");
+      db.update(missingOrder.id, "active", undefined, 0);
+      const valid = db.quote("valid", destination, "10000", "0.02");
+      db.update(valid.id, "active", order(), 0);
+      const first = deposits.poll();
+      const second = deposits.poll();
+      response.resolve({ ...order(), status: "DONE" });
+      await Promise.all([first, second]);
+      expect(getOrder).toHaveBeenCalledTimes(1);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(db.get(valid.id)).toMatchObject({ state: "settling", attempts: 0 });
+      expect(db.get(missingOrder.id)).toMatchObject({ state: "active", attempts: 0 });
+    } finally {
+      db.close();
+    }
   });
   test("signs exactly the JSON bytes sent and does not retry an ambiguous create", async () => {
     let calls = 0;
@@ -184,7 +289,7 @@ describe("Lightning deposits", () => {
   });
 });
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -205,13 +310,110 @@ test("restart restores orders, hides plaintext tokens, and preserves ambiguous r
     expect(db.get(creating.id)?.state).toBe("unknown");
     expect(db.get(oldQuote.id)?.state).toBe("expired");
     expect(db.admit(oldQuote.id, "3")).toBe(false);
-    expect(() => db.abandonUnknown(pending.id, "test evidence")).toThrow();
+    expect(() => db.abandonUnknown(pending.id, "test evidence")).toThrow("Only unknown requests");
+    expect(() => db.abandonUnknown(creating.id, "   ")).toThrow("Recovery reason is required");
+    expect(db.get(creating.id)?.state).toBe("unknown");
     db.abandonUnknown(creating.id, "synthetic provider evidence: no payable order");
     expect(db.get(creating.id)?.state).toBe("failed");
     db.close();
+    const wrongKey = new DepositStore("different-synthetic-key", path);
+    try {
+      expect(() => wrongKey.get(pending.id)).toThrow();
+    } finally {
+      wrongKey.close();
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("an ordinary close and reopen preserves a quote and uses a private journal", () => {
+  const directory = mkdtempSync(join(tmpdir(), "timba-lightning-default-"));
+  const previous = process.env["BOT_DB_DIR"];
+  process.env["BOT_DB_DIR"] = directory;
+  try {
+    const db = new DepositStore("synthetic-key");
+    const pending = db.quote("1", destination, "10000", "0.02");
+    db.close();
+    expect(() => db.get(pending.id)).toThrow();
+    expect(statSync(join(directory, "lightning.sqlite")).mode & 0o777).toBe(0o600);
+    const reopened = new DepositStore("synthetic-key");
+    try {
+      expect(reopened.get(pending.id)?.state).toBe("quoted");
+      reopened.update("absent", "active", order());
+      expect(reopened.get("absent")).toBeNull();
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    if (previous === undefined) delete process.env["BOT_DB_DIR"];
+    else process.env["BOT_DB_DIR"] = previous;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("expires old quotes and schedules a fresh poll after 30 seconds", () => {
+  let now = 1_720_000_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const db = store();
+  try {
+    const pending = db.quote("1", destination, "10000", "0.02");
+    now += 60_000;
+    expect(db.active("1")?.id).toBe(pending.id);
+    now += 1;
+    expect(db.active("1")).toBeNull();
+    expect(db.get(pending.id)?.state).toBe("expired");
+    const active = db.quote("1", destination, "10000", "0.02");
+    db.update(active.id, "active", order());
+    expect(db.due(now + 29_999)).toEqual([]);
+    expect(db.due(now + 30_000).map(({ id }) => id)).toEqual([active.id]);
+  } finally {
+    db.close();
+    clock.mockRestore();
+  }
+});
+
+test("only counts parsed native transfers with positive whole lamports", () => {
+  const valid = {
+    program: "system",
+    programId: "11111111111111111111111111111111",
+    parsed: { type: "transferWithSeed", info: { destination, lamports: "7" } },
+  };
+  const inner = (instructions: unknown[]) => ({
+    transaction: {},
+    meta: { err: null, innerInstructions: [{ instructions }] },
+  });
+  expect(hasSettlementTransfer(null, destination, 7n)).toBe(false);
+  expect(hasSettlementTransfer(inner([valid]), destination, 0n)).toBe(false);
+  expect(hasSettlementTransfer(inner([valid]), destination, 7n)).toBe(true);
+  expect(hasSettlementTransfer(inner([null, {}, valid]), destination, 7n)).toBe(true);
+  expect(
+    hasSettlementTransfer(
+      inner([
+        { ...valid, program: "spl-token" },
+        { ...valid, programId: "fake-other-program" },
+        { ...valid, programId: undefined },
+        { ...valid, parsed: undefined },
+        { ...valid, parsed: { type: "transfer" } },
+        { ...valid, parsed: { type: "not-transfer", info: { destination, lamports: 7 } } },
+      ]),
+      destination,
+      1n,
+    ),
+  ).toBe(false);
+  expect(
+    hasSettlementTransfer(
+      inner([
+        ...["-1", "1.5", 0, -1, 0.5, Infinity, undefined].map((lamports) => ({
+          ...valid,
+          parsed: { type: "transfer", info: { destination, lamports } },
+        })),
+        valid,
+      ]),
+      destination,
+      7n,
+    ),
+  ).toBe(true);
 });
 
 test("unresolved lists only ambiguous deposits for operator review", () => {

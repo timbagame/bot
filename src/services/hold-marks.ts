@@ -7,6 +7,9 @@ export type HoldMarkStore = {
   delete(wallet: string, mint: string): void;
 };
 
+const usablePrice = (price: number | undefined): price is number =>
+  Number.isFinite(price) && (price ?? 0) > 0;
+
 export function createMemoryHoldMarkStore(): HoldMarkStore {
   const rows = new Map<string, number>();
   const keyFor = (wallet: string, mint: string) => `${wallet}\0${mint}`;
@@ -16,7 +19,7 @@ export function createMemoryHoldMarkStore(): HoldMarkStore {
     },
     set(wallet, mint, priceUsd) {
       const key = keyFor(wallet, mint);
-      if (!rows.has(key)) {
+      if (usablePrice(priceUsd) && !rows.has(key)) {
         rows.set(key, priceUsd);
       }
     },
@@ -38,7 +41,7 @@ export function createMemoryHoldMarkStore(): HoldMarkStore {
 
 export function applyHoldMarks(args: {
   walletAddress: string;
-  marks: Array<{ mint: string; priceUsd: number }>;
+  marks: Array<{ mint?: string; priceUsd: number }>;
   store: HoldMarkStore;
 }): Map<string, number> {
   const percents = new Map<string, number>();
@@ -50,12 +53,12 @@ export function applyHoldMarks(args: {
   for (const mark of args.marks) {
     const mint = mark.mint?.trim();
     const priceUsd = mark.priceUsd;
-    if (!mint || isQuoteMint(mint) || !(priceUsd > 0) || !Number.isFinite(priceUsd)) {
+    if (!mint || isQuoteMint(mint) || !usablePrice(priceUsd)) {
       continue;
     }
 
     const saved = args.store.get(wallet, mint);
-    if (saved == null || !(saved > 0) || !Number.isFinite(saved)) {
+    if (!usablePrice(saved)) {
       args.store.set(wallet, mint, priceUsd);
       continue;
     }
@@ -85,7 +88,7 @@ function collectMints(mints: Iterable<string> | undefined): Set<string> {
     return collected;
   }
   for (const mint of mints) {
-    const trimmed = mint?.trim();
+    const trimmed = mint.trim();
     if (trimmed) {
       collected.add(trimmed);
     }
@@ -112,7 +115,7 @@ export function pruneHoldMarks(
   }
 
   for (const mint of store.listMints(wallet)) {
-    const confirmedGone = dropUnseen ? !held.has(mint) : scanned.has(mint) && !held.has(mint);
+    const confirmedGone = (dropUnseen || scanned.has(mint)) && !held.has(mint);
     if (confirmedGone) {
       store.delete(wallet, mint);
     }

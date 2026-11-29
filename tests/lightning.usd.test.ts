@@ -17,6 +17,21 @@ test("uses exact input cents before rounding to satoshis at the upper limit", ()
   expect(usdToSats("$5.11", market)).toBe("50000");
 });
 
+test("rejects rounded USD bounds when very large quotes no longer map to a permitted sat amount", () => {
+  const lower = {
+    btcUsd: 99_562.88686022162,
+    minSats: 8_833_522_863_177_727,
+    maxSats: 9_000_000_000_000_000,
+  };
+  const upper = { btcUsd: 144_230.54629005492, minSats: 1, maxSats: 1_096_694_547_892_548 };
+  expect(() => usdToSats(depositUsdLimits(lower).min.toFixed(2), lower)).toThrow(
+    "The deposit limits have changed",
+  );
+  expect(() => usdToSats(depositUsdLimits(upper).max.toFixed(2), upper)).toThrow(
+    "The deposit limits have changed",
+  );
+});
+
 test.each<[number, number, number[]]>([
   [5_000, 250_000, [10, 25, 50]],
   [10_000, 50_000, [10, 25, 50]],

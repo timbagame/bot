@@ -40,6 +40,20 @@ class ProbeDatabase extends BaseDatabase {
     };
   }
 
+  failWithDefaultLabel(method: "run" | "get" | "all" | "count") {
+    const sql = "SELECT * FROM missing";
+    switch (method) {
+      case "run":
+        return this.run(sql);
+      case "get":
+        return this.get(sql);
+      case "all":
+        return this.all(sql);
+      case "count":
+        return this.getCount(sql);
+    }
+  }
+
   close() {
     this.db.close();
   }
@@ -91,6 +105,16 @@ describe("BaseDatabase statement cache", () => {
 });
 
 describe("BaseDatabase.getCount", () => {
+  test.each<["run" | "get" | "all" | "count", string]>([
+    ["run", "running statement"],
+    ["get", "executing query"],
+    ["all", "executing query"],
+    ["count", "executing count query"],
+  ])("includes default operation context for a failed %s", (method, action) => {
+    expect(() => db.failWithDefaultLabel(method)).toThrow("missing");
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls[0]?.[0]).toBe(`[Probe DB] Error during ${action}:`);
+  });
   test("runs queries with no bindings or operation label", () => {
     const result = db.unbound();
     expect(result.insert.changes).toBe(1);

@@ -137,13 +137,7 @@ export abstract class BaseDatabase {
     return result?.count ?? 0;
   }
 
-  private normalizeParams(
-    params: SQLQueryBindings | SQLQueryBindings[] | undefined,
-  ): SQLQueryBindings[] {
-    if (params === undefined) {
-      return [];
-    }
-
+  private normalizeParams(params: SQLQueryBindings | SQLQueryBindings[] = []): SQLQueryBindings[] {
     return Array.isArray(params) ? params : [params];
   }
 

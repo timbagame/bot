@@ -102,6 +102,23 @@ test("round-trips Unicode creator IDs as text", () => {
   ).toEqual(payload);
 });
 
+test("matches creator IDs by their whole value and refuses empty encoded amounts", () => {
+  const payload = { ...base, amount: "1", creatorId: "42players" };
+  expect(
+    callback.decodeAmountSelectionPayload(
+      callback.encodeAmountSelectionPayload(payload) ?? undefined,
+    ),
+  ).toEqual(payload);
+  for (const parts of [
+    ["ga", "c", "0:", "n1"],
+    ["ga", "c", "0:1", "n!"],
+    ["ga", "c", "0:1", "n"],
+    ["ga", "c", "", "n1"],
+  ]) {
+    expect(callback.decodeAmountSelectionPayload(parts.join("|"))).toBeNull();
+  }
+});
+
 test("preserves token precision through the highest decimal count", () => {
   const valid = { ...base, amount: "0." + "0".repeat(254) + "1" };
   expect(
