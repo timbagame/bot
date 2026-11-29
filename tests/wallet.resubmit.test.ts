@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Connection, Keypair, PublicKey, TransactionInstruction } from "#solana";
-import { WalletManager } from "../src/utils/wallet";
+import { TransactionOutcomeUnknownError, WalletManager } from "../src/utils/wallet";
 import { stubInstantTimers } from "./helpers/timers";
 
 // Retry/backoff/poll sleeps are not under test here; run them instantly.
@@ -70,6 +70,37 @@ describe("WalletManager sendAndConfirmWithResubmits", () => {
     expect(confirmCalls).toBe(2);
     expect(connection.sendCalls).toBe(2);
     expect(observedSignatures).toEqual(["SIG1", "SIG2"]);
+  });
+
+  test("does not sign again when confirmation could not determine the original outcome", async () => {
+    const wallet = WalletManager.createForTest(MNEMONIC, {
+      connection: new ResubmitConnection() as unknown as Connection,
+    });
+    const pending = new TransactionOutcomeUnknownError(
+      "initial",
+      "Transaction confirmation timeout",
+    );
+    const confirm = spyOn(wallet, "confirmTransaction")
+      .mockResolvedValue(undefined)
+      .mockRejectedValueOnce(pending);
+    const send = spyOn(wallet, "sendTransaction").mockResolvedValue("replacement");
+    const ix = new TransactionInstruction({
+      programId: PublicKey.default,
+      keys: [],
+      data: Buffer.alloc(0),
+    });
+    const signer = await Keypair.generate();
+    try {
+      await expect(
+        wallet.sendAndConfirmWithResubmits([ix], [signer], { initialSignature: "initial" }),
+      ).rejects.toBe(pending);
+      expect(pending).toMatchObject({ lastSignature: "initial" });
+      expect(confirm.mock.calls).toEqual([["initial"]]);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      confirm.mockRestore();
+    }
   });
 
   test.each([1, 0.5])("surfaces error after exhausting %p resubmits", async (maxResubmits) => {

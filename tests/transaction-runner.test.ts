@@ -13,6 +13,7 @@ import {
   confirmTransactionWithRecovery,
   getConfirmationRetryDelays,
 } from "../src/utils/transaction-runner";
+import { TransactionOutcomeUnknownError } from "../src/utils/wallet";
 
 type Status = { err?: unknown; confirmationStatus?: string; confirmations?: unknown } | null;
 
@@ -316,6 +317,79 @@ describe("confirmTransactionWithRecovery", () => {
       ["🔍 Op transaction resubmitted 2/2; confirming signature: sig-3"],
       ["✅ Op resubmitted transaction confirmed 2/2: sig-3"],
     ]);
+  });
+
+  test("keeps checking the original signature when its outcome is unknown", async () => {
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async (signature) => {
+        throw new TransactionOutcomeUnknownError(signature, "Transaction confirmation timeout");
+      },
+      statuses: (signature) =>
+        signature === "original" ? { confirmationStatus: "confirmed" } : null,
+    });
+    const resubmit = mock(async () => "replacement");
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "original",
+        operationLabel: "Player join",
+        resubmit,
+        retryDelays: [0],
+      }),
+    ).resolves.toBe("original");
+    expect(resubmit).not.toHaveBeenCalled();
+    expect(statusCalls).toEqual(["original"]);
+  });
+
+  test("does not replace an already retried transaction with an unknown outcome", async () => {
+    const pending = new TransactionOutcomeUnknownError(
+      "replacement",
+      "Transaction confirmation timeout",
+    );
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async (signature) => {
+        if (signature === "original") throw new Error("Transaction expired before confirmation");
+        throw pending;
+      },
+    });
+    const resubmit = mock(async (attempt: number, _previous: string) =>
+      attempt === 0 ? "replacement" : "another",
+    );
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "original",
+        operationLabel: "Player join",
+        resubmit,
+        retryDelays: [0],
+      }),
+    ).rejects.toBe(pending);
+    expect(resubmit.mock.calls).toEqual([[0, "original"]]);
+    expect(statusCalls).toEqual(["replacement"]);
+  });
+
+  test("reads the signature from a resubmission that did not return normally", async () => {
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw new Error("Transaction expired before confirmation");
+      },
+      statuses: (signature) =>
+        signature === "new-signature" ? { confirmationStatus: "confirmed" } : null,
+    });
+    const resubmit = mock(async (_attempt: number, _previous: string) => {
+      throw new TransactionOutcomeUnknownError("new-signature", "Status unknown after send");
+    });
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "expired",
+        operationLabel: "Player join",
+        resubmit,
+        retryDelays: [0],
+      }),
+    ).resolves.toBe("new-signature");
+    expect(resubmit.mock.calls).toEqual([[0, "expired"]]);
+    expect(statusCalls).toEqual(["new-signature"]);
   });
 
   test.each([

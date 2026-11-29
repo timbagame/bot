@@ -1,4 +1,4 @@
-import type { WalletManager } from "./wallet";
+import { TransactionOutcomeUnknownError, type WalletManager } from "./wallet";
 import { TRANSACTION_RESUBMIT_ATTEMPTS } from "./constants";
 
 const CONFIRMATION_RETRY_DELAYS_MS = [2000, 4000, 8000, 12000, 16000, 20000];
@@ -125,7 +125,9 @@ export const confirmTransactionWithRecovery = async (
     console.warn(`⚠️ ${operationLabel} confirmation failed: ${String(detail ?? confirmError)}`);
 
     const normalizedMessage = typeof detail === "string" ? detail.toLowerCase() : undefined;
+    const outcomeUnknown = confirmError instanceof TransactionOutcomeUnknownError;
     const shouldRecover =
+      outcomeUnknown ||
       normalizedMessage?.includes("timeout") ||
       normalizedMessage?.includes("timed out") ||
       normalizedMessage?.includes("not confirmed") ||
@@ -133,8 +135,9 @@ export const confirmTransactionWithRecovery = async (
       normalizedMessage?.includes("last valid block height");
 
     let lastRecoveryError: Error | undefined;
+    let recoveryFailure = confirmError;
 
-    if (shouldRecover && resubmit) {
+    if (shouldRecover && !outcomeUnknown && resubmit) {
       for (let attempt = 0; attempt < TRANSACTION_RESUBMIT_ATTEMPTS; attempt++) {
         const attemptLabel = `${attempt + 1}/${TRANSACTION_RESUBMIT_ATTEMPTS}`;
         try {
@@ -168,11 +171,16 @@ export const confirmTransactionWithRecovery = async (
             currentSignature = latestSignature;
           }
 
-          lastRecoveryError = normalizedError;
           console.error(
             `❌ ${operationLabel} resubmission ${attemptLabel} failed`,
             normalizedError,
           );
+          if (resubmitError instanceof TransactionOutcomeUnknownError) {
+            currentSignature = resubmitError.signature;
+            recoveryFailure = resubmitError;
+            break;
+          }
+          lastRecoveryError = normalizedError;
         }
       }
     }
@@ -237,7 +245,7 @@ export const confirmTransactionWithRecovery = async (
       }
 
       const timeoutError: TimeoutErrorWithRecovery =
-        confirmError instanceof Error ? confirmError : new Error(String(confirmError));
+        recoveryFailure instanceof Error ? recoveryFailure : new Error(String(recoveryFailure));
       if (recoveryErrors.length > 0) {
         timeoutError.recoveryErrors = recoveryErrors;
       }

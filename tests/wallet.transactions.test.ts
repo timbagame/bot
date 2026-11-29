@@ -658,6 +658,43 @@ describe("confirmTransaction polling", () => {
       }
     });
 
+    test.each(["first poll", "final check"] as const)(
+      "looks up the original signature after a processed status on the %s",
+      async (observedAt) => {
+        const signature = "SIG_LATE_LANDED";
+        const readConfirmed = spyOn({ lookup: async () => ({ meta: { err: null } }) }, "lookup");
+        let elapsed = () => 0;
+        const { wallet, clock } = lateStatus(null, {
+          getSignatureStatuses: async () => ({
+            value: [
+              (observedAt === "first poll" && elapsed() === 0) ||
+              (observedAt === "final check" && elapsed() >= CONFIRMATION_TIMEOUT_MS)
+                ? { confirmationStatus: "processed", confirmations: 0 }
+                : null,
+            ],
+          }),
+          getBlockHeight: async () =>
+            observedAt === "first poll" || elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50,
+          getTransaction: readConfirmed,
+        });
+        elapsed = clock.elapsed;
+        (wallet as any).pendingSignatures.set(signature, {
+          blockhash: "BH",
+          lastValidBlockHeight: 100,
+          recordedAt: Date.now(),
+        });
+        try {
+          await expect(wallet.confirmTransaction(signature)).resolves.toBeUndefined();
+          expect(readConfirmed).toHaveBeenCalledWith(signature, { commitment: "confirmed" });
+          expect(readConfirmed).toHaveBeenCalledTimes(1);
+          expect(clock.elapsed()).toBeGreaterThanOrEqual(CONFIRMATION_TIMEOUT_MS);
+        } finally {
+          clock.restore();
+          readConfirmed.mockRestore();
+        }
+      },
+    );
+
     test("a blockhash that expired during the window is reported", async () => {
       let elapsed = () => 0;
       const { wallet, clock } = lateStatus(null, {

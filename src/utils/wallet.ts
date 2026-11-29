@@ -2379,7 +2379,9 @@ export class WalletManager {
       now: number,
       force: boolean = false,
     ): Promise<string | null> => {
-      if (!trackedSignature) {
+      // The blockhash deadline only rules out a transaction that has not landed.
+      // A processed status can still confirm even when a later RPC read is empty.
+      if (!trackedSignature || firstStatusObservedAt !== null) {
         return null;
       }
 
@@ -3044,14 +3046,15 @@ export class WalletManager {
         return currentSignature;
       } catch (error: any) {
         const normalizedMessage = error?.message?.toLowerCase?.() ?? "";
-        const isRecoverable =
-          normalizedMessage.includes("timeout") ||
-          normalizedMessage.includes("timed out") ||
-          normalizedMessage.includes("not confirmed") ||
-          normalizedMessage.includes("expired before confirmation") ||
-          normalizedMessage.includes("last valid block height");
+        const shouldResubmit =
+          !(error instanceof TransactionOutcomeUnknownError) &&
+          (normalizedMessage.includes("timeout") ||
+            normalizedMessage.includes("timed out") ||
+            normalizedMessage.includes("not confirmed") ||
+            normalizedMessage.includes("expired before confirmation") ||
+            normalizedMessage.includes("last valid block height"));
 
-        if (!isRecoverable || resubmitAttempts >= resubmitLimit) {
+        if (!shouldResubmit || resubmitAttempts >= resubmitLimit) {
           const failure =
             error instanceof Error
               ? error
