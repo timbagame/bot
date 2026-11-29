@@ -155,12 +155,12 @@ const validateSolPriceData = (
   }
 
   const { maxAgeMs, previousPrice, maxDriftRatio } = options;
-  if (maxAgeMs) {
-    const now = Date.now();
-    const normalizedTimestamp = normalizeTimestampMs(timestamp);
-    if (now - normalizedTimestamp > maxAgeMs) {
-      return { isValid: false, reason: "stale timestamp" };
-    }
+  const ageMs = Date.now() - normalizeTimestampMs(timestamp);
+  if (ageMs < 0) {
+    return { isValid: false, reason: "future timestamp" };
+  }
+  if (maxAgeMs && ageMs > maxAgeMs) {
+    return { isValid: false, reason: "stale timestamp" };
   }
 
   if (

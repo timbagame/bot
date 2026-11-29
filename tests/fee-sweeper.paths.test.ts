@@ -154,6 +154,30 @@ describe("SOL price validation before swaps", () => {
     expect(await run({ price: 100, timestamp: Math.floor(Date.now() / 1000) })).toBe(1);
   });
 
+  test("allows the one-minute expiry boundary and refuses prices before or after the valid window", async () => {
+    const now = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      expect(await run({ price: 100, resolvedAt: now - 60_000 })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now - 60_001 })).toBe(0);
+      expect(logged(warnSpy, "stale timestamp")).toBe(true);
+      expect(await run({ price: 100, resolvedAt: now })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now + 1 })).toBe(0);
+      expect(logged(warnSpy, "future timestamp")).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("reads one trillion as milliseconds, not seconds", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000_000_000 + 60_000);
+    try {
+      expect(await run({ price: 100, timestamp: 1_000_000_000_000 })).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test.each([NaN, Infinity])("rejects a non-finite SOL price timestamp %p", async (timestamp) => {
     expect(await run({ price: 100, resolvedAt: timestamp, timestamp })).toBe(0);
     expect(logged(warnSpy, "missing timestamp")).toBe(true);
@@ -178,6 +202,21 @@ describe("SOL price validation before swaps", () => {
       __test_clearPriceServiceCache();
     }
   });
+
+  test.each([
+    [80, 1],
+    [120, 1],
+    [79, 0],
+    [121, 0],
+  ] as const)(
+    "checks the production twenty-percent drift boundary for price %i",
+    async (newPrice, swaps) => {
+      const { rememberPriceLookup } = await import("../src/utils/price-service");
+      rememberPriceLookup({ price: 100, identifier: WSOL_MINT }, { tokenMint: WSOL_MINT });
+
+      expect(await run({ price: newPrice, resolvedAt: Date.now() })).toBe(swaps);
+    },
+  );
 
   test("skips swaps when the price jumped too far from the cached one", async () => {
     const { rememberPriceLookup, __test_clearPriceServiceCache } =
