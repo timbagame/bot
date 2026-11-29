@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   __test_reloadVerifiedTokenSnapshot,
   __test_setVerifiedTokenMints,
@@ -132,12 +132,13 @@ describe("verified token registry refresh", () => {
   test("stores snapshots under the configured database directory after trimming it", async () => {
     const original = process.env["BOT_DB_DIR"];
     const modulePath = "../src/utils/verified-token-registry.ts";
+    const directory = join(process.cwd(), "configured-snapshot-fixture");
     try {
-      process.env["BOT_DB_DIR"] = `  ${dirname(__test_snapshotPath)}  `;
+      process.env["BOT_DB_DIR"] = `  ${directory}  `;
       const registry: typeof import("../src/utils/verified-token-registry") = await import(
         `${modulePath}?custom-database-directory`
       );
-      expect(registry.__test_snapshotPath).toBe(__test_snapshotPath);
+      expect(registry.__test_snapshotPath).toBe(join(directory, "verified-tokens.json"));
     } finally {
       if (original === undefined) delete process.env["BOT_DB_DIR"];
       else process.env["BOT_DB_DIR"] = original;
@@ -180,6 +181,25 @@ describe("verified token registry refresh", () => {
       expect(signal?.aborted).toBe(false);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  test("an invalid provider entry preserves the last valid snapshot and does not admit other entries", async () => {
+    const unlistedMint = "11111111111111111111111111111112";
+    expect(localMints()).not.toContain(unlistedMint);
+    const now = spyOn(Date, "now").mockReturnValue(50_000);
+    try {
+      respondWith(() => Response.json([{ id: BONK }]));
+      expect((await refresh()).has(BONK)).toBe(true);
+      const saved = readFileSync(__test_snapshotPath, "utf8");
+      now.mockReturnValue(50_000 + 21_600_000);
+      respondWith(() => Response.json([{ id: unlistedMint }, { id: "not-a-mint" }]));
+      const verified = await refresh();
+      expect(verified).toEqual(new Set([...localMints(), BONK]));
+      expect(readFileSync(__test_snapshotPath, "utf8")).toBe(saved);
+      expect(requests).toHaveLength(2);
+    } finally {
+      now.mockRestore();
     }
   });
 

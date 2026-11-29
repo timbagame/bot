@@ -66,11 +66,9 @@ async function refreshVerifiedMints(): Promise<void> {
     });
     if (!response.ok) return;
 
-    const payload = jupiterVerifiedTokensSchema.safeParse(await response.json());
-    if (!payload.success) return;
-
+    const entries = jupiterVerifiedTokensSchema.parse(await response.json());
     const next = new Set(localMints());
-    for (const entry of payload.data) next.add(entry.id);
+    for (const entry of entries) next.add(entry.id);
     verifiedMints = next;
     saveSnapshot(next);
     refreshAfter = Date.now() + REFRESH_INTERVAL_MS;
