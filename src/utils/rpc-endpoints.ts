@@ -262,7 +262,7 @@ export class RpcEndpointManager {
     const total = this.endpoints.length;
     const startIndex = this.activeIndex;
 
-    for (let offset = 0; offset < total; offset++) {
+    for (const offset of this.endpoints.keys()) {
       if (isRead && Date.now() >= deadline) break;
       const index = (startIndex + offset) % total;
       const connection = this.ensureConnection(index);

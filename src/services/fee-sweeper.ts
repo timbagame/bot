@@ -526,8 +526,7 @@ async function runReferralSweep(
   console.log(`🧾 Found ${transactions.length} referral transaction(s). Processing...`);
 
   let processedClaims = 0;
-  for (let i = 0; i < transactions.length; i++) {
-    const tx = transactions[i];
+  for (const [i, tx] of transactions.entries()) {
     if (!tx) continue;
     const latestBlockhash = await connection.getLatestBlockhash("confirmed");
     tx.message.recentBlockhash = asBlockhash(String(latestBlockhash.blockhash));

@@ -371,6 +371,25 @@ describe("referral claims", () => {
     expect(claim).not.toHaveBeenCalled();
   });
 
+  test("skips empty entries and sends each referral claim once in provider order", async () => {
+    type SweepInputs = Parameters<typeof __test_runReferralSweep>;
+    const first = { ...fakeTx(), serialize: () => new Uint8Array([8]) };
+    const second = { ...fakeTx(), serialize: () => new Uint8Array([9]) };
+    const s = await claimSetup({ transactions: [undefined, first, undefined, second] });
+    expect(
+      await __test_runReferralSweep(
+        s.connection as unknown as SweepInputs[0],
+        s.payer,
+        referral,
+        price(1),
+        () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+      ),
+    ).toBe(2);
+    expect(s.sent.map((raw) => Array.from(raw))).toEqual([[8], [9]]);
+    expect(first.sign).toHaveBeenCalledTimes(1);
+    expect(second.sign).toHaveBeenCalledTimes(1);
+  });
+
   test("signs each claim with a fresh blockhash and records claimed deltas", async () => {
     const tx = fakeTx();
     const s = await claimSetup({ transactions: [undefined, tx] });

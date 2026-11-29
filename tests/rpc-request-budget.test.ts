@@ -1,29 +1,36 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test, vi } from "bun:test";
 import { backgroundRpc, foregroundRpc, noteRpcRateLimit } from "../src/utils/rpc-request-budget";
 
+const flushTasks = async () => {
+  for (let step = 0; step < 12; step += 1) await Promise.resolve();
+};
+
 test("background waits for foreground and rechecks shared-host cooldown", async () => {
-  let release!: () => void;
-  const foreground = foregroundRpc(
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-  );
-  let called = false;
-  const background = backgroundRpc(
-    "https://budget.test/key-a",
-    AbortSignal.timeout(2000),
-    async () => {
-      called = true;
-    },
-  );
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(called).toBe(false);
-  noteRpcRateLimit("https://budget.test/key-b", "10");
-  release();
-  await foreground;
-  await expect(background).rejects.toThrow("cooling down");
-  expect(called).toBe(false);
+  vi.useFakeTimers();
+  const now = spyOn(Date, "now").mockReturnValue(1_000);
+  const gate = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  const outcomes: unknown[] = [];
+  try {
+    const foreground = foregroundRpc(() => gate.promise);
+    void backgroundRpc("https://budget.test/key-a", controller.signal, async () => "called").then(
+      (result) => outcomes.push(result),
+      (error: unknown) => outcomes.push(error),
+    );
+    await flushTasks();
+    expect(outcomes).toEqual([]);
+    expect(noteRpcRateLimit("https://budget.test/key-b", "10")).toBe(11_000);
+    gate.resolve();
+    await foreground;
+    vi.advanceTimersByTime(10);
+    await flushTasks();
+    expect(outcomes).toEqual([expect.objectContaining({ retryAt: 11_000 })]);
+  } finally {
+    controller.abort();
+    gate.resolve();
+    now.mockRestore();
+    vi.useRealTimers();
+  }
 });
 test("Retry-After supports seconds and dates", () => {
   expect(noteRpcRateLimit("https://seconds.test", "7", 1000)).toBe(8000);
@@ -39,24 +46,28 @@ test("aborted background work never calls the provider", async () => {
   ).rejects.toThrow("cancelled");
 });
 test("aborting while background work waits for foreground traffic rejects without calling", async () => {
-  let release!: () => void;
-  const foreground = foregroundRpc(
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-  );
+  vi.useFakeTimers();
+  const gate = Promise.withResolvers<void>();
   const controller = new AbortController();
-  let called = false;
-  const background = backgroundRpc("https://abort-wait.test", controller.signal, async () => {
-    called = true;
-  });
-  await new Promise((resolve) => setTimeout(resolve, 20));
   const reason = new Error("scan cancelled");
-  controller.abort(reason);
-
-  await expect(background).rejects.toBe(reason);
-  expect(called).toBe(false);
-  release();
-  await foreground;
+  const outcomes: unknown[] = [];
+  const foreground = foregroundRpc(() => gate.promise);
+  try {
+    void backgroundRpc("https://abort-wait.test", controller.signal, async () => "called").then(
+      (result) => outcomes.push(result),
+      (error: unknown) => outcomes.push(error),
+    );
+    await flushTasks();
+    expect(outcomes).toEqual([]);
+    expect(vi.getTimerCount()).toBe(1);
+    controller.abort(reason);
+    await flushTasks();
+    expect(outcomes).toEqual([reason]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    controller.abort();
+    gate.resolve();
+    await foreground;
+    vi.useRealTimers();
+  }
 });

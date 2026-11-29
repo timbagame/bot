@@ -71,7 +71,6 @@ describe("backgroundRpc", () => {
     const waitForTick = async () => {
       for (let step = 0; step < 12; step += 1) await Promise.resolve();
     };
-    let second: Promise<unknown> | undefined;
     try {
       const scope = "https://test-shared-key-budget.test";
       await expect(
@@ -79,7 +78,7 @@ describe("backgroundRpc", () => {
           throw new Error("first request failed");
         }),
       ).rejects.toThrow("first request failed");
-      second = backgroundRpc(`${scope}/two`, controller.signal, async () => {
+      void backgroundRpc(`${scope}/two`, controller.signal, async () => {
         hits.push(["same host", now]);
       }).catch((error: unknown) => error);
       await waitForTick();
@@ -108,7 +107,7 @@ describe("backgroundRpc", () => {
       ]);
     } finally {
       controller.abort();
-      await second;
+      await waitForTick();
       clock.mockRestore();
       vi.useRealTimers();
     }
@@ -130,7 +129,13 @@ test("bounded RPC stops hanging reads and clears a completed read's timer", asyn
   vi.useFakeTimers();
   const never = Promise.withResolvers<string>();
   try {
-    expect(await boundedRpc(async () => "done", 9)).toBe("done");
+    const completed: unknown[] = [];
+    void boundedRpc(async () => "done", 9).then(
+      (result) => completed.push(result),
+      (error: unknown) => completed.push(error),
+    );
+    for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    expect(completed).toEqual(["done"]);
     expect(vi.getTimerCount()).toBe(0);
     const outcomes: unknown[] = [];
     void boundedRpc(() => never.promise, 7).catch((error: unknown) => {
@@ -159,16 +164,10 @@ test("a failed foreground request releases the background lane", async () => {
       }),
     ).rejects.toBe(error);
     const calls: string[] = [];
-    const task = backgroundRpc(
-      "https://after-foreground-error.test",
-      controller.signal,
-      async () => {
-        calls.push("started");
-      },
-    ).catch((failure: unknown) => failure);
+    void backgroundRpc("https://after-foreground-error.test", controller.signal, async () => {
+      calls.push("started");
+    }).catch((failure: unknown) => failure);
     for (let step = 0; step < 8; step += 1) await Promise.resolve();
-    controller.abort();
-    await task;
     expect(calls).toEqual(["started"]);
   } finally {
     controller.abort();
