@@ -160,6 +160,74 @@ describe("GameDatabase query edge cases", () => {
     ]);
   });
 
+  test("uses the same exclusions for expiring and undated games", () => {
+    const save = (address: string, created: number, expires?: number) => {
+      db.saveGame(
+        address,
+        "1",
+        5,
+        "coinflip",
+        undefined,
+        undefined,
+        2,
+        2,
+        -99,
+        undefined,
+        expires,
+        created,
+      );
+    };
+    save("excluded-expiring", 0, 5);
+    save("excluded-undated", 0);
+    save("at-cutoff", 1, 10);
+    save("later", 2, 11);
+    save("undated-newer", 5);
+    save("undated-older", 3);
+    save("old-but-completed", 0, 5);
+    db.completeGame("old-but-completed", "winner", 7);
+    const ids = (rows: ReturnType<GameDatabase["getGamesExpiringBefore"]>) =>
+      rows.map(({ game_address }) => game_address);
+    expect(ids(db.getGamesExpiringBefore(10, 0))).toEqual([]);
+    expect(ids(db.getGamesExpiringBefore(10, 1))).toEqual(["excluded-expiring"]);
+    expect(
+      ids(
+        db.getGamesExpiringBefore(10, 2, [
+          "excluded-expiring",
+          "excluded-undated",
+          "excluded-expiring",
+        ]),
+      ),
+    ).toEqual(["at-cutoff", "undated-older"]);
+  });
+
+  test("cleanup reports zero changes and keeps rows at the exact cutoff", () => {
+    const clock = spyOn(Date, "now").mockReturnValue(30 * 86_400_000);
+    try {
+      db.saveGame(
+        "KEEP",
+        "1",
+        5,
+        "coinflip",
+        undefined,
+        undefined,
+        2,
+        2,
+        1,
+        undefined,
+        undefined,
+        0,
+      );
+      db.saveGameParticipant("KEEP", "1", "player");
+      logSpy.mockClear();
+      expect(db.cleanupOldGames()).toEqual({ gamesDeleted: 0, participantsDeleted: 0 });
+      expect(db.getGame("KEEP")?.created_at).toBe(0);
+      expect(db.getGameParticipants("KEEP")).toEqual(["1"]);
+      expect(logSpy.mock.calls).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   describe("participant address bookkeeping", () => {
     test("an unknown game or a new game has no participant addresses", () => {
       expect(db.getGameParticipantAddresses("UNKNOWN")).toEqual([]);

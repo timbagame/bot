@@ -633,8 +633,8 @@ export class GameDatabase extends BaseDatabase {
         "deleting old games",
       );
       return {
-        participantsDeleted: participantsResult?.changes ?? 0,
-        gamesDeleted: gamesResult?.changes ?? 0,
+        participantsDeleted: participantsResult.changes,
+        gamesDeleted: gamesResult.changes,
       };
     });
 
@@ -659,12 +659,9 @@ export class GameDatabase extends BaseDatabase {
       ? `AND game_address NOT IN (${excludeAddresses.map(() => "?").join(",")})`
       : "";
 
-    const expiringParams = excludeAddresses.length
-      ? [cutoffMs, ...excludeAddresses, limit]
-      : [cutoffMs, limit];
     const expiring = this.all<GameData>(
       `SELECT * FROM games WHERE ${expireClause} ${excludeClause} ORDER BY expires_at ASC LIMIT ?`,
-      expiringParams,
+      [cutoffMs, ...excludeAddresses, limit],
       "getting expiring games",
     );
 
@@ -674,17 +671,9 @@ export class GameDatabase extends BaseDatabase {
 
     const remainingLimit = limit - expiring.length;
 
-    const fallbackExcludeClause = excludeAddresses.length
-      ? `AND game_address NOT IN (${excludeAddresses.map(() => "?").join(",")})`
-      : "";
-
-    const fallbackParams = excludeAddresses.length
-      ? [...excludeAddresses, remainingLimit]
-      : [remainingLimit];
-
     const fallback = this.all<GameData>(
-      `SELECT * FROM games WHERE status != 'completed' AND expires_at IS NULL ${fallbackExcludeClause} ORDER BY created_at ASC LIMIT ?`,
-      fallbackParams,
+      `SELECT * FROM games WHERE status != 'completed' AND expires_at IS NULL ${excludeClause} ORDER BY created_at ASC LIMIT ?`,
+      [...excludeAddresses, remainingLimit],
       "getting games missing expiration",
     );
 
