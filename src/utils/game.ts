@@ -6148,6 +6148,7 @@ export class GameManager {
 
       const attempts = [0, 1];
       let lastSignature: string | undefined;
+      let lastJoinError: unknown;
 
       for (const attempt of attempts) {
         let setupInstructions: TransactionInstruction[] = [];
@@ -6247,10 +6248,11 @@ export class GameManager {
             );
           }
 
-          throw joinError;
+          lastJoinError = joinError;
+          break;
         }
       }
-      throw new Error("Private join retry ended without an outcome");
+      throw lastJoinError;
     } catch (error: any) {
       console.error("Error joining private game:", error);
       if (isMissingAccountError(error)) {
