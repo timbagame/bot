@@ -844,6 +844,43 @@ describe("confirmTransaction polling", () => {
       }
     });
 
+    test("does not sign a replacement when the real confirmation path returns an unknown outcome", async () => {
+      const signature = "SIG_SUBMITTED_BEFORE_RPC_TIMEOUT";
+      const signer = await Keypair.generate();
+      const instruction = SystemProgram.transfer({
+        fromPubkey: signer.publicKey,
+        toPubkey: PublicKey.default,
+        lamports: 3,
+      });
+      let elapsed = () => 0;
+      const { wallet, clock } = lateStatus(null, {
+        getSignatureStatuses: async () => {
+          if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw new Error("RPC rate limit: 429");
+          return { value: [null] };
+        },
+      });
+      elapsed = clock.elapsed;
+      const send = spyOn(wallet, "sendTransaction").mockRejectedValue(
+        new Error("Unexpected replacement transaction"),
+      );
+      try {
+        await expect(
+          wallet.sendAndConfirmWithResubmits([instruction], [signer], {
+            initialSignature: signature,
+            maxResubmits: 2,
+          }),
+        ).rejects.toMatchObject({
+          name: "TransactionOutcomeUnknownError",
+          signature,
+          lastSignature: signature,
+        });
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        send.mockRestore();
+        clock.restore();
+      }
+    });
+
     test("a transaction found failed by the probe is reported as failed", async () => {
       const { wallet, clock } = lateStatus(null, {
         getTransaction: async () => ({ meta: { err: { Custom: 1 } } }),
