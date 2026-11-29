@@ -10,12 +10,13 @@ export interface QuoteCacheOptions {
 const DEFAULT_TTL_MS = 5_000;
 
 export class SwapQuoteCache {
-  private readonly ttlMs: number;
+  private readonly ttlMs: number | undefined;
   private readonly jupiterCache = createExpiringCache<JupiterQuoteResponse>(DEFAULT_TTL_MS);
   private readonly pendingJupiter = new Map<string, Promise<JupiterQuoteResponse>>();
 
   constructor(options: QuoteCacheOptions = {}) {
-    this.ttlMs = options.ttlMs && options.ttlMs > 0 ? options.ttlMs : DEFAULT_TTL_MS;
+    // The expiring cache uses its configured default for an invalid override.
+    this.ttlMs = options.ttlMs;
   }
 
   async getJupiterQuote(
