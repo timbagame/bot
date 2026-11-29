@@ -149,6 +149,7 @@ export class TokenManager {
       return true;
     }
 
+    // Stryker disable next-line BlockStatement,ConditionalExpression,EqualityOperator: Both branches return the same static mint membership check.
     if (normalizedMint === normalizedChatMint) {
       return SUPPORTED_TOKEN_MINTS.has(normalizedMint);
     }
