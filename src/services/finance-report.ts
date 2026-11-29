@@ -177,7 +177,7 @@ export async function buildFinanceReport(
     swapClaimed,
     gameClaimable,
     swapClaimable,
-    solPrice,
+    rawSolPrice,
   ] = await Promise.all([
     priceBalances(aggregateEvents(events, "game_fee", "earned"), dependencies),
     priceBalances(aggregateEvents(events, "swap_fee", "earned"), dependencies),
@@ -187,6 +187,7 @@ export async function buildFinanceReport(
     priceBalances(dependencies.swapClaimable, dependencies),
     dependencies.resolveTokenPriceUsd(WSOL_MINT),
   ]);
+  const solPrice = rawSolPrice !== null && Number.isFinite(rawSolPrice) ? rawSolPrice : null;
 
   let sponsorCostLamports = 0n;
   let sponsorReimbursementLamports = 0n;

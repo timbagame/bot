@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { buildFinanceReport, resolveFinanceWindow } from "../src/services/finance-report";
+import {
+  buildFinanceReport,
+  resolveFinanceWindow,
+  type FinanceReportDependencies,
+} from "../src/services/finance-report";
 import {
   createFinanceHandlers,
   FINANCE_ADMIN_TELEGRAM_IDS,
@@ -59,9 +63,166 @@ describe("finance configuration", () => {
       monthlyExpenseFactor: 3,
     });
   });
+
+  test.each([
+    ["7d", 7, 7 / 30],
+    ["30d", 30, 1],
+    ["90d", 90, 3],
+  ] as const)("pins the inclusive window and prorating for %s", (period, days, factor) => {
+    const clock = spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      expect(resolveFinanceWindow(period)).toEqual({
+        startTimeMs: NOW - days * 86_400_000,
+        endTimeMs: NOW + 1,
+        label: `Last ${days} days`,
+        monthlyExpenseFactor: factor,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });
 
 describe("finance report", () => {
+  const reportInputs = (
+    overrides: Partial<FinanceReportDependencies>,
+  ): FinanceReportDependencies => ({
+    now: NOW,
+    financeEvents: [],
+    sponsorRecords: [],
+    gameClaimable: [],
+    swapClaimable: [],
+    coverage: "complete",
+    backfill: COMPLETE_BACKFILL,
+    monthlyExpenses: [],
+    contractRentLamports: 0n,
+    resolveTokenMetadata: metadata,
+    resolveTokenPriceUsd: price,
+    ...overrides,
+  });
+
+  test("bills the largest fee for each signature without billing unrelated or outside-window transactions", async () => {
+    const start = NOW - 7 * 86_400_000;
+    const expenses = [
+      { category: "hosting", description: "VPS", amountUsd: 30 },
+      { category: "storage", description: "DB", amountUsd: 60 },
+    ];
+    const feeEvent = (
+      eventId: string,
+      signature: string,
+      fee: string,
+      rest: Partial<FinanceEventRecord> = {},
+    ) => event({ eventId, signature, networkFeeLamports: fee, ...rest });
+    const report = await buildFinanceReport(
+      "7d",
+      reportInputs({
+        financeEvents: [
+          feeEvent("early", "early", "99999999999", { timestamp: start - 1 }),
+          feeEvent("start", "same-game", "100000000", { timestamp: start }),
+          feeEvent("duplicate-game", "same-game", "300000000", { timestamp: start }),
+          feeEvent("other-game", "other-game", "200000000", { timestamp: NOW }),
+          feeEvent("late", "late", "99999999999", { timestamp: NOW + 1 }),
+          feeEvent("swap", "swap", "77777777777", { category: "swap_fee", mint: USDC }),
+          feeEvent("swap-repeat", "swap", "88888888888", { category: "swap_fee", mint: USDC }),
+          feeEvent("claim-game", "claim", "100000000", { kind: "claimed" }),
+          feeEvent("claim-swap", "claim", "400000000", {
+            kind: "claimed",
+            category: "swap_fee",
+            mint: USDC,
+          }),
+        ],
+        monthlyExpenses: expenses,
+        contractRentLamports: 2_000_000_000n,
+        contractRentEstimated: true,
+      }),
+    );
+
+    expect(report).toMatchObject({
+      period: "7d",
+      label: "Last 7 days",
+      expenseFactor: 7 / 30,
+      startTimeMs: start,
+      endTimeMs: NOW + 1,
+      completedGames: 3,
+      feeGeneratingSwaps: 1,
+      gameRevenue: [
+        { mint: TIMBA, ticker: "TIMBA", decimals: 6, rawAmount: 3_000_000n, usdValue: 0.03 },
+      ],
+      swapRevenue: [
+        { mint: USDC, ticker: "USDC", decimals: 6, rawAmount: 2_000_000n, usdValue: 2 },
+      ],
+      gameClaimed: [{ mint: TIMBA, rawAmount: 1_000_000n }],
+      swapClaimed: [{ mint: USDC, rawAmount: 1_000_000n }],
+      completionNetworkExpensesUsd: 50,
+      sponsorNetworkExpensesUsd: 0,
+      collectionNetworkExpensesUsd: 40,
+      networkExpensesUsd: 90,
+      recurringExpensesUsd: 21,
+      grossRevenueUsd: 2.03,
+      totalExpensesUsd: 111,
+      netProfitUsd: -108.97,
+      contractRentLamports: 2_000_000_000n,
+      contractRentUsd: 200,
+      contractRentEstimated: true,
+      monthlyExpenses: expenses,
+    });
+  });
+
+  test("combines claimable raw units and omits zero or negative totals before resolving metadata", async () => {
+    const unknown = "unpriced-mint";
+    const neverLookUp = "unused-mint";
+    const lookedUp: string[] = [];
+    const report = await buildFinanceReport(
+      "30d",
+      reportInputs({
+        gameClaimable: [
+          { mint: unknown, amountRaw: 40n },
+          { mint: unknown, amountRaw: -11n },
+          { mint: neverLookUp, amountRaw: 5n },
+          { mint: neverLookUp, amountRaw: -5n },
+        ],
+        swapClaimable: [
+          { mint: USDC, amountRaw: 1_250_000n },
+          { mint: TIMBA, amountRaw: -10n },
+        ],
+        coverage: "partial",
+        resolveTokenMetadata: async (mint) => {
+          lookedUp.push(mint);
+          return mint === unknown ? null : metadata(mint);
+        },
+        resolveTokenPriceUsd: async (mint) => (mint === unknown ? Infinity : price(mint)),
+      }),
+    );
+    expect(lookedUp).toEqual([unknown, USDC]);
+    expect(report.gameClaimable).toEqual([
+      { mint: unknown, ticker: unknown, decimals: 0, rawAmount: 29n, usdValue: null },
+    ]);
+    expect(report.swapClaimable).toEqual([
+      { mint: USDC, ticker: "USDC", decimals: 6, rawAmount: 1_250_000n, usdValue: 1.25 },
+    ]);
+    expect(report.hasUnpricedTokens).toBe(true);
+    expect(report.coverage).toBe("partial");
+    expect(report.backfill).toEqual(COMPLETE_BACKFILL);
+  });
+
+  test.each([null, NaN, Infinity])(
+    "keeps unpriced SOL expenses finite when the price is %p",
+    async (solPrice) => {
+      const report = await buildFinanceReport(
+        "90d",
+        reportInputs({
+          financeEvents: [event({})],
+          contractRentLamports: 2_000_000_000n,
+          resolveTokenPriceUsd: async (mint) => (mint === SOL ? solPrice : price(mint)),
+        }),
+      );
+      expect(report.completionNetworkExpensesUsd).toBe(0);
+      expect(report.networkExpensesUsd).toBe(0);
+      expect(report.contractRentUsd).toBeNull();
+      expect(report.netProfitUsd).toBe(0.01);
+    },
+  );
+
   test("separates earned, claimed, and currently claimable fees", async () => {
     const report = await buildFinanceReport("30d", {
       now: NOW,

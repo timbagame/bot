@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { InlineKeyboard } from "grammy";
 import { WSOL_MINT } from "../src/utils/constants";
 import {
@@ -28,6 +28,10 @@ const createCtx = (data = "wallet_positions", fromId: number | undefined = 42) =
     editMessageText: async (text: string, options?: any) => {
       menus.push({ text, options });
       return {};
+    },
+    reply: async (text: string, options?: unknown) => {
+      menus.push({ text, options });
+      return { message_id: 8 };
     },
     answerCallbackQuery: async (text?: string) => {
       if (text) answers.push(text);
@@ -67,10 +71,18 @@ test("onWalletPositions shows an empty state when there are no bot buys", async 
   const { ctx, menus } = createCtx();
   await onWalletPositions(ctx, baseDeps());
 
-  expect(menus[0]?.text).toContain("No tracked positions yet");
-  expect(menus[0]?.options?.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data).toBe(
-    "wallet_pos_r_0",
+  expect(menus[0]?.text).toBe(
+    [
+      "📊 Positions",
+      "",
+      "No tracked positions yet.",
+      "Buy a token with Swap to start seeing PNL from your average entry.",
+    ].join("\n"),
   );
+  expect(menus[0]?.options?.reply_markup?.inline_keyboard).toEqual([
+    [{ text: "🔁 Refresh", callback_data: "wallet_pos_r_0" }],
+    [{ text: "← Back to Wallet", callback_data: "main_wallet" }],
+  ]);
 });
 
 test("onWalletPositions refresh from empty clears caches", async () => {
@@ -231,6 +243,58 @@ test("onWalletPositions refresh clears caches and stays on the same page", async
   expect(menus[0]?.text).toContain("DDD");
 });
 
+test.each([
+  ["wallet_pos_r_10", 10, true],
+  ["wallet_pos_10", 10, false],
+  ["wallet_pos_r_10wrong", 0, false],
+  ["wrongwallet_pos_r_10", 0, false],
+  ["wallet_pos_10wrong", 0, false],
+  ["wrongwallet_pos_10", 0, false],
+  [undefined, 0, false],
+] as const)("routes positions callback %p", async (callback, page, refreshing) => {
+  const { ctx, menus } = createCtx(callback);
+  if (callback === undefined) ctx.callbackQuery = undefined;
+
+  const holdings = Array.from({ length: 31 }, (_, index) => ({
+    mint: `mint-${index}`,
+    ticker: `TOKEN${index}`,
+    // Give each position a distinct value to pin order without relying on the ticker sort.
+    balance: 31 - index,
+    decimals: 0,
+  }));
+  const refreshes: bigint[] = [];
+  const pages: Array<{ page: number; pageCount: number }> = [];
+  await onWalletPositions(
+    ctx,
+    baseDeps({
+      getHoldings: async () => holdings,
+      getSwapsByWallet: () =>
+        holdings.map(({ mint, ticker, balance }, i) => buy(mint, ticker, String(balance), i + 1)),
+      fetchPricesUSD: async () =>
+        Object.fromEntries(
+          [WSOL_MINT, ...holdings.map(({ mint }) => mint)].map((mint) => [mint, 1]),
+        ),
+      refreshCaches: (id) => {
+        refreshes.push(id);
+      },
+      createKeyboard: (view) => {
+        pages.push(view);
+        return new InlineKeyboard();
+      },
+    }),
+  );
+  expect(refreshes).toEqual(refreshing ? [42n] : []);
+  expect(pages).toEqual([{ page, pageCount: 11 }]);
+  expect(menus[0]?.text.split("\n")[0]).toBe(`📊 Positions (${page + 1}/11)`);
+});
+
+test("refreshing still renders the view when no cache invalidator is connected", async () => {
+  const { ctx, menus, answers } = createCtx("wallet_pos_r_0");
+  await onWalletPositions(ctx, baseDeps());
+  expect(menus[0]?.text).toContain("📊 Positions");
+  expect(answers).toEqual([]);
+});
+
 test("onWalletPositions rejects a missing telegram user", async () => {
   const { ctx, menus, answers } = createCtx("wallet_positions", 0);
   await onWalletPositions(ctx, baseDeps());
@@ -260,17 +324,24 @@ test("loadWalletPositions reuses the snapshot so /start and Positions share one 
 
 test("onWalletPositions reports an error when prices fail", async () => {
   const { ctx, menus, answers } = createCtx();
-  await onWalletPositions(
-    ctx,
-    baseDeps({
-      getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 10, decimals: 6 }],
-      getSwapsByWallet: () => [buy(TIMBA, "TIMBA", "10000000", 1)],
-      fetchPricesUSD: async () => {
-        throw new Error("prices down");
-      },
-    }),
-  );
+  const outage = new Error("prices down");
+  const report = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await onWalletPositions(
+      ctx,
+      baseDeps({
+        getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 10, decimals: 6 }],
+        getSwapsByWallet: () => [buy(TIMBA, "TIMBA", "10000000", 1)],
+        fetchPricesUSD: async () => {
+          throw outage;
+        },
+      }),
+    );
 
-  expect(menus).toEqual([]);
-  expect(answers).toContain("❌ Error loading positions");
+    expect(menus).toEqual([]);
+    expect(answers).toContain("❌ Error loading positions");
+    expect(report.mock.calls).toEqual([["Error in wallet_positions:", outage]]);
+  } finally {
+    report.mockRestore();
+  }
 });

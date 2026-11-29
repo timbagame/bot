@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import { PublicKey } from "#solana";
 import { FinanceLedgerService, referralDeltaFromTransaction } from "../src/services/finance-ledger";
 
@@ -32,6 +32,17 @@ describe("Jupiter referral ledger", () => {
     expect(referralDeltaFromTransaction(transaction("125", "0", true), ACCOUNT.toBase58())).toEqual(
       { mint: MINT, delta: -125n },
     );
+  });
+
+  test("ignores missing accounts, absent metadata, and zero deltas", () => {
+    expect(referralDeltaFromTransaction(transaction("100", "125"), "other")).toBeNull();
+    expect(
+      referralDeltaFromTransaction(
+        { ...transaction("100", "125"), meta: null },
+        ACCOUNT.toBase58(),
+      ),
+    ).toBeNull();
+    expect(referralDeltaFromTransaction(transaction("125", "125"), ACCOUNT.toBase58())).toBeNull();
   });
 });
 
@@ -99,6 +110,102 @@ describe("incremental finance backfill", () => {
   const referralReader = {
     getReferralTokenAccountsV2: async () => ({ tokenAccounts: [], token2022Accounts: [] }),
   } as any;
+
+  test("requests the default batch limit and transaction commitment, and honors an exact cursor and cutoff", async () => {
+    const history = createHistory({
+      ...source,
+      beforeSignature: "prior-page",
+      startTimeMs: 100_000,
+    });
+    const getSignaturesForAddress = mock(async (_address: PublicKey, _options: unknown) => [
+      { signature: "at-cutoff", blockTime: 100, slot: 42 },
+      { signature: "older", blockTime: 99, slot: 41 },
+    ]);
+    const getTransaction = mock(async (_signature: string, _config: unknown) => ({
+      ...transaction("125", "100"),
+      blockTime: null,
+      meta: { ...transaction("125", "100").meta, fee: 99 },
+    }));
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    try {
+      const service = new FinanceLedgerService(
+        { getSignaturesForAddress, getTransaction } as unknown as ConstructorParameters<
+          typeof FinanceLedgerService
+        >[0],
+        program,
+        history.store,
+        OTHER,
+        referralReader,
+      );
+      expect(await service.backfillNextBatch(100_000)).toMatchObject({
+        complete: false,
+        processedTransactions: 1,
+      });
+      expect(getSignaturesForAddress.mock.calls).toEqual([
+        [ACCOUNT, { before: "prior-page", limit: 10 }],
+      ]);
+      expect(getTransaction.mock.calls).toEqual([
+        ["at-cutoff", { commitment: "confirmed", maxSupportedTransactionVersion: 0 }],
+      ]);
+      expect(sleep.mock.calls).toEqual([[250]]);
+      expect(history.advances).toEqual([
+        { signature: "at-cutoff", completed: false, processed: 1 },
+        { signature: "at-cutoff", completed: true, processed: 0 },
+      ]);
+      expect(history.events).toEqual([
+        {
+          eventId: `jupiter:at-cutoff:${ACCOUNT.toBase58()}:claimed`,
+          source: "jupiter",
+          category: "swap_fee",
+          kind: "claimed",
+          signature: "at-cutoff",
+          account: ACCOUNT.toBase58(),
+          mint: MINT,
+          amountRaw: "25",
+          networkFeeLamports: "99",
+          timestamp: 100_000,
+          slot: 42,
+        },
+      ]);
+    } finally {
+      sleep.mockRestore();
+    }
+  });
+
+  test("uses the injected time and delay only when the transaction has no timestamps", async () => {
+    const sleep = mock(async (_ms: number) => {});
+    const history = createHistory();
+    const connection = {
+      getSignaturesForAddress: async () => [
+        { signature: "first", blockTime: null, slot: 5 },
+        { signature: "zero", blockTime: 99, slot: 6 },
+      ],
+      getTransaction: async (sig: string) => ({
+        ...transaction("9", "12"),
+        blockTime: sig === "zero" ? 0 : null,
+      }),
+    } as unknown as ConstructorParameters<typeof FinanceLedgerService>[0];
+    const service = new FinanceLedgerService(
+      connection,
+      program,
+      history.store,
+      undefined,
+      referralReader,
+      { batchSize: 2, requestDelayMs: 12, sleep, now: () => 5_123 },
+    );
+    await service.backfillNextBatch(0);
+    expect(sleep.mock.calls).toEqual([[12], [12]]);
+    expect(history.events).toMatchObject([
+      {
+        kind: "earned",
+        signature: "first",
+        amountRaw: "3",
+        timestamp: 5_000,
+        networkFeeLamports: null,
+      },
+      { kind: "earned", signature: "zero", amountRaw: "3", timestamp: 0, networkFeeLamports: null },
+    ]);
+  });
 
   test("persists a cursor after every transaction", async () => {
     const history = createHistory();

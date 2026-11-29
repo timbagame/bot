@@ -211,45 +211,56 @@ describe("Finalized creation absence proof", () => {
 });
 
 test("rebroadcasts before confirmation timeout and stops after success", async () => {
-  let sends = 0;
-  let confirm!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    confirm = resolve;
-  });
-  await withCreationRebroadcast(
-    () => pending,
-    async () => {
-      sends++;
-      if (sends === 2) confirm();
-    },
-    1,
-  );
-  expect(sends).toBe(2);
-  await Bun.sleep(10);
-  expect(sends).toBe(2);
+  vi.useFakeTimers();
+  const confirmation = Promise.withResolvers<string>();
+  const rebroadcast = mock(async () => {});
+  const result = withCreationRebroadcast(() => confirmation.promise, rebroadcast, 5);
+  try {
+    vi.advanceTimersByTime(4);
+    expect(rebroadcast).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(2);
+    confirmation.resolve("done");
+    expect(await result).toBe("done");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(10);
+    expect(rebroadcast).toHaveBeenCalledTimes(2);
+  } finally {
+    confirmation.resolve("cleanup");
+    await result;
+    vi.useRealTimers();
+  }
 });
 
 test("rebroadcast failures do not cancel confirmation or delay its result", async () => {
-  let sends = 0;
-  let finished = false;
-  let confirm!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    confirm = resolve;
-  });
-  await withCreationRebroadcast(
-    () => pending,
-    async () => {
-      if (++sends === 1) throw new Error("RPC down");
-      confirm();
-      await Bun.sleep(5);
-      finished = true;
-    },
-    1,
-  );
-  expect(sends).toBe(2);
-  expect(finished).toBe(false);
-  await Bun.sleep(10);
-  expect(finished).toBe(true);
+  vi.useFakeTimers();
+  const confirmation = Promise.withResolvers<string>();
+  const secondSend = Promise.withResolvers<void>();
+  const rebroadcast = mock(async () => {});
+  rebroadcast.mockRejectedValueOnce(new Error("RPC down")).mockReturnValue(secondSend.promise);
+  const result = withCreationRebroadcast(() => confirmation.promise, rebroadcast, 5);
+  try {
+    vi.advanceTimersByTime(5);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(2);
+    confirmation.resolve("done");
+    expect(await result).toBe("done");
+    secondSend.resolve();
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    confirmation.resolve("cleanup");
+    secondSend.resolve();
+    await result;
+    vi.useRealTimers();
+  }
 });
 
 test("restart recovery locates the expiry anchor instead of scanning all later blocks", async () => {
