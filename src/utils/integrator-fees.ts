@@ -4,6 +4,7 @@ import { getUsdPrice } from "./price-service";
 import {
   clampReferralFeeBps,
   calculateReferralFeeBps,
+  hasUsableReferralFeeValues,
   DEFAULT_REFERRAL_BASE_FEE_BPS,
   DEFAULT_MAX_EXTRA_FEE_BPS,
   MAX_REFERRAL_FEE_BPS,
@@ -126,7 +127,7 @@ export async function calculateDynamicReferralFee(context: DynamicFeeContext): P
     );
     const deficitUsd = await estimateSolUsdValue(shortfallLamports);
 
-    if (tradeUsd <= 0 || deficitUsd <= 0) {
+    if (!hasUsableReferralFeeValues(tradeUsd, deficitUsd)) {
       if (throwOnPriceFailure) {
         throw new Error(
           "Cannot estimate referral surcharge for gas payer. Please top up SOL or try a larger trade.",

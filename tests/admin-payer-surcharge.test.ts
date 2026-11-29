@@ -173,7 +173,11 @@ describe("calculateReferralFeeBps", () => {
     ["negative trade value", -5, 1],
     ["zero deficit", 100, 0],
     ["negative deficit", 100, -1],
-  ])("refuses to estimate with a %s", (_label, tradeUsd, deficitUsd) => {
+    ["infinite trade value", Infinity, 1],
+    ["infinite deficit", 100, Infinity],
+    ["NaN trade value", NaN, 1],
+    ["NaN deficit", 100, NaN],
+  ])("refuses to estimate with %s", (_label, tradeUsd, deficitUsd) => {
     expect(() => calculateReferralFeeBps({ baseFeeBps: 100, tradeUsd, deficitUsd })).toThrow(
       "Cannot estimate referral surcharge",
     );

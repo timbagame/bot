@@ -55,6 +55,7 @@ export class SwapQuoteCache {
       amount,
       taker,
       platformFeeBps = 0,
+      feeAccount,
       maxAccounts = 0,
       onlyDirectRoutes = false,
       swapMode = "ExactIn",
@@ -62,6 +63,7 @@ export class SwapQuoteCache {
       referralFee,
       payer,
       closeAuthority,
+      slippageBps,
     } = params;
 
     return JSON.stringify({
@@ -70,6 +72,7 @@ export class SwapQuoteCache {
       amount,
       taker,
       platformFeeBps,
+      feeAccount,
       maxAccounts,
       onlyDirectRoutes,
       swapMode,
@@ -77,6 +80,7 @@ export class SwapQuoteCache {
       referralFee,
       payer,
       closeAuthority,
-    });
+      slippageBps,
+    } satisfies Record<keyof JupiterQuoteRequest, unknown>);
   }
 }

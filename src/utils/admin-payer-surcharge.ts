@@ -34,6 +34,9 @@ export interface ReferralFeeCalculationOptions {
   maxFeeBps?: number;
 }
 
+export const hasUsableReferralFeeValues = (tradeUsd: number, deficitUsd: number): boolean =>
+  Number.isFinite(tradeUsd) && tradeUsd > 0 && Number.isFinite(deficitUsd) && deficitUsd > 0;
+
 export const calculateReferralFeeBps = (options: ReferralFeeCalculationOptions): number => {
   const {
     baseFeeBps,
@@ -44,7 +47,7 @@ export const calculateReferralFeeBps = (options: ReferralFeeCalculationOptions):
     maxFeeBps = MAX_REFERRAL_FEE_BPS,
   } = options;
 
-  if (tradeUsd <= 0 || deficitUsd <= 0) {
+  if (!hasUsableReferralFeeValues(tradeUsd, deficitUsd)) {
     throw new Error(
       "Cannot estimate referral surcharge for gas payer. Please top up SOL or try a larger trade.",
     );

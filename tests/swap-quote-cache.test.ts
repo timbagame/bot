@@ -1,8 +1,56 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, mock, spyOn, vi } from "bun:test";
 import { SwapQuoteCache } from "../src/utils/swap/quote-cache";
 import { makeJupiterParams, makeJupiterQuote } from "./helpers/jupiter-factories";
 
 describe("SwapQuoteCache", () => {
+  test.each([
+    ["a different slippage limit", { slippageBps: 100 }, { slippageBps: 200 }],
+    [
+      "a different fee account",
+      { feeAccount: "payer-fixture-a" },
+      { feeAccount: "payer-fixture-b" },
+    ],
+    ["direct versus indirect routes", { onlyDirectRoutes: true }, { onlyDirectRoutes: false }],
+    ["exact in versus exact out", { swapMode: "ExactIn" }, { swapMode: "ExactOut" }],
+  ] as const)("keeps quotes separate for %s", async (_label, first, second) => {
+    const cache = new SwapQuoteCache();
+    const a = makeJupiterParams(first);
+    const b = makeJupiterParams(second);
+    const loadA = mock(async () => makeJupiterQuote(a, { outAmount: "111" }));
+    const loadB = mock(async () => makeJupiterQuote(b, { outAmount: "222" }));
+    expect((await cache.getJupiterQuote(a, loadA)).outAmount).toBe("111");
+    expect((await cache.getJupiterQuote(b, loadB)).outAmount).toBe("222");
+    expect(loadB).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["default", undefined, 5_000],
+    ["zero", 0, 5_000],
+    ["infinity", Infinity, 5_000],
+    ["custom", 10, 10],
+  ] as const)("honors the expected expiry for %s TTL", async (_label, ttlMs, delay) => {
+    vi.useFakeTimers();
+    let now = 10_000;
+    const time = spyOn(Date, "now").mockImplementation(() => now);
+    const cache = new SwapQuoteCache({ ttlMs });
+    const params = makeJupiterParams();
+    const loader = mock(async () => makeJupiterQuote(params));
+    try {
+      await cache.getJupiterQuote(params, loader);
+      now += delay - 1;
+      vi.advanceTimersByTime(delay - 1);
+      await cache.getJupiterQuote(params, loader);
+      expect(loader).toHaveBeenCalledTimes(1);
+      now += 1;
+      vi.advanceTimersByTime(1);
+      await cache.getJupiterQuote(params, loader);
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      time.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   test("coalesces concurrent Jupiter quote requests", async () => {
     const cache = new SwapQuoteCache({ ttlMs: 5_000 });
     const params = makeJupiterParams();

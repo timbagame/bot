@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   __test_reloadVerifiedTokenSnapshot,
   __test_setVerifiedTokenMints,
@@ -74,6 +75,73 @@ describe("verified token registry refresh", () => {
     await refresh();
 
     expect(requests).toHaveLength(1);
+  });
+
+  test("refreshes at six hours, makes one in-flight request, and trims the API key", async () => {
+    const start = 45_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const response = Promise.withResolvers<Response>();
+    const first = Response.json([{ id: BONK }]);
+    try {
+      process.env["JUPITER_API_KEY"] = "  test-key  ";
+      respondWith(() => (requests.length === 1 ? response.promise : Response.json([{ id: USDC }])));
+      getVerifiedTokenMints();
+      getVerifiedTokenMints();
+      expect(requests).toHaveLength(1);
+      expect((requests[0]?.init?.headers as Record<string, string>)["x-api-key"]).toBe("test-key");
+      response.resolve(first);
+      await __test_waitForVerifiedTokenRefresh();
+      clock.mockReturnValue(start + 21_600_000 - 1);
+      expect(getVerifiedTokenMints().has(BONK)).toBe(true);
+      expect(requests).toHaveLength(1);
+      clock.mockReturnValue(start + 21_600_000);
+      await refresh();
+      expect(requests).toHaveLength(2);
+    } finally {
+      response.resolve(first);
+      await __test_waitForVerifiedTokenRefresh();
+      clock.mockRestore();
+    }
+  });
+
+  test("aborts the provider request at the deadline and keeps local mints", async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Response>();
+    try {
+      respondWith(() => {
+        const signal = requests[0]?.init?.signal;
+        signal?.addEventListener("abort", () => answer.reject(signal.reason), { once: true });
+        return answer.promise;
+      });
+      getVerifiedTokenMints();
+      const signal = requests[0]?.init?.signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      vi.advanceTimersByTime(2_999);
+      expect(signal?.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal?.aborted).toBe(true);
+      await __test_waitForVerifiedTokenRefresh();
+      for (const mint of localMints()) expect(getVerifiedTokenMints().has(mint)).toBe(true);
+    } finally {
+      answer.resolve(Response.json([]));
+      await __test_waitForVerifiedTokenRefresh();
+      vi.useRealTimers();
+    }
+  });
+
+  test("stores snapshots under the configured database directory after trimming it", async () => {
+    const original = process.env["BOT_DB_DIR"];
+    const modulePath = "../src/utils/verified-token-registry.ts";
+    try {
+      process.env["BOT_DB_DIR"] = `  ${dirname(__test_snapshotPath)}  `;
+      const registry: typeof import("../src/utils/verified-token-registry") = await import(
+        `${modulePath}?custom-database-directory`
+      );
+      expect(registry.__test_snapshotPath).toBe(__test_snapshotPath);
+    } finally {
+      if (original === undefined) delete process.env["BOT_DB_DIR"];
+      else process.env["BOT_DB_DIR"] = original;
+    }
   });
 
   test("a persisted snapshot is loaded on the next start", async () => {

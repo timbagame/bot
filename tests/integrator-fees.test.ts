@@ -502,6 +502,32 @@ describe("calculateDynamicReferralFee", () => {
     ).rejects.toThrow("Cannot estimate referral surcharge for gas payer.");
   });
 
+  test.each([
+    ["infinite token quote", Infinity, 40],
+    ["NaN token quote", NaN, 40],
+    ["infinite SOL quote", 1, Infinity],
+    ["NaN SOL quote", 1, NaN],
+  ] as const)(
+    "does not calculate a surcharge from a non-finite %s",
+    async (_label, tokenPrice, solPrice) => {
+      vi.spyOn(priceService, "getUsdPrice").mockImplementation(async ({ tokenMint }) =>
+        priceLookup(tokenMint === WSOL_MINT ? solPrice : tokenPrice, "fixture"),
+      );
+      const input = {
+        inputMint: ADMIN_REF_MINT1,
+        inputTicker: "TKN",
+        inputDecimals: 6,
+        inputAmountRaw: 10_000_000,
+        shortfallLamports: 5_000_000,
+        baseFeeBps: 85,
+      };
+      await expect(
+        calculateDynamicReferralFee({ ...input, throwOnPriceFailure: true }),
+      ).rejects.toThrow("Cannot estimate referral surcharge for gas payer");
+      expect(await calculateDynamicReferralFee(input)).toBe(85);
+    },
+  );
+
   describe("when the input token has no price but SOL does", () => {
     beforeEach(() => {
       vi.spyOn(priceService, "getUsdPrice").mockImplementation(async (opts: any) =>

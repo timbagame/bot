@@ -1,6 +1,6 @@
 import { describe, test, expect, spyOn } from "bun:test";
-import { PublicKey } from "#solana";
-import { TOKEN_2022_PROGRAM_ID } from "#token";
+import { Connection, PublicKey } from "#solana";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
 import { detectTokenProgram } from "../src/utils/token-programs";
 
 class StubConnection {
@@ -51,6 +51,31 @@ describe("detectTokenProgram", () => {
     expect(result).not.toBeNull();
     expect(result!.isToken2022).toBe(true);
     expect(result!.programId.equals(TOKEN_2022_PROGRAM_ID)).toBe(true);
+  });
+
+  test("recognizes a preloaded legacy owner and does not guess a malformed owner", async () => {
+    const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const connection = new Connection("http://localhost:8899");
+    const getAccount = spyOn(connection, "getAccountInfo").mockRejectedValue(
+      new Error("unexpected lookup"),
+    );
+    const report = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await detectTokenProgram(connection, mint, { owner: TOKEN_PROGRAM_ID })).toEqual({
+        programId: TOKEN_PROGRAM_ID,
+        isToken2022: false,
+      });
+      await expect(
+        detectTokenProgram(connection, mint, {
+          owner: "provider-owner-string" as unknown as PublicKey,
+        }),
+      ).rejects.toThrow(
+        `Token mint ${mint} is owned by an unknown program (provider-owner-string)`,
+      );
+      expect(getAccount).not.toHaveBeenCalled();
+    } finally {
+      report.mockRestore();
+    }
   });
 
   test("returns null when mint account is missing", async () => {
