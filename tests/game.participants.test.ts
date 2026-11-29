@@ -122,8 +122,13 @@ describe("GameManager verifyParticipantJoin retries", () => {
   test("waits with a growing delay between attempts and gives up with a warning", async () => {
     const player = await freshKey();
     const saved: unknown[][] = [];
+    let reads = 0;
     const gm = makeManager(
-      { account: { game: { fetchNullable: async () => ({ participants: [] }) } } },
+      {
+        account: {
+          game: { fetchNullable: async () => ({ participants: ++reads > 3 ? [player] : [] }) },
+        },
+      },
       {
         getPlayerTelegramId: () => null,
         saveGameParticipant: (...args: unknown[]) => saved.push(args),
@@ -133,6 +138,7 @@ describe("GameManager verifyParticipantJoin retries", () => {
     const verified = await gm.verifyParticipantJoin(GAME_PDA, player, "5", { maxAttempts: 3 });
 
     expect(verified).toBe(false);
+    expect(reads).toBe(3);
     expect(timers.delays).toEqual([500, 1_000]);
     expect(saved).toEqual([]);
     expect(warnSpy).toHaveBeenCalledWith(
@@ -169,6 +175,41 @@ describe("GameManager verifyParticipantJoin retries", () => {
     expect(saved[0]?.slice(0, 3)).toEqual([GAME_ADDRESS, "5", player.toBase58()]);
     expect(saved[0]?.[3]).toMatchObject({ status: "confirmed", joinSignature: "SIG" });
   });
+});
+
+describe("GameManager player name lookup", () => {
+  test.each([
+    ["first lookup", 1, "@found", []],
+    ["fifth lookup", 5, "@found", [1, 1, 1, 1]],
+    ["exhausted lookup", 6, "BPFL…1111", [1, 1, 1, 1]],
+  ] as const)(
+    "handles the %s with at most five database reads",
+    async (_label, availableAt, name, delays) => {
+      GameManager.resetForTest();
+      const timers = stubInstantTimers();
+      const reads: string[] = [];
+      const usernames: string[] = [];
+      const gm = makeManager(undefined, {
+        getPlayerTelegramId(publicKey: string) {
+          reads.push(publicKey);
+          return reads.length >= availableAt ? "123" : null;
+        },
+      });
+      gm.getUsernameFromTelegramId = async (_context: unknown, id: string) => {
+        usernames.push(id);
+        return "@found";
+      };
+      try {
+        expect(await gm.getPlayerUsername({}, GAME_ADDRESS)).toBe(name);
+        expect(reads).toEqual(Array.from({ length: Math.min(availableAt, 5) }, () => GAME_ADDRESS));
+        expect(usernames).toEqual(availableAt <= 5 ? ["123"] : []);
+        expect(timers.delays).toEqual([...delays]);
+      } finally {
+        timers.restore();
+        GameManager.resetForTest();
+      }
+    },
+  );
 });
 
 describe("GameManager reconcilePendingParticipants", () => {
