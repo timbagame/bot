@@ -120,6 +120,37 @@ describe("Integrator fee calculations", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  test("requests sponsorship for one lamport below a custom buffer, but not at the buffer", async () => {
+    __test_setReferralConfig({
+      referralAccount: REFERRAL_ACCOUNT,
+      adminPayer: "sponsor-payer",
+      adminCloseAuthority: "sponsor-authority",
+    });
+    const price = vi
+      .spyOn(priceService, "getUsdPrice")
+      .mockResolvedValue(priceLookup(1, "fixture"));
+    const input = {
+      inputMint: ADMIN_REF_MINT1,
+      outputMint: WSOL_MINT,
+      inputTicker: "TKN",
+      inputDecimals: 6,
+      inputAmountRaw: 1_000_000_000,
+      userPublicKey: "sender-public-key",
+      solFeeBufferLamports: 100_000_000,
+    };
+    await expect(
+      resolveIntegratorSwapParams({ ...input, availableSolLamports: 100_000_000 }),
+    ).resolves.toMatchObject({ payerKind: "user", referralFee: 100 });
+    expect(price).not.toHaveBeenCalled();
+    await expect(
+      resolveIntegratorSwapParams({ ...input, availableSolLamports: 99_999_999 }),
+    ).resolves.toMatchObject({ payerKind: "admin", referralFee: 101 });
+    expect(price.mock.calls).toEqual([
+      [{ tokenMint: ADMIN_REF_MINT1 }],
+      [{ tokenMint: WSOL_MINT }],
+    ]);
+  });
+
   test.each([
     ["only the payer", { adminPayer: "sponsor-payer" }],
     ["only the close authority", { adminCloseAuthority: "sponsor-authority" }],
