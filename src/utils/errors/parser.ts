@@ -17,11 +17,8 @@ const TRANSACTION_EXPIRED_PATTERNS = [
   "last valid block height",
 ];
 
-const SIGNATURE_PATTERNS = [
-  /signature ([A-Za-z0-9]{44,})/,
-  /Check signature ([A-Za-z0-9]{44,})/,
-  /\b([A-Za-z0-9]{80,88})\b/,
-];
+// This also matches the "Check signature" form.
+const SIGNATURE_PATTERNS = [/signature ([A-Za-z0-9]{44,})/, /\b([A-Za-z0-9]{80,88})\b/];
 
 export const extractLamportsInfo = (
   errorMessage: string,
@@ -33,14 +30,14 @@ export const extractLamportsInfo = (
 
 export const collectErrorLogs = async (
   error: unknown,
-  visited: Set<any> = new Set(),
+  visited: Set<unknown> = new Set(),
   connection?: Connection,
 ): Promise<string[]> => {
   if (!error || typeof error !== "object") return [];
   if (visited.has(error)) return [];
   visited.add(error);
 
-  const candidate = error as any;
+  const candidate = error as Record<string, unknown>;
   const logs: string[] = [];
   const pushLogs = (maybeLogs: unknown) => {
     try {
@@ -58,7 +55,7 @@ export const collectErrorLogs = async (
 
   const safePush = (key: string) => {
     try {
-      pushLogs(candidate?.[key]);
+      pushLogs(candidate[key]);
     } catch (logError) {
       console.debug(`Failed to read ${key} from error`, logError);
     }
@@ -68,9 +65,9 @@ export const collectErrorLogs = async (
   safePush("logMessages");
   safePush("transactionLogs");
 
-  if (connection && typeof candidate.getLogs === "function") {
+  if (connection && typeof candidate["getLogs"] === "function") {
     try {
-      const extracted = await Promise.resolve(candidate.getLogs(connection));
+      const extracted = await Promise.resolve(candidate["getLogs"](connection));
       pushLogs(extracted);
     } catch (logError) {
       console.debug("Failed to extract logs from error", logError);
@@ -79,17 +76,17 @@ export const collectErrorLogs = async (
 
   const nestedCandidates: unknown[] = [];
   try {
-    if (candidate?.data) nestedCandidates.push(candidate.data);
+    if (candidate["data"]) nestedCandidates.push(candidate["data"]);
   } catch (nestedError) {
     console.debug("Failed to read data from error", nestedError);
   }
   try {
-    if (candidate?.error) nestedCandidates.push(candidate.error);
+    if (candidate["error"]) nestedCandidates.push(candidate["error"]);
   } catch (nestedError) {
     console.debug("Failed to read nested error", nestedError);
   }
   try {
-    if (candidate?.cause) nestedCandidates.push(candidate.cause);
+    if (candidate["cause"]) nestedCandidates.push(candidate["cause"]);
   } catch (nestedError) {
     console.debug("Failed to read error cause", nestedError);
   }

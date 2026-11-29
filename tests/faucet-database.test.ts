@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { FaucetDatabase } from "../src/utils/faucet-database";
+import { FAUCET_SUBMITTED_CLAIM_TIMEOUT_MS, FaucetDatabase } from "../src/utils/faucet-database";
 import { resetTestDatabase } from "./helpers/database";
 
 let db: FaucetDatabase;
@@ -137,7 +137,15 @@ describe("FaucetDatabase", () => {
     db.reserveClaim(faucet.id, 1n, 1_000);
     db.recordClaimSignature(faucet.id, 1n, "missing-signature", 2_000);
 
-    expect(db.releaseUnknownSubmittedClaims(302_001, 300_000)).toBe(0);
+    expect(FAUCET_SUBMITTED_CLAIM_TIMEOUT_MS).toBe(300_000);
+    expect(db.releaseUnknownSubmittedClaims(302_001, FAUCET_SUBMITTED_CLAIM_TIMEOUT_MS)).toBe(0);
+    expect(db.getSubmittedClaims()).toEqual([
+      expect.objectContaining({
+        faucet_id: faucet.id,
+        telegram_id: "1",
+        transaction_signature: "missing-signature",
+      }),
+    ]);
     expect(db.getClaim(faucet.id, 1n)).toMatchObject({
       status: "submitted",
       transaction_signature: "missing-signature",
@@ -146,6 +154,98 @@ describe("FaucetDatabase", () => {
 
     db.failClaim(faucet.id, 1n, "submitted transaction failed", 302_003);
     expect(db.reserveClaim(faucet.id, 2n, 302_004)).toMatchObject({ ok: true });
+  });
+
+  test("reports missing and inactive faucets without modifying a claim", () => {
+    expect(db.getProgress(9999)).toBeNull();
+    expect(db.reserveClaim(9999, 1n, 2_000)).toEqual({ ok: false, reason: "not_found" });
+    expect(db.cancelFaucet(9999, 10n)).toEqual({ ok: false, reason: "not_found" });
+    const faucet = createFaucet();
+    db.markFaucetEmpty(faucet.id);
+    const empty = { ...faucet, status: "empty" as const };
+    expect(db.reserveClaim(faucet.id, 1n, 2_000)).toEqual({
+      ok: false,
+      reason: "inactive",
+      faucet: empty,
+    });
+    expect(db.cancelFaucet(faucet.id, 10n)).toEqual({
+      ok: false,
+      reason: "inactive",
+      faucet: empty,
+    });
+    expect(db.getClaim(faucet.id, 1n)).toBeNull();
+  });
+
+  test("counts processing and submitted claims without treating either as paid", () => {
+    const faucet = createFaucet({ maxClaims: 3 });
+    expect(db.getProgress(faucet.id)).toEqual({
+      faucet,
+      paidClaims: 0,
+      processingClaims: 0,
+      collectors: [],
+    });
+    db.reserveClaim(faucet.id, 2n, 2_000, "2");
+    db.reserveClaim(faucet.id, 1n, 2_000, "");
+    db.completeClaim(faucet.id, 2n, "paid", 2_001);
+    db.recordClaimSignature(faucet.id, 1n, "pending", 2_001);
+    db.reserveClaim(faucet.id, 3n, 2_002);
+    expect(db.getProgress(faucet.id)).toEqual({
+      faucet,
+      paidClaims: 1,
+      processingClaims: 2,
+      collectors: [{ telegramId: "2", displayName: "2" }],
+    });
+    expect(db.getClaim(faucet.id, 1n)?.claimant_display_name).toBe("");
+    expect(() => db.recordClaimSignature(faucet.id, 1n, "second", 2_002)).toThrow(
+      "Faucet claim is no longer processing",
+    );
+    expect(db.getClaim(faucet.id, 1n)?.transaction_signature).toBe("pending");
+    expect(db.reserveClaim(faucet.id, 1n, 2_003)).toEqual({
+      ok: false,
+      reason: "processing",
+      faucet,
+    });
+  });
+
+  test("retries a notification at its queued deadline and stops after a terminal failure", () => {
+    const faucet = createFaucet({ maxClaims: 1 });
+    db.reserveClaim(faucet.id, 1n, 2_000);
+    db.completeClaim(faucet.id, 1n, "sig", 2_001);
+    expect(db.getFaucet(faucet.id)?.status).toBe("completed");
+    db.recordNotificationFailure(faucet.id, 1n, "x".repeat(501), 3_000);
+    expect(db.getPendingNotifications(2_999)).toEqual([]);
+    expect(db.getPendingNotifications(3_000)).toEqual([
+      expect.objectContaining({
+        notification_status: "pending",
+        notification_error: "x".repeat(500),
+        notification_attempts: 1,
+        notification_next_attempt_at: 3_000,
+      }),
+    ]);
+    db.recordNotificationFailure(faucet.id, 1n, "permanent", null);
+    expect(db.getPendingNotifications(10_000)).toEqual([]);
+    expect(db.getClaim(faucet.id, 1n)).toMatchObject({
+      status: "paid",
+      notification_status: "failed",
+      notification_error: "permanent",
+      notification_attempts: 2,
+      notification_next_attempt_at: null,
+    });
+    db.markNotificationSent(faucet.id, 1n);
+    expect(db.getClaim(faucet.id, 1n)?.notification_status).toBe("failed");
+  });
+
+  test("records only the first 500 characters of a failed transfer", () => {
+    const faucet = createFaucet();
+    db.reserveClaim(faucet.id, 1n, 2_000);
+    db.failClaim(faucet.id, 1n, "x".repeat(500) + "!", 2_001);
+    expect(db.getClaim(faucet.id, 1n)).toMatchObject({
+      status: "failed",
+      last_error: "x".repeat(500),
+      updated_at: 2_001,
+    });
+    expect(db.getProgress(faucet.id)?.processingClaims).toBe(0);
+    expect(db.expireDue(9_999)).toEqual([]);
   });
 
   test("does not release a stale processing claim protected by an active operation", () => {

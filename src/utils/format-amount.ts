@@ -185,8 +185,8 @@ export function formatUsdValue(value: number, options: FormatUsdValueOptions = {
 }
 
 export function trimFixed(value: string): string {
-  // toFixed uses exponential notation for large numbers. Do not trim its exponent.
-  return value.includes("e") ? value : value.replace(/0+$/, "").replace(/\.$/, "");
+  // Trim only a decimal fraction. Integer and exponent digits are significant.
+  return value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 }
 
 export function formatSignedPercent(value: number): string {

@@ -787,6 +787,7 @@ test("format helpers match the wallet PNL style", () => {
   expect(formatSolSpent(0.42)).toBe("0.42 SOL");
   expect(formatPositionSpent({ solSpent: 0.2, usdcSpent: 10 })).toBe("0.2 SOL + 10 USDC");
   expect(formatPositionSpent({ usdcSpent: 12 })).toBe("12 USDC");
+  expect(formatPositionSpent({ usdcSpent: 1.23e30 })).toBe("1.23e+30 USDC");
   expect(formatPositionSpent({})).toBe("-");
 });
 
@@ -1121,6 +1122,56 @@ test("position cards cope with unusual balances and decimals", () => {
   expect(
     formatPositionMessage(card({ rawBalance: "x", balance: Number.NaN, decimals: 6 })),
   ).toContain("Balance: <code>0</code>");
+});
+
+test.each([
+  ["whole amount without raw units", { balance: 120, decimals: 0, rawBalance: undefined }, "120"],
+  [
+    "rounded whole amount without raw units",
+    { balance: 119.9, decimals: 0, rawBalance: undefined },
+    "120",
+  ],
+  ["zero", { balance: 0, decimals: 0, rawBalance: undefined }, "0"],
+  ["fractional trailing zeros", { balance: 12.25, decimals: 4, rawBalance: undefined }, "12.25"],
+  [
+    "huge amount without raw units",
+    { balance: 1.23e30, decimals: 6, rawBalance: undefined },
+    "1.23e+30",
+  ],
+  ["exact raw units with spaces", { balance: 12, decimals: 0, rawBalance: " 1200 " }, "1200"],
+  ["negative raw units", { balance: -5, decimals: 2, rawBalance: "-454" }, "-4.54"],
+  ["partially numeric raw units", { balance: 6.7, decimals: 2, rawBalance: "89units" }, "6.7"],
+  ["nondecimal prefix in raw units", { balance: 6.7, decimals: 2, rawBalance: "units89" }, "6.7"],
+  ["negative decimal precision", { balance: 1.25, decimals: -1, rawBalance: "50" }, "1.25"],
+] as const)("position card copies the expected value for %s", (_label, amounts, expected) => {
+  const text = formatPositionMessage(card({ ...amounts, priceUsd: null }));
+  expect(text.split("\n").find((line) => line.startsWith("Balance:"))).toBe(
+    `Balance: <code>${expected}</code>`,
+  );
+});
+
+test("position scope keeps whole tokens in the tracked amount", () => {
+  expect(
+    formatUnrealizedScopeLine(
+      card({ balance: 150, trackedBalance: 120, decimals: 0, priceUsd: null }),
+    ),
+  ).toBe("on 120");
+});
+
+test("position scope suppresses the USD estimate for zero and only applies below 99 percent tracked", () => {
+  expect(
+    formatUnrealizedScopeLine(card({ balance: 100, trackedBalance: 99, priceUsd: 2 })),
+  ).toBeNull();
+  expect(formatUnrealizedScopeLine(card({ balance: 100, trackedBalance: 98.9, priceUsd: 0 }))).toBe(
+    "on 98.9",
+  );
+});
+
+test("multipage positions have the exact heading and card spacing", () => {
+  const [a, b] = [card({ ticker: "AAA" }), card({ ticker: "BBB" })];
+  expect(formatPositionsPage([a, b], { pageCount: 2 })).toBe(
+    ["📊 Positions (1/2)", "", formatPositionMessage(a), "", formatPositionMessage(b)].join("\n"),
+  );
 });
 
 test("formatUnrealizedScopeLine ignores invalid tracked balances", () => {

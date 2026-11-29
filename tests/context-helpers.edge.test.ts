@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
+  MissingTelegramIdError,
   MISSING_TELEGRAM_ID_MESSAGE,
+  categorizeError,
   containsBalanceInfo,
   createMessageEditAdapter,
   getRequiredTelegramIdForContext,
   getTelegramId,
   getTelegramIdString,
+  requireTelegramId,
   resolveTelegramIdOrRespond,
   safeAnswerCallbackQuery,
 } from "../src/utils/context-helpers";
 import { __test_resetGlobals } from "../src/utils/telegram-rate-limiter";
+import { makeTestTelegramContext } from "./helpers/grammy";
 
 let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
@@ -41,9 +45,64 @@ describe("getTelegramId unusual inputs", () => {
     expect(getTelegramIdString({ from: { id: 77 } })).toBe("77");
     expect(getTelegramIdString({})).toBeUndefined();
   });
+
+  test.each(["+-42", "-+42", "++42", "4x2", "id42", "42id", "0x2a"])(
+    "falls back for a malformed decimal ID %s",
+    (id) => {
+      expect(getTelegramId({ from: { id } }, 73n)).toBe(73n);
+    },
+  );
+
+  test.each([
+    [" +9007199254740993 ", 9_007_199_254_740_993n],
+    ["-42", -42n],
+    ["-0", 0n],
+    ["00042", 42n],
+    [false, 0n],
+    [null, 73n],
+  ] as const)("keeps decimal and coercible ID %p as %p", (id, expected) => {
+    expect(getTelegramId({ from: { id } }, 73n)).toBe(expected);
+  });
 });
 
 describe("missing identity notifications", () => {
+  test("names the failed operation when no identity is available", () => {
+    expect(new MissingTelegramIdError()).toMatchObject({
+      name: "MissingTelegramIdError",
+      message: "Missing Telegram user id",
+    });
+    expect(() => requireTelegramId(null)).toThrow("Missing Telegram user id for operation");
+    expect(() => requireTelegramId(null, "withdrawal")).toThrow(
+      "Missing Telegram user id for withdrawal",
+    );
+  });
+
+  test("targets the triggering message and sends nothing for absent context", async () => {
+    const ctx = makeTestTelegramContext({
+      update_id: 1,
+      message: {
+        chat: { type: "private", id: 71, first_name: "A" },
+        from: { id: 0, is_bot: false, first_name: "A" },
+        message_id: 25,
+        date: 1,
+      },
+    });
+    const reply = spyOn(ctx.api, "sendMessage").mockResolvedValue({
+      chat: { type: "private", id: 71, first_name: "A" },
+      message_id: 26,
+      date: 1,
+      text: "notice",
+    });
+    expect(await getRequiredTelegramIdForContext(ctx, "withdrawal")).toBeNull();
+    expect(reply.mock.calls).toEqual([
+      [71, MISSING_TELEGRAM_ID_MESSAGE, { reply_to_message_id: 25 }, undefined],
+    ]);
+    expect(
+      await getRequiredTelegramIdForContext(undefined as unknown as typeof ctx, "retry"),
+    ).toBeNull();
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
   test("falls back to the Bot API when the context cannot reply", async () => {
     const sendMessage = mock(async () => ({}));
     const ctx = { chat: { id: -5 }, message: { message_id: 8 }, api: { sendMessage } } as any;
@@ -109,10 +168,12 @@ describe("missing identity notifications", () => {
 
   test("resolveTelegramIdOrRespond uses a custom log message", async () => {
     const ctx = { callbackQuery: { id: "cb" }, answerCallbackQuery: async () => true } as any;
+    const onMissing = mock((_message: string) => {});
 
-    await resolveTelegramIdOrRespond(ctx, "x", { logMessage: "custom", onMissing: () => {} });
+    await resolveTelegramIdOrRespond(ctx, "x", { logMessage: "custom", onMissing });
 
     expect(warnSpy).toHaveBeenCalledWith("custom");
+    expect(onMissing.mock.calls).toEqual([[MISSING_TELEGRAM_ID_MESSAGE]]);
   });
 
   test("resolveTelegramIdOrRespond returns the id when present", async () => {
@@ -138,6 +199,32 @@ describe("containsBalanceInfo", () => {
 
   test("rejects non-string input", () => {
     expect(containsBalanceInfo(undefined as any)).toBe(false);
+  });
+
+  test.each([
+    ["single digit", "you have 1 sol"],
+    ["singular lamport", "you have 1 lamport"],
+    ["singular coin", "you have 1 coin"],
+    ["singular token", "you have 1 token"],
+    ["unit separated by several spaces", "you have   12.25   sol"],
+    ["upper-case ticker with extra spaces", "You have   6   BONK"],
+    ["need qualifier with extra spaces", "You have   1 but need 2"],
+    ["not enough prefix with extra spaces", "Not enough: you have   1"],
+  ])("recognizes %s", (_label, text) => {
+    expect(containsBalanceInfo(text)).toBe(true);
+  });
+});
+
+test("categorizes a missing error or an error supplied as a string", () => {
+  expect(categorizeError(undefined)).toEqual({
+    message: "Unknown error",
+    code: undefined,
+    isAccountNotFound: false,
+  });
+  expect(categorizeError("could not find account")).toEqual({
+    message: "could not find account",
+    code: undefined,
+    isAccountNotFound: true,
   });
 });
 
@@ -196,5 +283,28 @@ describe("safeAnswerCallbackQuery error handling", () => {
     await safeAnswerCallbackQuery({ callbackQuery: { id: "cb" } }, "hi");
 
     expect(warnSpy).toHaveBeenCalledWith("Unable to answer callback query - invalid context");
+  });
+
+  test("an empty answer does not send a blank toast", async () => {
+    const answerCallbackQuery = mock(async () => true);
+    await safeAnswerCallbackQuery({ answerCallbackQuery }, "");
+    expect(answerCallbackQuery.mock.calls).toEqual([[]]);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("logs the distinct missing callback-id case without recording an error", async () => {
+    await safeAnswerCallbackQuery(undefined);
+    expect(warnSpy.mock.calls).toEqual([["Unable to answer callback query - missing callback id"]]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["stale callback, no text", "query is too old", undefined, ""],
+    ["stale callback, exact limit", "query is too old", "x".repeat(50), "x".repeat(50)],
+    ["stale callback, truncated text", "query is too old", "x".repeat(51), `${"x".repeat(50)}...`],
+    ["other 400, exact limit", "Bad request", "x".repeat(50), "x".repeat(50)],
+  ])("logs the expected preview for %s", async (_label, description, input, preview) => {
+    await safeAnswerCallbackQuery(failing({ error_code: 400, description }), input);
+    expect(warnSpy.mock.calls).toEqual([[`⚠️ Callback query timeout: ${preview}`]]);
   });
 });

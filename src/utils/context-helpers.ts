@@ -43,13 +43,7 @@ export const getTelegramId = (
 
   if (typeof rawId === "string") {
     const trimmed = rawId.trim();
-    if (!trimmed) {
-      return fallback;
-    }
-
-    const normalized = trimmed.startsWith("+") ? trimmed.slice(1) : trimmed;
-    // BigInt accepts a leading sign, so a string that passes this check cannot throw.
-    return /^-?\d+$/.test(normalized) ? BigInt(trimmed) : fallback;
+    return /^[+-]?\d+$/.test(trimmed) ? BigInt(trimmed) : fallback;
   }
 
   if (rawId == null) {

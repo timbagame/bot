@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
 import {
   createPoolTradePoller,
   parseGeckoPoolTrade,
@@ -178,23 +178,72 @@ describe("pool trade poller", () => {
     }
   });
 
-  test("waits with the default timer between pool requests", async () => {
+  test.each([
+    [5, 5],
+    [undefined, 10_000],
+  ] as const)(
+    "waits with the default timer using request interval %p",
+    async (configured, expectedDelay) => {
+      vi.useFakeTimers();
+      const timer = spyOn(globalThis, "setTimeout");
+      const settle = async () => {
+        for (let step = 0; step < 25; step += 1) await Promise.resolve();
+      };
+      const fetched: string[] = [];
+      let clock = 0;
+      const poller = track(
+        createPoolTradePoller({
+          intervalMs: 60_000,
+          minRequestIntervalMs: configured,
+          poolsPerCycle: 2,
+          now: () => clock,
+          fetchPoolStats: async () => [pool("pair-a"), pool("pair-b")],
+          fetchTrades: async (pairAddress) => {
+            fetched.push(pairAddress);
+            return { data: [] };
+          },
+        }),
+      );
+      try {
+        poller.setMints([mint]);
+        await settle();
+        expect(fetched).toEqual(["pair-a"]);
+        expect(timer.mock.calls.map((call) => call[1])).toEqual([expectedDelay]);
+        vi.advanceTimersByTime(expectedDelay - 1);
+        await settle();
+        expect(fetched).toEqual(["pair-a"]);
+        clock = expectedDelay;
+        vi.advanceTimersByTime(1);
+        await settle();
+        expect(fetched).toEqual(["pair-a", "pair-b"]);
+      } finally {
+        poller.stop();
+        timer.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test("preserves queue order when a mint is removed within a poll", async () => {
     const fetched: string[] = [];
-    const poller = track(
+    const poller: PoolTradePoller = track(
       createPoolTradePoller({
-        intervalMs: 60_000,
-        minRequestIntervalMs: 5,
-        poolsPerCycle: 2,
-        fetchPoolStats: async () => [pool("pair-a"), pool("pair-b")],
+        ...base,
+        poolsPerCycle: Infinity,
+        fetchPoolStats: async (requested) =>
+          requested === mint ? [pool("first"), pool("second")] : [pool("other")],
         fetchTrades: async (pairAddress) => {
           fetched.push(pairAddress);
+          if (pairAddress === "first") poller.setMints([otherMint]);
+          // Bound the fixture if a mutant stops making progress through the queue.
+          if (fetched.length >= 4) poller.setMints([]);
           return { data: [] };
         },
       }),
     );
-    poller.setMints([mint]);
+    poller.setMints([mint, otherMint]);
     await poller.pollNow();
-    expect(fetched.slice(0, 2)).toEqual(["pair-a", "pair-b"]);
+    expect(fetched).toEqual(["first", "other", "other", "other"]);
   });
 
   test("a mint removed while waiting for a request slot is not fetched", async () => {

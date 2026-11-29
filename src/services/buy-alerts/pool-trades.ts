@@ -423,9 +423,9 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
         pools.map((pair) => ({ mint, pair })),
       );
       const targetByKey = refreshPoolQueue(targets);
-      const cycleSize = Math.min(poolsPerCycle, poolQueue.length);
 
-      for (let index = 0; index < cycleSize; index += 1) {
+      // Use the initial queue only to bound the cycle. Awaited requests can change the live queue.
+      for (const _ of poolQueue.slice(0, poolsPerCycle)) {
         const queuedTarget = poolQueue.shift();
         if (!queuedTarget) break;
         const key = targetKey(queuedTarget.mint, queuedTarget.pairAddress);

@@ -5,6 +5,7 @@ import {
   formatRate,
   formatSignedPercent,
   formatUsdValue,
+  trimFixed,
 } from "../utils/format-amount";
 import { WALLET_RPC_CACHE_TTL_MS, WSOL_MINT } from "../utils/constants";
 import {
@@ -490,7 +491,7 @@ function formatQuoteSpent(amount: number, ticker: string): string | null {
   if (!Number.isFinite(amount) || amount <= 0) {
     return null;
   }
-  const text = amount.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  const text = trimFixed(amount.toFixed(4));
   return `${text} ${ticker}`;
 }
 
@@ -516,7 +517,7 @@ function formatExactTokenAmount(value: number, decimals: number): string {
     return "0";
   }
   const places = Math.min(Math.max(0, Math.trunc(decimals)), 18);
-  return value.toFixed(places).replace(/0+$/, "").replace(/\.$/, "") || "0";
+  return trimFixed(value.toFixed(places));
 }
 
 function formatPositionBag(position: TokenPosition): string {
