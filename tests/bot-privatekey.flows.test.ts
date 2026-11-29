@@ -166,6 +166,53 @@ describe("private key export", () => {
     expect(callsTo("sendMessage")).toHaveLength(3);
   });
 
+  test("a pending confirmation belongs only to the requester and can be consumed once", async () => {
+    vi.useFakeTimers();
+    try {
+      await at("cmd_privatekey");
+      await at("confirm_privatekey", USER + 1_000_000);
+      expect(answers().at(-1)).toBe("❌ Confirmation expired. Try again.");
+      expect(callsTo("sendMessage")).toHaveLength(0);
+
+      await Promise.all([at("confirm_privatekey"), at("confirm_privatekey")]);
+      const sent = callsTo("sendMessage");
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.payload).toMatchObject({ chat_id: USER, parse_mode: "HTML" });
+      expect(answers().slice(-2)).toContain("🔐 Private key shown");
+      expect(answers().slice(-2)).toContain("❌ Confirmation expired. Try again.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a fourth export is refused until the exact one-hour boundary", async () => {
+    vi.useFakeTimers();
+    const start = 1_730_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    try {
+      for (let request = 0; request < 3; request += 1) {
+        await at("cmd_privatekey");
+        await at("confirm_privatekey");
+      }
+      clock.mockReturnValue(start + 3_599_999);
+      await at("cmd_privatekey");
+      await at("confirm_privatekey");
+      expect(answers().at(-1)).toBe("❌ Too many exports. Try again later.");
+      expect(callsTo("sendMessage")).toHaveLength(3);
+
+      clock.mockReturnValue(start + 3_600_000);
+      await at("confirm_privatekey");
+      expect(answers().at(-1)).toBe("❌ Confirmation expired. Try again.");
+      await at("cmd_privatekey");
+      await at("confirm_privatekey");
+      expect(answers().at(-1)).toBe("🔐 Private key shown");
+      expect(callsTo("sendMessage")).toHaveLength(4);
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   test("both steps are refused outside private chats", async () => {
     await press("cmd_privatekey", { userId: USER, chatId: -77 });
     expect(answers().at(-1)).toBe("❌ Private key only available in private chat");
