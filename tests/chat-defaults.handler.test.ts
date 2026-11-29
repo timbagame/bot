@@ -1662,8 +1662,13 @@ describe("chat defaults menus and inputs", () => {
     expect(h.lastMenu().text).toContain("⚙️ Chat settings");
   });
 
-  const session = (setting: string) =>
-    ({ type: "chat_defaults", chatId: 99, messageId: 11, setting, initiatorId: "123" }) as any;
+  const session = (setting: string): InputSessionState => ({
+    type: "chat_defaults",
+    chatId: 99,
+    messageId: 11,
+    setting,
+    initiatorId: "123",
+  });
 
   test("media replies store the file id and media type for each target", async () => {
     const h = setup();
@@ -1753,6 +1758,67 @@ describe("chat defaults menus and inputs", () => {
     await h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "remove");
     expect(h.replies.at(-1)).toBe("✅ Reset timeout to bot default.");
     expect(chatDb.getChatGameSettings(99)?.timeout_seconds).toBeNull();
+  });
+
+  test.each([
+    ["coinflip", "1", { coinflip_max_players: 2 }],
+    ["coinflip", "49", { coinflip_max_players: 49 }],
+    ["coinflip", "51", { coinflip_max_players: 50 }],
+    ["giveaway", "0", { giveaway_max_players: 1 }],
+    ["giveaway", " 50 ", { giveaway_max_players: 50 }],
+    ["timeout", "299", { timeout_seconds: 300 }],
+    ["timeout", "301", { timeout_seconds: 301 }],
+    ["timeout", "86401", { timeout_seconds: 86_400 }],
+  ] as const)("stores only the %s setting when given %s", async (setting, input, changed) => {
+    const h = setup();
+    const previous = { coinflip_max_players: 3, giveaway_max_players: 7, timeout_seconds: 900 };
+    chatDb.upsertChatGameSettings(99, previous);
+
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session(setting), input)).toBe(true);
+
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      ...previous,
+      ...changed,
+      set_by_telegram_id: "123",
+    });
+  });
+
+  test.each(["coinflip", "timeout"] as const)(
+    "does not clear %s on a partial reset command",
+    async (setting) => {
+      const h = setup();
+      chatDb.upsertChatGameSettings(99, { coinflip_max_players: 4, timeout_seconds: 900 });
+
+      for (const rejected of ["please clear", "remove this"]) {
+        await h.module.handleSettingsInput(h.ctxFor(), session(setting), rejected);
+        expect(chatDb.getChatGameSettings(99)).toMatchObject({
+          coinflip_max_players: 4,
+          timeout_seconds: 900,
+        });
+      }
+      expect(h.replies).toHaveLength(2);
+      expect(h.replies.every((reply) => reply.includes("❌"))).toBe(true);
+
+      await h.module.handleSettingsInput(h.ctxFor(), session(setting), "  ReMoVe  ");
+      expect(chatDb.getChatGameSettings(99)).toMatchObject({
+        coinflip_max_players: setting === "coinflip" ? null : 4,
+        timeout_seconds: setting === "timeout" ? null : 900,
+      });
+    },
+  );
+
+  test("persists exactly 30 join notices per minute but rejects negative and higher rates", async () => {
+    const h = setup();
+    const input = { ...session(""), target: "join_rate_custom" };
+    await h.module.handleSettingsInput(h.ctxFor(), input, "30");
+    expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
+    for (const rejected of ["-1", "31"]) {
+      await h.module.handleSettingsInput(h.ctxFor(), input, rejected);
+      expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
+      expect(h.replies.at(-1)).toContain("Invalid rate");
+    }
+    await h.module.handleSettingsInput(h.ctxFor(), input, "0");
+    expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(0);
   });
 
   test("unknown tokens list at most ten supported tokens", async () => {
