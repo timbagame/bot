@@ -457,6 +457,26 @@ describe("EVM wallet commands", () => {
     expect(h.store.action(action.id)!.phase).toBe("failed");
   });
 
+  test.each([
+    [300_000, "new"],
+    [300_001, "failed"],
+  ] as const)("an unsigned withdrawal has the expected state at %i ms", async (age, phase) => {
+    const start = 1_730_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    try {
+      useEvm();
+      await h.text(`/withdraw ${recipient} 1 ETH`);
+      const markup = h.calls.filter(({ method }) => method === "editMessageReplyMarkup").at(-1);
+      const confirm = markup?.payload.reply_markup.inline_keyboard[0][0].callback_data;
+      if (!confirm) throw new Error("Expected a withdrawal confirmation button");
+      clock.mockReturnValue(start + age);
+      await h.click(confirm);
+      expect(h.store.action(confirm.split(":")[2])).toMatchObject({ phase, raw: null, hash: null });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("a busy wallet cannot confirm another withdrawal", async () => {
     useEvm();
     await h.text(`/withdraw ${recipient} 1 ETH`);
@@ -618,6 +638,32 @@ describe("EVM game commands", () => {
       gameType: 1,
       maxPlayers: 5,
       isPrivate: false,
+    });
+  });
+
+  test("accepts two-digit giveaway limits while an unrelated wallet is busy", async () => {
+    useEvm();
+    h.store.add({
+      id: "another-wallet",
+      user: "2",
+      chat: 2,
+      message: 56,
+      kind: "join",
+      body: "{}",
+      phase: "new",
+      raw: null,
+      hash: null,
+    });
+    await h.text(`/ga 2\t${usdcAddress} 12 private`);
+    const action = h.store.pending().find(({ user }) => user === "1");
+    if (!action) throw new Error("Expected a giveaway to be queued for the requesting wallet");
+    expect(JSON.parse(action.body)).toMatchObject({
+      token: usdcAddress,
+      amount: "2000000",
+      gameType: 1,
+      maxPlayers: 12,
+      isPrivate: true,
+      timeout: 3_600,
     });
   });
 
