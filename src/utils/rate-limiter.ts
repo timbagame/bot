@@ -36,7 +36,7 @@ export class SlidingWindowRateLimiter {
   }
 
   consume(key: string | number | bigint, limit: number): RateLimiterConsumeResult {
-    const normalizedKey = typeof key === "bigint" ? key.toString() : String(key);
+    const normalizedKey = String(key);
     const normalizedLimit = Number(limit);
 
     if (!Number.isFinite(normalizedLimit) || normalizedLimit <= 0) {
@@ -44,13 +44,10 @@ export class SlidingWindowRateLimiter {
     }
 
     const now = this.now();
-    this.pruneExpiredBuckets(now);
+    this.pruneExpiredBuckets(now, false);
     const entry = this.buckets.get(normalizedKey);
 
     if (!entry || now - entry.windowStart >= this.windowMs) {
-      if (entry) {
-        this.buckets.delete(normalizedKey);
-      }
       this.buckets.set(normalizedKey, { windowStart: now, count: 1 });
       return {
         allowed: true,
@@ -59,14 +56,13 @@ export class SlidingWindowRateLimiter {
       };
     }
 
+    const resetInMs = Math.max(entry.windowStart + this.windowMs - now, 0);
     if (entry.count >= normalizedLimit) {
-      const resetInMs = Math.max(entry.windowStart + this.windowMs - now, 0);
       return { allowed: false, remaining: 0, resetInMs };
     }
 
     entry.count += 1;
     const remaining = Math.max(0, normalizedLimit - entry.count);
-    const resetInMs = Math.max(entry.windowStart + this.windowMs - now, 0);
     return { allowed: true, remaining, resetInMs };
   }
 
@@ -75,21 +71,20 @@ export class SlidingWindowRateLimiter {
       this.buckets.clear();
       return;
     }
-    const normalizedKey = typeof key === "bigint" ? key.toString() : String(key);
-    this.buckets.delete(normalizedKey);
+    this.buckets.delete(String(key));
   }
 
   getActiveEntries(): number {
-    this.pruneExpiredBuckets(this.now());
+    this.pruneExpiredBuckets(this.now(), true);
     return this.buckets.size;
   }
 
-  private pruneExpiredBuckets(currentTime: number): void {
+  private pruneExpiredBuckets(currentTime: number, force: boolean): void {
     if (this.buckets.size === 0) {
       return;
     }
 
-    if (currentTime - this.lastPruneAt < this.windowMs) {
+    if (!force && currentTime - this.lastPruneAt < this.windowMs) {
       return;
     }
 
