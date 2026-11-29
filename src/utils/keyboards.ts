@@ -158,7 +158,8 @@ const roundToPrecision = (value: number, precision: number): number => {
   if (precision <= 0) return Math.round(value);
 
   const factor = Math.pow(10, precision);
-  return Math.round(value * factor) / factor;
+  const scaled = value * factor;
+  return Number.isFinite(scaled) ? Math.round(scaled) / factor : 0;
 };
 
 const withCreatorSuffix = (base: string, creatorId?: string): string =>

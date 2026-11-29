@@ -11,6 +11,7 @@ import {
   createPlayerSelectionKeyboard,
   createGameConfirmKeyboard,
   getFeeWarningMessage,
+  getSuggestedStakeAmounts,
 } from "../src/utils/keyboards";
 import {
   decodeGameConfirmPayload,
@@ -349,6 +350,32 @@ describe("keyboards: amount selection", () => {
     ];
 
     expect(callbacks).toEqual(expected);
+  });
+
+  test.each([undefined, 0, -0, -0.01, NaN, Infinity])(
+    "uses the exact token minimum and multipliers when the USD price is %p",
+    (tokenPriceUSD) => {
+      const keyboard = createAmountSelectionKeyboard("coinflip", undefined, undefined, 20, {
+        tokenPriceUSD,
+      });
+      expect(
+        extractCallbacks(keyboard).filter((value) => value.startsWith("amount_coinflip_")),
+      ).toEqual(expectedDefaultCallbacks);
+      expect(extractTexts(keyboard).filter((value) => value.includes("$"))).toEqual([]);
+    },
+  );
+
+  test("offers only the minimum when rounding USD tiers overflows", () => {
+    const tokenPriceUSD = 1e-308;
+    expect(getSuggestedStakeAmounts(20, undefined, tokenPriceUSD)).toEqual([{ amount: 20 }]);
+    const keyboard = createAmountSelectionKeyboard("coinflip", undefined, undefined, 20, {
+      tokenPriceUSD,
+    });
+    expect(extractCallbacks(keyboard)).toEqual([
+      "amount_coinflip_20",
+      "custom_amount_coinflip",
+      "cancel_game_setup",
+    ]);
   });
 
   test("minimum bet button renders USD equivalent when price is provided", () => {
