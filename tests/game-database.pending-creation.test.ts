@@ -281,6 +281,38 @@ describe("GameDatabase pending game creation lifecycle", () => {
       );
       expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("failed");
     });
+
+    test("treats a stale snapshot as a no-op even when another worker started submission", () => {
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission("PENDING_1", "owner", NOW + 1_000, NOW)).toEqual(
+        { acquired: true },
+      );
+      expect(
+        db.failPreparedGameCreationIfCurrent("PENDING_1", "stale prepared row", NOW + 2_000),
+      ).toBe(false);
+      expect(db.clearPendingGameCreationIfState("PENDING_1", ["failed"])).toBe(false);
+      expect(
+        db.setPendingGameCreationStateIfCurrent("PENDING_1", [], "failed", { now: NOW + 2_000 }),
+      ).toBe(false);
+      expect(db.clearPendingGameCreationIfState("PENDING_1", [])).toBe(false);
+      expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+        state: "submitted",
+        submission_lease_id: "owner",
+        submission_lease_expires_at: NOW + 1_000,
+        transaction_signature: "SIG_ONE",
+        last_error: null,
+      });
+      expect(
+        db.setPendingGameCreationStateIfCurrent("PENDING_1", ["prepared", "submitted"], "failed", {
+          now: NOW + 1_000,
+          expectedSignature: "SIG_ONE",
+          clearSubmissionLease: true,
+          error: "confirmed failure",
+        }),
+      ).toBe(true);
+      expect(db.clearPendingGameCreationIfState("PENDING_1", ["failed"])).toBe(true);
+      expect(db.getPendingGameCreation("PENDING_1")).toBeNull();
+    });
   });
 
   describe("replacing a proven-absent game transaction", () => {

@@ -76,6 +76,64 @@ describe("GameDatabase query edge cases", () => {
     }
   });
 
+  test("keeps membership at the exact age boundary and samples a batch clock only once", () => {
+    const now = 2_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      db.saveMembershipCacheBatch(-99, [
+        { telegramId: "present", isMember: true },
+        { telegramId: "absent", isMember: false },
+      ]);
+      expect(clock).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(now + 30 * 60 * 1000);
+      expect(db.getCachedMembership(-99, "present")).toBe(true);
+      expect(db.getCachedMemberships(-99, ["absent", "present", "missing"])).toEqual(
+        new Map([
+          ["present", true],
+          ["absent", false],
+        ]),
+      );
+      expect(db.getCachedMemberships(-100, ["present"]).size).toBe(0);
+      clock.mockReturnValue(now + 30 * 60 * 1000 + 1);
+      expect(db.getCachedMembership(-99, "present")).toBeNull();
+      expect(db.getCachedMemberships(-99, ["absent", "present"]).size).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("rolls back earlier membership writes if a later row fails", () => {
+    db.saveMembershipCache(-99, "kept", false);
+    raw.exec(`CREATE TRIGGER reject_membership_fixture BEFORE INSERT ON chat_membership_cache
+      WHEN NEW.telegram_id = 'rejected'
+      BEGIN SELECT RAISE(ABORT, 'fixture write rejected'); END`);
+    expect(() =>
+      db.saveMembershipCacheBatch(-99, [
+        { telegramId: "kept", isMember: true },
+        { telegramId: "new", isMember: true },
+        { telegramId: "rejected", isMember: true },
+      ]),
+    ).not.toThrow();
+    expect(db.getCachedMemberships(-99, ["kept", "new", "rejected"])).toEqual(
+      new Map([["kept", false]]),
+    );
+    expect(errorSpy.mock.calls).toEqual([
+      ["[Game DB] Error during saving membership cache:", expect.any(Error)],
+      ["Error saving membership cache:", expect.any(Error)],
+    ]);
+  });
+
+  test("does not query the database for an empty list of membership IDs", () => {
+    raw.exec("DROP TABLE chat_membership_cache");
+    expect(db.getCachedMemberships(55, []).size).toBe(0);
+    expect(errorSpy.mock.calls).toEqual([]);
+    expect(db.getCachedMemberships(55, ["unknown"]).size).toBe(0);
+    expect(errorSpy.mock.calls).toEqual([
+      ["[Game DB] Error during getting cached memberships:", expect.any(Error)],
+      ["Error getting cached memberships:", expect.any(Error)],
+    ]);
+  });
+
   describe("participant address bookkeeping", () => {
     test("an unknown game or a new game has no participant addresses", () => {
       expect(db.getGameParticipantAddresses("UNKNOWN")).toEqual([]);
