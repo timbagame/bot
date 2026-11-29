@@ -1,7 +1,7 @@
 /**
  * Tests for Telegram Rate Limiter utilities
  */
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, spyOn, vi } from "bun:test";
 import {
   TelegramRateLimiter,
   CallbackAnswerQueue,
@@ -74,6 +74,21 @@ describe("TelegramRateLimiter", () => {
       expect(limiter.isLimited(123)).toBe(true);
       expect(limiter.isLimited()).toBe(true);
     });
+
+    test("an invalid provider delay does not overwrite an existing chat cooldown", () => {
+      const clock = spyOn(Date, "now").mockReturnValue(1_000);
+      try {
+        limiter.recordRateLimit(5, 123);
+        for (const invalid of [Infinity, NaN, 1e308]) {
+          limiter.recordRateLimit(invalid, 123);
+          expect(limiter.getWaitTimeMs(123)).toBe(5_000);
+        }
+        clock.mockReturnValue(6_000);
+        expect(limiter.isLimited(123)).toBe(false);
+      } finally {
+        clock.mockRestore();
+      }
+    });
   });
 
   describe("clearLimit", () => {
@@ -113,6 +128,30 @@ describe("TelegramRateLimiter", () => {
       await expect(limiter.throttle(123, async () => "success", { maxWait: 100 })).rejects.toThrow(
         /exceeds max wait/,
       );
+    });
+
+    test("does not start work early when a configured wait exceeds the native timer range", async () => {
+      vi.useFakeTimers();
+      const clock = spyOn(Date, "now").mockReturnValue(1_000);
+      const outcomes: unknown[] = [];
+      try {
+        limiter.recordRateLimit(2_147_483.648, 123);
+        void limiter
+          .throttle(123, async () => "not yet", { maxWait: Number.MAX_SAFE_INTEGER })
+          .then(
+            (result) => outcomes.push(result),
+            (error: unknown) => outcomes.push(error),
+          );
+        await Promise.resolve();
+        expect(vi.getTimerCount()).toBe(0);
+        expect(outcomes).toEqual([
+          expect.objectContaining({ message: expect.stringContaining("exceeds max wait") }),
+        ]);
+      } finally {
+        clock.mockRestore();
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
     });
 
     test("waits when limited but within maxWait", async () => {
@@ -419,6 +458,14 @@ describe("Error helpers", () => {
 
     test("returns null when not found", () => {
       expect(extractRetryAfter(new Error("No retry info"))).toBe(null);
+    });
+
+    test("ignores numbers too large for a retry duration and uses a valid message hint", () => {
+      const error = Object.assign(new Error("retry after 7"), {
+        parameters: { retry_after: 1e308 },
+      });
+      expect(extractRetryAfter(error)).toBe(7);
+      expect(extractRetryAfter(new Error(`retry after ${"9".repeat(35)}`))).toBeNull();
     });
 
     test("returns null for non-Error objects", () => {

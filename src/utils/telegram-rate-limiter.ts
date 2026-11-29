@@ -5,6 +5,8 @@
  * Implements per-chat throttling and callback answer queuing.
  */
 
+import { MAX_TIMER_DELAY_MS, retrySecondsToMilliseconds } from "./retry-delay";
+
 // ================================
 // Constants
 // ================================
@@ -206,8 +208,11 @@ export class TelegramRateLimiter {
    * Record a rate limit error and set the blocked period.
    */
   recordRateLimit(retryAfterSeconds: number, chatId?: number): void {
-    const retryAfterMs = Math.max(0, retryAfterSeconds * 1000);
+    if (!Number.isFinite(retryAfterSeconds)) return;
+    const retryAfterMs = retrySecondsToMilliseconds(Math.max(0, retryAfterSeconds));
+    if (retryAfterMs === null) return;
     const blockedUntil = Date.now() + retryAfterMs;
+    if (!Number.isSafeInteger(Math.ceil(blockedUntil))) return;
 
     if (chatId !== undefined) {
       this.chatStates.set(chatId, { retryAfterMs, blockedUntil });
@@ -248,11 +253,11 @@ export class TelegramRateLimiter {
     fn: () => Promise<T>,
     options: { maxWait?: number } = {},
   ): Promise<T> {
-    const maxWait = options.maxWait ?? DEFAULT_RATE_LIMIT_TIMEOUT_MS;
+    const maxWait = Math.min(options.maxWait ?? DEFAULT_RATE_LIMIT_TIMEOUT_MS, MAX_TIMER_DELAY_MS);
     const waitTime = this.getWaitTimeMs(chatId);
 
     if (waitTime > 0) {
-      if (waitTime > maxWait) {
+      if (!(waitTime <= maxWait)) {
         throw new Error(
           `Rate limited for ${Math.ceil(waitTime / 1000)}s, exceeds max wait of ${Math.ceil(maxWait / 1000)}s`,
         );
@@ -420,18 +425,20 @@ export const extractRetryAfter = (error: unknown): number | null => {
   // Check for GrammyError pattern
   if ("parameters" in error) {
     const params = (error as any).parameters;
-    if (params && typeof params.retry_after === "number") {
-      return params.retry_after;
+    const seconds = params?.retry_after;
+    if (
+      typeof seconds === "number" &&
+      Number.isFinite(seconds) &&
+      retrySecondsToMilliseconds(Math.max(0, seconds)) !== null
+    ) {
+      return seconds;
     }
   }
 
   // Try to parse from message
   const match = error.message.match(/retry after (\d+)/i);
-  if (match && match[1]) {
-    return parseInt(match[1], 10);
-  }
-
-  return null;
+  const seconds = Number.parseInt(match?.[1] ?? "", 10);
+  return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
 
 /**
