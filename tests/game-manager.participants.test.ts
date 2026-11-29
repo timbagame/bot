@@ -184,7 +184,16 @@ describe("GameManager participants rendering", () => {
     );
 
     expect(res.messageText.length).toBeLessThanOrEqual(4096);
-    expect(res.messageText).toMatch(/\n… and \d+ more/);
+    const displayedIds = [...res.messageText.matchAll(/user(\d+)x+/g)].map((match) => match[1]);
+    expect(displayedIds.length).toBeGreaterThan(0);
+    expect(displayedIds.length).toBeLessThan(participantIds.length);
+    expect(displayedIds).toEqual(participantIds.slice(0, displayedIds.length));
+    expect(res.messageText).toContain(
+      `\n… and ${participantIds.length - displayedIds.length} more`,
+    );
+    expect(
+      res.messageText.length + `user${participantIds[displayedIds.length]}${"x".repeat(80)}`.length,
+    ).toBeGreaterThan(4096);
   });
 
   test("caps participant processing for huge games", async () => {

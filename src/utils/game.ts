@@ -1070,16 +1070,18 @@ export class GameManager {
     }
   }
 
+  private trimUsernameCacheKeys(keys: string[], cache: { delete(key: string): boolean }): void {
+    const overflow = Math.max(0, keys.length - this.usernameCacheMaxEntries);
+    for (const oldestKey of keys.splice(0, overflow)) {
+      if (oldestKey) cache.delete(oldestKey);
+    }
+  }
+
   private trackUsernameCacheKey(key: string): void {
     this.removeUsernameCacheKey(key);
     this.usernameCacheKeys.push(key);
 
-    while (this.usernameCacheKeys.length > this.usernameCacheMaxEntries) {
-      const oldestKey = this.usernameCacheKeys.shift();
-      if (oldestKey) {
-        this.usernameCache.delete(oldestKey);
-      }
-    }
+    this.trimUsernameCacheKeys(this.usernameCacheKeys, this.usernameCache);
   }
 
   private setCachedUsername(key: string, value: string | null): void {
@@ -1101,12 +1103,7 @@ export class GameManager {
     this.removeUsernameToIdCacheKey(key);
     this.usernameToIdCacheKeys.push(key);
 
-    while (this.usernameToIdCacheKeys.length > this.usernameCacheMaxEntries) {
-      const oldestKey = this.usernameToIdCacheKeys.shift();
-      if (oldestKey) {
-        this.normalizedUsernameToIdCache.delete(oldestKey);
-      }
-    }
+    this.trimUsernameCacheKeys(this.usernameToIdCacheKeys, this.normalizedUsernameToIdCache);
   }
 
   private setCachedTelegramIdForUsername(key: string, telegramId: string): void {
@@ -3287,7 +3284,8 @@ export class GameManager {
     );
 
     if (messageText.length > TELEGRAM_MESSAGE_CHAR_LIMIT && participantDisplayNames.length > 0) {
-      for (let keep = participantDisplayNames.length; keep >= 0; keep -= 1) {
+      for (const offset of participantDisplayNames.keys()) {
+        const keep = participantDisplayNames.length - offset - 1;
         const omitted = Math.max(0, totalParticipants - keep);
         const candidate = composeMessage(participantDisplayNames.slice(0, keep), omitted);
         if (candidate.length <= TELEGRAM_MESSAGE_CHAR_LIMIT || keep === 0) {

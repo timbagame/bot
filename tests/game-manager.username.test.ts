@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import fc from "fast-check";
+import type { Context } from "grammy";
 import { TELEGRAM_USERNAME_CACHE_TTL_MS } from "../src/utils/constants";
 import {
   makeDbStub,
@@ -11,6 +12,50 @@ import { GameManager } from "../src/utils/game";
 
 describe("GameManager Username Resolution", () => {
   describe("getUsernameFromTelegramId", () => {
+    test("keeps the last 500 users in both directions at the production cache limit", async () => {
+      resetGM();
+      const persistedReads: string[] = [];
+      const networkReads: number[] = [];
+      const gm = GameManager.getInstance(
+        makeProgramStub(),
+        makeWalletStub(),
+        makeDbStub({
+          extra: {
+            findTelegramIdByUsername(username: string) {
+              persistedReads.push(username);
+              return null;
+            },
+          },
+        }),
+      );
+      const ctx = {
+        chat: { id: 88, type: "group" },
+        api: {
+          async getChatMember(_chatId: number, id: number) {
+            networkReads.push(id);
+            return { user: { username: `refreshed${id}` } };
+          },
+        },
+      } as unknown as Context;
+
+      for (let index = 0; index < 500; index++) {
+        gm.primeUsernameCache(ctx, String(10000 + index), `@user${index}`, true);
+      }
+      expect(gm.findTelegramIdByUsername("@user0")).toBe("10000");
+      expect(await gm.getUsernameFromTelegramId(ctx, "10000")).toBe("@user0");
+      expect(persistedReads).toEqual([]);
+      expect(networkReads).toEqual([]);
+
+      gm.primeUsernameCache(ctx, "10500", "@user500", true);
+
+      expect(gm.findTelegramIdByUsername("@user1")).toBe("10001");
+      expect(await gm.getUsernameFromTelegramId(ctx, "10001")).toBe("@user1");
+      expect(gm.findTelegramIdByUsername("@user0")).toBeNull();
+      expect(await gm.getUsernameFromTelegramId(ctx, "10000")).toBe("@refreshed10000");
+      expect(persistedReads).toEqual(["@user0"]);
+      expect(networkReads).toEqual([10000]);
+    });
+
     test("returns null for invalid numeric ID", async () => {
       resetGM();
       const gm = GameManager.getInstance(makeProgramStub(), makeWalletStub(), makeDbStub());
