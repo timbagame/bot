@@ -207,6 +207,53 @@ describe("swap finance evidence", () => {
 });
 
 describe("TransactionHistory error handling", () => {
+  test("stores exact optional amounts and separates blank values from zero", () => {
+    const db = TransactionHistory.getInstance();
+    db.addTransaction(
+      record("provided", {
+        amount_out: "9007199254740993.1234",
+        price_impact: "-0.25",
+        fee: "0.000000001",
+        network: "devnet",
+      }),
+    );
+    db.addTransaction(
+      record("zero", { amount_out: "0", price_impact: "0", fee: "0", network: "" }),
+    );
+    db.addTransaction(record("blank", { amount_out: "", price_impact: "", fee: "" }));
+
+    const stored = withRawDatabase((raw) =>
+      raw
+        .query(
+          "SELECT signature, amount_out, price_impact, fee, network FROM transaction_history ORDER BY signature",
+        )
+        .all(),
+    );
+    expect(stored).toEqual([
+      { signature: "blank", amount_out: null, price_impact: null, fee: null, network: "mainnet" },
+      {
+        signature: "provided",
+        amount_out: "9007199254740993.1234",
+        price_impact: "-0.25",
+        fee: "0.000000001",
+        network: "devnet",
+      },
+      { signature: "zero", amount_out: "0", price_impact: "0", fee: "0", network: "mainnet" },
+    ]);
+  });
+
+  test("applies the history offset after filtering the user and sorting newest first", () => {
+    const db = TransactionHistory.getInstance();
+    db.addTransaction(record("middle", { timestamp: 2 }));
+    db.addTransaction(record("oldest", { timestamp: 1 }));
+    db.addTransaction(record("someone-else", { user_id: "other-user", timestamp: 4 }));
+    db.addTransaction(record("newest", { timestamp: 3 }));
+
+    expect(db.getUserHistory("user-f", 1, 1).map((row) => row.signature)).toEqual(["middle"]);
+    expect(db.getUserHistory("user-f", 1, 2).map((row) => row.signature)).toEqual(["oldest"]);
+    expect(db.getUserHistory("user-f", 1, 3)).toEqual([]);
+  });
+
   test("keeps block height zero distinct from an unknown height on insert and update", () => {
     const db = TransactionHistory.getInstance();
     db.addTransaction(record("known-at-insert", { block_height: 0 }));
@@ -291,6 +338,20 @@ describe("TransactionHistory error handling", () => {
 });
 
 describe("formatTransactionForDisplay icons and links", () => {
+  test.each([
+    ["FAILED", undefined, "TOK", "❌🟢 1 SOL"],
+    ["PENDING", "7", "", "⏳🟢 1 SOL"],
+    ["SUCCESS", "0", "TOK", "✅🟢 1 SOL → 0 TOK"],
+  ] as const)(
+    "formats the %s buy with only a complete output amount",
+    (status, amount, token, expected) => {
+      const text = formatTransactionForDisplay(
+        record("sig", { status, amount_out: amount, to_token: token }),
+      );
+      expect(text.split("\n")[0]).toBe(expected);
+    },
+  );
+
   test("uses a distinct icon for each transaction type", () => {
     const iconFor = (type: string) =>
       formatTransactionForDisplay(record(`sig-${type}`, { transaction_type: type as any }));
