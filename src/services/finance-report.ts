@@ -90,14 +90,22 @@ export function resolveFinanceWindow(period: FinancePeriod, now: number = Date.n
 
 const safeBigInt = (value: string | null | undefined): bigint => {
   try {
-    return BigInt(value ?? "0");
+    return BigInt(value ?? 0n);
   } catch {
     return 0n;
   }
 };
 
-const decimalAmount = (rawAmount: bigint, decimals: number): number =>
-  Number(rawAmount) / 10 ** decimals;
+const priceRawAmount = (
+  rawAmount: bigint,
+  decimals: number,
+  price: number | null,
+): number | null => {
+  if (price === null || !Number.isFinite(price) || price < 0) return null;
+  if (price === 0) return 0;
+  const value = (Number(rawAmount) / 10 ** decimals) * price;
+  return Number.isFinite(value) ? value : null;
+};
 
 function aggregateEvents(
   events: FinanceEventRecord[],
@@ -138,10 +146,7 @@ async function priceBalances(
         ticker: metadata?.ticker ?? mint,
         decimals,
         rawAmount: amountRaw,
-        usdValue:
-          price !== null && Number.isFinite(price)
-            ? decimalAmount(amountRaw, decimals) * price
-            : null,
+        usdValue: priceRawAmount(amountRaw, decimals, price),
       };
     }),
   );
@@ -177,7 +182,7 @@ export async function buildFinanceReport(
     swapClaimed,
     gameClaimable,
     swapClaimable,
-    rawSolPrice,
+    solPrice,
   ] = await Promise.all([
     priceBalances(aggregateEvents(events, "game_fee", "earned"), dependencies),
     priceBalances(aggregateEvents(events, "swap_fee", "earned"), dependencies),
@@ -187,8 +192,6 @@ export async function buildFinanceReport(
     priceBalances(dependencies.swapClaimable, dependencies),
     dependencies.resolveTokenPriceUsd(WSOL_MINT),
   ]);
-  const solPrice = rawSolPrice !== null && Number.isFinite(rawSolPrice) ? rawSolPrice : null;
-
   let sponsorCostLamports = 0n;
   let sponsorReimbursementLamports = 0n;
   let hasEstimatedSponsorExpenses = false;
@@ -207,8 +210,7 @@ export async function buildFinanceReport(
     (event) => event.category === "game_fee" && event.kind === "earned",
   );
   const collectionFeeLamports = uniqueNetworkFees(events, (event) => event.kind === "claimed");
-  const lamportsToUsd = (lamports: bigint) =>
-    solPrice === null ? 0 : decimalAmount(lamports, 9) * solPrice;
+  const lamportsToUsd = (lamports: bigint) => priceRawAmount(lamports, 9, solPrice) ?? 0;
   const completionNetworkExpensesUsd = lamportsToUsd(completionFeeLamports);
   const sponsorNetworkExpensesUsd = lamportsToUsd(unrecoveredSponsorLamports);
   const collectionNetworkExpensesUsd = lamportsToUsd(collectionFeeLamports);
@@ -264,8 +266,7 @@ export async function buildFinanceReport(
     totalExpensesUsd,
     netProfitUsd: grossRevenueUsd - totalExpensesUsd,
     contractRentLamports: dependencies.contractRentLamports,
-    contractRentUsd:
-      solPrice === null ? null : decimalAmount(dependencies.contractRentLamports, 9) * solPrice,
+    contractRentUsd: priceRawAmount(dependencies.contractRentLamports, 9, solPrice),
     contractRentEstimated: dependencies.contractRentEstimated ?? false,
     monthlyExpenses: dependencies.monthlyExpenses,
     hasUnpricedTokens: allTokens.some((total) => total.usdValue === null),
