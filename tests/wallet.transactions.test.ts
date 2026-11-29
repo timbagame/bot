@@ -222,20 +222,27 @@ describe("token metadata lookups", () => {
     const decimalsOf = (wallet: WalletManager, mint: string) =>
       (wallet as any).fetchMintDecimals(mint) as Promise<number>;
 
-    test("prefers the parsed account info when the RPC provides it", async () => {
-      const wallet = walletWith({
-        getParsedAccountInfo: async () => ({
-          value: { data: { parsed: { info: { decimals: 4 } } } },
-        }),
-        getAccountInfo: async () => {
-          throw new Error("must not be reached");
-        },
-      });
+    test.each([0, 4, 255])(
+      "prefers parsed mint precision %i without a raw read",
+      async (decimals) => {
+        const mint = newMint();
+        const parsedReads: string[] = [];
+        const wallet = walletWith({
+          getParsedAccountInfo: async (key: PublicKey) => {
+            parsedReads.push(key.toBase58());
+            return { value: { data: { parsed: { info: { decimals } } } } };
+          },
+          getAccountInfo: async () => {
+            throw new Error("must not be reached");
+          },
+        });
 
-      expect(await decimalsOf(wallet, newMint())).toBe(4);
-    });
+        expect(await decimalsOf(wallet, mint)).toBe(decimals);
+        expect(parsedReads).toEqual([mint]);
+      },
+    );
 
-    test("falls back to the raw mint account when parsed info fails or lacks decimals", async () => {
+    test("falls back to the raw mint account when the parsed read fails", async () => {
       const mint = newMint();
       const connection: Record<string, unknown> = {
         getParsedAccountInfo: async () => {
@@ -249,10 +256,41 @@ describe("token metadata lookups", () => {
       expect(
         messages(warnSpy).some((line) => line.includes("Parsed account metadata unavailable")),
       ).toBe(true);
-
-      connection["getParsedAccountInfo"] = async () => ({ value: null }) as any;
-      expect(await decimalsOf(wallet, mint)).toBe(9);
     });
+
+    const parsedMint = (decimals: unknown) => ({
+      value: { data: { parsed: { info: { decimals } } } },
+    });
+    test.each([
+      ["no response", null],
+      ["no value", { value: null }],
+      ["no data", { value: { data: null } }],
+      ["no parsed data", { value: { data: { parsed: null } } }],
+      ["no info", { value: { data: { parsed: { info: null } } } }],
+      ["no decimals", parsedMint(undefined)],
+      ["negative decimals", parsedMint(-1)],
+      ["fractional decimals", parsedMint(1.5)],
+      ["precision past the mint byte", parsedMint(256)],
+      ["numeric text", parsedMint("7")],
+      ["overflowed precision", parsedMint(Infinity)],
+    ])(
+      "reads the raw mint once for %s without treating it as an RPC exception",
+      async (_label, response) => {
+        const mint = newMint();
+        const rawReads: string[] = [];
+        const wallet = walletWith({
+          getParsedAccountInfo: async () => response,
+          getAccountInfo: async (key: PublicKey) => {
+            rawReads.push(key.toBase58());
+            return mintAccount(9);
+          },
+        });
+
+        expect(await decimalsOf(wallet, mint)).toBe(9);
+        expect(rawReads).toEqual([mint]);
+        expect(warnSpy).not.toHaveBeenCalled();
+      },
+    );
 
     test("reports connections that cannot read accounts", async () => {
       await expect(decimalsOf(walletWith({}), newMint())).rejects.toThrow(
