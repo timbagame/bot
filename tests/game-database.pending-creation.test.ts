@@ -283,6 +283,115 @@ describe("GameDatabase pending game creation lifecycle", () => {
     });
   });
 
+  describe("replacing a proven-absent game transaction", () => {
+    const game = "PENDING_1";
+    const replacement = {
+      signature: "SIG_TWO",
+      blockhash: "new-blockhash",
+      lastValidBlockHeight: 250,
+      wire: "bmV3LXRyYW5zYWN0aW9u",
+    };
+
+    beforeEach(() => {
+      db.savePendingGameCreation({
+        ...pendingInput(),
+        state: "unknown",
+        transactionBlockhash: "old-blockhash",
+        lastValidBlockHeight: 100,
+      });
+    });
+
+    test.each([
+      ["missing record", "OTHER_GAME", "SIG_ONE", "SIG_TWO"],
+      ["stale signature", game, "SIG_STALE", "SIG_TWO"],
+      ["unchanged signature", game, "SIG_ONE", "SIG_ONE"],
+    ] as const)("leaves the transaction intact for a %s", (_label, address, previous, next) => {
+      const original = db.getPendingGameCreation(game);
+      expect(
+        db.replaceExpiredGameCreation(
+          address,
+          previous,
+          { ...replacement, signature: next },
+          NOW + 1,
+        ),
+      ).toBe(false);
+      expect(db.getPendingGameCreation(game)).toEqual(original);
+      expect(db.getPendingGameCreationAuditRecords()).toHaveLength(1);
+    });
+
+    test("fences replacement at the exact end of the game deadline", () => {
+      expect(db.replaceExpiredGameCreation(game, "SIG_ONE", replacement, NOW + 60_000)).toBe(false);
+      expect(db.getPendingGameCreation(game)?.transaction_signature).toBe("SIG_ONE");
+    });
+
+    test("releases an expired lease and preserves the full proof of the previous attempt", () => {
+      const leaseEnds = NOW + 20_000;
+      expect(db.claimPendingGameCreationSubmission(game, "sender", leaseEnds, NOW)).toEqual({
+        acquired: true,
+      });
+      expect(db.replaceExpiredGameCreation(game, "SIG_ONE", replacement, leaseEnds - 1)).toBe(
+        false,
+      );
+      expect(db.replaceExpiredGameCreation(game, "SIG_ONE", replacement, leaseEnds)).toBe(true);
+
+      const record = db.getPendingGameCreation(game);
+      expect(record).toMatchObject({
+        state: "prepared",
+        transaction_signature: replacement.signature,
+        transaction_blockhash: replacement.blockhash,
+        last_valid_block_height: replacement.lastValidBlockHeight,
+        signed_transaction_base64: replacement.wire,
+        replacement_count: 1,
+        submission_lease_id: null,
+        submission_lease_expires_at: null,
+        next_attempt_at: leaseEnds,
+        updated_at: leaseEnds,
+        transaction_prepared_at: leaseEnds,
+      });
+      expect(JSON.parse(record?.replacement_history ?? "null")).toEqual([
+        {
+          signature: "SIG_ONE",
+          blockhash: "old-blockhash",
+          lastValidBlockHeight: 100,
+          resolvedAt: leaseEnds,
+          reason:
+            "Absent from complete finalized blockhash lifetime; independent anchor corroborated",
+        },
+      ]);
+    });
+  });
+
+  describe("finishing a pending game submission", () => {
+    test("truncates only the stored error and uses the supplied zero epoch and retry time", () => {
+      const game = "PENDING_1";
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission(game, "worker", NOW + 1, NOW)).toEqual({
+        acquired: true,
+      });
+
+      const diagnostic = "x".repeat(500);
+      expect(
+        db.finishPendingGameCreationSubmission(game, "another-worker", "failed", { now: 0 }),
+      ).toBe(false);
+      expect(db.getPendingGameCreation(game)?.submission_lease_id).toBe("worker");
+      expect(
+        db.finishPendingGameCreationSubmission(game, "worker", "unknown", {
+          error: `${diagnostic}omitted`,
+          nextAttemptAt: 123,
+          now: 0,
+        }),
+      ).toBe(true);
+      expect(db.getPendingGameCreation(game)).toMatchObject({
+        state: "unknown",
+        submission_lease_id: null,
+        submission_lease_expires_at: null,
+        last_error: diagnostic,
+        updated_at: 0,
+        next_attempt_at: 123,
+      });
+    });
+  });
+
   describe("resolvePendingGameCreation", () => {
     test("keeps a confirmed record that has recovery evidence on the automatic path", () => {
       db.savePendingGameCreation(
