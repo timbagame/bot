@@ -628,18 +628,16 @@ export const buildQuickAmountRows = (
   buttons: QuickAmountKeyboardButton[],
   columns = 2,
 ): QuickAmountKeyboardButton[][] => {
-  if (!Number.isFinite(columns) || columns <= 0) {
-    return [];
-  }
-
+  if (!Number.isFinite(columns)) return [];
   const normalizedColumns = Math.trunc(columns);
+  if (normalizedColumns < 1) return [];
+
   const rows: QuickAmountKeyboardButton[][] = [];
 
-  for (let i = 0; i < buttons.length; i += normalizedColumns) {
-    const row = buttons.slice(i, i + normalizedColumns);
-    if (row.length > 0) {
-      rows.push(row);
-    }
+  for (const offset of buttons.keys()) {
+    if (offset % normalizedColumns !== 0) continue;
+    const row = buttons.slice(offset, offset + normalizedColumns);
+    if (row.length > 0) rows.push(row);
   }
 
   return rows;
@@ -836,9 +834,8 @@ const buildWrapKeyboard = (
 
 const trimTrailingEmptyRows = (keyboard: InlineKeyboard): InlineKeyboard => {
   const rows = keyboard.inline_keyboard;
-  while (rows.length > 0 && (rows[rows.length - 1]?.length ?? 0) === 0) {
-    rows.pop();
-  }
+  const lastButtonRow = rows.findLastIndex((row) => (row?.length ?? 0) !== 0);
+  rows.splice(lastButtonRow + 1);
   return keyboard;
 };
 

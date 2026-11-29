@@ -751,10 +751,17 @@ test("buildQuickAmountRows rejects invalid column counts and truncates fractiona
   expect(buildQuickAmountRows(buttons, 0)).toEqual([]);
   expect(buildQuickAmountRows(buttons, -1)).toEqual([]);
   expect(buildQuickAmountRows(buttons, Number.NaN)).toEqual([]);
+  expect(buildQuickAmountRows(buttons, Infinity)).toEqual([]);
+  expect(buildQuickAmountRows(buttons, "2" as unknown as number)).toEqual([]);
+  expect(buildQuickAmountRows(buttons, 1)).toEqual(buttons.map((button) => [button]));
   expect(buildQuickAmountRows(buttons, 2.9).map((row) => row.map((b) => b.label))).toEqual([
     ["A", "B"],
     ["C"],
   ]);
+});
+
+test("buildQuickAmountRows refuses a width below one instead of looping", () => {
+  expect(buildQuickAmountRows([{ label: "A", callback: "a" }], 0.5)).toEqual([]);
 });
 
 test("buildQuickAmountKeyboard places non-empty extra rows before the percentages", () => {
@@ -844,6 +851,18 @@ describe("buildWalletActionMenu token selection", () => {
     expect(menu.keyboard.inline_keyboard).toEqual([
       [{ text: "Native 1.00", callback_data: "pick_native" }],
     ]);
+  });
+
+  test("returns no keyboard rows when every token action is filtered out", () => {
+    const menu = buildWalletActionMenu({
+      title: "Pick",
+      walletAddress: "wallet",
+      bodyLines: [],
+      balances,
+      formatters,
+      quickActions: { type: "token-select", actionPrefix: "pick_", limit: 0 },
+    });
+    expect(menu.keyboard.inline_keyboard).toEqual([]);
   });
 
   test("requires a wallet address and rejects unknown quick action types", () => {
