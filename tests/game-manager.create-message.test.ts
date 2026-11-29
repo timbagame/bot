@@ -1,10 +1,10 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, mock, spyOn } from "bun:test";
 import { GameManager } from "../src/utils/game";
 import { PublicKey } from "#solana";
+import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 function ctxStub(options: { videoError?: any } = {}) {
@@ -62,8 +62,8 @@ describe("GameManager.createGameMessage", () => {
       "coinflip",
       1_000_000_000,
       "@creator",
-      "Active",
       "TOK",
+      "Active",
     );
     expect(id).toBe(333);
     expect((ctx as any).__calls[0][0]).toBe("video");
@@ -106,8 +106,8 @@ describe("GameManager.createGameMessage", () => {
       "giveaway",
       1_000_000_000,
       "@creator",
-      "Active",
       "TOK",
+      "Active",
     );
     expect(id).toBe(333);
     expect((ctx as any).__calls[0][0]).toBe("video");
@@ -152,8 +152,8 @@ describe("GameManager.createGameMessage", () => {
       "coinflip",
       1_000_000_000,
       "@creator",
-      "Active",
       "TOK",
+      "Active",
     );
     expect(id).toBe(444);
     const calls = (ctx as any).__calls;
@@ -190,8 +190,8 @@ describe("GameManager.createGameMessage", () => {
       "coinflip",
       1_000_000_000,
       "@creator",
-      "Active",
       "TOK",
+      "Active",
     );
 
     const firstCall = (ctx as any).__calls[0];
@@ -199,5 +199,52 @@ describe("GameManager.createGameMessage", () => {
     expect(sentText.trim().length).toBeGreaterThan(0);
     expect(sentText).toContain("temporarily unavailable");
     expect(sentText).not.toContain("Submit");
+  });
+
+  test("stores the fallback card and recovers it once the missing account returns", async () => {
+    resetGM();
+    type GameDeps = Parameters<typeof GameManager.getInstance>;
+    const address = "BPFLoader4111111111111111111111111111111111";
+    let accountAvailable = false;
+    let status = "active";
+    const fetchNullable = mock(async (_address: PublicKey) => (accountAvailable ? {} : null));
+    const saveGameMessage = mock((_address: string, _messageId: number, _chatId: number) => {});
+    const program = { account: { game: { fetchNullable } } };
+    const wallet = { formatTokenBalance: (amount: number) => String(amount) };
+    const db = { getGame: () => ({ status }), saveGameMessage };
+    const manager = GameManager.getInstance(
+      program as unknown as GameDeps[0],
+      wallet as unknown as GameDeps[1],
+      db as unknown as GameDeps[2],
+    );
+    const fallback = ctxStub();
+    const ctx = { ...fallback, chat: { id: 3 } };
+    const recovered = Promise.withResolvers<void>();
+    const refresh = spyOn(manager, "updateGameMessageFromData").mockImplementation(async () => {
+      status = "completed";
+      recovered.resolve();
+    });
+    const timers = stubInstantTimers();
+    try {
+      const id = await manager.createGameMessage(ctx, address, "coinflip", 1_000, "Creator", "TOK");
+      expect(id).toBe(333);
+      const firstCall = fallback.__calls[0];
+      expect(firstCall[1].caption).toContain("temporarily unavailable");
+      expect(firstCall[1].reply_markup.inline_keyboard).toEqual([
+        [{ text: "🔁 Refresh", callback_data: `refresh_${address}` }],
+      ]);
+      expect(saveGameMessage.mock.calls).toEqual([[address, 333, 3]]);
+
+      accountAvailable = true;
+      await withinTestDeadline(recovered.promise, "game state recovery");
+      await Bun.sleep(0);
+      expect(refresh.mock.calls).toEqual([[ctx, address, "Active"]]);
+      expect(fetchNullable).toHaveBeenCalledTimes(2);
+      expect(timers.delays).toEqual([1_000]);
+    } finally {
+      timers.restore();
+      refresh.mockRestore();
+      resetGM();
+    }
   });
 });
