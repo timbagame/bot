@@ -13,15 +13,23 @@ export interface ExpiringCache<TValue> {
 
 class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
   private readonly entries = new Map<string, { value: TValue; expiresAt: number }>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly defaultTtlMs: number) {}
 
   setWithTTL(key: string, value: TValue, ttlMs: number = this.defaultTtlMs): void {
+    this.cancelTimer(key);
     const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : this.defaultTtlMs;
     this.entries.set(key, { value, expiresAt: Date.now() + ttl });
+    const timer = setTimeout(() => {
+      this.freshEntry(key);
+      this.timers.delete(key);
+    }, ttl);
+    if (typeof timer.unref === "function") timer.unref();
+    this.timers.set(key, timer);
   }
 
-  get(key: string): TValue | undefined {
+  private freshEntry(key: string): { value: TValue; expiresAt: number } | undefined {
     const entry = this.entries.get(key);
     if (!entry) {
       return undefined;
@@ -33,7 +41,11 @@ class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
       return undefined;
     }
 
-    return entry.value;
+    return entry;
+  }
+
+  get(key: string): TValue | undefined {
+    return this.freshEntry(key)?.value;
   }
 
   peek(key: string): TValue | undefined {
@@ -41,6 +53,7 @@ class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
   }
 
   delete(key: string): boolean {
+    this.cancelTimer(key);
     return this.entries.delete(key);
   }
 
@@ -49,7 +62,17 @@ class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
   }
 
   clear(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
     this.entries.clear();
+  }
+
+  private cancelTimer(key: string): void {
+    const timer = this.timers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      this.timers.delete(key);
+    }
   }
 }
 

@@ -1,8 +1,13 @@
 import { beforeEach, expect, spyOn, test } from "bun:test";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { resetTestDatabase } from "./helpers/database";
-import { attachBuyAlertFeed, createBuyAlertPublisher } from "../src/services/buy-alerts/publisher";
-import type { BuyEvent } from "../src/services/buy-alerts/types";
+import {
+  attachBuyAlertFeed,
+  createBuyAlertPublisher,
+  resolveBuyAlertMedia,
+} from "../src/services/buy-alerts/publisher";
+import type { BuyEvent, PairStats } from "../src/services/buy-alerts/types";
+import { CHAT_MEDIA_DISABLED_SENTINEL } from "../src/utils/constants";
 
 const TIMBA_MINT = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 
@@ -77,6 +82,11 @@ test("publisher rate-limits a noisy chat", async () => {
   const third = await publisher.publish(event({ signature: "c" }));
   expect(third.posted).toBe(0);
   expect(third.skipped).toContain("rate:-9");
+
+  clock = 60_999;
+  expect((await publisher.publish(event({ signature: "d" }))).skipped).toEqual(["rate:-9"]);
+  clock = 61_000;
+  expect((await publisher.publish(event({ signature: "e" }))).posted).toBe(1);
 });
 
 test("publisher watches only enabled-chat mints and can send a test", async () => {
@@ -330,7 +340,11 @@ test("publisher forgets delivered signatures after the deduplication TTL", async
   expect((await publisher.publish(event({ signature: "ttl-signature" }))).posted).toBe(1);
   expect((await publisher.publish(event({ signature: "ttl-signature" }))).posted).toBe(0);
 
-  clock += 60 * 60 * 1000 + 1;
+  clock += 3_599_999;
+  expect((await publisher.publish(event({ signature: "ttl-signature" }))).skipped).toEqual([
+    "duplicate",
+  ]);
+  clock += 1;
   expect((await publisher.publish(event({ signature: "ttl-signature" }))).posted).toBe(1);
   expect(sent).toBe(2);
 });
@@ -364,10 +378,7 @@ test("publisher treats a signature still being delivered as a duplicate", async 
   const chatDb = ChatDatabase.getInstance();
   chatDb.upsertChatBuyAlerts(-11, { enabled: true });
 
-  let releasePair!: () => void;
-  const pairGate = new Promise<null>((resolve) => {
-    releasePair = () => resolve(null);
-  });
+  const pairGate = Promise.withResolvers<null>();
   const sent: number[] = [];
   const publisher = createBuyAlertPublisher({
     chatDb,
@@ -375,14 +386,13 @@ test("publisher treats a signature still being delivered as a duplicate", async 
     sendHtml: async (chatId) => {
       sent.push(chatId);
     },
-    fetchPairStats: () => pairGate,
+    fetchPairStats: () => pairGate.promise,
   });
 
   const first = publisher.publish(event({ signature: "in-flight" }));
-  const concurrent = await publisher.publish(event({ signature: "in-flight" }));
-  expect(concurrent).toEqual({ posted: 0, skipped: ["duplicate"] });
-
-  releasePair();
+  const concurrent = publisher.publish(event({ signature: "in-flight" }));
+  pairGate.resolve(null);
+  expect(await concurrent).toEqual({ posted: 0, skipped: ["duplicate"] });
   expect(await first).toEqual({ posted: 1, skipped: [] });
   expect(sent).toEqual([-11]);
 });
@@ -398,7 +408,7 @@ test("publisher skips chats whose alerts were disabled after being listed", asyn
     chatDb: {
       getEnabledChatBuyAlerts: () => enabledSnapshot,
       getChatBuyAlerts: (chatId: number) => chatDb.getChatBuyAlerts(chatId),
-    } as unknown as ChatDatabase,
+    },
     tokenManager,
     sendHtml: async (chatId) => {
       sent.push(chatId);
@@ -411,6 +421,117 @@ test("publisher skips chats whose alerts were disabled after being listed", asyn
     skipped: [],
   });
   expect(sent).toEqual([]);
+});
+
+test("allows the exact lamport minimum but rejects missing and non-finite SOL sizes", async () => {
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-1, { enabled: true, min_sol_lamports: 1 });
+  const posted: string[] = [];
+  const publisher = createBuyAlertPublisher({
+    chatDb,
+    tokenManager,
+    fetchPairStats: async () => null,
+    sendHtml: async (_chatId, html) => {
+      posted.push(html);
+    },
+  });
+  for (const [index, solAmount] of [null, 0, -1, 0.5e-9, NaN, Infinity].entries()) {
+    expect(await publisher.publish(event({ signature: `dust-${index}`, solAmount }))).toEqual({
+      posted: 0,
+      skipped: ["dust:-1"],
+    });
+  }
+  expect(await publisher.publish(event({ signature: "at-minimum", solAmount: 1e-9 }))).toEqual({
+    posted: 1,
+    skipped: [],
+  });
+  expect(posted).toHaveLength(1);
+});
+
+test("preview uses the selected pool label, SOL conversion, and configured Telegram media", async () => {
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-1, { enabled: false, media_file_id: " video-id " });
+  const pair: PairStats = {
+    priceUsd: null,
+    marketCapUsd: null,
+    priceChangeH24: null,
+    url: null,
+    dexId: "Raydium CLMM",
+    quoteSymbol: "SOL",
+    pairAddress: null,
+    tokenName: null,
+  };
+  const sent: Array<{ html: string; media: unknown }> = [];
+  const publisher = createBuyAlertPublisher({
+    chatDb,
+    tokenManager,
+    fetchPairStats: async () => pair,
+    fetchSolPriceUsd: async () => 100,
+    sendHtml: async (_id, html, media) => {
+      sent.push({ html, media });
+    },
+  });
+  await publisher.sendTest(-1);
+  expect(sent).toEqual([
+    {
+      html: expect.stringContaining("Spent: <code>1.8998</code> SOL ($189.98)"),
+      media: { fileId: "video-id", mediaType: "video" },
+    },
+  ]);
+  expect(sent[0]?.html).toContain("Raydium AMM");
+  expect(sent[0]?.html).toContain("111111...1112");
+  chatDb.upsertChatBuyAlerts(-1, { media_file_id: CHAT_MEDIA_DISABLED_SENTINEL });
+  expect(resolveBuyAlertMedia(chatDb.getChatBuyAlerts(-1))).toBeNull();
+  expect(resolveBuyAlertMedia(null)).toBeNull();
+});
+
+test("refreshing a partially delivered signature does not block expiry of an older neighbor", async () => {
+  let now = 1_000;
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-1, { enabled: true });
+  const publisher = createBuyAlertPublisher({
+    chatDb,
+    tokenManager,
+    fetchPairStats: async () => null,
+    now: () => now,
+    sendHtml: async () => {},
+  });
+  expect((await publisher.publish(event({ signature: "old" }))).posted).toBe(1);
+  now += 15_000;
+  expect((await publisher.publish(event({ signature: "neighbor" }))).posted).toBe(1);
+  now += 15_000;
+  chatDb.upsertChatBuyAlerts(-2, { enabled: true });
+  expect((await publisher.publish(event({ signature: "old" }))).posted).toBe(1);
+  now = 3_616_000;
+  expect((await publisher.publish(event({ signature: "old" }))).skipped).toEqual(["duplicate"]);
+  expect((await publisher.publish(event({ signature: "neighbor" }))).posted).toBe(2);
+  now -= 5_000;
+  expect((await publisher.publish(event({ signature: "neighbor" }))).skipped).toEqual([
+    "duplicate",
+  ]);
+});
+
+test("sweeps an expired signature at the exact window boundary even when a different buy arrives", async () => {
+  let now = 1_000;
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-1, { enabled: true });
+  const publisher = createBuyAlertPublisher({
+    chatDb,
+    tokenManager,
+    fetchPairStats: async () => null,
+    now: () => now,
+    sendHtml: async () => {},
+  });
+  expect((await publisher.publish(event({ signature: "first" }))).posted).toBe(1);
+  now = 3_541_000;
+  expect((await publisher.publish(event({ signature: "minute-before" }))).posted).toBe(1);
+  now = 3_601_000;
+  expect((await publisher.publish(event({ signature: "boundary" }))).posted).toBe(1);
+  now -= 1;
+  expect((await publisher.publish(event({ signature: "first" }))).posted).toBe(1);
+  expect((await publisher.publish(event({ signature: "minute-before" }))).skipped).toEqual([
+    "duplicate",
+  ]);
 });
 
 test("attachBuyAlertFeed forwards trades and logs publish failures", async () => {

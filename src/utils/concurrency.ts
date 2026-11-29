@@ -8,7 +8,7 @@ export const mapWithConcurrency = async <TItem, TResult>(
 ): Promise<TResult[]> => {
   const safeLimit = Number.isFinite(limit) ? Math.trunc(limit) : 0;
   const workerCount = Math.min(items.length, Math.max(1, safeLimit));
-  const results: TResult[] = [];
+  const results = Array<TResult>(items.length);
   const entries = items.entries();
 
   const workers = Array.from({ length: workerCount }, async () => {

@@ -24,7 +24,7 @@ export function inferMaxPlayers(
     : amountArgIndex + 1; // amount, players
 
   const candidate = args[playersIndex];
-  if (candidate !== undefined) {
+  if (typeof candidate === "string") {
     const trimmed = candidate.trim();
     // Only accept pure integer strings (no decimals, no suffixes like "4x")
     if (/^\d+$/.test(trimmed)) {

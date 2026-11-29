@@ -58,6 +58,12 @@ describe("rememberSignature", () => {
     expect([...known]).toEqual(["b", "c"]);
     expect(rememberSignature(known, "c", 2)).toBe(false);
   });
+
+  test("an unspecified numeric limit does not evict known signatures", () => {
+    const known = new Set(["first"]);
+    expect(rememberSignature(known, "second", NaN)).toBe(true);
+    expect([...known]).toEqual(["first", "second"]);
+  });
 });
 
 describe("parseGeckoPoolTrade rejects unusable payloads", () => {
@@ -79,9 +85,39 @@ describe("parseGeckoPoolTrade rejects unusable payloads", () => {
     expect(
       parseGeckoPoolTrade(mint, trade("sig", undefined, { to_token_amount: "lots" })),
     ).toBeNull();
+    expect(parseGeckoPoolTrade(mint, trade("sig", undefined, { to_token_amount: 0 }))).toBeNull();
     // An unusable input amount only drops the SOL amount, not the whole buy.
     const event = parseGeckoPoolTrade(mint, trade("sig", undefined, { from_token_amount: "-1" }));
     expect(event).toMatchObject({ signature: "sig", solAmount: null, inputAmount: null });
+  });
+
+  test("requires a real signature and normalizes the wallet, mint, ticker, and venue", () => {
+    expect(parseGeckoPoolTrade(mint, trade("   "))).toBeNull();
+    expect(
+      parseGeckoPoolTrade(
+        mint,
+        trade(" sig ", undefined, {
+          tx_from_address: " fake-trader ",
+          from_token_address: ` ${WSOL_MINT} `,
+          to_token_address: ` ${mint} `,
+          from_token_amount: 2,
+          to_token_amount: "3",
+        }),
+        " Raydium CLMM ",
+        " SOL ",
+      ),
+    ).toEqual({
+      signature: "sig",
+      mint,
+      trader: "fake-trader",
+      solAmount: 2,
+      tokenAmount: 3,
+      inputAmount: 2,
+      inputSymbol: "SOL",
+      quoteSymbol: "SOL",
+      dex: "raydium",
+      dexId: "Raydium CLMM",
+    });
   });
 });
 
@@ -91,6 +127,27 @@ describe("pool trade poller", () => {
     minRequestIntervalMs: 0,
     now: () => 0,
   };
+
+  test("includes the exact watch start boundary but skips earlier and undated buys", async () => {
+    const start = Date.parse("2026-09-03T20:00:00Z");
+    const observed: string[] = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        now: () => start,
+        fetchPoolStats: async () => [pool(" p0 "), pool("p0"), pool(" ")],
+        fetchTrades: async () => ({
+          data: [trade("boundary", start), trade("undated"), trade("before", start - 1)],
+        }),
+      }),
+    );
+    poller.onTrade(({ signature }) => {
+      observed.push(signature);
+    });
+    poller.setMints([` ${mint} `, mint, " "]);
+    await poller.pollNow();
+    expect(observed).toEqual(["boundary"]);
+  });
 
   test("a throwing error handler is logged and does not break polling", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});

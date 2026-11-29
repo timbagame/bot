@@ -30,8 +30,8 @@ export function parseRetryAfterMs(value: string | null, nowMs = Date.now()): num
   if (!normalized) return null;
 
   const seconds = Number(normalized);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.round(seconds * 1_000);
+  if (Number.isFinite(seconds)) {
+    return seconds < 0 ? null : Math.round(seconds * 1_000);
   }
 
   const retryAt = Date.parse(normalized);
@@ -58,11 +58,8 @@ export function rememberSignature(
     return false;
   }
   known.add(signature);
-  while (known.size > max) {
-    const oldest = known.values().next().value;
-    if (oldest == null) {
-      break;
-    }
+  for (const oldest of known) {
+    if (!(known.size > max)) break;
     known.delete(oldest);
   }
   return true;
@@ -94,8 +91,7 @@ const geckoTradesResponseSchema = z
   .passthrough();
 
 function parseFiniteNumber(value: number | string | undefined): number | null {
-  if (value == null) return null;
-  const numeric = typeof value === "number" ? value : Number(value);
+  const numeric = Number(value ?? NaN);
   if (!Number.isFinite(numeric) || numeric < 0) {
     return null;
   }
@@ -119,6 +115,7 @@ export function parseGeckoPoolTrade(
   }
 
   const attrs = parsed.data.attributes;
+  const signature = attrs.tx_hash.trim();
   const toMint = (attrs.to_token_address ?? "").trim();
   const fromMint = (attrs.from_token_address ?? "").trim();
   if (toMint !== mint) {
@@ -128,34 +125,25 @@ export function parseGeckoPoolTrade(
   const trader = (attrs.tx_from_address ?? "").trim();
   const tokenAmount = parseFiniteNumber(attrs.to_token_amount);
   const fromAmount = parseFiniteNumber(attrs.from_token_amount);
-  if (!trader || tokenAmount == null || tokenAmount <= 0) {
+  if (!signature || !trader || tokenAmount == null || tokenAmount <= 0) {
     return null;
   }
 
   const solAmount = isSolMint(fromMint) && fromAmount != null && fromAmount > 0 ? fromAmount : null;
+  const symbol = inputSymbol?.trim() || (isSolMint(fromMint) ? "SOL" : null);
 
   return {
-    signature: attrs.tx_hash.trim(),
+    signature,
     mint,
     trader,
     solAmount,
     inputAmount: fromAmount,
-    inputSymbol: inputSymbol?.trim() || (isSolMint(fromMint) ? "SOL" : null),
+    inputSymbol: symbol,
     tokenAmount,
     dex: mapDexFromPool(dexId),
     dexId: dexId?.trim() || null,
-    quoteSymbol: inputSymbol?.trim() || (isSolMint(fromMint) ? "SOL" : null),
+    quoteSymbol: symbol,
   };
-}
-
-async function withTimeout<T>(factory: (signal: AbortSignal) => Promise<T>, timeoutMs: number) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await factory(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export type PoolTradePollerOptions = {
@@ -171,14 +159,13 @@ export type PoolTradePollerOptions = {
 };
 
 async function fetchGeckoTrades(pairAddress: string): Promise<unknown> {
-  const response = await withTimeout(
-    (signal) =>
-      fetch(`${GECKO_POOL_TRADES_URL}/${encodeURIComponent(pairAddress)}/trades`, {
-        method: "GET",
-        headers: { accept: "application/json" },
-        signal,
-      }),
-    TRADE_FETCH_TIMEOUT_MS,
+  const response = await fetch(
+    `${GECKO_POOL_TRADES_URL}/${encodeURIComponent(pairAddress)}/trades`,
+    {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(TRADE_FETCH_TIMEOUT_MS),
+    },
   );
   if (response.status === 429) {
     throw new GeckoRateLimitError(parseRetryAfterMs(response.headers.get("retry-after")));

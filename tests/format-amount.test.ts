@@ -110,6 +110,23 @@ test.each<[string, number | bigint | string, number, FormatOptions, string]>([
   ["negative decimal string truncates to negative zero", "-0.9", 2, {}, "-0"],
   ["positive decimal string truncates to zero", "+0.9", 2, {}, "0"],
   ["no token decimals", 123n, 0, { trim: false }, "123"],
+  ["a scale below one retains the zero integer placeholder", 25n, 0.5, {}, "0"],
+  ["a trailing minus is not a sign prefix", "12-", 0, {}, "NaN"],
+  ["a trailing plus is not a sign prefix", "12+", 0, {}, "NaN"],
+  [
+    "fractional precision truncates display width without rounding",
+    199n,
+    2,
+    { maxFractionDigits: 1.5 },
+    "1.9",
+  ],
+  [
+    "an unspecified numeric precision does not erase the whole amount",
+    -199n,
+    2,
+    { maxFractionDigits: NaN },
+    "-1",
+  ],
   ["below the whole-unit rounding boundary", 149n, 2, { maxFractionDigits: 0 }, "1"],
   ["at the whole-unit rounding boundary", 150n, 2, { maxFractionDigits: 0 }, "2"],
   [

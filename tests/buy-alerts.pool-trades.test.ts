@@ -49,6 +49,10 @@ test("parseGeckoPoolTrade skips trades whose output is another mint", () => {
 test("parseRetryAfterMs accepts seconds and HTTP dates", () => {
   const now = Date.parse("2026-09-03T20:00:00.000Z");
   expect(parseRetryAfterMs("30", now)).toBe(30_000);
+  expect(parseRetryAfterMs(" 0.125 ", now)).toBe(125);
+  expect(parseRetryAfterMs("0", now)).toBe(0);
+  expect(parseRetryAfterMs("-1", now)).toBeNull();
+  expect(parseRetryAfterMs("Thu, 03 Sep 2026 19:59:59 GMT", now)).toBe(0);
   expect(parseRetryAfterMs("Thu, 03 Sep 2026 20:00:45 GMT", now)).toBe(45_000);
   expect(parseRetryAfterMs("invalid", now)).toBeNull();
 });
@@ -575,6 +579,9 @@ describe("pool trade poller defaults", () => {
   };
 
   test("fetches GeckoTerminal trades for the encoded pool address", async () => {
+    const deadline = new AbortController();
+    const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    spies.push(timeout);
     const calls = stubFetch(() => Response.json({ data: [geckoBuy] }));
     const received: BuyEvent[] = [];
     const poller = createPoolTradePoller({
@@ -592,7 +599,9 @@ describe("pool trade poller defaults", () => {
       "https://api.geckoterminal.com/api/v2/networks/solana/pools/pair%2Fwith%20space/trades",
     );
     expect(calls[0]!.init.headers).toEqual({ accept: "application/json" });
-    expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+    expect(calls[0]!.init.signal).toBe(deadline.signal);
+    expect(calls[0]!.init.method).toBe("GET");
+    expect(timeout).toHaveBeenCalledWith(5000);
     // The first snapshot only primes the pool.
     expect(received).toEqual([]);
   });

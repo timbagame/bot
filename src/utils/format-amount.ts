@@ -78,19 +78,19 @@ export function formatAmount(
 
   // Always reserve at least one digit before the decimal point.
   const padded = digits.padStart(decimals + 1, "0");
-  const integerEnd = padded.length - decimals;
+  let integerPart = decimals === 0 ? padded : padded.slice(0, -decimals) || "0";
+  const fractional = decimals === 0 ? "" : padded.slice(-decimals);
   const desired = Math.max(0, Math.min(maxFractionDigits, decimals));
-  const roundAt = integerEnd + desired;
-  const shown = padded.slice(0, roundAt);
-  // An absent next digit is NaN, so it does not trigger rounding.
-  const rounded =
-    Number(padded[roundAt]) >= 5
-      ? (BigInt(shown) + 1n).toString().padStart(desired + 1, "0")
-      : shown;
-  const split = rounded.length - desired;
-  const fractional = rounded.slice(split);
-  const fractionalOut = trim ? fractional.replace(/0+$/, "") : fractional;
-  return sign + rounded.slice(0, split) + (fractionalOut ? "." + fractionalOut : "");
+  let fractionalOut = fractional.slice(0, desired);
+  if ((fractional[desired] ?? "") >= "5") {
+    const width = fractionalOut.length;
+    const rounded = (BigInt(integerPart + fractionalOut) + 1n).toString().padStart(width + 1, "0");
+    const split = rounded.length - width;
+    integerPart = rounded.slice(0, split);
+    fractionalOut = rounded.slice(split);
+  }
+  if (trim) fractionalOut = fractionalOut.replace(/0+$/, "");
+  return sign + integerPart + (fractionalOut ? "." + fractionalOut : "");
 }
 
 export function formatTokenDisplay(value: number, options: FormatTokenDisplayOptions = {}): string {
@@ -184,7 +184,7 @@ export function formatUsdValue(value: number, options: FormatUsdValueOptions = {
   return approximate ? `≈ $${formatted}` : formatted;
 }
 
-function trimFixed(value: string): string {
+export function trimFixed(value: string): string {
   // toFixed uses exponential notation for large numbers. Do not trim its exponent.
   return value.includes("e") ? value : value.replace(/0+$/, "").replace(/\.$/, "");
 }

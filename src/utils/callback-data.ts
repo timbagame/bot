@@ -65,6 +65,7 @@ const decodeSigned = (value: string | undefined): number | null => {
 };
 
 const normalizeAmount = (amount: string): { digits: bigint; scale: number } | null => {
+  if (typeof amount !== "string") return null;
   const trimmed = amount.trim();
   if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const decimalPoint = trimmed.indexOf(".");

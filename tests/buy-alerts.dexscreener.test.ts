@@ -1,4 +1,5 @@
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, mock, setSystemTime, spyOn, test } from "bun:test";
+import type { FetchLike } from "../src/types";
 import {
   fetchDexScreenerPairStats,
   fetchDexScreenerPoolStats,
@@ -6,6 +7,108 @@ import {
   selectSolanaPairs,
   __test_clearDexScreenerCache,
 } from "../src/services/buy-alerts/dexscreener";
+
+const wirePair = {
+  chainId: "SOLANA",
+  dexId: " raydium ",
+  url: " https://dexscreener.com/solana/pair ",
+  pairAddress: " pair-old ",
+  priceUsd: "0.01",
+  fdv: "1234.5",
+  priceChange: { h24: "-7" },
+  liquidity: { usd: "100" },
+  baseToken: { address: " mint ", name: " ", symbol: " TOKEN " },
+  quoteToken: { address: " usdc ", symbol: " USDC " },
+};
+
+test("normalizes the provider fields and uses FDV when market cap is absent", () => {
+  const [stats] = selectSolanaPairs(
+    [
+      { ...wirePair, chainId: undefined, pairAddress: "missing-chain" },
+      { chainId: "solana", baseToken: {}, quoteToken: {}, pairAddress: "unrelated" },
+      { chainId: "solana", quoteToken: {}, pairAddress: "unmatched" },
+      wirePair,
+      { chainId: "solana", baseToken: { address: "mint" }, pairAddress: "no-counter" },
+    ],
+    " mint ",
+  );
+  expect(stats).toEqual({
+    priceUsd: 0.01,
+    marketCapUsd: 1234.5,
+    priceChangeH24: -7,
+    url: "https://dexscreener.com/solana/pair",
+    dexId: "raydium",
+    pairAddress: "pair-old",
+    quoteSymbol: "USDC",
+    tokenName: "TOKEN",
+  });
+  expect(selectSolanaPairs([wirePair], " usdc ")).toEqual([
+    {
+      priceUsd: null,
+      marketCapUsd: null,
+      priceChangeH24: null,
+      url: "https://dexscreener.com/solana/pair",
+      dexId: "raydium",
+      pairAddress: "pair-old",
+      quoteSymbol: "TOKEN",
+      tokenName: "USDC",
+    },
+  ]);
+});
+
+test("keeps a stale provider result when a fresh payload uses the wrong field shape", async () => {
+  __test_clearDexScreenerCache();
+  const start = new Date("2026-01-01T00:00:00Z");
+  setSystemTime(start);
+  try {
+    const previous = await fetchDexScreenerPoolStats("mint", async () =>
+      Response.json({ pairs: [wirePair] }),
+    );
+    expect(previous).toHaveLength(1);
+    setSystemTime(new Date(start.getTime() + 31_000));
+    for (const broken of [
+      { pairs: "not an array" },
+      ...[
+        { fdv: true },
+        { liquidity: { usd: true } },
+        { priceChange: { h24: [] } },
+        { quoteToken: { address: 4 } },
+        { baseToken: { name: 4 } },
+      ].map((patch) => ({
+        pairs: [{ ...wirePair, pairAddress: "bad-new-pair", ...patch }],
+      })),
+    ]) {
+      expect(await fetchDexScreenerPoolStats("mint", async () => Response.json(broken))).toEqual(
+        previous,
+      );
+    }
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("opens the exact pool URL with a deadline and cache clear forces a fresh request", async () => {
+  __test_clearDexScreenerCache();
+  const controller = new AbortController();
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+  const fetcher = mock<FetchLike>(async () => Response.json({ pairs: [wirePair] }));
+  try {
+    expect(await fetchDexScreenerPoolStats(" mint ", fetcher)).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledWith("https://api.dexscreener.com/latest/dex/tokens/mint", {
+      method: "GET",
+      signal: controller.signal,
+    });
+    expect(timeout).toHaveBeenCalledWith(5000);
+    expect(await fetchDexScreenerPoolStats("mint", fetcher)).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    __test_clearDexScreenerCache();
+    fetcher.mockImplementation(async () => Response.json({ pairs: null }));
+    expect(await fetchDexScreenerPoolStats("mint", fetcher)).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    timeout.mockRestore();
+  }
+});
 
 test("selectSolanaPair prefers the highest-liquidity Solana pair", () => {
   const stats = selectSolanaPair([

@@ -1,4 +1,10 @@
-import { copyableHtml, escapeHtml, formatRate, formatUsdValue } from "../../utils/format-amount";
+import {
+  copyableHtml,
+  escapeHtml,
+  formatRate,
+  formatUsdValue,
+  trimFixed,
+} from "../../utils/format-amount";
 import { NetworkDetector } from "../../utils/network-detector";
 import type { BuyDex, BuyEvent, PairStats } from "./types";
 
@@ -9,40 +15,28 @@ export type FormatBuyAlertInput = {
   solPriceUsd?: number | null;
 };
 
-function formatSolAmount(sol: number): string {
-  if (!Number.isFinite(sol) || sol <= 0) {
-    return "0";
-  }
-  const formatted = sol.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-  return formatted || "0";
-}
+const positiveFinite = (value: number | null | undefined): value is number =>
+  Number.isFinite(value) && (value ?? 0) > 0;
 
 export function formatMarketCapUsd(value: number): string {
   if (!Number.isFinite(value) || value <= 0) {
     return "";
   }
 
-  const abs = Math.abs(value);
-  const format = (scaled: number, suffix: string) => {
-    const text = scaled.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
-    return `${text}${suffix}`;
-  };
+  const format = (scaled: number, suffix: string) => `${trimFixed(scaled.toFixed(2))}${suffix}`;
 
-  if (abs >= 1_000_000_000) return format(value / 1_000_000_000, "B");
-  if (abs >= 1_000_000) return format(value / 1_000_000, "M");
-  if (abs >= 1_000) return format(value / 1_000, "K");
+  if (value >= 1_000_000_000) return format(value / 1_000_000_000, "B");
+  if (value >= 1_000_000) return format(value / 1_000_000, "M");
+  if (value >= 1_000) return format(value / 1_000, "K");
   return format(value, "");
 }
 
 export function formatBuyTokenAmount(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) {
-    return "0";
-  }
-  return formatMarketCapUsd(value);
+  return formatMarketCapUsd(value) || "0";
 }
 
 function format24hChange(value: number): string {
-  const abs = Math.abs(value).toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+  const abs = trimFixed(Math.abs(value).toFixed(2));
   if (value > 0) return `+${abs}%`;
   if (value < 0) return `-${abs}%`;
   return "0%";
@@ -60,17 +54,17 @@ export function dexMark(dex: BuyDex, dexId?: string | null): string {
 }
 
 export function dexLabel(dex: BuyDex, dexId?: string | null): string {
-  const fromPair = dexId?.trim().toLowerCase() ?? "";
-  if (fromPair.startsWith("raydium")) return "Raydium AMM";
+  const original = dexId?.trim();
+  const fromPair = original?.toLowerCase();
+  if (fromPair?.startsWith("raydium")) return "Raydium AMM";
   if (fromPair === "pumpswap" || fromPair === "pump-amm") return "PumpSwap";
   if (fromPair === "pumpfun" || fromPair === "pump") return "Pump.fun";
-  if (fromPair === "meteora" || fromPair.startsWith("meteora")) return "Meteora";
+  if (fromPair?.startsWith("meteora")) return "Meteora";
   if (fromPair === "orca" || fromPair === "whirlpool") return "Orca";
   if (fromPair === "jupiter") return "Jupiter";
   if (dex === "raydium") return "Raydium AMM";
   if (dex === "pump") return "Pump.fun";
-  if (fromPair) return dexId!.trim();
-  return "Unknown";
+  return original || "Unknown";
 }
 
 function linkedLabel(url: string | null, label: string): string {
@@ -95,11 +89,6 @@ export function formatBuyAlertMessage({
   const walletLabel = formatWalletLabel(event.trader);
   const walletUrl = NetworkDetector.buildSolscanAccountUrl(event.trader);
   const txUrl = NetworkDetector.buildSolscanTxUrl(event.signature);
-  const spentSol = formatSolAmount(event.solAmount ?? 0);
-  const spentUsd =
-    solPriceUsd && solPriceUsd > 0 && event.solAmount != null && event.solAmount > 0
-      ? formatUsdValue(event.solAmount * solPriceUsd)
-      : null;
   const gotAmount = formatBuyTokenAmount(event.tokenAmount);
   const quote = escapeHtml(
     event.quoteSymbol?.trim() || event.inputSymbol?.trim() || pair?.quoteSymbol || "Unknown",
@@ -109,11 +98,13 @@ export function formatBuyAlertMessage({
   const mark = dexMark(event.dex, sourceDexId);
 
   let spentLine = "Spent: Unknown";
-  if (event.solAmount != null && event.solAmount > 0) {
-    spentLine = spentUsd
-      ? `Spent: ${copyableHtml(spentSol)} SOL ($${escapeHtml(spentUsd)})`
-      : `Spent: ${copyableHtml(spentSol)} SOL`;
-  } else if (event.inputAmount != null && event.inputAmount > 0) {
+  if (positiveFinite(event.solAmount)) {
+    const spentSol = trimFixed(event.solAmount.toFixed(4));
+    spentLine = `Spent: ${copyableHtml(spentSol)} SOL`;
+    if (positiveFinite(solPriceUsd)) {
+      spentLine += ` ($${escapeHtml(formatUsdValue(event.solAmount * solPriceUsd))})`;
+    }
+  } else if (positiveFinite(event.inputAmount)) {
     const inputAmount = formatBuyTokenAmount(event.inputAmount);
     const inputSymbol = event.inputSymbol?.trim();
     spentLine = inputSymbol
@@ -131,13 +122,13 @@ export function formatBuyAlertMessage({
   ];
 
   const priceBits: string[] = [];
-  if (pair?.priceUsd && pair.priceUsd > 0) {
+  if (positiveFinite(pair?.priceUsd)) {
     priceBits.push(`$${escapeHtml(formatRate(pair.priceUsd))}`);
   }
   if (txUrl) {
     priceBits.push(linkedLabel(txUrl, "[Txn]"));
   }
-  if (priceBits.length > 0) {
+  if (priceBits.length) {
     lines.push(`Price: ${priceBits.join(" | ")}`);
   }
 
@@ -145,7 +136,7 @@ export function formatBuyAlertMessage({
     lines.push("New Holder!");
   }
 
-  const marketCap = pair?.marketCapUsd ? formatMarketCapUsd(pair.marketCapUsd) : "";
+  const marketCap = formatMarketCapUsd(pair?.marketCapUsd ?? 0);
   if (marketCap) {
     lines.push(`📈 MarketCap: $${escapeHtml(marketCap)}`);
   }

@@ -1,8 +1,67 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { createExpiringCache } from "../src/utils/expiring-cache";
 
 test.each([0, -1, NaN, Infinity])("rejects invalid default TTL %p", (ttl) => {
   expect(() => createExpiringCache<string>(ttl)).toThrow("positive default TTL");
+});
+
+test("expiry is permanent after the timer fires even if the clock rolls back before the first read", () => {
+  vi.useFakeTimers({ now: 1_000 });
+  try {
+    const cache = createExpiringCache<number>(20);
+    cache.setWithTTL("price", 42);
+    vi.advanceTimersByTime(20);
+    const clock = spyOn(Date, "now").mockReturnValue(1_010);
+    try {
+      expect(cache.get("price")).toBeUndefined();
+      expect(cache.peek("price")).toBe(42);
+    } finally {
+      clock.mockRestore();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("replacing, deleting, and clearing cache entries cancel pending timers", () => {
+  vi.useFakeTimers({ now: 1_000 });
+  try {
+    const cache = createExpiringCache<number>(20);
+    cache.setWithTTL("a", 1);
+    cache.setWithTTL("a", 2, 50);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(20);
+    expect(cache.get("a")).toBe(2);
+    cache.delete("a");
+    expect(vi.getTimerCount()).toBe(0);
+    cache.setWithTTL("b", 1);
+    cache.setWithTTL("c", 2);
+    cache.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a real expiry timer does not keep the process alive", () => {
+  const schedule = spyOn(globalThis, "setTimeout");
+  const cache = createExpiringCache<number>(60_000);
+  try {
+    cache.setWithTTL("key", 1);
+    const timer = schedule.mock.results[0]?.value;
+    if (
+      !timer ||
+      typeof timer !== "object" ||
+      !("hasRef" in timer) ||
+      typeof timer.hasRef !== "function"
+    ) {
+      throw new Error("Expected a real Bun timer");
+    }
+    expect(timer.hasRef()).toBe(false);
+  } finally {
+    cache.clear();
+    schedule.mockRestore();
+  }
 });
 
 describe("ExpiringCache", () => {
