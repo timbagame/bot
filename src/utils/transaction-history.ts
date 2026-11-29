@@ -515,7 +515,7 @@ export class TransactionHistory extends BaseDatabase {
           record.status,
           record.timestamp,
           record.network || "mainnet",
-          record.block_height || null,
+          record.block_height ?? null,
         ],
         "adding transaction record",
       );
@@ -543,7 +543,7 @@ export class TransactionHistory extends BaseDatabase {
         `UPDATE transaction_history
         SET status = ?, block_height = ?, updated_at = CURRENT_TIMESTAMP
         WHERE signature = ?`,
-        [status, blockHeight || null, signature],
+        [status, blockHeight ?? null, signature],
         "updating transaction status",
       );
       console.log(`🔄 Updated transaction ${signature} status to ${status}`);

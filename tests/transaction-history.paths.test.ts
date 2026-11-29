@@ -207,6 +207,31 @@ describe("swap finance evidence", () => {
 });
 
 describe("TransactionHistory error handling", () => {
+  test("keeps block height zero distinct from an unknown height on insert and update", () => {
+    const db = TransactionHistory.getInstance();
+    db.addTransaction(record("known-at-insert", { block_height: 0 }));
+    db.addTransaction(record("known-at-update", { status: "PENDING" }));
+    db.addTransaction(record("still-unknown"));
+    db.updateTransactionStatus("known-at-update", "SUCCESS", 0);
+    const rows = withRawDatabase((raw) =>
+      raw
+        .query<
+          {
+            signature: string;
+            status: string;
+            block_height: number | null;
+          },
+          []
+        >("SELECT signature, status, block_height FROM transaction_history ORDER BY signature")
+        .all(),
+    );
+    expect(rows).toEqual([
+      { signature: "known-at-insert", status: "SUCCESS", block_height: 0 },
+      { signature: "known-at-update", status: "SUCCESS", block_height: 0 },
+      { signature: "still-unknown", status: "SUCCESS", block_height: null },
+    ]);
+  });
+
   test("addTransaction logs and rethrows on a duplicate signature", () => {
     const db = TransactionHistory.getInstance();
     db.addTransaction(record("dup-sig"));
@@ -232,16 +257,34 @@ describe("TransactionHistory error handling", () => {
     });
 
     test("history readers fall back to empty results and zero counts", () => {
+      expect(db.getUserHistory("user-f")).toEqual([]);
+      expect(loggedErrors()).toContain(
+        "[TransactionHistory DB] Error during getting user history:",
+      );
+      expect(loggedErrors()).toContain("Error getting user history:");
+
       expect(db.getUserHistoryByType("user-f", "BUY")).toEqual([]);
+      expect(loggedErrors()).toContain(
+        "[TransactionHistory DB] Error during getting user history by type:",
+      );
       expect(loggedErrors()).toContain("Error getting user history by type:");
 
       expect(db.getUserTransactionCount("user-f")).toBe(0);
+      expect(loggedErrors()).toContain(
+        "[TransactionHistory DB] Error during getting transaction count:",
+      );
       expect(loggedErrors()).toContain("Error getting transaction count:");
 
       expect(db.getRecentTransactions(5)).toEqual([]);
+      expect(loggedErrors()).toContain(
+        "[TransactionHistory DB] Error during getting recent transactions:",
+      );
       expect(loggedErrors()).toContain("Error getting recent transactions:");
 
       expect(db.cleanOldTransactions(1)).toBe(0);
+      expect(loggedErrors()).toContain(
+        "[TransactionHistory DB] Error during cleaning old transactions:",
+      );
       expect(loggedErrors()).toContain("Error cleaning old transactions:");
     });
   });
