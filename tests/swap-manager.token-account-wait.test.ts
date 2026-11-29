@@ -1,22 +1,40 @@
-import { describe, expect, spyOn, test, vi } from "bun:test";
+import { describe, expect, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { SwapManager } from "../src/utils/swap-manager";
+import { mockDateNowWithReadLimit } from "./helpers/timers";
 
 const WSOL = "So11111111111111111111111111111111111111112";
 
-const createSwapManager = (connection: any, walletOverrides: Record<string, any> = {}) => {
+const createSwapManager = (
+  connection: any,
+  walletOverrides: Record<string, any> = {},
+  advanceClock?: (milliseconds: number) => void,
+) => {
   const wallet = { getConnection: () => connection, ...walletOverrides } as any;
   const sm = new SwapManager(connection, wallet, {} as any);
   const sleeps: number[] = [];
   Reflect.set(sm, "sleep", async (ms: number) => {
     sleeps.push(ms);
+    advanceClock?.(ms);
   });
   return { sm, sleeps, wallet };
 };
 
+const mockPollingClock = () => {
+  let now = 1_000_000;
+  const clock = mockDateNowWithReadLimit(() => now);
+  return {
+    advance: (ms: number) => {
+      now += ms;
+    },
+    restore: () => clock.mockRestore(),
+  };
+};
+
 describe("SwapManager token-account setup wait", () => {
   const account = { data: new Uint8Array() };
-  const keys = [new PublicKey("11111111111111111111111111111111"), new PublicKey(WSOL)];
+  const firstKey = new PublicKey("11111111111111111111111111111111");
+  const keys = [firstKey, new PublicKey(WSOL)];
 
   test.each([
     ["empty", []],
@@ -33,23 +51,27 @@ describe("SwapManager token-account setup wait", () => {
       ): Promise<readonly (typeof account | null | undefined)[]> => [account, account],
     );
     getMultipleAccountsInfo.mockResolvedValueOnce(incomplete);
-    const { sm, sleeps } = createSwapManager({ getMultipleAccountsInfo });
+    const clock = mockPollingClock();
+    const { sm, sleeps } = createSwapManager({ getMultipleAccountsInfo }, {}, clock.advance);
+    try {
+      await sm["waitForTokenAccounts"](keys);
 
-    await sm["waitForTokenAccounts"](keys);
-
-    expect(getMultipleAccountsInfo.mock.calls).toEqual([
-      [keys, "confirmed"],
-      [keys, "confirmed"],
-    ]);
-    expect(sleeps).toEqual([250]);
+      expect(getMultipleAccountsInfo.mock.calls).toEqual([
+        [keys, "confirmed"],
+        [keys, "confirmed"],
+      ]);
+      expect(sleeps).toEqual([250]);
+    } finally {
+      clock.restore();
+    }
   });
 
   test("stops a hung lookup at the 2-second visibility deadline", async () => {
     vi.useFakeTimers();
-    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const clock = mockPollingClock();
     const pending = Promise.withResolvers<(typeof account)[]>();
     const getMultipleAccountsInfo = vi.fn(() => pending.promise);
-    const { sm, sleeps } = createSwapManager({ getMultipleAccountsInfo });
+    const { sm, sleeps } = createSwapManager({ getMultipleAccountsInfo }, {}, clock.advance);
     const outcomes: unknown[] = [];
     const flush = async () => {
       for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
@@ -59,11 +81,11 @@ describe("SwapManager token-account setup wait", () => {
         () => outcomes.push("done"),
         (error: unknown) => outcomes.push(error),
       );
-      now.mockReturnValue(1_001_999);
+      clock.advance(1_999);
       vi.advanceTimersByTime(1_999);
       await flush();
       expect(outcomes).toEqual([]);
-      now.mockReturnValue(1_002_000);
+      clock.advance(1);
       vi.advanceTimersByTime(1);
       await flush();
       expect(outcomes).toEqual(["done"]);
@@ -72,7 +94,7 @@ describe("SwapManager token-account setup wait", () => {
     } finally {
       pending.resolve([account, account]);
       await flush();
-      now.mockRestore();
+      clock.restore();
       vi.useRealTimers();
     }
   });
@@ -87,7 +109,12 @@ describe("SwapManager token-account setup wait", () => {
       }),
     };
     const sendAndConfirmWithResubmits = vi.fn(async () => "SETUP_SIG");
-    const { sm, sleeps } = createSwapManager(connection, { sendAndConfirmWithResubmits });
+    const clock = mockPollingClock();
+    const { sm, sleeps } = createSwapManager(
+      connection,
+      { sendAndConfirmWithResubmits },
+      clock.advance,
+    );
     Reflect.set(
       sm,
       "createTokenAccountsIfNeeded",
@@ -97,55 +124,57 @@ describe("SwapManager token-account setup wait", () => {
       },
     );
 
-    const user = await Keypair.generate();
-    await expect(
-      sm.executeJupiterSwap(
-        {
-          inputMint: WSOL,
-          outputMint: created.toBase58(),
-          amount: "1",
-          userKeypair: user,
-        } as any,
-        {
-          inputMint: WSOL,
-          outputMint: created.toBase58(),
-          inputAmountRaw: "1",
-          providerQuote: {} as any,
-          providerQuoteTimestamp: 0,
-        } as any,
-      ),
-    ).rejects.toThrow("quote expired");
+    try {
+      const user = await Keypair.generate();
+      await expect(
+        sm.executeJupiterSwap(
+          {
+            inputMint: WSOL,
+            outputMint: created.toBase58(),
+            amount: "1",
+            userKeypair: user,
+          } as any,
+          {
+            inputMint: WSOL,
+            outputMint: created.toBase58(),
+            inputAmountRaw: "1",
+            providerQuote: {} as any,
+            providerQuoteTimestamp: 0,
+          } as any,
+        ),
+      ).rejects.toThrow("quote expired");
 
-    expect(sendAndConfirmWithResubmits).toHaveBeenCalledTimes(1);
-    expect(connection.getMultipleAccountsInfo).toHaveBeenCalledTimes(2);
-    expect(connection.getMultipleAccountsInfo.mock.calls[0] as unknown[]).toEqual([
-      [created],
-      "confirmed",
-    ]);
-    expect(sleeps).toEqual([250]);
+      expect(sendAndConfirmWithResubmits).toHaveBeenCalledTimes(1);
+      expect(connection.getMultipleAccountsInfo).toHaveBeenCalledTimes(2);
+      expect(connection.getMultipleAccountsInfo.mock.calls[0] as unknown[]).toEqual([
+        [created],
+        "confirmed",
+      ]);
+      expect(sleeps).toEqual([250]);
+    } finally {
+      clock.restore();
+    }
   });
 
   test("gives up at the deadline and keeps polling through RPC errors", async () => {
-    const nowSpy = vi.spyOn(Date, "now");
-    let now = 1_000_000;
-    nowSpy.mockImplementation(() => now);
+    const clock = mockPollingClock();
     try {
       let calls = 0;
       const connection = {
         getMultipleAccountsInfo: vi.fn(async () => {
           calls += 1;
-          now += 900;
+          clock.advance(calls === 1 ? 900 : 750);
           if (calls === 1) throw new Error("rpc hiccup");
           return [null];
         }),
       };
-      const { sm, sleeps } = createSwapManager(connection);
-      await (sm as any).waitForTokenAccounts([(await Keypair.generate()).publicKey]);
+      const { sm, sleeps } = createSwapManager(connection, {}, clock.advance);
+      await sm["waitForTokenAccounts"]([firstKey]);
 
-      expect(calls).toBe(3);
-      expect(sleeps).toEqual([250, 200]);
+      expect(calls).toBe(2);
+      expect(sleeps).toEqual([250, 100]);
     } finally {
-      nowSpy.mockRestore();
+      clock.restore();
     }
   });
 
