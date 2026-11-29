@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Bot } from "grammy";
 import {
   createChatDefaultsModule,
@@ -12,6 +12,7 @@ import { resetTestDatabase } from "./helpers/database";
 import {
   clearAllInputSessions,
   findInputSession,
+  getInputSession,
   type InputSessionState,
 } from "../src/utils/user-state";
 
@@ -1751,6 +1752,59 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       join_notifications_external: null,
       join_notifications_per_minute: null,
+    });
+  });
+
+  test.each([
+    { label: "an editable menu", edited: true, delivered: true, id: 11 },
+    { label: "a fallback reply", edited: false, delivered: true, id: 50 },
+    { label: "a missing reply receipt", edited: false, delivered: false, id: null },
+  ])("routes the join-rate input after $label", async ({ edited, delivered, id }) => {
+    const h = setup();
+    const callback = "chat_defaults_set_join_rate_custom";
+    const ctx = h.ctxFor(callback);
+    if (edited) {
+      ctx.editMessageText = (text: string, options: unknown) =>
+        ctx.api.editMessageText(99, 11, text, options);
+    } else {
+      ctx.api.editMessageText = async () => {
+        throw new Error("message cannot be edited");
+      };
+      ctx.editMessageText = ctx.api.editMessageText;
+    }
+    if (!delivered) ctx.reply = async () => ({});
+
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await h.mockBot.dispatch(callback, ctx)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(edited ? 0 : 1);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(h.answers).toEqual([undefined]);
+    if (id !== 11) expect(getInputSession("99_11")).toBeUndefined();
+    if (id === null) {
+      expect(promptSession()).toBeUndefined();
+      expect(chatDb.getChatGameSettings(99)).toBeNull();
+      return;
+    }
+
+    expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
+    expect(h.lastCallbacks()).toEqual(["chat_defaults_cancel"]);
+    const input = getInputSession(`99_${id}`);
+    expect(input).toMatchObject({
+      type: "chat_defaults",
+      target: "join_rate_custom",
+      chatId: 99,
+      messageId: id,
+      initiatorId: "123",
+    });
+    if (!input) throw new Error("Expected the confirmed prompt to have an input session");
+    await h.module.handleSettingsInput(h.ctxFor(), input, "12");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      join_notifications_per_minute: 12,
+      set_by_telegram_id: "123",
     });
   });
 

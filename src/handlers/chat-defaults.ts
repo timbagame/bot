@@ -1152,19 +1152,20 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
       const keyboard = new InlineKeyboard().text("← Back", "chat_defaults_cancel");
-      await respondWithMenu(ctx, {
+      const { messageId, chatId } = await respondWithMenu(ctx, {
         text: `Enter a custom rate limit (0-${MAX_JOIN_NOTIFICATIONS_PER_MINUTE} per minute):`,
         keyboard,
       });
 
-      const telegramIdStr = getTelegramIdString(ctx);
-      setInputSession(`${ctx.chat.id}_${ctx.callbackQuery?.message?.message_id}`, {
-        type: "chat_defaults",
-        target: "join_rate_custom",
-        chatId: ctx.chat.id,
-        messageId: ctx.callbackQuery?.message?.message_id,
-        initiatorId: telegramIdStr,
-      });
+      if (messageId != null && chatId != null) {
+        setInputSession(`${chatId}_${messageId}`, {
+          type: "chat_defaults",
+          target: "join_rate_custom",
+          chatId,
+          messageId,
+          initiatorId: getTelegramIdString(ctx),
+        });
+      }
       await safeAnswerCallbackQuery(ctx);
     }),
   );
