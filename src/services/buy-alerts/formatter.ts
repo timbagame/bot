@@ -102,7 +102,10 @@ export function formatBuyAlertMessage({
     const spentSol = trimFixed(event.solAmount.toFixed(4));
     spentLine = `Spent: ${copyableHtml(spentSol)} SOL`;
     if (positiveFinite(solPriceUsd)) {
-      spentLine += ` ($${escapeHtml(formatUsdValue(event.solAmount * solPriceUsd))})`;
+      const spentUsd = event.solAmount * solPriceUsd;
+      if (Number.isFinite(spentUsd)) {
+        spentLine += ` ($${escapeHtml(formatUsdValue(spentUsd))})`;
+      }
     }
   } else if (positiveFinite(event.inputAmount)) {
     const inputAmount = formatBuyTokenAmount(event.inputAmount);

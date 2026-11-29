@@ -264,3 +264,17 @@ test.each<[number | null, number | null, string]>([
   });
   expect(text.split("\n").find((line) => line.startsWith("Spent:"))).toBe(expected);
 });
+
+test.each([
+  ["a normal price", 0.0625, 100, "Spent: <code>0.0625</code> SOL ($6.25)"],
+  ["a missing price", 0.0625, null, "Spent: <code>0.0625</code> SOL"],
+  ["an overflowing valuation", 1e308, 2, "Spent: <code>1e+308</code> SOL"],
+] as const)("renders the expected SOL cost with %s", (_label, solAmount, solPriceUsd, expected) => {
+  const text = formatBuyAlertMessage({
+    event: { ...event, solAmount },
+    ticker: "TOK",
+    pair: null,
+    solPriceUsd,
+  });
+  expect(text.split("\n").find((line) => line.startsWith("Spent:"))).toBe(expected);
+});
