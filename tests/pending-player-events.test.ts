@@ -112,6 +112,111 @@ describe("Pending player events", async () => {
     }
   });
 
+  test.each([
+    [
+      "all sources",
+      false,
+      false,
+      99,
+      [
+        [77, 301],
+        [88, 401],
+        [99, 501],
+      ],
+    ],
+    [
+      "legacy overlap",
+      false,
+      false,
+      88,
+      [
+        [77, 301],
+        [88, 401],
+      ],
+    ],
+    [
+      "live read failure",
+      true,
+      false,
+      99,
+      [
+        [77, 302],
+        [88, 401],
+        [99, 501],
+      ],
+    ],
+    [
+      "persisted read failure",
+      false,
+      true,
+      99,
+      [
+        [77, 301],
+        [99, 501],
+      ],
+    ],
+  ] as const)(
+    "sends one notification per chat with %s",
+    async (_label, failLive, failPersisted, legacyChatId, expected) => {
+      const gameAddress = baseGameKey.toBase58();
+      for (const chatId of [77, 88, 99]) {
+        ChatDatabase.getInstance().upsertChatGameSettings(chatId, {
+          join_notifications_per_minute: 50,
+          join_notifications_external: true,
+        });
+      }
+      const persistedError = new Error("persisted target unavailable");
+      botModule.__test_setGameManager({
+        updateGameMessageFromData: async () => {},
+        getPlayerUsername: async () => "New Player",
+        getActiveGameMessages: () => {
+          if (failLive) throw new Error("live target unavailable");
+          return new Map([[77, { chatId: 77, messageId: 301 }]]);
+        },
+      } as unknown as ReturnType<typeof botModule.__test_getGameManager>);
+      botModule.__test_setGameDatabase({
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+        getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+        getGame: () => ({ game_type: "coinflip", chat_id: legacyChatId, message_id: 501 }),
+        getGameMessages: () => {
+          if (failPersisted) throw persistedError;
+          return [
+            { chatId: 77, messageId: 302 },
+            { chatId: 88, messageId: 401 },
+          ];
+        },
+      } as unknown as ReturnType<typeof botModule.__test_getGameDatabase>);
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
+          event: makePlayerEvent(
+            new PublicKey("So11111111111111111111111111111111111111112"),
+            3,
+            12,
+          ),
+          eventName: "PlayerJoined",
+          receivedAt: Date.now(),
+        });
+        await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
+        expect(
+          sendCalls.map(({ chatId, options }) => [chatId, options.reply_to_message_id]),
+        ).toEqual(expected.map(([chatId, messageId]) => [chatId, messageId]));
+        expect(
+          sendCalls.every(({ text }) => text === "👤 <b>New Player</b> joined the coinflip!"),
+        ).toBe(true);
+        const warnings = failLive
+          ? [[`Game manager not ready when resolving message targets for ${gameAddress}`]]
+          : failPersisted
+            ? [[`Error getting game messages from DB for ${gameAddress}`, persistedError]]
+            : [];
+        expect(warn.mock.calls).toEqual(warnings);
+        expect(botModule.__test_getPendingPlayerEventsState(gameAddress)).toBeUndefined();
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
   test("drops expired events even when a message becomes available", async () => {
     enableJoinAnnouncementsForTest();
     const gameAddress = baseGameKey.toBase58();
