@@ -533,13 +533,10 @@ describe("calculateDynamicReferralFee", () => {
   });
 
   test("scales fee proportionally for small shortfalls", async () => {
-    vi.spyOn(priceService, "getUsdPrice").mockImplementation(async (opts: any) => {
-      const resolvedAt = Date.now();
-      if (opts?.tokenMint === WSOL_MINT) {
-        return { price: 200, source: "mock", identifier: WSOL_MINT, resolvedAt };
-      }
-      return { price: 1, source: "mock", identifier: "TKN", resolvedAt };
-    });
+    vi.spyOn(priceService, "getUsdPrice").mockImplementation(async ({ tokenMint }) =>
+      tokenMint === WSOL_MINT ? priceLookup(200, WSOL_MINT) : priceLookup(1, "TKN"),
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
     // Trade: 100 tokens @ $1 = $100, Shortfall: 0.001 SOL @ $200 = $0.20
     const result = await calculateDynamicReferralFee({
@@ -553,6 +550,9 @@ describe("calculateDynamicReferralFee", () => {
     });
 
     expect(result).toBe(105); // 85 + 20
+    expect(log).toHaveBeenCalledWith(
+      "💰 Dynamic fee: base=85bps + extra=20bps = 105bps (trade=$100.00, deficit=$0.2000)",
+    );
   });
 
   test("clamps fee to MAX_REFERRAL_FEE_BPS of 255", async () => {
@@ -635,6 +635,34 @@ describe("calculateDynamicReferralFee", () => {
     },
   );
 
+  test.each([
+    ["zero token price", 0, 40],
+    ["negative token price", -1, 40],
+    ["zero SOL price", 1, 0],
+    ["negative SOL price", 1, -40],
+  ] as const)(
+    "uses the existing fallback or strict failure for a %s",
+    async (_label, tokenPrice, solPrice) => {
+      vi.spyOn(priceService, "getUsdPrice").mockImplementation(async ({ tokenMint }) =>
+        priceLookup(tokenMint === WSOL_MINT ? solPrice : tokenPrice, "fixture"),
+      );
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const input = {
+        inputMint: ADMIN_REF_MINT1,
+        inputTicker: "TKN",
+        inputDecimals: 6,
+        inputAmountRaw: 10_000_000,
+        shortfallLamports: 5_000_000,
+        baseFeeBps: 85,
+      };
+      expect(await calculateDynamicReferralFee(input)).toBe(85);
+      await expect(
+        calculateDynamicReferralFee({ ...input, throwOnPriceFailure: true }),
+      ).rejects.toThrow("Cannot estimate referral surcharge for gas payer");
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
   describe("when the input token has no price but SOL does", () => {
     beforeEach(() => {
       vi.spyOn(priceService, "getUsdPrice").mockImplementation(async (opts: any) =>
@@ -704,7 +732,9 @@ describe("calculateDynamicReferralFee", () => {
   });
 
   test("returns base fee when price resolution throws", async () => {
-    vi.spyOn(priceService, "getUsdPrice").mockRejectedValue(new Error("Network error"));
+    const failure = new Error("Network error");
+    vi.spyOn(priceService, "getUsdPrice").mockRejectedValue(failure);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const result = await calculateDynamicReferralFee({
       inputMint: "SomeMint111111111111111111111111111111111",
@@ -717,5 +747,9 @@ describe("calculateDynamicReferralFee", () => {
     });
 
     expect(result).toBe(100);
+    expect(warn).toHaveBeenCalledWith(
+      "⚠️ Failed to calculate dynamic fee, using base fee:",
+      failure,
+    );
   });
 });

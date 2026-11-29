@@ -54,18 +54,12 @@ const estimateTradeUsdValue = async (
   const lookup = await getUsdPrice({
     tokenMint: isSol ? WSOL_MINT : mint,
   });
-
-  if (!lookup || lookup.price <= 0) {
-    return 0;
-  }
-
-  return amountDecimal * lookup.price;
+  return amountDecimal * (lookup?.price ?? 0);
 };
 
 const estimateSolUsdValue = async (lamports: number): Promise<number> => {
   const lookup = await getUsdPrice({ tokenMint: WSOL_MINT });
-  if (!lookup || lookup.price <= 0) return 0;
-  return (lamports / LAMPORTS_PER_SOL) * lookup.price;
+  return (lamports / LAMPORTS_PER_SOL) * (lookup?.price ?? 0);
 };
 
 /**
