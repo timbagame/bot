@@ -9,6 +9,7 @@ test.each([
   [[".125"], "direct", undefined, ".125"],
   [[".abc"], "menu", ".abc", undefined],
   [["1.abc"], "menu", "1.abc", undefined],
+  [["1.abc", "BONK"], "direct", "BONK", "1.abc"],
   [["2.2", "bOnK"], "direct", "bOnK", "2.2"],
   [["2.2", "", "BONK"], "direct", "BONK", "2.2"],
   [["1", ".123"], "direct", undefined, "1"],
