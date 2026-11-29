@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import {
   proveExpiredCreationAbsent,
   parseCreationProofCheckpoint,
@@ -62,8 +62,11 @@ describe("restart jump to the expiry anchor", () => {
     ["decreasing", [1_001, 1_000]],
   ] as const)
     test(`a slot list that is ${label} leaves the creation unproven`, async () => {
-      const rpc = rpcFor(blocks, 1_014, { getBlocks: slots });
+      const rpc = mock(rpcFor(blocks, 1_014, { getBlocks: slots }));
       expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
+      expect(
+        rpc.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
+      ).toEqual([1_014]);
     });
 
   test("requests the intended finalized windows and accepts a one-slot candidate list", async () => {
@@ -123,9 +126,40 @@ describe("resuming from a saved checkpoint", () => {
     expect(rpc.mock.calls.some(([method]) => method === "getSlot")).toBe(false);
   });
 
+  test("a resumed batch spends only its new block allowance and preserves the next retry deadline", async () => {
+    const rpc = mock(rpcFor(chain(10, 14), 14));
+    const saved: CreationProofCheckpoint[] = [];
+    const clock = spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      const result = await proveExpiredCreationAbsent(input, rpc, rpc, {
+        checkpoint,
+        maxBlocks: 2,
+        save: (state) => saved.push(state),
+      }).catch((error: unknown) => error);
+      expect(result).toMatchObject({ name: "RpcRetryLaterError", retryAt: 13_000 });
+      expect(saved.map(({ cursor, checkedBlocks }) => [cursor.slot, checkedBlocks])).toEqual([
+        [11, 3],
+        [10, 4],
+      ]);
+      const finalCheckpoint = saved.at(-1);
+      if (!finalCheckpoint) throw new Error("Expected a saved checkpoint at the original block");
+      expect(
+        await proveExpiredCreationAbsent(input, rpc, rpc, {
+          checkpoint: finalCheckpoint,
+          maxBlocks: 1,
+          save: () => {},
+        }),
+      ).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test.each<[string, Record<string, unknown>]>([
     ["the wrong genesis hash", { genesis: "wrong" }],
     ["a negative count", { checkedBlocks: -1 }],
+    ["a fractional count", { checkedBlocks: 2.5 }],
+    ["a count inconsistent with the cursor height", { checkedBlocks: 1 }],
     ["a count beyond the scan window", { checkedBlocks: 256 }],
     ["a cursor after its anchor", { cursor: { slot: 15, hash: "hash12", height: 12 } }],
     ["a missing cursor", { cursor: null }],
