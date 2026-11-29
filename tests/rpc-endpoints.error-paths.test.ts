@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import type { Commitment, Connection } from "#solana";
 import {
   DEFAULT_MAINNET_ENDPOINT,
@@ -166,6 +166,23 @@ describe("RpcEndpointManager call handling", () => {
     expect(lines).toEqual([
       ["RPC call sendRawTransaction failed on https://rpc-only/… without fallback:", failure],
     ]);
+  });
+
+  test("does not start a read at the exact deadline", async () => {
+    const getSlot = mock(async () => 7n);
+    const manager = new RpcEndpointManager(["https://rpc-only"], {
+      readTimeoutMs: 0,
+      connectionFactory: () => asConnection({ getSlot }),
+    });
+    const now = spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      await expect(manager.getConnection().getSlot()).rejects.toThrow(
+        "RPC invocation failed without specific error",
+      );
+      expect(getSlot).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   test("rethrows a non-retryable error raised while verifying the fallback provider", async () => {
