@@ -13,7 +13,7 @@ export const sanitizeTelegramDisplayName = (
   const trimmed = typeof value === "string" ? value.trim() : "";
   const normalized = trimmed.length > 0 ? trimmed : fallback;
 
-  if (!options?.preventMention || !normalized.includes("@")) {
+  if (!options?.preventMention) {
     return normalized;
   }
 
@@ -39,9 +39,6 @@ export const getTelegramUserDisplayName = (
   const username = user?.username?.trim().replace(/^@+/, "");
   if (username) return `@${username}`;
 
-  const fullName = [user?.first_name, user?.last_name]
-    .map((part) => part?.trim())
-    .filter(Boolean)
-    .join(" ");
+  const fullName = [user?.first_name, user?.last_name].map((part) => part?.trim()).join(" ");
   return sanitizeTelegramDisplayName(fullName, fallback);
 };

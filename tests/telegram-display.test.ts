@@ -25,15 +25,19 @@ test("puts one invisible separator after each run of at signs, including in the 
 });
 
 test.each([
-  [null, "User"],
-  [undefined, "User"],
-  [{}, "User"],
-  [{ username: "  @@Ada  ", first_name: "Grace" }, "@Ada"],
-  [{ username: "Ad@home" }, "@Ad@home"],
-  [{ username: "@@", first_name: " Ada ", last_name: " Lovelace \t" }, "Ada Lovelace"],
-  [{ first_name: "  ", last_name: " Lovelace " }, "Lovelace"],
-  [{ first_name: " Ada ", last_name: " \t" }, "Ada"],
-] as const)("uses the normalized handle or name parts for %p", (user, expected) => {
+  ["null user", null, "User"],
+  ["missing user", undefined, "User"],
+  ["empty user", {}, "User"],
+  ["handle with leading at signs", { username: "  @@Ada  ", first_name: "Grace" }, "@Ada"],
+  ["handle with an internal at sign", { username: "Ad@home" }, "@Ad@home"],
+  [
+    "only at signs",
+    { username: "@@", first_name: " Ada ", last_name: " Lovelace \t" },
+    "Ada Lovelace",
+  ],
+  ["last name only", { first_name: "  ", last_name: " Lovelace " }, "Lovelace"],
+  ["first name only", { first_name: " Ada ", last_name: " \t" }, "Ada"],
+] as const)("uses the normalized handle or name parts for %s", (_label, user, expected) => {
   expect(getTelegramUserDisplayName(user)).toBe(expected);
 });
 
