@@ -187,6 +187,14 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
     ((ctx: Context, text?: string, showAlert?: boolean) =>
       text ? ctx.answerCallbackQuery({ text, show_alert: showAlert }) : ctx.answerCallbackQuery());
 
+  const getVerifiedBalance = async (creatorId: bigint, amount: ParsedAmount): Promise<number> => {
+    const balance = await deps.getBalance(creatorId, amount);
+    if (!Number.isInteger(balance) || balance < 0) {
+      throw new Error("Wallet returned an invalid raw balance");
+    }
+    return balance;
+  };
+
   const renderWithApi = async (
     api: Pick<Context["api"], "editMessageText">,
     faucetId: number,
@@ -365,7 +373,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
     }
     let balance: number;
     try {
-      balance = await deps.getBalance(creatorId, parsed);
+      balance = await getVerifiedBalance(creatorId, parsed);
     } catch {
       await replyEphemeralToSender(ctx, "❌ Could not verify your balance. Please try again.");
       return;
@@ -472,7 +480,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
       };
       let balance: number;
       try {
-        balance = await deps.getBalance(BigInt(faucet.creator_id), parsedClaim);
+        balance = await getVerifiedBalance(BigInt(faucet.creator_id), parsedClaim);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         deps.database.failClaim(faucetId, claimantId, message, now());

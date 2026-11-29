@@ -253,6 +253,21 @@ describe("faucet handler", () => {
     ]);
   });
 
+  test.each([
+    ["NaN", NaN],
+    ["infinite", Infinity],
+    ["negative", -1],
+    ["fractional", 1000.25],
+  ] as const)("does not create a faucet with %s raw balance data", async (_label, balance) => {
+    const harness = createHarness({ getBalance: async () => balance });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+
+    expect(db.getFaucet(1)).toBeNull();
+    expect(harness.replies).toEqual([
+      { text: "❌ Could not verify your balance. Please try again.", options: ONLY_CREATOR },
+    ]);
+  });
+
   test("rejects unsafe total multiplication", async () => {
     const harness = createHarness({
       parse: () => ({ ...parsed, amount: Number.MAX_SAFE_INTEGER }),
@@ -479,6 +494,27 @@ describe("faucet handler", () => {
     expect(db.getClaim(1, 20n)?.status).toBe("failed");
     expect(harness.replies.at(-1)?.text).toContain("Could not verify the faucet balance");
   });
+
+  test.each([
+    ["NaN", NaN],
+    ["infinite", Infinity],
+    ["negative", -1],
+    ["fractional", 1000.25],
+  ] as const)(
+    "releases a claim with %s raw balance data without making a transfer",
+    async (_label, invalidBalance) => {
+      let balance = 100;
+      const harness = createHarness({ getBalance: async () => balance });
+      await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+      balance = invalidBalance;
+      await harness.module.handleClaim(harness.callbackContext(20), 1);
+
+      expect(harness.transferSenders).toEqual([]);
+      expect(db.getFaucet(1)?.status).toBe("active");
+      expect(db.getClaim(1, 20n)?.status).toBe("failed");
+      expect(harness.replies.at(-1)?.text).toContain("Could not verify the faucet balance");
+    },
+  );
 
   test("does not treat a bare custom program error as insufficient funds", async () => {
     const harness = createHarness({
