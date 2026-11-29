@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import {
   copyableHtml,
+  escapeHtml,
   formatAmount,
   formatCompactTokenDisplay,
   formatRate,
@@ -8,6 +9,7 @@ import {
   formatTokenDisplay,
   formatUsdValue,
 } from "../src/utils/format-amount";
+import type { FormatOptions } from "../src/utils/format-amount";
 
 test("formatSignedPercent keeps a compact signed label", () => {
   expect(formatSignedPercent(0.184)).toBe("+18.4%");
@@ -15,10 +17,27 @@ test("formatSignedPercent keeps a compact signed label", () => {
   expect(formatSignedPercent(0)).toBe("0%");
 });
 
+test.each<[number, string]>([
+  [-0, "0%"],
+  [0.00001, "+0%"],
+  [0.0104, "+1.04%"],
+  [0.0999, "+9.99%"],
+  [0.1, "+10%"],
+  [0.10051, "+10.1%"],
+  [-0.10051, "-10.1%"],
+])("formatSignedPercent(%p) is %s", (value, expected) => {
+  expect(formatSignedPercent(value)).toBe(expected);
+});
+
 test("copyableHtml wraps escaped text in a Telegram tap-to-copy code tag", () => {
   expect(copyableHtml("4.006348202")).toBe("<code>4.006348202</code>");
   expect(copyableHtml('5 & <x> "y"')).toBe("<code>5 &amp; &lt;x&gt; &quot;y&quot;</code>");
   expect(copyableHtml(undefined)).toBe("<code></code>");
+});
+
+test("escapeHtml displays missing values as blank and keeps a numeric zero", () => {
+  expect(escapeHtml(null)).toBe("");
+  expect(escapeHtml(0)).toBe("0");
 });
 
 test("formatAmount formats basic integer", () => {
@@ -73,6 +92,51 @@ test("formatAmount default maxFractionDigits equals decimals", () => {
   expect(formatAmount(1, 18)).toBe("0.000000000000000001");
 });
 
+test.each<[string, number | bigint | string, number, FormatOptions, string]>([
+  ["number zero", 0, 2, { trim: false }, "0.00"],
+  ["negative number zero", -0, 2, { trim: false }, "-0.00"],
+  ["negative fraction truncates to negative zero", -0.9, 2, {}, "-0"],
+  ["negative number", -123, 2, {}, "-1.23"],
+  ["bigint zero", 0n, 2, {}, "0"],
+  ["unsigned integer string", "00123", 2, {}, "1.23"],
+  ["negative integer string", " -00123 ", 2, {}, "-1.23"],
+  ["positive integer string", " +00123 ", 2, {}, "1.23"],
+  ["large unsigned integer string", " 9007199254740993 ", 2, {}, "90071992547409.93"],
+  ["large negative integer string", " -9007199254740993 ", 2, {}, "-90071992547409.93"],
+  ["large positive integer string", " +9007199254740993 ", 2, {}, "90071992547409.93"],
+  ["negative decimal string", "-12.9", 2, {}, "-0.12"],
+  ["negative decimal string truncates to negative zero", "-0.9", 2, {}, "-0"],
+  ["positive decimal string truncates to zero", "+0.9", 2, {}, "0"],
+  ["no token decimals", 123n, 0, { trim: false }, "123"],
+  ["below the whole-unit rounding boundary", 149n, 2, { maxFractionDigits: 0 }, "1"],
+  ["at the whole-unit rounding boundary", 150n, 2, { maxFractionDigits: 0 }, "2"],
+  [
+    "rounds a negative amount away from zero at the boundary",
+    -150n,
+    2,
+    { maxFractionDigits: 0 },
+    "-2",
+  ],
+  ["at the fractional rounding boundary", 9995n, 3, { maxFractionDigits: 2, trim: false }, "10.00"],
+  ["below the fractional rounding boundary", 9994n, 3, { maxFractionDigits: 2 }, "9.99"],
+  [
+    "carry into the first visible fractional digit",
+    95n,
+    4,
+    { maxFractionDigits: 3, trim: false },
+    "0.010",
+  ],
+  [
+    "bigint above Number.MAX_SAFE_INTEGER",
+    -123456789012345678901234567890n,
+    6,
+    {},
+    "-123456789012345678901234.56789",
+  ],
+])("formatAmount handles %s", (_label, raw, decimals, options, expected) => {
+  expect(formatAmount(raw, decimals, options)).toBe(expected);
+});
+
 test("formatTokenDisplay respects provided decimals", () => {
   expect(
     formatTokenDisplay(1.2, {
@@ -97,6 +161,15 @@ test("formatTokenDisplay handles non-finite values", () => {
   expect(formatTokenDisplay(Number.NaN)).toBe("0");
 });
 
+test.each<[number, number | undefined, string]>([
+  [1000, undefined, "1,000"],
+  [1.002, undefined, "1.002"],
+  [1.002, Number.POSITIVE_INFINITY, "1.002"],
+  [1.002, 0, "1"],
+])("formatTokenDisplay(%p) with %p decimals is %s", (value, decimals, expected) => {
+  expect(formatTokenDisplay(value, decimals === undefined ? {} : { decimals })).toBe(expected);
+});
+
 test("formatCompactTokenDisplay abbreviates thousands", () => {
   expect(formatCompactTokenDisplay("267,980")).toBe("267.9k");
 });
@@ -117,6 +190,23 @@ test("formatCompactTokenDisplay handles negative numbers", () => {
 test("formatCompactTokenDisplay scales to large suffixes", () => {
   expect(formatCompactTokenDisplay(2_500_000_000)).toBe("2.5B");
   expect(formatCompactTokenDisplay(1_000_000_000_000_000)).toBe("1P");
+});
+
+test.each<[number | string, string]>([
+  [999, "999"],
+  [1_000, "1k"],
+  [" 2,345.99 ", "2.3k"],
+  [10_010, "10k"],
+  [1_000_000_000_000_000_000, "1E"],
+  ["1,000,000,000,000,000,000,000", "1000E"],
+  ["-0.10500", "-0.105"],
+  ["-0", "0"],
+  ["-0.00000005", "-0.000000"],
+  ["", "0"],
+  ["  23 - ", "  23 - "],
+  ["  23 + ", "  23 + "],
+])("formatCompactTokenDisplay(%p) is %s", (value, expected) => {
+  expect(formatCompactTokenDisplay(value)).toBe(expected);
 });
 
 test("formatCompactTokenDisplay falls back to raw string for invalid numbers", () => {
@@ -209,4 +299,23 @@ test("formatCompactTokenDisplay treats missing values as zero and keeps non-nume
 
 test("formatRate falls back to exponential for extremely small values", () => {
   expect(formatRate(4e-13)).toBe("4.00e-13");
+});
+
+test.each<[number, string]>([
+  [1.23456, "1.2346"],
+  [1, "1"],
+  [0.123456, "0.1235"],
+  [0.01, "0.01"],
+  [0.00987654, "0.009877"],
+  [0.0001, "0.0001"],
+  [0.0000987654, "0.00009877"],
+  [0.000001, "0.000001"],
+  [0.000000987654, "0.0000009877"],
+  [0.00000001, "0.00000001"],
+  [0.00000000987654, "0.000000009877"],
+  [0.000000000001, "0.000000000001"],
+  [0.0000000000004, "4.00e-13"],
+  [1.23e30, "1.23e+30"],
+])("formatRate(%p) is %s", (value, expected) => {
+  expect(formatRate(value)).toBe(expected);
 });
