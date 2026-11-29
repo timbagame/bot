@@ -393,15 +393,65 @@ describe("GameDatabase pending game creation lifecycle", () => {
   });
 
   describe("resolvePendingGameCreation", () => {
-    test("keeps a confirmed record that has recovery evidence on the automatic path", () => {
-      db.savePendingGameCreation(
-        pendingInput({ state: "confirmed", transactionBlockhash: "FAKE_BLOCKHASH" }) as never,
-      );
+    test.each([
+      ["blockhash", { transactionBlockhash: "FAKE_BLOCKHASH" }],
+      ["signed transaction", { signedTransactionBase64: "ZmFrZS13aXJl" }],
+      ["last valid height zero", { lastValidBlockHeight: 0 }],
+      ["chain creation time zero", { onChainCreatedAt: 0 }],
+    ] as const)(
+      "keeps a confirmed record with %s on the automatic recovery path",
+      (_label, evidence) => {
+        db.savePendingGameCreation({ ...pendingInput(), state: "confirmed", ...evidence });
 
-      expect(db.resolvePendingGameCreation("PENDING_1", "confirmed", "reason", "admin", NOW)).toBe(
-        false,
-      );
-      expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("confirmed");
+        expect(
+          db.resolvePendingGameCreation("PENDING_1", "confirmed", "reason", "admin", NOW),
+        ).toBe(false);
+        expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("confirmed");
+      },
+    );
+
+    test.each([
+      ["blank reason", "PENDING_1", "unknown", " \t ", "operator"],
+      ["blank operator", "PENDING_1", "unknown", "checked", " \n "],
+      ["stale state", "PENDING_1", "confirmed", "checked", "operator"],
+      ["missing record", "MISSING", "unknown", "checked", "operator"],
+    ] as const)("leaves recovery untouched for a %s", (_label, game, state, reason, operator) => {
+      db.savePendingGameCreation({ ...pendingInput(), state: "unknown" });
+      const original = db.getPendingGameCreation("PENDING_1");
+
+      expect(db.resolvePendingGameCreation(game, state, reason, operator, NOW)).toBe(false);
+      expect(db.getPendingGameCreation("PENDING_1")).toEqual(original);
+    });
+
+    test("allows an operator resolution only after the active lease ends", () => {
+      const game = "PENDING_1";
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      const leaseEnds = NOW + 500;
+      expect(db.claimPendingGameCreationSubmission(game, "worker", leaseEnds, NOW)).toEqual({
+        acquired: true,
+      });
+      expect(
+        db.resolvePendingGameCreation(game, "submitted", "verified", "operator", leaseEnds - 1),
+      ).toBe(false);
+      expect(db.getPendingGameCreation(game)?.submission_lease_id).toBe("worker");
+
+      const reason = "verified ".repeat(100).trim();
+      const operator = "agent ".repeat(50).trim();
+      expect(
+        db.resolvePendingGameCreation(game, "submitted", ` ${reason} `, ` ${operator} `, leaseEnds),
+      ).toBe(true);
+      expect(db.getPendingGameCreation(game)).toMatchObject({
+        state: "failed",
+        resolved_at: leaseEnds,
+        next_attempt_at: leaseEnds,
+        updated_at: leaseEnds,
+        resolution_reason: reason.slice(0, 500),
+        resolved_by: operator.slice(0, 200),
+        last_error: `operator resolution: ${reason}`.slice(0, 500),
+        submission_lease_id: null,
+        submission_lease_expires_at: null,
+      });
+      expect(db.getPendingGameCreationForCreator("1001")).toBeNull();
     });
 
     test("resolves a legacy confirmed record that has no evidence", () => {
