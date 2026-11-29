@@ -362,6 +362,33 @@ describe("confirmTransactionWithRecovery", () => {
     expect(statusCalls).toEqual([]);
   });
 
+  test("reports pending history when a plain timeout failure cannot be printed", async () => {
+    const failure = Object.assign(Object.create(null), { message: "Transaction timed out" });
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw failure;
+      },
+    });
+
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "original",
+        operationLabel: "Player join",
+        retryDelays: [0],
+      }),
+    ).rejects.toMatchObject({
+      message: "Unknown error",
+      cause: { message: "Transaction original still pending after retry 1" },
+      recoveryErrors: [{ message: "Transaction original still pending after retry 1" }],
+    });
+    expect(statusCalls).toEqual(["original"]);
+    expect(warnSpy.mock.calls).toEqual([
+      ["⚠️ Player join confirmation failed: Transaction timed out"],
+      ["⚠️ Player join confirmation timed out after 1 retries for original"],
+    ]);
+  });
+
   test("does not replace an already retried transaction with an unknown outcome", async () => {
     const pending = new TransactionOutcomeUnknownError(
       "replacement",
