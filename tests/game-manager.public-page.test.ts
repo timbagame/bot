@@ -196,6 +196,45 @@ describe("GameManager.getActivePublicGamesPage", () => {
     expect(second.games[0]!.gameAddress).toBe(later.publicKey.toBase58());
   });
 
+  test("expires a timed card after its last second without hiding cards with unknown timing", async () => {
+    const current = 1_700_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(current * 1_000);
+    const boundary = await makeGame({ createdAt: current - 60, timeout: 60 });
+    const expired = await makeGame({ createdAt: current - 61, timeout: 60 });
+    const hidden = await makeGame({ isPrivate: true });
+    const unknown = await Promise.all(
+      [
+        { createdAt: 0, timeout: 60 },
+        { createdAt: -1, timeout: 60 },
+        { createdAt: -Infinity, timeout: 60 },
+        { createdAt: current - 100, timeout: 0 },
+        { createdAt: current - 100, timeout: -1 },
+        { createdAt: current - 100, timeout: -Infinity },
+      ].map((timing) => makeGame(timing)),
+    );
+    const all = vi.fn(async () => [expired, hidden, boundary, ...unknown]);
+    const manager = createManager(
+      { account: { game: { all } } },
+      { getTokenMetadata: async () => ({ symbol: "TIMBA" }) },
+    );
+    stubFormatting(manager);
+    const readAddresses = async () => {
+      const result = await manager.getActivePublicGamesPage({} as Context, {
+        page: 0,
+        pageSize: 20,
+      });
+      expect(result.totalGames).toBe(result.games.length);
+      return new Set(result.games.map((game) => game.gameAddress));
+    };
+    const unknownAddresses = unknown.map((game) => game.publicKey.toBase58());
+    expect(await readAddresses()).toEqual(
+      new Set([boundary.publicKey.toBase58(), ...unknownAddresses]),
+    );
+    clock.mockReturnValue((current + 1) * 1_000);
+    expect(await readAddresses()).toEqual(new Set(unknownAddresses));
+    expect(all).toHaveBeenCalledTimes(1);
+  });
+
   test("filters by game type and ticker", async () => {
     const timbaMint = (await Keypair.generate()).publicKey;
     const coinflip = await makeGame({ tokenMint: timbaMint });
@@ -270,6 +309,8 @@ describe("GameManager active list batching", () => {
       gameDb,
     );
     stubFormatting(manager);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const logError = spyOn(console, "error").mockImplementation(() => {});
 
     const games = await manager.getChatActiveGames({} as any, -100);
 
@@ -278,10 +319,13 @@ describe("GameManager active list batching", () => {
     expect(fetchNullable).not.toHaveBeenCalled();
     expect(games.map((game) => game.gameAddress)).toEqual([present]);
     expect(games[0]).toMatchObject({ currentTickets: 1, maxTickets: 4, minTickets: 2 });
+    expect(warn.mock.calls).toEqual([[`Omitting stale active game ${missing}; account is absent`]]);
+    expect(logError.mock.calls).toEqual([["Invalid game address", "not-a-key", expect.any(Error)]]);
   });
 
   test("falls back to single lookups when the batch call fails", async () => {
     const address = (await Keypair.generate()).publicKey.toBase58();
+    const failure = new Error("rpc down");
     const fetchNullable = vi.fn(async () => ({ ticketsCount: 0, maxTickets: 2 }));
     const gameDb = {
       getActiveGames: vi.fn(() => [{ game_address: address, game_type: "coinflip" }]),
@@ -291,7 +335,7 @@ describe("GameManager active list batching", () => {
         account: {
           game: {
             fetchMultiple: vi.fn(async () => {
-              throw new Error("rpc down");
+              throw failure;
             }),
             fetchNullable,
           },
@@ -301,10 +345,14 @@ describe("GameManager active list batching", () => {
       gameDb,
     );
     stubFormatting(manager);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
 
     const games = await manager.getUserActiveGames({} as any, 7n);
     expect(fetchNullable).toHaveBeenCalledTimes(1);
     expect(games).toHaveLength(1);
+    expect(warn.mock.calls).toEqual([
+      ["Batch game account lookup failed; falling back to single lookups:", failure],
+    ]);
   });
 
   test("keeps a game returned by the single lookup when the batch omits it", async () => {
@@ -326,9 +374,13 @@ describe("GameManager active list batching", () => {
       },
     );
     stubFormatting(manager);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
 
     const games = await manager.getUserActiveGames({} as any, 7n);
     expect(fetchNullable.mock.calls.map(([key]) => key.toBase58())).toEqual([omittedAddress]);
     expect(games.map((row) => row.gameAddress)).toEqual([omittedAddress]);
+    expect(warn.mock.calls).toEqual([
+      [`Omitting stale active game ${missingAddress}; account is absent`],
+    ]);
   });
 });
