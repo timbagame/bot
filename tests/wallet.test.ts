@@ -1,4 +1,6 @@
-import { expect, test, vi } from "bun:test";
+import { expect, spyOn, test, vi } from "bun:test";
+import * as bip39 from "bip39";
+import { Keypair, PublicKey } from "#solana";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -11,9 +13,19 @@ process.env.SOLANA_NETWORK = "https://api.devnet.solana.com";
 test("getKeyPair returns same instance for same index", async () => {
   WalletManager.resetForTest();
   const manager = WalletManager.getInstance(mnemonic);
-  const kp1 = await manager.getKeyPair(1n);
-  const kp2 = await manager.getKeyPair(1n);
-  expect(kp1).toBe(kp2);
+  const seed = Buffer.alloc(64, 1);
+  const fixture = { publicKey: PublicKey.default } as unknown as Keypair;
+  const deriveSeed = spyOn(bip39, "mnemonicToSeed").mockResolvedValue(seed);
+  const fromSeed = spyOn(Keypair, "fromSeed").mockResolvedValue(fixture);
+  try {
+    expect(await manager.getKeyPair(1n)).toBe(fixture);
+    expect(await manager.getKeyPair(1n)).toBe(fixture);
+    expect(deriveSeed.mock.calls).toEqual([[mnemonic, "1"]]);
+    expect(fromSeed.mock.calls).toEqual([[seed.subarray(0, 32)]]);
+  } finally {
+    deriveSeed.mockRestore();
+    fromSeed.mockRestore();
+  }
 });
 
 test("getKeyPair derives different keys for different index", async () => {
