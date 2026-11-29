@@ -5,7 +5,7 @@ import { TransactionHistory } from "../src/utils/transaction-history";
 
 const formatSol = (lamports: number) => `${lamports / 1e9}`;
 
-const makeWallet = (balance: number, fee: number | null = 5_000) => ({
+const makeWallet = (balance: number, fee: number | bigint | null = 5_000) => ({
   getConnection: () => ({
     rpcEndpoint: "http://test-swap-service",
     getBalance: async () => balance,
@@ -88,9 +88,11 @@ describe("SwapService", () => {
 
   test("records sponsor cost from the confirmed fee and omits an absent reimbursement", async () => {
     const { backend, executed } = makeBackend("sig-sponsor");
-    const service = new SwapService(makeWallet(10_000_000, 7_500) as any, backend);
+    const service = new SwapService(makeWallet(10_000_000, 7_500n) as any, backend);
     const user = await Keypair.generate();
-    const quote = adminQuote();
+    const quote = adminQuote({
+      providerQuote: { signatureFeeLamports: 5_000, prioritizationFeeLamports: 1_000 },
+    });
 
     expect(await service.execute(quote, user)).toBe("sig-sponsor");
 
