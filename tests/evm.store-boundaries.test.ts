@@ -95,6 +95,25 @@ test("a database without a recorded identity is refused and closed", () => {
   }
 });
 
+test("a failed schema initialization closes the database and retains the SQLite error", () => {
+  const path = join(folder, "db.sqlite");
+  const db = new Database(path);
+  try {
+    db.exec("CREATE TABLE identity (value TEXT NOT NULL);");
+  } finally {
+    db.close();
+  }
+  const close = spyOn(Database.prototype, "close");
+  try {
+    expect(() => new EvmBotStore(path, "test-deployment")).toThrow(
+      "table identity has 1 columns but 2 values were supplied",
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    close.mockRestore();
+  }
+});
+
 test("closing the EVM store releases its database handle", () => {
   const store = new EvmBotStore(":memory:", "test-deployment");
   const close = spyOn(store.db, "close");

@@ -24,8 +24,9 @@ export class EvmBotStore {
   readonly db: Database;
   constructor(path: string, identity: string) {
     this.db = new Database(path, { create: true, strict: true });
-    if (path !== ":memory:") chmodSync(path, 0o600);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    try {
+      if (path !== ":memory:") chmodSync(path, 0o600);
+      this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS command_networks (id TEXT PRIMARY KEY, chain TEXT NOT NULL CHECK(chain IN ('solana','evm')));
       CREATE TABLE IF NOT EXISTS network_tokens (chat TEXT PRIMARY KEY, token TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS network_preferences (chat TEXT PRIMARY KEY, chain TEXT NOT NULL CHECK(chain IN ('solana','evm')));
@@ -33,12 +34,15 @@ export class EvmBotStore {
       CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY,user TEXT NOT NULL,chat INTEGER NOT NULL,message INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,phase TEXT NOT NULL,raw TEXT,hash TEXT,notified INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS invitations (game TEXT NOT NULL,user TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(game,user));
       CREATE TABLE IF NOT EXISTS game_messages (game TEXT NOT NULL,chat INTEGER NOT NULL,message INTEGER NOT NULL,body TEXT NOT NULL,creator TEXT NOT NULL,next_check INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(game,chat,message));`);
-    this.db.query("INSERT OR IGNORE INTO identity VALUES (1,?)").run(identity);
-    if (
-      this.db.query<{ value: string }, []>("SELECT value FROM identity").get()?.value !== identity
-    ) {
+      this.db.query("INSERT OR IGNORE INTO identity VALUES (1,?)").run(identity);
+      if (
+        this.db.query<{ value: string }, []>("SELECT value FROM identity").get()?.value !== identity
+      ) {
+        throw new Error("EVM bot database deployment mismatch");
+      }
+    } catch (error) {
       this.db.close();
-      throw new Error("EVM bot database deployment mismatch");
+      throw error;
     }
   }
   commandNetwork(id: string, chat: string, selected?: "solana" | "evm"): "solana" | "evm" {
