@@ -13,6 +13,9 @@ export let MIN_SOL_BALANCE_FOR_GAMES_LAMPORTS =
   FeeBudgetManager.getDefaultGameSafetyBufferLamports();
 export let JIT_SWAP_FEE_BUFFER_LAMPORTS = FeeBudgetManager.getDefaultJitSwapFeeBufferLamports();
 
+const isPositiveFeeBudget = (value: number | undefined): value is number =>
+  Number.isFinite(value) && (value ?? 0) > 0;
+
 export const applyDynamicFeeBudgets = (options: {
   singleTransactionLamports?: number;
   gameSafetyBufferLamports?: number;
@@ -20,27 +23,15 @@ export const applyDynamicFeeBudgets = (options: {
 }) => {
   const { singleTransactionLamports, gameSafetyBufferLamports, jitSwapBufferLamports } = options;
 
-  if (
-    typeof singleTransactionLamports === "number" &&
-    Number.isFinite(singleTransactionLamports) &&
-    singleTransactionLamports > 0
-  ) {
+  if (isPositiveFeeBudget(singleTransactionLamports)) {
     MIN_SOL_FOR_TX = singleTransactionLamports / LAMPORTS_PER_SOL;
   }
 
-  if (
-    typeof gameSafetyBufferLamports === "number" &&
-    Number.isFinite(gameSafetyBufferLamports) &&
-    gameSafetyBufferLamports > 0
-  ) {
+  if (isPositiveFeeBudget(gameSafetyBufferLamports)) {
     MIN_SOL_BALANCE_FOR_GAMES_LAMPORTS = gameSafetyBufferLamports;
   }
 
-  if (
-    typeof jitSwapBufferLamports === "number" &&
-    Number.isFinite(jitSwapBufferLamports) &&
-    jitSwapBufferLamports > 0
-  ) {
+  if (isPositiveFeeBudget(jitSwapBufferLamports)) {
     JIT_SWAP_FEE_BUFFER_LAMPORTS = jitSwapBufferLamports;
   }
 };
@@ -198,14 +189,7 @@ export const TOKENS_LIST = buildTokenList({ defaultToken: DEFAULT_TOKEN });
 
 export const INPUT_TIMEOUT_MS = 15 * 60_000;
 
-const formatInputTimeoutMinutes = (timeoutMs: number): string => {
-  const minutes = Math.round(timeoutMs / 60_000);
-  return Math.max(1, minutes).toString();
-};
-
-export const INPUT_TIMEOUT_HINT = `⏱️ <i>Reply to this message with your input. This will timeout in ${formatInputTimeoutMinutes(
-  INPUT_TIMEOUT_MS,
-)} minutes</i>`;
+export const INPUT_TIMEOUT_HINT = `⏱️ <i>Reply to this message with your input. This will timeout in ${Math.round(INPUT_TIMEOUT_MS / 60_000)} minutes</i>`;
 
 // ================================
 // GAME BUFFER AND TIMING
@@ -228,12 +212,7 @@ export const applyOracleBufferTime = (bufferSeconds: number): number => {
     );
   }
 
-  const normalized = Math.max(0, Math.round(bufferSeconds));
-
-  if (normalized !== GAME_EXPIRATION_BUFFER_TIME) {
-    GAME_EXPIRATION_BUFFER_TIME = normalized;
-  }
-
+  GAME_EXPIRATION_BUFFER_TIME = Math.max(0, Math.round(bufferSeconds));
   return GAME_EXPIRATION_BUFFER_TIME;
 };
 // ================================
@@ -298,13 +277,14 @@ export function parsePositiveInteger(key: string, fallback: number): number {
     return fallback;
   }
 
-  if (parsed <= 0) {
+  const whole = Math.floor(parsed);
+  if (whole <= 0) {
     const clamped = Math.max(1, Math.floor(fallback));
     console.warn(`[Config] ${key} must be > 0. Received ${parsed}, clamping to ${clamped}.`);
     return clamped;
   }
 
-  return Math.floor(parsed);
+  return whole;
 }
 
 export function parseNonNegativeFloat(key: string, fallback: number): number {

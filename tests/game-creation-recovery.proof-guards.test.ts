@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import {
   proveExpiredCreationAbsent,
+  parseCreationProofCheckpoint,
   type CreationProofCheckpoint,
   type RecoveryRpc,
 } from "../src/utils/game-creation-recovery";
@@ -64,6 +65,29 @@ describe("restart jump to the expiry anchor", () => {
       const rpc = rpcFor(blocks, 1_014, { getBlocks: slots });
       expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
     });
+
+  test("requests the intended finalized windows and accepts a one-slot candidate list", async () => {
+    const shifted = { ...input, blockhash: "hash10000", lastValidBlockHeight: 10013 };
+    const shiftedBlocks = chain(10000, 11014);
+    const rpc = mock(rpcFor(shiftedBlocks, 11014, { getBlocks: [10014] }));
+    expect(await proveExpiredCreationAbsent(shifted, rpc, rpc)).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("getBlocks", [8500, 11014, { commitment: "finalized" }]);
+  });
+
+  test("does not request a restart jump at the exact distance boundary", async () => {
+    const rpc = mock(rpcFor(chain(10, 77), 77));
+    expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(true);
+    expect(rpc.mock.calls.some(([method]) => method === "getBlocks")).toBe(false);
+  });
+
+  test.each<[string, unknown]>([
+    ["no candidate", [13]],
+    ["missing probe block", [9]],
+    ["past the tip", [10_000]],
+  ])("does not prove an absence with %s after a restart", async (_label, slots) => {
+    const rpc = rpcFor(blocks, 1014, { getBlocks: slots });
+    expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
+  });
 });
 
 describe("resuming from a saved checkpoint", () => {
@@ -88,6 +112,34 @@ describe("resuming from a saved checkpoint", () => {
     ).toBe(true);
     // Only the blocks after the cursor were walked: 12 -> 11 -> 10.
     expect(saved).toEqual([3, 4]);
+  });
+
+  test("can resume a checkpoint at its anchor before any blocks were checked", async () => {
+    const rpc = mock(rpcFor(chain(10, 14), 14));
+    const atStart = { ...checkpoint, cursor: checkpoint.anchor, checkedBlocks: 0 };
+    expect(
+      await proveExpiredCreationAbsent(input, rpc, rpc, { checkpoint: atStart, save: () => {} }),
+    ).toBe(true);
+    expect(rpc.mock.calls.some(([method]) => method === "getSlot")).toBe(false);
+  });
+
+  test.each<[string, Record<string, unknown>]>([
+    ["the wrong genesis hash", { genesis: "wrong" }],
+    ["a negative count", { checkedBlocks: -1 }],
+    ["a count beyond the scan window", { checkedBlocks: 256 }],
+    ["a cursor after its anchor", { cursor: { slot: 15, hash: "hash12", height: 12 } }],
+    ["a missing cursor", { cursor: null }],
+    ["a missing anchor", { anchor: null }],
+    ["an anchor at the expiry height", { anchor: { slot: 14, hash: "hash14", height: 13 } }],
+    ["an invalid slot", { anchor: { slot: "14", hash: "hash14", height: 14 } }],
+    ["an invalid cursor height", { cursor: { slot: 12, hash: "hash12", height: "12" } }],
+  ])("restarts rather than trusting a persisted checkpoint with %s", async (_label, patch) => {
+    const rpc = mock(rpcFor(chain(10, 14), 14));
+    const saved = parseCreationProofCheckpoint(JSON.stringify({ ...checkpoint, ...patch }));
+    expect(
+      await proveExpiredCreationAbsent(input, rpc, rpc, { checkpoint: saved, save: () => {} }),
+    ).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("getSlot", [{ commitment: "finalized" }]);
   });
 
   test("a cursor block that no longer matches the saved hash is not trusted", async () => {

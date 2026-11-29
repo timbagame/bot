@@ -115,7 +115,8 @@ export async function proveExpiredCreationAbsent(
       let low = 0;
       let high = slots.length - 1;
       let candidate: { slot: number; block: any } | undefined;
-      while (low <= high) {
+      const maxProbes = Math.ceil(Math.log2(slots.length + 1));
+      for (let probes = 0; low <= high && probes < maxProbes; probes += 1) {
         const mid = Math.floor((low + high) / 2);
         const probe = await primary("getBlock", [slots[mid], config]);
         if (!probe || !Number.isSafeInteger(probe.blockHeight)) return false;
@@ -124,7 +125,7 @@ export async function proveExpiredCreationAbsent(
           high = mid - 1;
         } else low = mid + 1;
       }
-      if (!candidate) return false;
+      if (low <= high || !candidate) return false;
       slot = candidate.slot;
       block = candidate.block;
     }

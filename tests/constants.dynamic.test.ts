@@ -13,6 +13,7 @@ import {
   getStartVideoId,
   getCoinflipVideoId,
   getGiveawayVideoId,
+  parseEnableFeeSweeperFlag,
 } from "../src/utils/constants";
 import { refreshDynamicFeeBudgets } from "../src/utils/fee-budget-refresh";
 
@@ -59,6 +60,25 @@ describe("dynamic constants", () => {
     expect(JIT_SWAP_FEE_BUFFER_LAMPORTS).toBe(originalJitBuffer);
   });
 
+  test.each([0, -1, NaN, Infinity, undefined])(
+    "keeps active fee limits when the provider returns %p",
+    (invalid) => {
+      applyDynamicFeeBudgets({
+        singleTransactionLamports: 1_000_000,
+        gameSafetyBufferLamports: 2_000_000,
+        jitSwapBufferLamports: 3_000_000,
+      });
+      applyDynamicFeeBudgets({
+        singleTransactionLamports: invalid,
+        gameSafetyBufferLamports: invalid,
+        jitSwapBufferLamports: invalid,
+      });
+      expect(MIN_SOL_FOR_TX).toBe(0.001);
+      expect(MIN_SOL_BALANCE_FOR_GAMES_LAMPORTS).toBe(2_000_000);
+      expect(JIT_SWAP_FEE_BUFFER_LAMPORTS).toBe(3_000_000);
+    },
+  );
+
   test("applyDynamicFeeBudgets updates globals when valid", () => {
     applyDynamicFeeBudgets({
       singleTransactionLamports: 2_500_000,
@@ -86,6 +106,23 @@ describe("dynamic constants", () => {
     const negativeResult = applyOracleBufferTime(-120);
     expect(negativeResult).toBe(0);
     expect(GAME_EXPIRATION_BUFFER_TIME).toBe(0);
+  });
+
+  test("rounding to the same buffer is silent, and only a negative value is clamped", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(applyOracleBufferTime(0)).toBe(0);
+      expect(applyOracleBufferTime(1.5)).toBe(2);
+      expect(applyOracleBufferTime(2.2)).toBe(2);
+      expect(GAME_EXPIRATION_BUFFER_TIME).toBe(2);
+      expect(warn).not.toHaveBeenCalled();
+      expect(applyOracleBufferTime(-0.1)).toBe(0);
+      expect(warn.mock.calls).toEqual([
+        ["[Config] Oracle buffer time must be >= 0. Received -0.1, clamping to 0."],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("parsePositiveDuration falls back for invalid env values", () => {
@@ -133,6 +170,10 @@ describe("environment number parsers", () => {
     withEnv("1", () => expect(parsePositiveInteger(key, 6)).toBe(1));
   });
 
+  test("a fraction below one cannot turn a positive integer limit off", () => {
+    withEnv("0.7", () => expect(parsePositiveInteger(key, 6)).toBe(6));
+  });
+
   test("parsePositiveInteger clamps non-positive values to a positive integer fallback", () => {
     withEnv("0", () => expect(parsePositiveInteger(key, 6)).toBe(6));
     withEnv("-3", () => expect(parsePositiveInteger(key, 2.7)).toBe(2));
@@ -163,6 +204,79 @@ describe("environment number parsers", () => {
       warn.mockRestore();
     }
   });
+
+  test("does not warn when an environment override was not supplied", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      delete process.env[key];
+      expect(parsePositiveDuration(key, 6)).toBe(6);
+      expect(parsePositiveInteger(key, 7)).toBe(7);
+      expect(parseNonNegativeFloat(key, 0.5)).toBe(0.5);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+test.each<[string | undefined, boolean]>([
+  [undefined, true],
+  [" TRUE ", true],
+  ["1", true],
+  ["1 ", true],
+  ["FALSE", false],
+  ["0", false],
+  ["", false],
+  ["yes", false],
+])("fee sweeper flag %p enables it: %p", (input, expected) => {
+  expect(parseEnableFeeSweeperFlag(input)).toBe(expected);
+});
+
+test("reads the supported runtime keys and pins the timing and fee defaults", async () => {
+  const settings = [
+    ["FEE_SWEEP_INTERVAL_MS", 12345, 3_600_000],
+    ["FEE_SWEEP_SOL_USD_THRESHOLD", 18, 15],
+    ["FEE_SWEEP_SOL_PRICE_MAX_AGE_MS", 19000, 60_000],
+    ["FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO", 0.12, 0.2],
+    ["TELEGRAM_USERNAME_CACHE_TTL_MS", 11000, 300_000],
+    ["TOKEN_DISCOVERY_COOLDOWN_MS", 12000, 120_000],
+    ["WALLET_RPC_CACHE_TTL_MS", 13000, 20_000],
+    ["TOKEN_MINT_NOT_FOUND_LOG_COOLDOWN_MS", 14000, 300_000],
+    ["USER_WALLET_RPC_WINDOW_MS", 15000, 30_000],
+    ["USER_WALLET_RPC_MAX_CALLS", 4, 6],
+    ["MAX_ACTIVE_GAMES_PER_CREATOR", 5, 20],
+    ["GAME_CREATION_RATE_LIMIT_WINDOW_MS", 16000, 60_000],
+    ["MAX_GAMES_PER_CREATOR_WINDOW", 8, 10],
+    ["GAME_MESSAGE_UPDATE_DEBOUNCE_MS", 17000, 5000],
+    ["JUPITER_MIN_SOL_BALANCE_LAMPORTS", 11111, 10_000_000],
+    ["JUPITER_GASLESS_MIN_TRADE_USD", 13, 10],
+    ["USER_SOL_MAX_BUFFER_LAMPORTS", 12222, 500_000],
+    ["PRICES_CACHE_TTL_MS", 18000, 60_000],
+    ["PRICES_TIMEOUT_MS", 19000, 3000],
+  ] as const;
+  const original = settings.map(([name]) => [name, process.env[name]] as const);
+  const modulePath = "../src/utils/constants.ts";
+  try {
+    for (const [name] of settings) Reflect.deleteProperty(process.env, name);
+    const defaults: typeof import("../src/utils/constants") = await import(
+      `${modulePath}?route-defaults`
+    );
+    for (const [name, , expected] of settings) expect(defaults[name]).toBe(expected);
+    expect(defaults.BLOCKHASH_CACHE_DURATION).toBe(10_000);
+    expect(defaults.TOKEN_MANAGER_KNOWN_CACHE_TTL_MS).toBe(60_000);
+    expect(defaults.INPUT_TIMEOUT_HINT).toContain("15 minutes");
+
+    for (const [name, override] of settings) process.env[name] = String(override);
+    const configured: typeof import("../src/utils/constants") = await import(
+      `${modulePath}?route-overrides`
+    );
+    for (const [name, expected] of settings) expect(configured[name]).toBe(expected);
+  } finally {
+    for (const [name, value] of original) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
+  }
 });
 
 test("media ids are Telegram file ids", () => {
