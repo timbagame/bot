@@ -64,6 +64,48 @@ test("wires the configured EVM chain and bounded RPC transport in order", () => 
   ]);
 });
 
+test("tries providers in the configured order without background RPC probes", async () => {
+  const rpcUrls = ["https://first.rpc.invalid/", "https://second.rpc.invalid/"];
+  const calls: Array<{ url: string; method: string }> = [];
+  const fakeFetch = Object.assign(
+    async (request: Request | URL | string, init?: RequestInit) => {
+      const rpcRequest = new Request(request, init);
+      const body: { id: number; method: string } = await rpcRequest.json();
+      calls.push({ url: rpcRequest.url, method: body.method });
+      if (body.method !== "eth_chainId") {
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: true });
+      }
+      if (rpcRequest.url === rpcUrls[0]) return new Response("offline", { status: 503 });
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: "0x7a69" });
+    },
+    { preconnect: () => {} },
+  );
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(fakeFetch);
+  const realTimer = globalThis.setTimeout;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(
+    new Proxy(realTimer, {
+      apply: (target, receiver, args) =>
+        Reflect.apply(target, receiver, args[1] === 4_000 ? [() => {}, 0] : args),
+    }),
+  );
+  try {
+    const configured = new EvmBotService(
+      { ...config, rpcUrls },
+      "unused test mnemonic",
+      "fixture-token",
+      store,
+    );
+    await expect(configured.client.getChainId()).resolves.toBe(31_337);
+    expect(calls).toEqual([
+      { url: "https://first.rpc.invalid/", method: "eth_chainId" },
+      { url: "https://second.rpc.invalid/", method: "eth_chainId" },
+    ]);
+  } finally {
+    timer.mockRestore();
+    fetch.mockRestore();
+  }
+});
+
 test.each([
   ["missing hash", "transaction", "0x11", null],
   ["missing bytes", "transaction", null, "0x22"],
@@ -135,9 +177,13 @@ test("uses the configured oracle path and sends JSON only for a request with inp
   try {
     await expect(service.oracle("/evm/config")).resolves.toEqual({ ok: true });
     await expect(service.oracle("/evm/authorize", { amount: 12n })).resolves.toEqual({ ok: true });
+    await expect(service.oracle("/evm/authorize", null)).resolves.toEqual({ ok: true });
+    await expect(service.oracle("/evm/authorize", false)).resolves.toEqual({ ok: true });
     expect(fetch.mock.calls.map(([url, init]) => [String(url), init?.method, init?.body])).toEqual([
       ["https://oracle.invalid/evm/config", "GET", undefined],
       ["https://oracle.invalid/evm/authorize", "POST", '{"amount":"12"}'],
+      ["https://oracle.invalid/evm/authorize", "POST", "null"],
+      ["https://oracle.invalid/evm/authorize", "POST", "false"],
     ]);
     for (const [, init] of fetch.mock.calls) {
       expect(new Headers(init?.headers).get("content-type")).toBe("application/json");

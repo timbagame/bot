@@ -67,7 +67,7 @@ export class EvmBotService {
     });
     this.transport = fallback(
       config.rpcUrls.map((url) => http(url, { timeout: 3_000, retryCount: 0 })),
-      { rank: false, retryCount: 0 },
+      { retryCount: 0 }, // Viem preserves the configured order unless ranking is enabled.
     );
     this.client = createPublicClient({ chain: this.chain, transport: this.transport });
   }
@@ -85,7 +85,7 @@ export class EvmBotService {
     const response = await fetch(new URL(path, this.config.oracleUrl), {
       method: input === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${this.apiToken}`, "content-type": "application/json" },
-      body: input === undefined ? undefined : json(input),
+      body: json(input),
       signal: AbortSignal.timeout(12_000),
     });
     if (!response.ok) throw new Error("EVM oracle request failed");
