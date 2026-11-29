@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { PublicKey } from "#solana";
 import { WSOL_MINT } from "../src/utils/constants";
 import { GameManager } from "../src/utils/game";
@@ -11,6 +12,7 @@ const PLAYER_PUBKEY = new PublicKey("BPFLoader2111111111111111111111111111111111
 
 const makeManager = (
   options: { wallet?: any; program?: any; gameDb?: any; connection?: any } = {},
+  Manager = GameManager,
 ): any => {
   const wallet = {
     formatSolBalance: (value: number | bigint | string) => `${value}`,
@@ -18,7 +20,7 @@ const makeManager = (
       `${value}@${decimals}`,
     ...options.wallet,
   };
-  const gm: any = GameManager.getInstance(
+  const gm: any = Manager.getInstance(
     options.program ?? { account: { game: {} } },
     wallet,
     options.gameDb ?? {},
@@ -43,8 +45,12 @@ describe("GameManager ensureWrappedSolBalance", () => {
     GameManager.resetForTest();
   });
 
-  const setup = (wallet: Record<string, unknown>, buffers = { wrap: 10, min: 100 }) => {
-    const gm = makeManager({ wallet });
+  const setup = (
+    wallet: Record<string, unknown>,
+    buffers = { wrap: 10, min: 100 },
+    Manager = GameManager,
+  ) => {
+    const gm = makeManager({ wallet }, Manager);
     gm.feeBudget = {
       getWrapFeeBufferLamports: async () => buffers.wrap,
       getGameSafetyBufferLamports: async () => buffers.min,
@@ -210,30 +216,58 @@ describe("GameManager ensureWrappedSolBalance", () => {
 
   test("uses the complete production backoff and accepts the exact stake and SOL reserve", async () => {
     const previousEnv = process.env.NODE_ENV;
-    const timers = stubInstantTimers();
-    let reads = 0;
-    const gm = setup({
-      wrapSol: async () => "wrap-sig",
-      getTokenBalance: async () => {
-        reads += 1;
-        if (reads > 7) throw new Error("Unexpected eighth WSOL lookup");
-        return reads === 7 ? REQUIRED : 0;
-      },
-      getBalance: async () => 100,
-    });
-
+    const previousDebug = process.env["TIMBA_DEBUG"];
+    const debug = spyOn(console, "debug").mockImplementation(() => undefined);
     try {
-      process.env.NODE_ENV = "production";
-      const result = await withinTestDeadline(
-        gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create"),
-        "ensureWrappedSolBalance",
+      process.env["TIMBA_DEBUG"] = "true";
+      const module: typeof import("../src/utils/game") = await import(
+        `../src/utils/game?${"test-production-wrap-debug"}`
       );
+      const wrapScope = new AsyncLocalStorage<boolean>();
+      // Ignore timers scheduled by the manager's separate fee budget warmup.
+      const timers = stubInstantTimers(() => wrapScope.getStore() === true);
+      let reads = 0;
+      try {
+        const gm = setup(
+          {
+            wrapSol: async () => "wrap-sig",
+            getTokenBalance: async () => {
+              reads += 1;
+              if (reads > 7) throw new Error("Unexpected eighth WSOL lookup");
+              return reads === 7 ? REQUIRED : 0;
+            },
+            getBalance: async () => 100,
+          },
+          undefined,
+          module.GameManager,
+        );
+        process.env.NODE_ENV = "production";
+        const result = await wrapScope.run(true, () =>
+          withinTestDeadline(
+            gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create"),
+            "ensureWrappedSolBalance",
+          ),
+        );
 
-      expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 100 });
-      expect(timers.delays).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000]);
+        expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 100 });
+        expect(timers.delays).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000]);
+        const progress = debug.mock.calls.flatMap(([message]) => {
+          const match = /^⏳ Waiting for WSOL balance propagation \(attempt (\d+)\/(\d+)\)$/.exec(
+            String(message),
+          );
+          return match ? [`${match[1]}/${match[2]}`] : [];
+        });
+        expect(progress).toEqual(["1/7", "2/7", "3/7", "4/7", "5/7", "6/7"]);
+        expect(reads).toBe(7);
+      } finally {
+        timers.restore();
+        module.GameManager.resetForTest();
+      }
     } finally {
       process.env.NODE_ENV = previousEnv;
-      timers.restore();
+      if (previousDebug === undefined) delete process.env["TIMBA_DEBUG"];
+      else process.env["TIMBA_DEBUG"] = previousDebug;
+      debug.mockRestore();
     }
   });
 
