@@ -197,6 +197,7 @@ import { getRetryAfterSeconds, isMessageNotModified, isRateLimited } from "./uti
 import { FaucetDatabase } from "./utils/faucet-database";
 import { outboundErrorGuard } from "./utils/outbound-error-guard";
 import { sendMediaWithFallback } from "./utils/media";
+import { MAX_TIMER_DELAY_MS } from "./utils/retry-delay";
 import { isMintDecimals } from "./utils/token-decimals";
 export type { CreateGameViaCommandOptions } from "./handlers/game-commands";
 
@@ -1956,6 +1957,16 @@ const scheduleGameMessageUpdate = (
       : gameMessageUpdateDebounceMs,
   );
   state.nextDelayMs = undefined;
+
+  if (delayMs > MAX_TIMER_DELAY_MS) {
+    // Keep the pending update without giving the timer an out-of-range delay.
+    state.nextDelayMs = delayMs - MAX_TIMER_DELAY_MS;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      scheduleGameMessageUpdate(gameAddress, state.referenceChatId, state.latestTotalPot);
+    }, MAX_TIMER_DELAY_MS);
+    return;
+  }
 
   // cancelPendingGameMessageUpdate() clears this timer, so it only fires for a
   // pending, non-cancelled update.
