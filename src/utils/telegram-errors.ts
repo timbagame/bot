@@ -1,6 +1,9 @@
 import { retrySecondsToMilliseconds } from "./retry-delay";
 
 type ErrorText = { description?: unknown; message?: unknown };
+type RetryAfterFields = { parameters?: { retry_after?: unknown } | null; retry_after?: unknown };
+
+const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 
 const getErrorString = (value: unknown): string => {
   if (typeof value === "string") {
@@ -87,14 +90,14 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
     return null;
   }
 
-  const parameters = (error as any).parameters;
+  const response = error as RetryAfterFields;
+  const parameters = response.parameters;
   const retryAfter =
     (parameters && typeof parameters.retry_after === "number"
       ? parameters.retry_after
-      : undefined) ??
-    (typeof (error as any).retry_after === "number" ? (error as any).retry_after : undefined);
+      : undefined) ?? (typeof response.retry_after === "number" ? response.retry_after : undefined);
 
-  if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
+  if (isFiniteNumber(retryAfter)) {
     const seconds = Math.max(0, retryAfter);
     if (retrySecondsToMilliseconds(seconds) !== null) return seconds;
   }

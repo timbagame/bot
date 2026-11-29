@@ -167,6 +167,17 @@ describe("telegram error helpers", () => {
     ).toBe(7);
   });
 
+  test.each([
+    ["fractional seconds", 1.25, 1.25],
+    ["negative seconds", -1.25, 0],
+    ["negative zero", -0, 0],
+    ["a numeric string", "1.25", 7],
+    ["an infinite value", -Infinity, 7],
+    ["an absent value", undefined, 7],
+  ] as const)("reads %s without coercing the provider field", (_label, retry_after, expected) => {
+    expect(getRetryAfterSeconds({ retry_after, description: "Retry after 7" })).toBe(expected);
+  });
+
   test("prefers the structured delay, keeps zero, and reads the whole fallback delay", () => {
     const description = "Too Many Requests: retry after 123";
     expect(
