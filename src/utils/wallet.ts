@@ -184,9 +184,8 @@ class KeypairCache {
   }
 
   private trim(): void {
-    while (this.cache.size > this.capacity) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey === undefined) {
+    for (const oldestKey of this.cache.keys()) {
+      if (!(this.cache.size > this.capacity) || oldestKey === undefined) {
         break;
       }
       this.cache.delete(oldestKey);
@@ -226,6 +225,12 @@ const hasRealTicker = (token: KnownTokenDefinition | undefined, mint: string): b
   return !ticker.startsWith("TOKEN_");
 };
 const TOKEN_METADATA_LOOKUP_TIMEOUT_MS = 5_000;
+
+function* walletBatches<T>(items: T[], size: number): Generator<T[]> {
+  for (const offset of items.keys()) {
+    if (offset % size === 0) yield items.slice(offset, offset + size);
+  }
+}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1256,8 +1261,7 @@ export class WalletManager {
     }
 
     const CHUNK_SIZE = 100;
-    for (let i = 0; i < ataEntries.length; i += CHUNK_SIZE) {
-      const chunk = ataEntries.slice(i, i + CHUNK_SIZE);
+    for (const chunk of walletBatches(ataEntries, CHUNK_SIZE)) {
       const infos = await this.connection.getMultipleAccountsInfo(
         chunk.map((item) => item.address),
       );
@@ -1431,8 +1435,8 @@ export class WalletManager {
 
     const prefetch = async (mints: Iterable<string>) => {
       const uniqueMints = Array.from(new Set(mints)).slice(0, 64);
-      for (let index = 0; index < uniqueMints.length; index += 8) {
-        await Promise.all(uniqueMints.slice(index, index + 8).map((mint) => load(mint)));
+      for (const batch of walletBatches(uniqueMints, 8)) {
+        await Promise.all(batch.map((mint) => load(mint)));
       }
     };
 

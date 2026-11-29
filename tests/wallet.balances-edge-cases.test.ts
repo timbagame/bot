@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey, SolanaJSONRPCError } from "#solana";
-import { AccountLayout, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
+import {
+  AccountLayout,
+  getAssociatedTokenAddress,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+} from "#token";
 import {
   WalletManager,
   type WalletTokenBalance,
@@ -35,6 +40,12 @@ const walletWith = (connection: Record<string, unknown>, deps: Record<string, un
   });
 
 const newMint = async () => (await Keypair.generate()).publicKey.toBase58();
+const fixtureMints = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const bytes = new Uint8Array(32);
+    bytes[0] = index + 1;
+    return new PublicKey(bytes);
+  });
 
 const knownToken = (mint: string, ticker: string, decimals = 6) => ({
   token_mint: mint,
@@ -246,6 +257,60 @@ describe("getAllWalletTokenBalances edge cases", () => {
     const censuses: WalletTokenCensus[] = [];
     return { censuses, onCensus: (census: WalletTokenCensus) => censuses.push(census) };
   };
+
+  test("requests at most 100 associated token accounts per RPC call without reordering them", async () => {
+    const mints = fixtureMints(101);
+    const requests: string[][] = [];
+    const wallet = walletWith(
+      baseConnection({
+        getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+          requests.push(keys.map((key) => key.toBase58()));
+          return keys.map(() => null);
+        },
+      }),
+    );
+    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    const addresses = await Promise.all(
+      mints.map(async (mint) => (await getAssociatedTokenAddress(mint, owner)).toBase58()),
+    );
+
+    const balances = await wallet.getAllWalletTokenBalances(
+      TELEGRAM_ID,
+      mints.map((mint, index) => knownToken(mint.toBase58(), `TOKEN${index}`)),
+    );
+
+    expect(balances).toEqual([]);
+    expect(requests).toEqual([addresses.slice(0, 100), addresses.slice(100)]);
+  });
+
+  test("prefetch starts eight unique mints at a time and stops at the 64-mint limit", async () => {
+    const mints = fixtureMints(65).map((mint) => mint.toBase58());
+    const wallet = walletWith(baseConnection());
+    const releaseFirstMint = Promise.withResolvers<void>();
+    const requested: string[] = [];
+    const fetch = spyOn(wallet, "getFullTokenMetadata").mockImplementation(async (mint) => {
+      requested.push(mint);
+      if (mint === mints[0]) await releaseFirstMint.promise;
+      return { decimals: 6 };
+    });
+    const { prefetch } = (
+      wallet as unknown as {
+        createMetadataLoader(): { prefetch(mints: Iterable<string>): Promise<void> };
+      }
+    ).createMetadataLoader();
+
+    try {
+      const run = prefetch([...mints.slice(0, 8), ...mints]);
+      const firstBatch = [...requested];
+      releaseFirstMint.resolve();
+      await run;
+      expect(firstBatch).toEqual(mints.slice(0, 8));
+      expect(requested).toEqual(mints.slice(0, 64));
+    } finally {
+      releaseFirstMint.resolve();
+      fetch.mockRestore();
+    }
+  });
 
   test("a failing token-program persist is logged and the lookup carries on", async () => {
     const tokenDb = {
