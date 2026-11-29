@@ -120,10 +120,29 @@ test.each([
   ["malformed", "later", 6_000],
   ["zero", "0", 2_000],
   ["a past date", "Thu, 01 Jan 1970 00:00:00 GMT", 2_000],
-] as const)("a %s Retry-After uses the documented safe delay", (name, input, expected) => {
+  ["unrepresentable deadline", "9007199254740", 6_000],
+  ["overflowing delay", "1e308", 6_000],
+] as const)("uses the safe Retry-After delay for %s", (name, input, expected) => {
   expect(
     noteRpcRateLimit(`https://retry-${name.replaceAll(" ", "-")}.test/fixture`, input, 1_000),
   ).toBe(expected);
+});
+
+test("an overflowing Retry-After cannot permanently block the RPC host", async () => {
+  const clock = spyOn(Date, "now").mockReturnValue(1_000);
+  const endpoint = "https://recover-invalid-retry.test/key";
+  const signal = new AbortController().signal;
+  try {
+    expect(noteRpcRateLimit(endpoint, "1e308")).toBe(6_000);
+    clock.mockReturnValue(5_999);
+    await expect(backgroundRpc(endpoint, signal, async () => "too early")).rejects.toThrow(
+      "Recovery RPC is cooling down",
+    );
+    clock.mockReturnValue(6_000);
+    expect(await backgroundRpc(endpoint, signal, async () => "available")).toBe("available");
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("bounded RPC stops hanging reads and clears a completed read's timer", async () => {
