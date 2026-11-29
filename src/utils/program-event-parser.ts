@@ -43,8 +43,9 @@ export function decodeProgramEventLog(
   } catch {
     /* Keep the legacy caller's fallback behavior. */
   }
+  if (!decodeFallback) return null;
   try {
-    return decodeFallback?.(logBase64) ?? null;
+    return decodeFallback(logBase64) ?? null;
   } catch {
     return null;
   }
@@ -66,5 +67,6 @@ export function parseProgramEventsFromTransaction(
   program: Pick<TimbaProgram, "programId">,
   logs: readonly string[] | null | undefined,
 ): ProgramEvent[] {
+  // Stryker disable next-line ArrayDeclaration: The added string is not a program log, so the decoder discards it like an empty input.
   return parseProgramEventLogs(program.programId, logs ?? []);
 }

@@ -121,9 +121,51 @@ describe("legacy PlayerRefunded layout", () => {
     const longer = Buffer.concat([legacy, Buffer.from([0])]).toString("base64");
     expect(decodeLegacyPlayerRefunded(longer)).toBeNull();
   });
+
+  test("does not recognize arbitrary data that happens to have the legacy length", () => {
+    expect(decodeLegacyPlayerRefunded(Buffer.alloc(104).toString("base64"))).toBeNull();
+  });
 });
 
 describe("decodeProgramEventLog", () => {
+  test("adapts the moved participant in the current refund layout to a public key", () => {
+    const movedParticipant = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    const legacy = Buffer.from(
+      encodeLegacyPlayerRefunded({
+        gameKey: GAME,
+        player: PLAYER,
+        totalAmount: 40n,
+        ticketsCount: 2,
+        ticketIndex: 0,
+        lastSlot: 17n,
+        timestamp: 123n,
+      }),
+      "base64",
+    );
+    const payload = Buffer.concat([
+      Buffer.from(EVENT_DISCRIMINATORS.PlayerRefunded),
+      legacy.subarray(8, 88),
+      Buffer.from([1]),
+      movedParticipant.toBuffer(),
+      legacy.subarray(88),
+    ]);
+
+    const event = decodeProgramEventLog(payload.toString("base64"));
+    expect(event).toEqual({
+      name: "PlayerRefunded",
+      data: {
+        gameKey: GAME,
+        player: PLAYER,
+        totalAmount: 40n,
+        ticketsCount: 2,
+        ticketIndex: 0,
+        movedParticipant,
+        lastSlot: 17n,
+        timestamp: 123n,
+      },
+    });
+  });
+
   test("uses legacy layout before current IDL so last_slot is not misread as Option", () => {
     const log = encodeLegacyPlayerRefunded({
       gameKey: GAME,
@@ -241,11 +283,14 @@ describe("parseProgramEventLogs", () => {
     const events = parseProgramEventLogs(programId, [
       `Program ${programId.toBase58()} invoke [1]`,
       `Program data: ${truncated.toString("base64")}`,
+      `Program data: ${Buffer.alloc(104).toString("base64")}`,
       `Program data: ${encodeGameCompleted(3n)}`,
       `Program ${programId.toBase58()} success`,
     ]);
 
     expect(events.map((e) => e.name)).toEqual(["GameCompleted"]);
     expect(events[0]!.data["feeAmount"]).toBe(3n);
+    expect(events[0]!.data["winner"]).toEqual(PLAYER);
+    expect(events[0]!.data).not.toHaveProperty("gameType");
   });
 });
