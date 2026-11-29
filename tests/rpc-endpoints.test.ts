@@ -76,6 +76,11 @@ describe("redactRpcEndpoint", () => {
     expect(redactRpcEndpoint(DEFAULT_MAINNET_ENDPOINT)).toBe(DEFAULT_MAINNET_ENDPOINT);
     expect(redactRpcEndpoint("not a url secret")).toBe("<invalid RPC URL>");
   });
+
+  test("ignores a slash-only path but redacts a later path segment", () => {
+    expect(redactRpcEndpoint("https://rpc.example///")).toBe("https://rpc.example");
+    expect(redactRpcEndpoint("https://rpc.example///secret///")).toBe("https://rpc.example/…");
+  });
 });
 
 describe("RpcEndpointManager", () => {
@@ -112,6 +117,9 @@ describe("RpcEndpointManager", () => {
 
     const logged = JSON.stringify(lines.map((args) => args.map(String)));
     expect(logged).not.toContain("secret");
+    expect(lines).toContainEqual([
+      "RPC call getSlot failed on https://rpc-primary.example/…; trying next endpoint (1/2).",
+    ]);
     expect(lines.at(-1)).toEqual([
       "RPC call getBlockTime rejected by https://rpc-secondary.example/…: Block not available for slot 1",
     ]);

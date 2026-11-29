@@ -22,6 +22,21 @@ describe("isRetryableRpcError status codes", () => {
     expect(isRetryableRpcError({ code: 404, message: "missing" })).toBe(false);
   });
 
+  test.each([
+    ["EcOnNrEsEt", true],
+    ["eTimedOutExtra", true],
+    ["prefixEconn", false],
+    ["prefixEtimedout", false],
+    ["UNRECOGNIZED_CODE", false],
+  ] as const)(
+    "classifies the provider code %s without relying on its message",
+    (code, expected) => {
+      expect(isRetryableRpcError(Object.assign(new Error("provider response"), { code }))).toBe(
+        expected,
+      );
+    },
+  );
+
   test("follows nested causes and stops at a cycle", () => {
     expect(isRetryableRpcError(null)).toBe(false);
     expect(isRetryableRpcError({ cause: { code: "ETIMEDOUT" } })).toBe(true);
@@ -116,6 +131,41 @@ describe("RpcEndpointManager listeners", () => {
     expect(errors).toEqual([["RPC endpoint change listener threw:", boom]]);
     expect(seen).toEqual(["https://rpc-secondary"]);
   });
+
+  test.each([undefined, {}])(
+    "isolates listener errors without an error logger %p",
+    async (logger) => {
+      const endpoints: [string, string] = [
+        "https://rpc-primary.example",
+        "https://rpc-secondary.example",
+      ];
+      const manager = new RpcEndpointManager(endpoints, {
+        connectionFactory: (endpoint) =>
+          asConnection({
+            getSlot: async () => {
+              if (endpoint === endpoints[0]) throw resetError();
+              return 7n;
+            },
+          }),
+        logger,
+      });
+      const survivor = mock(() => {});
+      const failure = new Error("listener failed");
+      manager.onActiveEndpointChange(() => {
+        throw failure;
+      });
+      manager.onActiveEndpointChange(async () => {
+        throw failure;
+      });
+      manager.onActiveEndpointChange(survivor);
+
+      const connection = manager.getConnection();
+      expect(await connection.getSlot()).toBe(7n);
+      expect(await connection.getSlot()).toBe(7n);
+      expect(survivor).toHaveBeenCalledTimes(1);
+      expect(connection.rpcEndpoint).toBe(endpoints[1]);
+    },
+  );
 });
 
 describe("RpcEndpointManager call handling", () => {
