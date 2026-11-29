@@ -79,6 +79,15 @@ describe("restart jump to the expiry anchor", () => {
     expect(rpc).toHaveBeenCalledWith("getBlocks", [8500, 11014, { commitment: "finalized" }]);
   });
 
+  test("can walk to the original block at slot zero", async () => {
+    const rpc = mock(rpcFor(chain(0, 1), 1));
+    const origin = { ...input, blockhash: "hash0", lastValidBlockHeight: 0 };
+    expect(await proveExpiredCreationAbsent(origin, rpc, rpc)).toBe(true);
+    expect(
+      rpc.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
+    ).toEqual([1, 1, 0]);
+  });
+
   test("does not request a restart jump at the exact distance boundary", async () => {
     const rpc = mock(rpcFor(chain(10, 77), 77));
     expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(true);

@@ -1,4 +1,14 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+  vi,
+  type Mock,
+} from "bun:test";
 import {
   confirmTransactionWithRecovery,
   getConfirmationRetryDelays,
@@ -32,7 +42,7 @@ const makeWallet = (options: {
 const timeout = () => new Error("Transaction confirmation timeout");
 
 let warnSpy: ReturnType<typeof spyOn>;
-let errorSpy: ReturnType<typeof spyOn>;
+let errorSpy: Mock<typeof console.error>;
 beforeEach(() => {
   warnSpy = spyOn(console, "warn").mockImplementation(() => {});
   let errors = 0;
@@ -166,6 +176,40 @@ describe("confirmTransactionWithRecovery", () => {
     }
   });
 
+  test.each([0, -1])("does not schedule a timer for a retry delay of %i", async (delay) => {
+    vi.useFakeTimers();
+    const original = timeout();
+    try {
+      const { wallet, statusCalls } = makeWallet({
+        confirm: async () => {
+          throw original;
+        },
+        statuses: () => ({ confirmationStatus: "confirmed" }),
+      });
+      const outcomes: unknown[] = [];
+      const task = confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "no-wait",
+        operationLabel: "Join",
+        retryDelays: [delay],
+        probes: [],
+      }).then(
+        (signature) => outcomes.push(signature),
+        (error: unknown) => outcomes.push(error),
+      );
+      for (let step = 0; step < 12; step += 1) await Promise.resolve();
+      const timerCount = vi.getTimerCount();
+      const immediate = [...outcomes];
+      vi.runAllTimers();
+      await task;
+      expect(timerCount).toBe(0);
+      expect(immediate).toEqual(["no-wait"]);
+      expect(statusCalls).toEqual(["no-wait"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("returns the original signature when it confirms", async () => {
     const { wallet } = makeWallet({});
     const logger = mock(() => {});
@@ -250,6 +294,7 @@ describe("confirmTransactionWithRecovery", () => {
       },
     });
     const resubmit = mock(async (attempt: number, _previous: string) => `sig-${attempt + 2}`);
+    const logger = mock((_message: unknown) => {});
 
     expect(
       await confirmTransactionWithRecovery({
@@ -257,11 +302,19 @@ describe("confirmTransactionWithRecovery", () => {
         initialSignature: "sig-1",
         operationLabel: "Op",
         resubmit,
+        logger,
       }),
     ).toBe("sig-3");
     expect(resubmit.mock.calls).toEqual([
       [0, "sig-1"],
       [1, "sig-2"],
+    ]);
+    expect(logger.mock.calls).toEqual([
+      ["🔄 Op resubmission attempt 1/2 after failure for sig-1"],
+      ["🔍 Op transaction resubmitted 1/2; confirming signature: sig-2"],
+      ["🔄 Op resubmission attempt 2/2 after failure for sig-2"],
+      ["🔍 Op transaction resubmitted 2/2; confirming signature: sig-3"],
+      ["✅ Op resubmitted transaction confirmed 2/2: sig-3"],
     ]);
   });
 
@@ -274,6 +327,7 @@ describe("confirmTransactionWithRecovery", () => {
     ["missing signature", { message: "retry failed" }, "initial"],
     ["numeric signature", { lastSignature: 42, message: "retry failed" }, "initial"],
     ["empty signature", { lastSignature: "", message: "retry failed" }, "initial"],
+    ["null retry error", null, "initial"],
     ["plain retry error", "retry failed", "initial"],
   ] as const)("checks the correct signature after a %s", async (_label, error, expected) => {
     const { wallet, statusCalls } = makeWallet({
@@ -369,6 +423,11 @@ describe("confirmTransactionWithRecovery", () => {
     expect(errorSpy.mock.calls[0]?.[1]?.message).toBe(
       "Resubmission callback did not return a transaction signature",
     );
+    expect(errorSpy.mock.calls[0]?.[1]?.cause).toBe(original);
+    expect(errorSpy.mock.calls.map(([message]) => message)).toEqual([
+      "❌ Op resubmission 1/2 failed",
+      "❌ Op resubmission 2/2 failed",
+    ]);
   });
 
   test.each([
@@ -409,6 +468,11 @@ describe("confirmTransactionWithRecovery", () => {
         retryDelays: [0, 0],
       }),
     ).rejects.toThrow('Transaction s failed: {"InstructionError":[0,"Custom"]}');
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      "❌ Failed to verify transaction status during Op retry 1/2",
+      expect.objectContaining({ cause: { InstructionError: [0, "Custom"] } }),
+    );
   });
 
   test("a status lookup that throws a non-Error is normalised", async () => {
@@ -530,6 +594,11 @@ describe("confirmTransactionWithRecovery", () => {
         ],
       }),
     ).rejects.toThrow("probe broke");
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      '❌ Probe "broken" failed during Op retry 1/1',
+      expect.objectContaining({ message: "probe broke" }),
+    );
   });
 
   test("falls back to the signature status when no probe confirms", async () => {
@@ -541,6 +610,7 @@ describe("confirmTransactionWithRecovery", () => {
       statuses: () => (++lookups === 1 ? null : { confirmationStatus: "finalized" }),
     });
     const check = mock(async () => false);
+    const logger = mock((_message: unknown) => {});
 
     expect(
       await confirmTransactionWithRecovery({
@@ -549,9 +619,15 @@ describe("confirmTransactionWithRecovery", () => {
         operationLabel: "Op",
         retryDelays: [0, 0],
         probes: [{ label: "never", check }],
+        logger,
       }),
     ).toBe("s");
     expect(check).toHaveBeenCalledTimes(2);
     expect(lookups).toBe(2);
+    expect(logger.mock.calls).toEqual([
+      ["🔄 Op confirmation retry 1/2 after 0ms"],
+      ["🔄 Op confirmation retry 2/2 after 0ms"],
+      ["✅ Op transaction confirmed via signature status on retry 2/2: s"],
+    ]);
   });
 });

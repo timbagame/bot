@@ -186,25 +186,23 @@ export const confirmTransactionWithRecovery = async (
         logDebug(`🔄 ${operationLabel} confirmation retry ${attemptLabel} after ${delay}ms`);
         await sleep(delay);
 
-        if (probes.length > 0) {
-          for (const probe of probes) {
-            try {
-              const ok = await probe.check();
-              if (ok) {
-                logDebug(
-                  `✅ ${operationLabel} transaction confirmed via probe "${probe.label}" on retry ${attemptLabel}`,
-                );
-                return currentSignature;
-              }
-            } catch (probeError) {
-              const normalizedProbeError =
-                probeError instanceof Error ? probeError : new Error(String(probeError));
-              console.error(
-                `❌ Probe "${probe.label}" failed during ${operationLabel} retry ${attemptLabel}`,
-                normalizedProbeError,
+        for (const probe of probes) {
+          try {
+            const ok = await probe.check();
+            if (ok) {
+              logDebug(
+                `✅ ${operationLabel} transaction confirmed via probe "${probe.label}" on retry ${attemptLabel}`,
               );
-              throw normalizedProbeError;
+              return currentSignature;
             }
+          } catch (probeError) {
+            const normalizedProbeError =
+              probeError instanceof Error ? probeError : new Error(String(probeError));
+            console.error(
+              `❌ Probe "${probe.label}" failed during ${operationLabel} retry ${attemptLabel}`,
+              normalizedProbeError,
+            );
+            throw normalizedProbeError;
           }
         }
 

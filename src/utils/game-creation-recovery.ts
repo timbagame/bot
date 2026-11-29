@@ -68,8 +68,8 @@ export async function proveExpiredCreationAbsent(
     isFinalizedSlot(saved.anchor?.slot) &&
     isFinalizedSlot(saved.cursor?.slot) &&
     saved.cursor.slot <= saved.anchor.slot &&
-    Number.isSafeInteger(saved.anchor?.height) &&
-    Number.isSafeInteger(saved.cursor?.height) &&
+    Number.isSafeInteger(saved.anchor.height) &&
+    Number.isSafeInteger(saved.cursor.height) &&
     saved.anchor.height > input.lastValidBlockHeight &&
     saved.cursor.height + saved.checkedBlocks === saved.anchor.height &&
     typeof saved.anchor.hash === "string" &&
