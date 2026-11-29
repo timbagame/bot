@@ -3090,8 +3090,9 @@ export class WalletManager {
 
       const feeResponse = await this.connection.getFeeForMessage(message);
       const fee = feeResponse?.value;
-      if ((typeof fee === "number" || typeof fee === "bigint") && Number.isFinite(Number(fee))) {
-        return Number(fee);
+      const lamports = typeof fee === "number" || typeof fee === "bigint" ? Number(fee) : NaN;
+      if (Number.isSafeInteger(lamports) && lamports >= 0) {
+        return lamports;
       }
       throw new Error("RPC returned no transaction fee estimate.");
     } catch (error) {
