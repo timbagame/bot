@@ -362,21 +362,18 @@ export function parseRpcEndpointList(
   options: { fallback?: string | string[] } = {},
 ): string[] {
   const { fallback } = options;
-  const fallbackList =
-    typeof fallback === "string"
-      ? [fallback]
-      : Array.isArray(fallback)
-        ? fallback.filter((item) => item && item.trim().length > 0)
-        : [];
+  const fallbackList = (
+    typeof fallback === "string" ? [fallback] : Array.isArray(fallback) ? fallback : []
+  ).filter((item) => item && item.trim().length > 0);
 
-  if (!value || value.trim().length === 0) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
     if (fallbackList.length === 0) {
       throw new Error("SOLANA_NETWORK is required");
     }
     return fallbackList;
   }
 
-  const trimmed = value.trim();
   let parsed: unknown;
 
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -387,16 +384,9 @@ export function parseRpcEndpointList(
     }
   }
 
-  let endpoints: string[];
-  if (Array.isArray(parsed)) {
-    endpoints = parsed.map((item) => String(item ?? ""));
-  } else {
-    endpoints = trimmed
-      .split(",")
-      .map((segment) => segment.trim())
-      .filter((segment) => segment.length > 0);
-  }
-
+  const endpoints = Array.isArray(parsed)
+    ? parsed.map((item) => String(item ?? ""))
+    : trimmed.split(",");
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const endpoint of endpoints) {

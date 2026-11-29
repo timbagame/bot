@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import type { Connection } from "#solana";
+import { describe, expect, mock, test } from "bun:test";
+import type { Commitment, Connection } from "#solana";
 import {
   DEFAULT_MAINNET_ENDPOINT,
   RpcEndpointManager,
@@ -208,6 +208,72 @@ describe("RpcEndpointManager call handling", () => {
     expect(await manager.getConnection().getSlot()).toBe(55n);
     expect(primaryCalls).toBe(2);
   });
+
+  test.each([
+    ["different cluster", "different"],
+    ["empty genesis", ""],
+    ["unavailable genesis method", undefined],
+  ] as const)("never reads from the fallback with %s", async (_label, fallbackGenesis) => {
+    const primary = mock(async () => 19n).mockRejectedValueOnce(resetError());
+    const fromFallback = mock(async () => 28n);
+    const manager = new RpcEndpointManager(["https://rpc-primary"], {
+      fallbackEndpoint: "https://rpc-fallback",
+      connectionFactory: (endpoint) =>
+        asConnection(
+          endpoint.endsWith("primary")
+            ? {
+                getSlot: primary,
+                getGenesisHash: async () => "same-cluster",
+              }
+            : {
+                getSlot: fromFallback,
+                getGenesisHash:
+                  fallbackGenesis === undefined ? undefined : async () => fallbackGenesis,
+              },
+        ),
+    });
+    expect(await manager.getConnection().getSlot()).toBe(19n);
+    expect(primary).toHaveBeenCalledTimes(2);
+    expect(fromFallback).not.toHaveBeenCalled();
+    expect(manager.getActiveEndpoint()).toBe("https://rpc-primary");
+  });
+
+  test("verifies the same-cluster fallback only once and never promotes it", async () => {
+    const primary = mock(async () => {
+      throw resetError();
+    });
+    const primaryGenesis = mock(async () => "same-cluster");
+    const fallbackGenesis = mock(async () => "same-cluster");
+    const fromFallback = mock(async () => 20n).mockResolvedValueOnce(19n);
+    const factory = mock((endpoint: string, _commitment: Commitment) =>
+      asConnection(
+        endpoint.endsWith("primary")
+          ? {
+              getSlot: primary,
+              getGenesisHash: primaryGenesis,
+            }
+          : {
+              getSlot: fromFallback,
+              getGenesisHash: fallbackGenesis,
+            },
+      ),
+    );
+    const manager = new RpcEndpointManager(["https://rpc-primary"], {
+      fallbackEndpoint: "https://rpc-fallback",
+      connectionFactory: factory,
+    });
+    expect(await manager.getConnection().getSlot()).toBe(19n);
+    expect(await manager.getConnection().getSlot()).toBe(20n);
+    expect(primary).toHaveBeenCalledTimes(2);
+    expect(fromFallback).toHaveBeenCalledTimes(2);
+    expect(primaryGenesis).toHaveBeenCalledTimes(1);
+    expect(fallbackGenesis).toHaveBeenCalledTimes(1);
+    expect(factory.mock.calls).toEqual([
+      ["https://rpc-primary", "confirmed"],
+      ["https://rpc-fallback", "confirmed"],
+    ]);
+    expect(manager.getActiveEndpoint()).toBe("https://rpc-primary");
+  });
 });
 
 describe("parseRpcEndpointList edge cases", () => {
@@ -215,6 +281,33 @@ describe("parseRpcEndpointList edge cases", () => {
     expect(parseRpcEndpointList(undefined, { fallback: ["https://a", "  ", ""] })).toEqual([
       "https://a",
     ]);
+  });
+
+  test.each(["", "  \t "])(
+    "rejects a blank scalar fallback %j just like an empty list",
+    (fallback) => {
+      expect(() => parseRpcEndpointList(undefined, { fallback })).toThrow(
+        "SOLANA_NETWORK is required",
+      );
+      expect(() => parseRpcEndpointList("[]", { fallback })).toThrow(
+        "SOLANA_NETWORK resolved to an empty list",
+      );
+    },
+  );
+
+  test("preserves the syntax error for a malformed JSON endpoint list", () => {
+    const parsingError: unknown = (() => {
+      try {
+        return parseRpcEndpointList('["https://rpc.example",]');
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(parsingError).toBeInstanceOf(Error);
+    expect(parsingError).toMatchObject({
+      message: expect.stringContaining("Failed to parse SOLANA_NETWORK JSON array:"),
+      cause: expect.any(SyntaxError),
+    });
   });
 
   test("skips empty JSON array entries and keeps the remaining endpoints", () => {
