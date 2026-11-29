@@ -8,6 +8,7 @@ import {
   getRequiredTelegramIdForContext,
   getTelegramId,
   getTelegramIdString,
+  handleCallbackErrorSafe,
   requireTelegramId,
   resolveTelegramIdOrRespond,
   safeAnswerCallbackQuery,
@@ -226,7 +227,31 @@ test("categorizes a missing error or an error supplied as a string", () => {
     code: undefined,
     isAccountNotFound: true,
   });
+  expect(categorizeError("")).toEqual({
+    message: "Unknown error",
+    code: undefined,
+    isAccountNotFound: false,
+  });
 });
+
+test.each([
+  ["structured message", { message: { detail: "unavailable" }, code: 503 }, "[object Object]", 503],
+  ["null prototype", Object.create(null), "Unknown error", undefined],
+  ["non-callable toString", { toString: 42 }, "Unknown error", undefined],
+  ["malformed Error message", Object.assign(new Error(), { message: 42 }), "Error: 42", undefined],
+] as const)(
+  "still answers the callback when the error has a %s",
+  async (_label, error, message, code) => {
+    expect(categorizeError(error)).toEqual({ message, code, isAccountNotFound: false });
+    const answerCallbackQuery = mock(async (_text: string) => {});
+    await handleCallbackErrorSafe({ answerCallbackQuery }, error, "test action");
+    expect(answerCallbackQuery.mock.calls).toEqual([
+      [
+        "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+      ],
+    ]);
+  },
+);
 
 describe("createMessageEditAdapter", () => {
   test("requires a chat id", () => {

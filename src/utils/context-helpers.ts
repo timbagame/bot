@@ -2,6 +2,7 @@ import type { Context } from "grammy";
 import type { EphemeralMessageParameters } from "grammy/types";
 import type { CallbackError, ErrorHandlingOptions } from "../types";
 import { formatUserFriendlyError, truncateMessage } from "./errors";
+import { stringifyUnknownError } from "./errors/parser";
 import { isMissingAccountError } from "./account-errors";
 import { getErrorDescription, isBotNotAdmin, isRequestRefused } from "./telegram-errors";
 import {
@@ -200,12 +201,16 @@ export const createMessageEditAdapter = <T extends Context>(
 /**
  * Categorizes errors for better handling
  */
-export const categorizeError = (error: any): CallbackError => {
-  const errorMessage = error?.message || error?.toString() || "Unknown error";
+export const categorizeError = (error: unknown): CallbackError => {
+  const details = error as { message?: unknown; code?: unknown } | null | undefined;
+  const message = details?.message;
+  const errorMessage =
+    typeof message === "string" && message.length > 0 ? message : stringifyUnknownError(error);
+  const code = details?.code;
 
   return {
     message: errorMessage,
-    code: error?.code,
+    code: typeof code === "number" || typeof code === "string" ? code : undefined,
     isAccountNotFound:
       isMissingAccountError(error) || errorMessage.includes("could not find account"),
   };
@@ -554,7 +559,7 @@ export const resolveTelegramIdOrRespond = async (
  */
 export const handleCallbackErrorSafe = async (
   ctx: any,
-  error: any,
+  error: unknown,
   action: string,
   options: ErrorHandlingOptions = {},
 ): Promise<void> => {

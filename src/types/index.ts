@@ -251,7 +251,7 @@ export type PlayerEvent = PlayerJoinedEvent | PlayerRefundedEvent;
 
 export interface CallbackError {
   message?: string;
-  code?: string;
+  code?: string | number;
   isAccountNotFound?: boolean;
 }
 

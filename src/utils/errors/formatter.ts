@@ -13,6 +13,7 @@ import {
   isTransactionTimeoutError,
   isTransactionExpiredError,
   extractSignature,
+  stringifyUnknownError,
 } from "./parser";
 
 const RENT_INSUFFICIENT_FUNDS_PATTERNS = ["insufficient funds for rent", "rent-exempt"];
@@ -244,7 +245,10 @@ export const parseTransactionError = async (
   walletManager?: WalletManager,
   connection?: Connection,
 ): Promise<string> => {
-  const errorMessage = error instanceof Error ? error.message : String(error);
+  const errorMessage =
+    error instanceof Error && typeof error.message === "string"
+      ? error.message
+      : stringifyUnknownError(error);
   const lowerMessage = errorMessage.toLowerCase();
 
   // Handle transaction timeout errors

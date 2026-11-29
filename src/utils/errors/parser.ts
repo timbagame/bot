@@ -20,6 +20,18 @@ const TRANSACTION_EXPIRED_PATTERNS = [
 // This also matches the "Check signature" form.
 const SIGNATURE_PATTERNS = [/signature ([A-Za-z0-9]{44,})/, /\b([A-Za-z0-9]{80,88})\b/];
 
+export const stringifyUnknownError = (error: unknown): string => {
+  try {
+    if (error != null) {
+      const message = String(error);
+      if (message) return message;
+    }
+  } catch {
+    // Providers can throw objects without a usable string representation.
+  }
+  return "Unknown error";
+};
+
 export const extractLamportsInfo = (
   errorMessage: string,
 ): { current: number; needed: number } | null => {
