@@ -1,5 +1,22 @@
 import { spyOn } from "bun:test";
 
+const scheduleDeadline = globalThis.setTimeout;
+const cancelDeadline = globalThis.clearTimeout;
+
+/** Use the normal test deadline even when a mutation removes a simulated timer. */
+export async function withinTestDeadline<T>(result: Promise<T>, action: string): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = scheduleDeadline(
+    () => timeout.reject(new Error(`${action} did not settle`)),
+    5_000,
+  );
+  try {
+    return await Promise.race([result, timeout.promise]);
+  } finally {
+    cancelDeadline(timer);
+  }
+}
+
 /**
  * Collapses every `setTimeout` delay to 0ms so retry/backoff/poll sleeps in the
  * code under test do not burn wall-clock time. Callbacks still run

@@ -4,7 +4,7 @@ import { WSOL_MINT } from "../src/utils/constants";
 import { GameManager } from "../src/utils/game";
 import { __test_clearPriceServiceCache } from "../src/utils/price-service";
 import { __test_resetPriceCache } from "../src/utils/prices";
-import { stubInstantTimers } from "./helpers/timers";
+import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 
 const GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const PLAYER_PUBKEY = new PublicKey("BPFLoader2111111111111111111111111111111111");
@@ -176,7 +176,10 @@ describe("GameManager ensureWrappedSolBalance", () => {
       getBalance: async () => 50_000,
     });
 
-    const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 50_000, "create");
+    const result = await withinTestDeadline(
+      gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 50_000, "create"),
+      "ensureWrappedSolBalance",
+    );
 
     expect(result).toEqual({
       success: false,
@@ -221,7 +224,10 @@ describe("GameManager ensureWrappedSolBalance", () => {
 
     try {
       process.env.NODE_ENV = "production";
-      const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create");
+      const result = await withinTestDeadline(
+        gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create"),
+        "ensureWrappedSolBalance",
+      );
 
       expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 100 });
       expect(timers.delays).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000]);

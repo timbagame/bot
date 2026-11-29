@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
-import { stubInstantTimers } from "./helpers/timers";
+import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 
 const GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const GAME_ADDRESS = GAME_PDA.toBase58();
@@ -47,7 +47,9 @@ describe("confirmed game account reads", () => {
       },
     });
 
-    expect(await gm.fetchConfirmedGame(GAME_PDA)).toBe(game);
+    expect(await withinTestDeadline(gm.fetchConfirmedGame(GAME_PDA), "fetchConfirmedGame")).toBe(
+      game,
+    );
     expect(addresses).toEqual(Array<string>(failures + 1).fill(GAME_ADDRESS));
     expect(timers.delays).toEqual(productionDelays.slice(0, failures));
     expect(warnSpy).toHaveBeenCalledTimes(failures);
@@ -69,7 +71,9 @@ describe("confirmed game account reads", () => {
       },
     });
 
-    await expect(gm.fetchConfirmedGame(GAME_PDA)).rejects.toBe(finalError);
+    await expect(
+      withinTestDeadline(gm.fetchConfirmedGame(GAME_PDA), "fetchConfirmedGame"),
+    ).rejects.toBe(finalError);
     expect(reads).toBe(7);
     expect(timers.delays).toEqual(productionDelays);
     expect(warnSpy).toHaveBeenCalledTimes(6);
@@ -200,7 +204,10 @@ describe("GameManager verifyParticipantJoin retries", () => {
       },
     );
 
-    const verified = await gm.verifyParticipantJoin(GAME_PDA, player, "5", { maxAttempts: 3 });
+    const verified = await withinTestDeadline(
+      gm.verifyParticipantJoin(GAME_PDA, player, "5", { maxAttempts: 3 }),
+      "verifyParticipantJoin",
+    );
 
     expect(verified).toBe(false);
     expect(reads).toBe(3);
@@ -232,9 +239,12 @@ describe("GameManager verifyParticipantJoin retries", () => {
       },
     );
 
-    expect(await gm.verifyParticipantJoin(GAME_PDA, player, "5", { joinSignature: "SIG" })).toBe(
-      true,
-    );
+    expect(
+      await withinTestDeadline(
+        gm.verifyParticipantJoin(GAME_PDA, player, "5", { joinSignature: "SIG" }),
+        "verifyParticipantJoin",
+      ),
+    ).toBe(true);
     expect(timers.delays).toEqual([500]);
     expect(saved).toHaveLength(1);
     expect(saved[0]?.slice(0, 3)).toEqual([GAME_ADDRESS, "5", player.toBase58()]);
@@ -265,7 +275,9 @@ describe("GameManager player name lookup", () => {
         return "@found";
       };
       try {
-        expect(await gm.getPlayerUsername({}, GAME_ADDRESS)).toBe(name);
+        expect(
+          await withinTestDeadline(gm.getPlayerUsername({}, GAME_ADDRESS), "getPlayerUsername"),
+        ).toBe(name);
         expect(reads).toEqual(Array.from({ length: Math.min(availableAt, 5) }, () => GAME_ADDRESS));
         expect(usernames).toEqual(availableAt <= 5 ? ["123"] : []);
         expect(timers.delays).toEqual([...delays]);

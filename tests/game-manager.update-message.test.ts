@@ -1,3 +1,4 @@
+import { withinTestDeadline } from "./helpers/timers";
 import { describe, test, expect, mock } from "bun:test";
 import { PublicKey, Keypair } from "#solana";
 import {
@@ -144,15 +145,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 43, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinnerPubkey",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx as any,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinnerPubkey",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -314,15 +318,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx as any,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -359,15 +366,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx as any,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -408,15 +418,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx as any,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -458,15 +471,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx as any,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
