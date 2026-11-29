@@ -117,9 +117,35 @@ describe("telegram error helpers", () => {
 
   test("recognizes a bare numeric 429 and otherwise uses the response text", () => {
     expect(isRateLimited({ error_code: 429 })).toBe(true);
+    expect(isRateLimited({ error_code: "429" })).toBe(false);
     expect(isRateLimited({ error_code: 400 })).toBe(false);
     expect(isRateLimited(null)).toBe(false);
     expect(isRateLimited({ message: "Retry After 123" })).toBe(true);
+  });
+
+  test("does not inspect a thrown callback as a Telegram error object", () => {
+    let reads = 0;
+    const callback = () => {};
+    Object.defineProperties(callback, {
+      error_code: {
+        get() {
+          reads++;
+          return 429;
+        },
+      },
+      description: {
+        get() {
+          reads++;
+          return "Too many requests: retry after 7";
+        },
+      },
+    });
+
+    expect(getErrorDescription(callback)).toBe("");
+    expect(isRateLimited(callback)).toBe(false);
+    expect(isBotInitiationForbidden(callback)).toBe(false);
+    expect(getRetryAfterSeconds(callback)).toBeNull();
+    expect(reads).toBe(0);
   });
 
   test("getRetryAfterSeconds reads retry_after from Telegram error objects and descriptions", () => {
@@ -151,6 +177,7 @@ describe("telegram error helpers", () => {
       getRetryAfterSeconds({ parameters: { retry_after: "4" }, retry_after: 7, description }),
     ).toBe(7);
     expect(getRetryAfterSeconds({ parameters: { retry_after: NaN }, description })).toBe(123);
+    expect(getRetryAfterSeconds({ parameters: { retry_after: -Infinity }, description })).toBe(123);
     expect(getRetryAfterSeconds({ retry_after: Infinity, description })).toBe(123);
     expect(getRetryAfterSeconds({ description })).toBe(123);
     expect(getRetryAfterSeconds({ description: null, message: description })).toBe(123);
