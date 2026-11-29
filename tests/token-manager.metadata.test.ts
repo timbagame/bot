@@ -472,6 +472,26 @@ describe("resolveGameTokenContext", () => {
     });
   });
 
+  test.each([
+    ["sOl", "SOL", "SOL", true],
+    [" \n SoL \t", "SOL", "SOL", true],
+    ["WSOL", WSOL_MINT, "WSOL", false],
+    ["ſOL", WSOL_MINT, "SOL", false],
+  ] as const)(
+    "only the ASCII SOL ticker requests native SOL for a tip with %p",
+    async (input, mint, ticker, native) => {
+      expect(await makeManager().resolveGameTokenContext(undefined, input, "tip")).toEqual({
+        success: true,
+        tokenMint: mint,
+        tokenTicker: ticker,
+        decimals: 9,
+        isSol: native,
+        tokenWasSpecified: true,
+        requestedNativeSol: native,
+      });
+    },
+  );
+
   test("game token support without a chat default follows the contract policy", async () => {
     const tm = makeManager();
     await tm.addToken(UNKNOWN_MINT, "SIDE", 6);

@@ -36,15 +36,6 @@ export interface TokenRegistrationResult {
   resolvedTicker?: string;
 }
 
-const looksLikeTokenTicker = (candidate: string): boolean => {
-  const trimmed = candidate.trim();
-  if (trimmed.length < 2 || trimmed.length > 12) {
-    return false;
-  }
-
-  return /^[A-Za-z]+$/.test(trimmed);
-};
-
 type ResolvedTokenMetadata = {
   ticker: string;
   decimals: number;
@@ -405,15 +396,13 @@ export class TokenManager {
     if (candidate) {
       const numericCandidate = /^[0-9]+(?:\.[0-9]+)?$/.test(candidate);
       if (!numericCandidate) {
-        const normalizedCandidate = candidate.trim();
-        const candidateUpper = normalizedCandidate.toUpperCase();
-        const candidateLooksLikeTicker = looksLikeTokenTicker(normalizedCandidate);
+        const candidateUpper = candidate.toUpperCase();
         const metadataFailureSink: { value: MetadataFailure | null } = {
           value: null,
         };
 
         try {
-          const resolvedToken = await this.resolveSwapToken(normalizedCandidate, {
+          const resolvedToken = await this.resolveSwapToken(candidate, {
             persistDiscovered: context !== "game",
             metadataFailureSink,
           });
@@ -425,8 +414,9 @@ export class TokenManager {
             resolvedTokenTicker = resolvedToken.token_ticker;
             isSol = false; // An explicit token replaces the default's native SOL status.
 
+            // Native SOL requires the ASCII ticker, not a wrapped mint or a Unicode case alias.
             const requestedNativeSolByTicker =
-              resolvedToken.isNativeSol && candidateLooksLikeTicker && candidateUpper === "SOL";
+              resolvedToken.isNativeSol && /^[sS][oO][lL]$/.test(candidate);
 
             if (requestedNativeSolByTicker) {
               requestedNativeSol = true;
