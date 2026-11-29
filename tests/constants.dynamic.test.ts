@@ -14,6 +14,7 @@ import {
   getCoinflipVideoId,
   getGiveawayVideoId,
 } from "../src/utils/constants";
+import { refreshDynamicFeeBudgets } from "../src/utils/fee-budget-refresh";
 
 const originalMinSolForTx = MIN_SOL_FOR_TX;
 const originalGameBuffer = MIN_SOL_BALANCE_FOR_GAMES_LAMPORTS;
@@ -30,6 +31,22 @@ afterEach(() => {
 });
 
 describe("dynamic constants", () => {
+  test("refreshes all three fee limits from the same provider snapshot", async () => {
+    const snapshot = await refreshDynamicFeeBudgets({
+      getSingleTransactionLamports: async () => 2_000_000,
+      getGameSafetyBufferLamports: async () => 600_000,
+      getJitSwapFeeBufferLamports: async () => 300_000,
+    });
+
+    expect(snapshot).toEqual({
+      singleTransactionLamports: 2_000_000,
+      gameSafetyBufferLamports: 600_000,
+      jitSwapBufferLamports: 300_000,
+    });
+    expect(MIN_SOL_FOR_TX).toBe(0.002);
+    expect(MIN_SOL_BALANCE_FOR_GAMES_LAMPORTS).toBe(600_000);
+    expect(JIT_SWAP_FEE_BUFFER_LAMPORTS).toBe(300_000);
+  });
   test("applyDynamicFeeBudgets ignores non-positive updates", () => {
     applyDynamicFeeBudgets({
       singleTransactionLamports: -10,

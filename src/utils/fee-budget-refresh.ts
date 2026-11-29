@@ -8,7 +8,10 @@ export type DynamicFeeBudgetSnapshot = {
 };
 
 export const refreshDynamicFeeBudgets = async (
-  feeBudget: FeeBudgetProvider,
+  feeBudget: Pick<
+    FeeBudgetProvider,
+    "getSingleTransactionLamports" | "getGameSafetyBufferLamports" | "getJitSwapFeeBufferLamports"
+  >,
 ): Promise<DynamicFeeBudgetSnapshot> => {
   const [singleTransactionLamports, gameSafetyBufferLamports, jitSwapBufferLamports] =
     await Promise.all([
@@ -17,15 +20,11 @@ export const refreshDynamicFeeBudgets = async (
       feeBudget.getJitSwapFeeBufferLamports(),
     ]);
 
-  applyDynamicFeeBudgets({
-    singleTransactionLamports,
-    gameSafetyBufferLamports,
-    jitSwapBufferLamports,
-  });
-
-  return {
+  const snapshot = {
     singleTransactionLamports,
     gameSafetyBufferLamports,
     jitSwapBufferLamports,
   };
+  applyDynamicFeeBudgets(snapshot);
+  return snapshot;
 };

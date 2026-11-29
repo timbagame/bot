@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { resetTestDatabase } from "./helpers/database";
 import { createBuyAlertService } from "../src/services/buy-alerts/service";
@@ -128,4 +128,45 @@ test("buy alert service ingests externally observed buys through the publisher",
   expect(sent).toHaveLength(1);
   expect(sent[0]?.chatId).toBe(-21);
   expect(sent[0]?.text).toContain("BUY - TIMBA");
+});
+
+test("previews a buy for the chat's default mint and only sends it to that chat", async () => {
+  resetTestDatabase("chat-settings.sqlite");
+  ChatDatabase.resetForTesting();
+  const chatDb = ChatDatabase.getInstance();
+  const chatMint = "So11111111111111111111111111111111111111112";
+  chatDb.upsertChatBuyAlerts(-22, { enabled: true });
+  const sent: Array<{ chatId: number; text: string }> = [];
+  let watched: readonly string[] = [];
+  const fetchPairs = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(async () => Response.json([]), { preconnect: () => {} }),
+  );
+  const service = createBuyAlertService({
+    chatDb,
+    getTokenManager: () => ({
+      getChatDefaultToken: (chatId) =>
+        chatId === -22 ? { token_mint: chatMint, token_ticker: "SOL" } : null,
+      getDefaultToken: () => ({ tokenMint: TIMBA_MINT, tokenTicker: "TIMBA" }),
+    }),
+    sendHtml: async (chatId, text) => {
+      sent.push({ chatId, text });
+    },
+    feed: {
+      setMints: (mints) => {
+        watched = mints;
+      },
+      onTrade: () => {},
+      stop: () => {},
+    },
+  });
+
+  try {
+    service.start();
+    expect(watched).toEqual([chatMint]);
+    await service.sendTest(-22);
+    expect(sent).toEqual([{ chatId: -22, text: expect.stringContaining("BUY - SOL") }]);
+  } finally {
+    service.stop();
+    fetchPairs.mockRestore();
+  }
 });

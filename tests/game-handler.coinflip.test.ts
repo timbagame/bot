@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { handleCoinflipCommand } from "../src/handlers/game";
 import { createTelegramContext } from "./helpers/fixtures";
+import { makeTestTelegramContext } from "./helpers/grammy";
 
 // The test sender (id 1) is the only one who sees these refusals in the group.
 const ONLY_SENDER = { ephemeral_message_parameters: { receiver_user_id: 1 } };
@@ -78,6 +79,64 @@ describe("game handler: coinflip command", () => {
     expect(commandCalls[0].forwardedCtx).toBe(ctx);
     expect(commandCalls[0].args).toEqual(["/cf", "25"]);
     expect(commandCalls[0].telegramId).toBe(1n);
+  });
+
+  test("keeps command fields separate when users type extra whitespace", async () => {
+    const ctx = makeTestTelegramContext({
+      update_id: 1,
+      message: {
+        message_id: 1,
+        date: 0,
+        chat: { id: -100, type: "group", title: "Synthetic group" },
+        from: { id: 1, is_bot: false, first_name: "Tester" },
+        text: " /cf   25\t  SOL ",
+      },
+    });
+    const calls: string[][] = [];
+    const deps = {
+      isGroupChat: () => true,
+      showInteractiveSetup: async () => {
+        throw new Error("An amount should not open setup");
+      },
+      createGameViaCommand: async (_ctx: unknown, args: string[]) => {
+        calls.push(args);
+      },
+      resolveTokenOverride: async () => null,
+      usernames: { findTelegramIdByUsername: () => null },
+      getMaxPlayers: () => 100,
+    };
+
+    await handleCoinflipCommand(ctx, deps);
+
+    expect(calls).toEqual([["/cf", "25", "SOL"]]);
+  });
+
+  test("opens setup when an inline action has a sender but no message text", async () => {
+    const ctx = makeTestTelegramContext({
+      update_id: 1,
+      callback_query: {
+        id: "test-query",
+        from: { id: 7, is_bot: false, first_name: "Tester" },
+        inline_message_id: "test-inline-message",
+        chat_instance: "test-chat-instance",
+        data: "coinflip_setup",
+      },
+    });
+    const setupFor: bigint[] = [];
+    await handleCoinflipCommand(ctx, {
+      isGroupChat: () => false,
+      showInteractiveSetup: async (_ctx, telegramId) => {
+        setupFor.push(telegramId);
+      },
+      createGameViaCommand: async () => {
+        throw new Error("No amount was provided");
+      },
+      resolveTokenOverride: async () => null,
+      usernames: { findTelegramIdByUsername: () => null },
+      getMaxPlayers: () => 100,
+    });
+
+    expect(setupFor).toEqual([7n]);
   });
 
   test("token-only argument opens interactive setup with override", async () => {

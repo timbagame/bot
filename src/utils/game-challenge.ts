@@ -57,12 +57,11 @@ const CHALLENGE_BOT_MESSAGE = "You can't challenge a bot.";
 export const CHALLENGE_REPLY_OR_NAME_MESSAGE =
   "To challenge someone, reply to their message or name them without replying.";
 
-const namesUser = (named: Pick<NamedUser, "user" | "username">, user: User): boolean =>
-  named.user
-    ? named.user.id === user.id
-    : !!user.username &&
-      !!named.username &&
-      normalizeUsername(named.username) === normalizeUsername(user.username);
+const namesUser = (named: Pick<NamedUser, "user" | "username">, user: User): boolean => {
+  if (named.user) return named.user.id === user.id;
+  const username = normalizeUsername(user.username ?? "");
+  return username !== "" && username === normalizeUsername(named.username ?? "");
+};
 
 /**
  * Why a coinflip that replies to someone and also names someone cannot open, or
@@ -153,8 +152,8 @@ const tooManyChallengedMessage = (maxChallenged: number): string =>
 
 // Someone picked from Telegram's list and the same username typed are one person.
 const nameKey = (named: Pick<NamedUser, "user" | "username">): string => {
-  const username = named.user ? named.user.username : named.username;
-  return username ? `@${normalizeUsername(username)}` : `id ${named.user?.id}`;
+  if (named.user && !named.user.username) return `id ${named.user.id}`;
+  return `@${normalizeUsername(named.user?.username ?? named.username ?? "")}`;
 };
 
 /**

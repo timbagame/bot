@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import fc from "fast-check";
 import {
   copyableHtml,
   escapeHtml,
@@ -25,6 +26,7 @@ test.each<[number, string]>([
   [0.1, "+10%"],
   [0.10051, "+10.1%"],
   [-0.10051, "-10.1%"],
+  [1e28, "+1e+30%"],
 ])("formatSignedPercent(%p) is %s", (value, expected) => {
   expect(formatSignedPercent(value)).toBe(expected);
 });
@@ -137,6 +139,28 @@ test.each<[string, number | bigint | string, number, FormatOptions, string]>([
   expect(formatAmount(raw, decimals, options)).toBe(expected);
 });
 
+test("formatAmount rounds and pads exact bigint amounts", () => {
+  fc.assert(
+    fc.property(
+      fc.bigInt({ min: -(10n ** 35n), max: 10n ** 35n }),
+      fc.integer({ min: 0, max: 18 }),
+      fc.integer({ min: 0, max: 18 }),
+      (raw, decimals, maxFractionDigits) => {
+        const shown = Math.min(decimals, maxFractionDigits);
+        const factor = 10n ** BigInt(decimals - shown);
+        const magnitude = raw < 0n ? -raw : raw;
+        const rounded = (magnitude + factor / 2n) / factor;
+        const scale = 10n ** BigInt(shown);
+        const sign = raw < 0n ? "-" : "";
+        const fraction = (rounded % scale).toString().padStart(shown, "0");
+        const expected = `${sign}${rounded / scale}${shown === 0 ? "" : `.${fraction}`}`;
+        expect(formatAmount(raw, decimals, { maxFractionDigits, trim: false })).toBe(expected);
+      },
+    ),
+    { seed: 451 },
+  );
+});
+
 test("formatTokenDisplay respects provided decimals", () => {
   expect(
     formatTokenDisplay(1.2, {
@@ -166,6 +190,8 @@ test.each<[number, number | undefined, string]>([
   [1.002, undefined, "1.002"],
   [1.002, Number.POSITIVE_INFINITY, "1.002"],
   [1.002, 0, "1"],
+  [1e-7, undefined, "0.000000"],
+  [-1.2e-10, undefined, "-0.000000"],
 ])("formatTokenDisplay(%p) with %p decimals is %s", (value, decimals, expected) => {
   expect(formatTokenDisplay(value, decimals === undefined ? {} : { decimals })).toBe(expected);
 });
@@ -197,11 +223,15 @@ test.each<[number | string, string]>([
   [1_000, "1k"],
   [" 2,345.99 ", "2.3k"],
   [10_010, "10k"],
+  [2_300_000, "2.3M"],
+  [2_300_000_000_000, "2.3T"],
   [1_000_000_000_000_000_000, "1E"],
   ["1,000,000,000,000,000,000,000", "1000E"],
   ["-0.10500", "-0.105"],
+  [" 12.3400 ", "12.34"],
   ["-0", "0"],
   ["-0.00000005", "-0.000000"],
+  ["0.100000000000000003", "0.100000"],
   ["", "0"],
   ["  23 - ", "  23 - "],
   ["  23 + ", "  23 + "],

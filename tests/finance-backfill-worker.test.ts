@@ -94,6 +94,28 @@ describe("finance backfill worker scheduling", () => {
     worker.stop();
   });
 
+  test("checks again six hours after a fully indexed batch with default settings", async () => {
+    const worker = new FinanceBackfillWorker(async () => batch(true));
+
+    worker.start();
+    await fire();
+
+    expect(delays()).toEqual([10_000, 21_600_000]);
+    worker.stop();
+  });
+
+  test("does not retry a failing backfill less than 15 minutes apart after reaching the cap", async () => {
+    const worker = new FinanceBackfillWorker(async () => {
+      throw new Error("rpc down");
+    });
+
+    worker.start();
+    for (let failure = 0; failure < 7; failure += 1) await fire();
+
+    expect(delays()).toEqual([10_000, 30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 900_000]);
+    worker.stop();
+  });
+
   test("start is idempotent and waits the initial delay", () => {
     const worker = new FinanceBackfillWorker(async () => batch(false), options);
 

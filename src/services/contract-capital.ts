@@ -5,6 +5,7 @@ import { PDAManager } from "../utils/pda";
 
 const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 const PROGRAM_ACCOUNT_TAG = 2;
+const VERIFICATION_COMMITMENT = "confirmed";
 
 type GameTokenAccount = {
   publicKey: PublicKey;
@@ -24,12 +25,12 @@ const getProgramDataAddress = (data: Buffer): PublicKey => {
 };
 
 export async function getContractCapitalLamports(
-  connection: Connection,
+  connection: Pick<Connection, "getAccountInfo" | "getMultipleAccountsInfo">,
   program: TimbaProgram,
   policyMints: readonly string[],
   includeGameTokenAccounts = false,
 ): Promise<bigint> {
-  const programInfo = await connection.getAccountInfo(program.programId, "confirmed");
+  const programInfo = await connection.getAccountInfo(program.programId, VERIFICATION_COMMITMENT);
   if (!programInfo || !programInfo.owner.equals(UPGRADEABLE_LOADER)) {
     throw new Error("Unable to verify the Timba program account");
   }
@@ -71,7 +72,7 @@ export async function getContractCapitalLamports(
   const targets = [...expectedOwners.values()];
   const accounts = await connection.getMultipleAccountsInfo(
     targets.map(({ address }) => address),
-    "confirmed",
+    VERIFICATION_COMMITMENT,
   );
 
   return accounts.reduce((total, account, index) => {
@@ -83,7 +84,7 @@ export async function getContractCapitalLamports(
       return total;
     }
     if (!account || !account.owner.equals(expected.owner)) {
-      throw new Error(`Unable to verify contract account ${expected?.address.toBase58() ?? index}`);
+      throw new Error(`Unable to verify contract account ${expected.address.toBase58()}`);
     }
     return total + BigInt(account.lamports);
   }, 0n);

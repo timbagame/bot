@@ -23,18 +23,16 @@ export function inferMaxPlayers(
     ? amountArgIndex + 2 // amount, token, players
     : amountArgIndex + 1; // amount, players
 
-  if (args.length > playersIndex) {
-    const candidate = args[playersIndex];
-    if (typeof candidate === "string") {
-      const trimmed = candidate.trim();
-      // Only accept pure integer strings (no decimals, no suffixes like "4x")
-      if (/^\d+$/.test(trimmed)) {
-        const maybe = Number(trimmed);
-        if (maybe < minPlayers || maybe > maxPlayers) {
-          return { ok: false, error: `Players must be between ${minPlayers}-${maxPlayers}.` };
-        }
-        return { ok: true, value: maybe, source: "arg" };
+  const candidate = args[playersIndex];
+  if (candidate !== undefined) {
+    const trimmed = candidate.trim();
+    // Only accept pure integer strings (no decimals, no suffixes like "4x")
+    if (/^\d+$/.test(trimmed)) {
+      const maybe = Number(trimmed);
+      if (maybe < minPlayers || maybe > maxPlayers) {
+        return { ok: false, error: `Players must be between ${minPlayers}-${maxPlayers}.` };
       }
+      return { ok: true, value: maybe, source: "arg" };
     }
   }
 

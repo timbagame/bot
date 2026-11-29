@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { TOKEN_PROGRAM_ID } from "#token";
-import { Keypair, PublicKey } from "#solana";
+import { describe, expect, mock, test } from "bun:test";
+import { getAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "#token";
+import { Keypair, PublicKey, type Connection } from "#solana";
 
 import { getContractCapitalLamports } from "../src/services/contract-capital";
+import { PDAManager } from "../src/utils/pda";
 
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
@@ -184,6 +185,46 @@ describe("contract capital verification failures", () => {
 
     await expect(getContractCapitalLamports(connection as any, program, [], true)).rejects.toThrow(
       "Unable to verify contract account",
+    );
+  });
+
+  test("reads each permanent account at confirmed commitment and requires program data", async () => {
+    const { programId, programData, programDataBytes } = await setup();
+    const mint = (await Keypair.generate()).publicKey;
+    const oracle = await PDAManager.getOraclePDA(programId);
+    const vault = await PDAManager.getGameVaultPDA(mint, programId);
+    const vaultAta = await getAssociatedTokenAddress(mint, vault, true, TOKEN_PROGRAM_ID);
+    const getAccountInfo = mock<Connection["getAccountInfo"]>(async () => ({
+      owner: LOADER,
+      data: programDataBytes,
+      lamports: 100n,
+      executable: true,
+      rentEpoch: 0n,
+      space: 36n,
+    }));
+    const getMultipleAccountsInfo = mock<Connection["getMultipleAccountsInfo"]>(async () => [
+      {
+        owner: LOADER,
+        data: programDataBytes,
+        lamports: 100n,
+        executable: true,
+        rentEpoch: 0n,
+        space: 36n,
+      },
+      null,
+      null,
+      null,
+    ]);
+
+    await expect(
+      getContractCapitalLamports({ getAccountInfo, getMultipleAccountsInfo }, { programId }, [
+        mint.toBase58(),
+      ]),
+    ).rejects.toThrow(`Unable to verify contract account ${programData.toBase58()}`);
+    expect(getAccountInfo).toHaveBeenCalledWith(programId, "confirmed");
+    expect(getMultipleAccountsInfo).toHaveBeenCalledWith(
+      [programId, programData, oracle, vaultAta],
+      "confirmed",
     );
   });
 

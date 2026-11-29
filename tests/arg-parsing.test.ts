@@ -16,9 +16,7 @@ test("coinflip: amount only uses default players", () => {
 });
 
 test("coinflip: amount + players parses players", () => {
-  const res = cf(["/cf", "10", "3"], false);
-  expect(res.ok).toBe(true);
-  if (res.ok) expect(res.value).toBe(3);
+  expect(cf(["/cf", "10", "3"], false)).toEqual({ ok: true, value: 3, source: "arg" });
 });
 
 test("coinflip: amount + token keeps default players", () => {
@@ -137,7 +135,18 @@ test("accepts exact boundaries (min/max)", () => {
 });
 
 test("rejects defaults that fall outside allowed bounds", () => {
-  const res = inferMaxPlayers(["/cf", "10"], 1, false, 150, 2, 100);
-  expect(res.ok).toBe(false);
-  if (!res.ok) expect(res.error).toContain("2-100");
+  for (const invalid of [1, 150]) {
+    expect(inferMaxPlayers(["/cf", "10"], 1, false, invalid, 2, 100)).toEqual({
+      ok: false,
+      error: "Players must be between 2-100.",
+    });
+  }
+});
+
+test("uses the default at the inclusive upper limit when the player argument is absent", () => {
+  expect(inferMaxPlayers(["/cf", "10"], 1, false, 100, 2, 100)).toEqual({
+    ok: true,
+    value: 100,
+    source: "default",
+  });
 });

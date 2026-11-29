@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { getContractIdl, parseContractVersion } from "../src/utils/contract-idl";
+import { contractVersion, getContractIdl, parseContractVersion } from "../src/utils/contract-idl";
 
 describe("contract ABI", () => {
+  test("selects the contract from the deployment environment", () => {
+    expect(contractVersion).toBe(parseContractVersion(process.env["CONTRACT_VERSION"]));
+  });
   test("uses the v0.3 game-vault account lists", () => {
     const v030 = getContractIdl("0.3.0");
     const accounts = (instructionName: string) => {

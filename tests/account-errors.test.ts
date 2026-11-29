@@ -13,4 +13,14 @@ describe("missing account detection", () => {
   test("does not classify RPC failures as missing accounts", () => {
     expect(isMissingAccountError(new Error("RPC timeout while fetching account"))).toBe(false);
   });
+
+  test.each<[string, unknown, boolean]>([
+    ["legacy code", { code: "AccountNotFound" }, true],
+    ["adapter code", { code: "ACCOUNT_NOT_FOUND" }, true],
+    ["timeout code", { code: "ETIMEDOUT" }, false],
+    ["non-text message", { message: { toString: () => "Account not found" } }, false],
+    ["multiline account address", new Error("Account\n\nABC\n\nnot found"), true],
+  ])("classifies %s", (_label, error, expected) => {
+    expect(isMissingAccountError(error)).toBe(expected);
+  });
 });

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 
 describe("formatDuration", () => {
   test("formats seconds", () => {
+    expect(formatDuration(-10.5)).toBe("0s");
     expect(formatDuration(0)).toBe("0s");
     expect(formatDuration(10)).toBe("10s");
     expect(formatDuration(59)).toBe("59s");
