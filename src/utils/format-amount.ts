@@ -194,10 +194,17 @@ export function formatSignedPercent(value: number): string {
     return "0%";
   }
 
-  const abs = Math.abs(value) * 100;
+  const magnitude = Math.abs(value);
+  const sign = Math.sign(value) === 1 ? "+" : "-";
+  const abs = magnitude * 100;
+  if (!Number.isFinite(abs)) {
+    // A finite ratio can overflow when converted to a percentage. Scale its exponent instead.
+    const [coefficient, exponent] = magnitude.toExponential().split("e+");
+    return `${sign}${coefficient}e+${Number(exponent) + 2}%`;
+  }
   const wholePercent = Math.trunc(abs);
   const digits = abs.toFixed(wholePercent >= 10 ? 1 : 2);
-  return `${Math.sign(value) === 1 ? "+" : "-"}${trimFixed(digits)}%`;
+  return `${sign}${trimFixed(digits)}%`;
 }
 
 const RATE_PRECISION = [

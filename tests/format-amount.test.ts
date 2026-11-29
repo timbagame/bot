@@ -27,6 +27,9 @@ test.each<[number, string]>([
   [0.10051, "+10.1%"],
   [-0.10051, "-10.1%"],
   [1e28, "+1e+30%"],
+  [1e307, "+1e+309%"],
+  [-1e307, "-1e+309%"],
+  [Number.MAX_VALUE, "+1.7976931348623157e+310%"],
 ])("formatSignedPercent(%p) is %s", (value, expected) => {
   expect(formatSignedPercent(value)).toBe(expected);
 });
