@@ -188,7 +188,33 @@ describe("media replies for chat defaults", () => {
       "❌ <b>This prompt is no longer active for you.</b>\n\nOpen the defaults menu again to continue.",
     );
     expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toBeNull();
+    expect(getInputSession(`${CHAT}_${PROMPT}`)?.initiatorId).toBe("9999");
   });
+
+  test.each([
+    ["empty", ""],
+    ["missing", undefined],
+  ] as const)(
+    "allows a direct media reply to a legacy prompt with owner %s",
+    async (_label, owner) => {
+      const key = `${CHAT}_${PROMPT}`;
+      setInputSession(key, {
+        type: "chat_defaults",
+        setting: "video_coinflip",
+        chatId: CHAT,
+        messageId: PROMPT,
+        initiatorId: owner,
+      });
+
+      await sendMedia(video, { replyTo: PROMPT });
+
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+        coinflip_video_id: "video-file",
+        coinflip_media_type: "video",
+      });
+      expect(getInputSession(key)).toBeUndefined();
+    },
+  );
 
   test("media is ignored without a matching media prompt", async () => {
     prompt("timeout");
@@ -262,6 +288,23 @@ describe("typed replies to chat default prompts", () => {
     });
     expect(rest.filter((payload) => "ephemeral_message_parameters" in payload)).toEqual([]);
   };
+
+  test.each([
+    ["empty", ""],
+    ["missing", undefined],
+  ] as const)(
+    "allows an admin reply to a legacy text prompt with owner %s",
+    async (_label, owner) => {
+      promptFor({ setting: "timeout", initiatorId: owner });
+
+      await sendReply("900");
+
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.timeout_seconds).toBe(
+        900,
+      );
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+    },
+  );
 
   test.each([
     [
