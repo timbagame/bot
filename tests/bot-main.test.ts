@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { Context } from "grammy";
 import { LAMPORTS_PER_SOL } from "../src/utils/constants";
 
 let botModule: typeof import("../src/bot");
@@ -163,6 +164,33 @@ describe("Bot Main Entry Point Tests", () => {
           message: { text: "/start" },
         } as any),
       ).toBe("42");
+    });
+
+    test.each([
+      ["join_GameAddress", ["42", "game_GameAddress"]],
+      ["refresh_GameAddress", ["42", "game_GameAddress"]],
+      ["wallet_page_2", "42"],
+      ["unrelated_join_", "42"],
+      ["unrelated_refresh_", "42"],
+      ["", "42"],
+    ] as const)("selects the exact queue for callback %p", (data, expected) => {
+      const context = new Context(
+        {
+          update_id: 10,
+          callback_query: {
+            id: "test-callback",
+            chat_instance: "test-chat",
+            from: { id: 42, is_bot: false, first_name: "Player" },
+            data,
+          },
+        },
+        botModule.bot.api,
+        botModule.bot.botInfo,
+      );
+
+      expect(botModule.__test_getSequentializationKey(context)).toEqual(
+        typeof expected === "string" ? expected : [...expected],
+      );
     });
   });
 
