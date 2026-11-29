@@ -58,6 +58,9 @@ export class CallbackAnswerQueue {
     this.answerFn = options.answerFn;
     this.throttleMs = options.throttleMs ?? CALLBACK_ANSWER_THROTTLE_MS;
     this.maxSize = options.maxSize ?? CALLBACK_ANSWER_QUEUE_MAX_SIZE;
+    if (!Number.isSafeInteger(this.maxSize) || this.maxSize <= 0) {
+      throw new Error("Callback queue capacity must be a positive integer");
+    }
   }
 
   /**
@@ -65,9 +68,8 @@ export class CallbackAnswerQueue {
    */
   enqueue(callbackQueryId: string, text?: string, showAlert?: boolean): void {
     // Drop oldest if queue is full
-    while (this.queue.length >= this.maxSize) {
-      this.queue.shift();
-    }
+    const overflow = this.queue.length + 1 - this.maxSize;
+    if (overflow > 0) this.queue.splice(0, overflow);
 
     this.queue.push({
       callbackQueryId,
@@ -120,7 +122,7 @@ export class CallbackAnswerQueue {
 
         const entry = this.queue.shift();
         if (!entry) {
-          continue;
+          break;
         }
 
         try {
