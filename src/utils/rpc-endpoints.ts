@@ -55,7 +55,7 @@ const TRANSIENT_ERROR_TOKENS = [
 export function redactRpcEndpoint(endpoint: string): string {
   try {
     const url = new URL(endpoint);
-    const hasSecretParts = url.pathname.replace(/\/+$/, "").length > 0 || url.search.length > 0;
+    const hasSecretParts = /[^/]/.test(url.pathname) || url.search.length > 0;
     return hasSecretParts ? `${url.origin}/…` : url.origin;
   } catch {
     return "<invalid RPC URL>";

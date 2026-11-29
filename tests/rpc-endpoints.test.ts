@@ -77,9 +77,16 @@ describe("redactRpcEndpoint", () => {
     expect(redactRpcEndpoint("not a url secret")).toBe("<invalid RPC URL>");
   });
 
-  test("ignores a slash-only path but redacts a later path segment", () => {
-    expect(redactRpcEndpoint("https://rpc.example///")).toBe("https://rpc.example");
-    expect(redactRpcEndpoint("https://rpc.example///secret///")).toBe("https://rpc.example/…");
+  test.each([
+    ["https://rpc.example///", "https://rpc.example"],
+    ["https://rpc.example///secret///", "https://rpc.example/…"],
+    ["https://rpc.example/%2F", "https://rpc.example/…"],
+    ["https://rpc.example/#fragment", "https://rpc.example"],
+    ["https://rpc.example///?secret=yes", "https://rpc.example/…"],
+    ["file:///", "null"],
+    ["mailto:wallet@example.com", "null/…"],
+  ] as const)("redacts path and query data for %s", (url, expected) => {
+    expect(redactRpcEndpoint(url)).toBe(expected);
   });
 });
 
