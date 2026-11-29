@@ -890,6 +890,121 @@ describe("EVM refresh loop", () => {
     game.mockRestore();
   });
 
+  test.each([
+    { label: "open", status: 1, withPrize: false, delay: 2_000, followUp: false },
+    {
+      label: "completed without a result",
+      status: 2,
+      withPrize: false,
+      delay: 2_000,
+      followUp: true,
+    },
+    {
+      label: "completed with a result",
+      status: 2,
+      withPrize: true,
+      delay: 3_600_000,
+      followUp: true,
+    },
+    { label: "closed", status: 3, withPrize: false, delay: 3_600_000, followUp: false },
+  ])(
+    "defers the unchanged $label game until its next check",
+    async ({ status, withPrize, delay, followUp }) => {
+      const start = 1_800_000_000_000;
+      const clock = spyOn(Date, "now").mockReturnValue(start);
+      const player = h.runtime.service.account("2").address;
+      const onChainGame = {
+        creator: player,
+        token: tokenAddress,
+        gameType: 1,
+        status,
+        ticketAmount: 0n,
+        totalAmount: 2n * 10n ** 18n,
+        minPlayers: 1,
+        maxPlayers: 5,
+        participants: [player],
+      } as unknown as Awaited<ReturnType<typeof h.runtime.service.game>>;
+      const game = spyOn(h.runtime.service, "game").mockResolvedValue(onChainGame);
+      const oracle = spyOn(h.runtime.service, "oracle").mockResolvedValue({
+        events: withPrize
+          ? [{ event: { kind: "completed", winner: player, prize: "2000000000000000000" } }]
+          : [{ event: { kind: "joined" } }],
+      });
+      try {
+        h.store.message({ game: gameId, chat: -100, message: 9, body: "", creator: "1" });
+        await h.runtime.refresh();
+        await h.runtime.refresh();
+        const edits = h.calls.filter((call) => call.method === "editMessageText");
+        expect(edits).toHaveLength(1);
+        expect(edits[0]?.payload).toMatchObject({
+          chat_id: -100,
+          message_id: 9,
+          parse_mode: "HTML",
+        });
+        if (status === 2) expect(edits[0]?.payload.text).toContain("Status: Completed");
+        if (status === 3) expect(edits[0]?.payload.text).toContain("Status: Closed");
+        if (withPrize) expect(edits[0]?.payload.text).toContain(`Winner: ${player}\nPrize: 2 TEST`);
+        else expect(edits[0]?.payload.text).not.toContain("Winner:");
+        expect(oracle.mock.calls).toEqual(
+          followUp ? [[`/evm/games/${gameId}`], [`/evm/games/${gameId}`]] : [],
+        );
+
+        clock.mockReturnValue(start + delay - 1);
+        expect(h.store.messages()).toEqual([]);
+        clock.mockReturnValue(start + delay);
+        expect(h.store.messages()).toEqual([
+          expect.objectContaining({ game: gameId, chat: -100, message: 9 }),
+        ]);
+      } finally {
+        oracle.mockRestore();
+        game.mockRestore();
+        clock.mockRestore();
+      }
+    },
+  );
+
+  test("retries a game card exactly thirty seconds after a failed edit", async () => {
+    const start = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const player = h.runtime.service.account("2").address;
+    const onChainGame = {
+      creator: player,
+      token: tokenAddress,
+      gameType: 0,
+      status: 1,
+      ticketAmount: 10n ** 18n,
+      totalAmount: 2n * 10n ** 18n,
+      minPlayers: 2,
+      maxPlayers: 4,
+      participants: [player],
+    } as unknown as Awaited<ReturnType<typeof h.runtime.service.game>>;
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(onChainGame);
+    try {
+      h.store.message({ game: gameId, chat: -100, message: 9, body: "old card", creator: "1" });
+      h.failApi(new Error("Telegram offline"));
+      await h.runtime.refresh();
+      h.failApi();
+
+      clock.mockReturnValue(start + 29_999);
+      await h.runtime.refresh();
+      expect(game).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(start + 30_000);
+      expect(h.store.messages()).toEqual([expect.objectContaining({ body: "old card" })]);
+      await h.runtime.refresh();
+
+      const edits = h.calls.filter((call) => call.method === "editMessageText");
+      expect(edits).toHaveLength(2);
+      expect(edits[1]?.payload.text).toBe(edits[0]?.payload.text);
+      expect(h.store.messages()).toEqual([
+        expect.objectContaining({ body: edits[1]?.payload.text }),
+      ]);
+    } finally {
+      h.failApi();
+      game.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   test("an unavailable oracle is logged once per minute", async () => {
     h.metadata.mockRejectedValue(new Error("offline"));
     const warn = spyOn(console, "warn").mockImplementation(() => {});
