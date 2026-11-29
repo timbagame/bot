@@ -177,17 +177,36 @@ describe("game completion announcements", () => {
     botModule.__test_setGameManager(savedGameManager);
   });
 
-  const setup = (gameType: string, usernameFor: (winner: string) => string) => {
+  type PrizeLookup = ReturnType<typeof botModule.__test_getGameManager>["getPrizeDisplay"];
+
+  const setup = (
+    gameType: string,
+    usernameFor: (winner: string) => string,
+    options: {
+      amount?: number;
+      storedTotal?: number;
+      participantCount?: number;
+      getPrizeDisplay?: PrizeLookup;
+    } = {},
+  ) => {
     botModule.__test_setGameDatabase({
-      getGame: () => ({ chat_id: 42, message_id: 24, game_type: gameType }),
+      getGame: () => ({
+        chat_id: 42,
+        message_id: 24,
+        game_type: gameType,
+        amount: options.amount,
+        total_amount: options.storedTotal,
+        token_ticker: "GOLD",
+        token_mint: "mint-for-prize",
+      }),
       completeGame: () => {},
-      getGameParticipantsCount: () => 2,
+      getGameParticipantsCount: () => options.participantCount ?? 2,
       getGameMessages: () => [],
     } as any);
     botModule.__test_setGameManager({
       updateGameMessageFromData: async () => {},
       getPlayerUsername: async (_ctx: unknown, winner: string) => usernameFor(winner),
-      getPrizeDisplay: async () => undefined,
+      getPrizeDisplay: options.getPrizeDisplay ?? (async () => null),
       getActiveGameMessage: () => ({ chatId: 42, messageId: 24 }),
     } as any);
   };
@@ -228,6 +247,46 @@ describe("game completion announcements", () => {
     expect(usernameFor).not.toHaveBeenCalled();
     expect(callsTo("sendMessage")).toEqual([]);
   });
+
+  test.each([
+    ["winner amount", "coinflip", 7, 50, 90, 100, 2, 7],
+    ["reported pot", "coinflip", undefined, 50, 90, 100, 2, 50],
+    ["stored total", "coinflip", undefined, undefined, 90, 100, 2, 90],
+    ["per-player stake", "coinflip", undefined, undefined, undefined, 100, 3, 300],
+    ["standalone giveaway", "giveaway", undefined, undefined, undefined, 100, 3, 100],
+    ["empty game", "coinflip", undefined, undefined, undefined, 100, 0, null],
+    ["explicit zero", "coinflip", 0, 50, 90, 100, 2, null],
+  ] as const)(
+    "uses the %s when calculating the winner's prize",
+    async (
+      _label,
+      gameType,
+      winnerAmount,
+      reportedPot,
+      storedTotal,
+      amount,
+      participantCount,
+      expected,
+    ) => {
+      const getPrizeDisplay = mock<PrizeLookup>(async () => null);
+      setup(gameType, () => "Winner", { amount, storedTotal, participantCount, getPrizeDisplay });
+
+      await botModule.__test_processGameCompletion(
+        "GAME_PRIZE",
+        "winner-address",
+        reportedPot,
+        undefined,
+        winnerAmount,
+      );
+
+      expect(getPrizeDisplay.mock.calls).toEqual(
+        expected === null ? [] : [["GAME_PRIZE", expected, "GOLD", "mint-for-prize"]],
+      );
+      expect(callsTo("sendMessage").map((call) => call.payload.text)).toEqual([
+        `🏆 <b>Winner</b> won the ${gameType}!`,
+      ]);
+    },
+  );
 });
 
 describe("/leaderboard membership edge cases", () => {
