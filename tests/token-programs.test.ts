@@ -1,5 +1,5 @@
 import { describe, test, expect, spyOn } from "bun:test";
-import { Connection, PublicKey } from "#solana";
+import { Connection, PublicKey, SolanaJSONRPCError } from "#solana";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
 import { detectTokenProgram } from "../src/utils/token-programs";
 
@@ -97,6 +97,7 @@ describe("detectTokenProgram", () => {
     for (const failure of [
       new Error("Could not find account 2zsB6q5fkvMS4L7HhQTF19EaiqRkJWhGXZ6Q3A1tqhzd"),
       "Account NOT FOUND",
+      "Mint 2zsB6q5fkvMS4L7HhQTF19EaiqRkJWhGXZ6Q3A1tqhzd was not found",
     ]) {
       const conn = {
         async getAccountInfo() {
@@ -130,6 +131,50 @@ describe("detectTokenProgram", () => {
       );
     } finally {
       logSpy.mockRestore();
+    }
+  });
+
+  test.each([
+    ["missing RPC method", new SolanaJSONRPCError({ code: -32601, message: "Method not found" })],
+    ["missing RPC endpoint", "Endpoint NOT FOUND"],
+    ["untyped provider failure", { status: 404 }],
+  ] as const)("reports %s rather than calling the mint absent", async (_name, failure) => {
+    const mint = TOKEN_PROGRAM_ID;
+    const connection = new Connection("http://localhost:8899");
+    const lookup = spyOn(connection, "getAccountInfo").mockRejectedValue(failure);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(detectTokenProgram(connection, mint)).rejects.toBe(failure);
+      expect(lookup).toHaveBeenCalledWith(mint);
+      expect(log).toHaveBeenCalledWith(
+        `Error checking token program for ${mint.toBase58()}:`,
+        failure,
+      );
+    } finally {
+      log.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test("does not classify a malformed preloaded owner as a provider miss", async () => {
+    const mint = TOKEN_PROGRAM_ID;
+    const connection = new Connection("http://localhost:8899");
+    const lookup = spyOn(connection, "getAccountInfo").mockRejectedValue(
+      new Error("unexpected lookup"),
+    );
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(
+        detectTokenProgram(connection, mint, {
+          owner: "account not found" as unknown as PublicKey,
+        }),
+      ).rejects.toThrow(
+        `Token mint ${mint.toBase58()} is owned by an unknown program (account not found)`,
+      );
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      lookup.mockRestore();
     }
   });
 });
