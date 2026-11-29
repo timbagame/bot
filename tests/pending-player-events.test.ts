@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, expect, test } from "bun:test";
+import { beforeEach, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import BN from "bn.js";
 import { ChatDatabase } from "../src/utils/chat-database";
@@ -31,6 +31,7 @@ describe("Pending player events", async () => {
 
     botModule.__test_clearPendingPlayerEvents();
     botModule.__test_clearPendingGameMessageUpdates();
+    botModule.__test_clearJoinNotificationBuckets();
     botModule.__test_setGameManager({
       updateGameMessageFromData: async () => {},
       getPlayerUsername: async () => "<script>alert(1)</script>",
@@ -76,6 +77,76 @@ describe("Pending player events", async () => {
       join_notifications_per_minute: 50,
     });
   };
+
+  test("keeps the live message when a legacy database lookup fails", async () => {
+    enableJoinAnnouncementsForTest();
+    const gameAddress = baseGameKey.toBase58();
+    const failure = new Error("legacy read unavailable");
+    let lookups = 0;
+    botModule.__test_setGameDatabase({
+      getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+      getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+      getGame: () => {
+        if (++lookups === 1) throw failure;
+        return { game_type: "coinflip", chat_id: 77 };
+      },
+      getGameMessages: () => [{ chatId: 77, messageId: 302 }],
+    } as unknown as ReturnType<typeof botModule.__test_getGameDatabase>);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
+        event: makePlayerEvent(new PublicKey("So11111111111111111111111111111111111111112"), 3, 12),
+        eventName: "PlayerJoined",
+        receivedAt: Date.now(),
+      });
+      await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
+      expect(sendCalls).toHaveLength(1);
+      expect(sendCalls[0]?.options?.reply_to_message_id).toBe(301);
+      expect(botModule.__test_getPendingPlayerEventsState(gameAddress)).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(
+        `Error getting legacy game message for ${gameAddress}`,
+        failure,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("drops expired events even when a message becomes available", async () => {
+    enableJoinAnnouncementsForTest();
+    const gameAddress = baseGameKey.toBase58();
+    const expired = new PublicKey("So11111111111111111111111111111111111111112");
+    const recent = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    botModule.__test_setGameManager({
+      updateGameMessageFromData: async () => {},
+      getPlayerUsername: async (_ctx: unknown, mint: string) =>
+        mint === recent.toBase58() ? "Recent" : "Expired",
+      getActiveGameMessages: () => new Map([[77, { chatId: 77, messageId: 301 }]]),
+    } as unknown as ReturnType<typeof botModule.__test_getGameManager>);
+    try {
+      for (const [player, age] of [
+        [expired, 15_001],
+        [recent, 15_000],
+      ] as const) {
+        botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
+          event: makePlayerEvent(player, 3, 12),
+          eventName: "PlayerJoined",
+          receivedAt: Date.now() - age,
+        });
+      }
+      await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
+      expect(sendCalls.map(({ text }) => text)).toEqual(["👤 <b>Recent</b> joined the coinflip!"]);
+      expect(warn).toHaveBeenCalledWith(
+        "⚠️ Dropping stale PlayerJoined event after waiting 15001ms",
+      );
+      expect(botModule.__test_getPendingPlayerEventsState(gameAddress)).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+      clock.mockRestore();
+    }
+  });
 
   test("player join announcements escape display names", async () => {
     const target = { chatId: 77, messageId: 301 };
@@ -368,7 +439,7 @@ describe("Pending player events", async () => {
     expect(botModule.__test_getPendingPlayerEventsState(gameAddress)).toBeUndefined();
   });
 
-  test("pending events near age limit flush once target becomes available", async () => {
+  test("pending events at the exact age limit flush once a target becomes available", async () => {
     const gameAddress = "BOUNDARY_GAME";
     const player = (await Keypair.generate()).publicKey;
     enableJoinAnnouncementsForTest(88);
@@ -396,32 +467,27 @@ describe("Pending player events", async () => {
       getGameMessages: () => [],
     } as any);
 
-    const eventReceivedAt = Date.now() - (15_000 - 100);
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
+        event: makePlayerEvent(player, 7, 30),
+        eventName: "PlayerJoined",
+        receivedAt: Date.now() - 15_000,
+      });
 
-    botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
-      event: makePlayerEvent(player, 7, 30),
-      eventName: "PlayerJoined",
-      receivedAt: eventReceivedAt,
-    });
+      await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
+      expect(botModule.__test_getPendingPlayerEventsState(gameAddress)?.events.length).toBe(1);
 
-    await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
+      targetReady = true;
+      dbRecord = { chat_id: target.chatId, message_id: target.messageId };
+      await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
 
-    const pendingState = botModule.__test_getPendingPlayerEventsState(gameAddress);
-    expect(pendingState?.events.length).toBe(1);
-
-    if (pendingState?.timer) {
-      clearTimeout(pendingState.timer);
-      pendingState.timer = undefined;
+      expect(sendCalls.length).toBe(1);
+      expect(sendCalls[0]?.text).toContain("Boundary");
+      expect(botModule.__test_getPendingPlayerEventsState(gameAddress)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
     }
-
-    targetReady = true;
-    dbRecord = { chat_id: target.chatId, message_id: target.messageId };
-
-    await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
-
-    expect(sendCalls.length).toBe(1);
-    expect(sendCalls[0]?.text).toContain("Boundary");
-    expect(botModule.__test_getPendingPlayerEventsState(gameAddress)).toBeUndefined();
   });
 
   test("pending events retry on their own once the target becomes available", async () => {

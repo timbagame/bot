@@ -1785,15 +1785,17 @@ const getGameMessageTargets = (gameAddress: string): GameMessageTarget[] => {
     console.warn(`Error getting game messages from DB for ${gameAddress}`, error);
   }
 
-  // Check legacy fallback
-  const gameRecord = gameDb.getGame(gameAddress);
-  if (gameRecord && gameRecord.chat_id && gameRecord.message_id) {
-    if (!uniqueTargets.has(gameRecord.chat_id)) {
+  // Keep the other targets when the legacy lookup is unavailable.
+  try {
+    const gameRecord = gameDb.getGame(gameAddress);
+    if (gameRecord?.chat_id && gameRecord.message_id && !uniqueTargets.has(gameRecord.chat_id)) {
       uniqueTargets.set(gameRecord.chat_id, {
         chatId: gameRecord.chat_id,
         messageId: gameRecord.message_id,
       });
     }
+  } catch (error) {
+    console.warn(`Error getting legacy game message for ${gameAddress}`, error);
   }
 
   return Array.from(uniqueTargets.values());
@@ -2196,15 +2198,14 @@ async function flushPendingPlayerEvents(
   }
   state.timer = undefined;
 
+  state.events = prunePendingPlayerEvents(state);
+  if (state.events.length === 0) {
+    pendingPlayerEvents.delete(gameAddress);
+    return;
+  }
+
   const targets = getGameMessageTargets(gameAddress);
   if (targets.length === 0) {
-    state.events = prunePendingPlayerEvents(state);
-
-    if (state.events.length === 0) {
-      pendingPlayerEvents.delete(gameAddress);
-      return;
-    }
-
     pendingPlayerEvents.set(gameAddress, state);
     if (reason === "notify") {
       console.warn(
@@ -2217,9 +2218,7 @@ async function flushPendingPlayerEvents(
 
   pendingPlayerEvents.delete(gameAddress);
 
-  if (state.events.length > 0) {
-    console.log(`📬 Flushing ${state.events.length} pending player event(s) for ${gameAddress}`);
-  }
+  console.log(`📬 Flushing ${state.events.length} pending player event(s) for ${gameAddress}`);
 
   for (const payload of state.events) {
     await processPlayerEvent(payload.event, payload.eventName, targets);
