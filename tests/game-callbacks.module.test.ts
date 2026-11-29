@@ -245,6 +245,46 @@ describe("joining a game", () => {
     expect(h.program.account.game.fetch).toHaveBeenCalledTimes(1);
   });
 
+  test("uses the reported ticket count and the capacity from the post-join account", async () => {
+    const h = setup();
+    const gameAccount = { ticketsCount: 9n, maxTickets: 12n };
+    h.gameManager.joinGame.mockResolvedValue({ success: true, ticketsCount: 2, gameAccount });
+
+    expect((await run(h, `join_${GAME}`)).answers).toEqual(["✅ Joined! (2/12)"]);
+    expect(h.program.account.game.fetch).not.toHaveBeenCalled();
+    expect(h.gameManager.updateGameMessageFromData.mock.calls[0]?.[6]).toEqual({ gameAccount });
+  });
+
+  test("confirms a successful last-seat join when settlement has already closed the account", async () => {
+    const h = setup();
+    h.gameManager.joinGame.mockResolvedValue({ success: true });
+    h.program.account.game.fetch.mockRejectedValue(
+      Object.assign(new Error("game is settled"), { code: "ACCOUNT_NOT_FOUND" }),
+    );
+
+    expect((await run(h, `join_${GAME}`, { id: 71 })).answers).toEqual(["✅ Joined!"]);
+    expect(h.gameManager.updateGameMessageFromData).not.toHaveBeenCalled();
+  });
+
+  test("answers before redrawing the game card after a successful join", async () => {
+    const h = setup();
+    const call = callbackCtx(`join_${GAME}`, { id: 72 });
+    const order: string[] = [];
+    call.ctx.answerCallbackQuery = async () => {
+      order.push("answer");
+    };
+    h.gameManager.updateGameMessageFromData.mockImplementation(async () => {
+      order.push("redraw");
+    });
+
+    await h.module.__test_handleGenericGameCallback(
+      call.ctx,
+      mock(async () => {}),
+    );
+
+    expect(order).toEqual(["answer", "redraw"]);
+  });
+
   test("recreates the game card when joining from another chat", async () => {
     const h = setup();
     h.gameManager.getActiveGameMessages.mockImplementation(() => new Map([[-999, 1]]));
