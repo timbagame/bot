@@ -1,3 +1,4 @@
+import { stringifyErrorDetail } from "./errors/parser";
 import { boundedRpc, foregroundRpc } from "./rpc-request-budget";
 import { Connection, type Commitment } from "#solana";
 
@@ -81,7 +82,9 @@ export function isRetryableRpcError(error: unknown, seen = new Set<unknown>()): 
     return true;
   }
 
-  const message = error instanceof Error ? error.message : String(error);
+  const message: unknown = error instanceof Error ? error.message : stringifyErrorDetail(error);
+  // A malformed message must not authorize a repeat request.
+  if (typeof message !== "string") return false;
   const normalized = message.toLowerCase();
   return TRANSIENT_ERROR_TOKENS.some((token) => normalized.includes(token));
 }
@@ -290,7 +293,7 @@ export class RpcEndpointManager {
         if (!isRetryableRpcError(error)) {
           // The request itself was rejected (for example a skipped slot). The
           // caller receives the error, so a one-line note is enough here.
-          const message = error instanceof Error ? error.message : String(error);
+          const message = stringifyErrorDetail(error instanceof Error ? error.message : error);
           this.logger?.warn?.(`RPC call ${methodName} rejected by ${safeEndpoint}: ${message}`);
           throw error;
         }

@@ -235,6 +235,32 @@ describe("RpcEndpointManager call handling", () => {
     }
   });
 
+  test.each([
+    ["an unprintable object", Object.create(null), "Unknown error"],
+    ["a numeric Error message", Object.assign(new Error(), { message: 429 }), "429"],
+  ] as const)("preserves %s without trying another write", async (_label, failure, detail) => {
+    const primary = mock(async () => {
+      throw failure;
+    });
+    const secondary = mock(async () => "never-sent");
+    const warn = mock((..._args: unknown[]) => {});
+    const first = "https://rpc-primary.example/?token=fake";
+    const manager = new RpcEndpointManager([first, "https://rpc-secondary.example"], {
+      connectionFactory: (endpoint) =>
+        asConnection({ sendRawTransaction: endpoint === first ? primary : secondary }),
+      logger: { warn },
+    });
+
+    await expect(manager.getConnection().sendRawTransaction(new Uint8Array(1))).rejects.toBe(
+      failure,
+    );
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(secondary).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      ["RPC call sendRawTransaction rejected by https://rpc-primary.example/…: " + detail],
+    ]);
+  });
+
   test.each(["after a failed read", "during cluster verification"] as const)(
     "does not start a fallback or a repeat read at the exact deadline %s",
     async (stage) => {
