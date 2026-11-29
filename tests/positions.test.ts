@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { WSOL_MINT } from "../src/utils/constants";
 import {
   USDC_MINT,
@@ -1032,6 +1032,38 @@ test("loadTokenPositionsForWallet reuses fills and prices across /start and Posi
   expect(third[0]?.ticker).toBe("TIMBA");
   clearPositionSnapshot();
 });
+
+test.each([
+  [19_999, 1, 2],
+  [20_000, 2, 3],
+] as const)(
+  "uses the expected price at the %i ms wallet cache boundary",
+  async (age, calls, mark) => {
+    const address = `position-cache-boundary-${age}`;
+    const start = 1_730_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const requested: string[][] = [];
+    const loader = {
+      walletAddress: address,
+      getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 100, decimals: 6 }],
+      getSwaps: () => [swap({ amount_in: "1000000000", amount_out: "100000000" })],
+      fetchPricesUSD: async (mints: string[]) => {
+        requested.push(mints);
+        return { [WSOL_MINT]: 100, [TIMBA]: 1 + requested.length };
+      },
+    };
+    try {
+      expect((await loadTokenPositionsForWallet(loader))[0]?.priceUsd).toBe(2);
+      clock.mockReturnValue(start + age);
+      const [position] = await loadTokenPositionsForWallet(loader);
+      expect(position?.priceUsd).toBe(mark);
+      expect(requested).toEqual(Array.from({ length: calls }, () => [WSOL_MINT, TIMBA]));
+    } finally {
+      clock.mockRestore();
+      clearPositionSnapshot(address);
+    }
+  },
+);
 
 test("loadTokenPositionsForWallet skips price requests when no swaps are tracked", async () => {
   clearPositionSnapshot();
