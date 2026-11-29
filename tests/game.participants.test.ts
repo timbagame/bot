@@ -11,6 +11,71 @@ const makeManager = (program: any = { account: { game: {} } }, gameDb: any = {})
 
 const freshKey = async () => (await Keypair.generate()).publicKey;
 
+describe("confirmed game account reads", () => {
+  const productionDelays = [2_000, 4_000, 8_000, 12_000, 16_000, 20_000];
+  let timers: ReturnType<typeof stubInstantTimers>;
+  let originalEnvironment: string | undefined;
+  let warnSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    GameManager.resetForTest();
+    originalEnvironment = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    timers = stubInstantTimers();
+    warnSpy = spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    timers.restore();
+    warnSpy.mockRestore();
+    if (originalEnvironment === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnvironment;
+    GameManager.resetForTest();
+  });
+
+  test.each([0, 1, 6])("returns the account after %i transient read failures", async (failures) => {
+    const game = { players: [] };
+    const addresses: string[] = [];
+    const gm = makeManager({
+      account: {
+        game: {
+          fetch: async (pda: PublicKey) => {
+            addresses.push(pda.toBase58());
+            if (addresses.length <= failures) throw new Error("RPC unavailable");
+            return game;
+          },
+        },
+      },
+    });
+
+    expect(await gm.fetchConfirmedGame(GAME_PDA)).toBe(game);
+    expect(addresses).toEqual(Array<string>(failures + 1).fill(GAME_ADDRESS));
+    expect(timers.delays).toEqual(productionDelays.slice(0, failures));
+    expect(warnSpy).toHaveBeenCalledTimes(failures);
+  });
+
+  test("returns the final read error after the six production delays", async () => {
+    const finalError = new Error("last game account read failed");
+    let reads = 0;
+    const gm = makeManager({
+      account: {
+        game: {
+          fetch: async () => {
+            reads += 1;
+            if (reads < 7) throw new Error("transient RPC failure");
+            if (reads === 7) throw finalError;
+            return { unexpectedExtraRead: true };
+          },
+        },
+      },
+    });
+
+    await expect(gm.fetchConfirmedGame(GAME_PDA)).rejects.toBe(finalError);
+    expect(reads).toBe(7);
+    expect(timers.delays).toEqual(productionDelays);
+    expect(warnSpy).toHaveBeenCalledTimes(6);
+  });
+});
+
 describe("GameManager isPlayerInGame", () => {
   let warnSpy: ReturnType<typeof spyOn>;
 

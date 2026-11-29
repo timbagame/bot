@@ -4379,15 +4379,23 @@ export class GameManager {
 
   private async fetchConfirmedGame(gamePda: PublicKey) {
     const retryDelays = getConfirmationRetryDelays();
-    for (let attempt = 0; ; attempt++) {
+    const readGame = () => this.program.account.game.fetch(gamePda);
+    let lastError: unknown;
+    try {
+      return await readGame();
+    } catch (error) {
+      lastError = error;
+    }
+    for (const attempt of retryDelays.keys()) {
+      console.warn(`Retrying confirmed game account read for ${gamePda.toBase58()}:`, lastError);
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
       try {
-        return await this.program.account.game.fetch(gamePda);
+        return await readGame();
       } catch (error) {
-        if (attempt >= retryDelays.length) throw error;
-        console.warn(`Retrying confirmed game account read for ${gamePda.toBase58()}:`, error);
-        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        lastError = error;
       }
     }
+    throw lastError;
   }
 
   public hasGameCreationRequest(telegramId: bigint, chatId?: number, messageId?: number): boolean {
