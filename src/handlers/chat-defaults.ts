@@ -65,6 +65,13 @@ const formatBuyAlertMediaSummary = (mediaId: string | null | undefined): string 
   return "Custom";
 };
 
+const parseSettingsInteger = (input: string): number | null => {
+  const trimmed = input.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+};
+
 export const isChatDefaultsMediaSetting = (
   setting: string | undefined,
 ): setting is "video_coinflip" | "video_giveaway" | "video_buy_alerts" =>
@@ -519,9 +526,9 @@ const handlePlayersUpdate = async (
     return;
   }
 
-  const parsed = Number.parseInt(input.trim(), 10);
-  const clamped = clampChatPlayers(parsed, target, maxLimit);
-  if (clamped === null || Number.isNaN(parsed)) {
+  const parsed = parseSettingsInteger(input);
+  const clamped = parsed === null ? null : clampChatPlayers(parsed, target, maxLimit);
+  if (clamped === null) {
     await deps.replyErrorToMessage(
       ctx,
       `❌ Invalid number. Please enter a value between ${minValue}-${maxLimit}.`,
@@ -566,8 +573,8 @@ const handleTimeoutUpdate = async (
     return;
   }
 
-  const parsed = Number.parseInt(input.trim(), 10);
-  if (!Number.isFinite(parsed)) {
+  const parsed = parseSettingsInteger(input);
+  if (parsed === null) {
     await deps.replyErrorToMessage(ctx, "❌ Please enter a valid number of seconds.");
     return;
   }
@@ -1270,8 +1277,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
         return true;
       }
 
-      const rate = parseInt(userMessage.trim(), 10);
-      if (isNaN(rate) || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
+      const rate = parseSettingsInteger(userMessage);
+      if (rate === null || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
         await deps.replyErrorToMessage(
           ctx,
           `❌ Invalid rate. Please enter a number between 0 and ${MAX_JOIN_NOTIFICATIONS_PER_MINUTE}.`,

@@ -239,6 +239,48 @@ describe("chat defaults module", () => {
     expect(replies.some((text) => text.includes("Default game timeout"))).toBe(true);
   });
 
+  test.each([
+    ["coinflip count", { setting: "coinflip" }, "coinflip_max_players", " +08 ", 8],
+    ["giveaway count", { setting: "giveaway" }, "giveaway_max_players", " 07 ", 7],
+    ["timeout", { setting: "timeout" }, "timeout_seconds", " +7200 ", 7200],
+    ["join rate", { target: "join_rate_custom" }, "join_notifications_per_minute", " +05 ", 5],
+  ] as const)(
+    "changes %s only for a complete decimal integer",
+    async (_label, setting, key, valid, expected) => {
+      type ModuleInputs = Parameters<typeof createChatDefaultsModule>[0];
+      const { ctx } = buildMockContext();
+      const errors: string[] = [];
+      const module = createChatDefaultsModule({
+        bot: new Bot("test-token"),
+        chatDb,
+        gameDb,
+        getTokenManager: baseTokenManager,
+        getGameManager: () => ({}) as ReturnType<ModuleInputs["getGameManager"]>,
+        wrapCallbackHandler: (handler) => async (context, next) => await handler(context, next),
+        getOracleMaxPlayers: () => 25,
+        isUserGroupAdmin: async () => true,
+        replyToMessage: async () => {},
+        replyErrorToMessage: async (_context, text) => {
+          errors.push(text);
+        },
+      });
+      const session: InputSessionState = {
+        type: "chat_defaults",
+        chatId: 99,
+        initiatorId: "123",
+        ...setting,
+      };
+
+      await module.handleSettingsInput(ctx, session, valid);
+      expect(chatDb.getChatGameSettings(99)?.[key]).toBe(expected);
+      for (const invalid of ["2.5", "2e3", "0x10", "12players", "9007199254740992"]) {
+        await module.handleSettingsInput(ctx, session, invalid);
+        expect(chatDb.getChatGameSettings(99)?.[key]).toBe(expected);
+      }
+      expect(errors).toHaveLength(5);
+    },
+  );
+
   test("displays username from gameDb when available", async () => {
     const tokenManager = baseTokenManager();
     tokenManager.setChatDefaultToken(99, "mint", "AAA", "12345");
