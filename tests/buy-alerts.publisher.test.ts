@@ -276,19 +276,26 @@ test("publisher retries a signature when every delivery fails", async () => {
   chatDb.upsertChatBuyAlerts(-20, { enabled: true });
 
   let attempts = 0;
+  const failure = new Error("temporary Telegram failure");
   const publisher = createBuyAlertPublisher({
     chatDb,
     tokenManager,
     sendHtml: async () => {
       attempts += 1;
       if (attempts === 1) {
-        throw new Error("temporary Telegram failure");
+        throw failure;
       }
     },
     fetchPairStats: async () => null,
   });
 
-  expect((await publisher.publish(event({ signature: "retry-all" }))).posted).toBe(0);
+  const errorLog = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await publisher.publish(event({ signature: "retry-all" }))).posted).toBe(0);
+    expect(errorLog.mock.calls).toEqual([["Failed to send buy alert to chat -20:", failure]]);
+  } finally {
+    errorLog.mockRestore();
+  }
   expect((await publisher.publish(event({ signature: "retry-all" }))).posted).toBe(1);
   expect((await publisher.publish(event({ signature: "retry-all" }))).skipped).toEqual([
     "duplicate",
@@ -448,42 +455,58 @@ test("allows the exact lamport minimum but rejects missing and non-finite SOL si
   expect(posted).toHaveLength(1);
 });
 
-test("preview uses the selected pool label, SOL conversion, and configured Telegram media", async () => {
-  const chatDb = ChatDatabase.getInstance();
-  chatDb.upsertChatBuyAlerts(-1, { enabled: false, media_file_id: " video-id " });
-  const pair: PairStats = {
-    priceUsd: null,
-    marketCapUsd: null,
-    priceChangeH24: null,
-    url: null,
-    dexId: "Raydium CLMM",
-    quoteSymbol: "SOL",
-    pairAddress: null,
-    tokenName: null,
-  };
-  const sent: Array<{ html: string; media: unknown }> = [];
-  const publisher = createBuyAlertPublisher({
-    chatDb,
-    tokenManager,
-    fetchPairStats: async () => pair,
-    fetchSolPriceUsd: async () => 100,
-    sendHtml: async (_id, html, media) => {
-      sent.push({ html, media });
-    },
-  });
-  await publisher.sendTest(-1);
-  expect(sent).toEqual([
-    {
-      html: expect.stringContaining("Spent: <code>1.8998</code> SOL ($189.98)"),
-      media: { fileId: "video-id", mediaType: "video" },
-    },
-  ]);
-  expect(sent[0]?.html).toContain("Raydium AMM");
-  expect(sent[0]?.html).toContain("111111...1112");
-  chatDb.upsertChatBuyAlerts(-1, { media_file_id: CHAT_MEDIA_DISABLED_SENTINEL });
-  expect(resolveBuyAlertMedia(chatDb.getChatBuyAlerts(-1))).toBeNull();
-  expect(resolveBuyAlertMedia(null)).toBeNull();
-});
+test.each([
+  ["Raydium CLMM", "DEX: ⚡ Raydium AMM SOL"],
+  [null, "DEX: 💊 Pump.fun SOL"],
+] as const)(
+  "preview uses pool %p, the conversion, and the configured media",
+  async (dexId, label) => {
+    const chatDb = ChatDatabase.getInstance();
+    chatDb.upsertChatBuyAlerts(-1, { enabled: false, media_file_id: " video-id " });
+    const pair: PairStats = {
+      priceUsd: null,
+      marketCapUsd: null,
+      priceChangeH24: null,
+      url: null,
+      dexId,
+      quoteSymbol: "SOL",
+      pairAddress: null,
+      tokenName: null,
+    };
+    const sent: Array<{ html: string; media: unknown }> = [];
+    const publisher = createBuyAlertPublisher({
+      chatDb,
+      tokenManager,
+      now: () => 123_456,
+      fetchPairStats: async () => pair,
+      fetchSolPriceUsd: async () => 100,
+      sendHtml: async (_id, html, media) => {
+        sent.push({ html, media });
+      },
+    });
+    const env: { SOLANA_NETWORK?: string } = process.env;
+    const previousNetwork = env.SOLANA_NETWORK;
+    env.SOLANA_NETWORK = "https://api.mainnet-beta.solana.com";
+    try {
+      await publisher.sendTest(-1);
+    } finally {
+      if (previousNetwork === undefined) delete env.SOLANA_NETWORK;
+      else env.SOLANA_NETWORK = previousNetwork;
+    }
+    expect(sent).toEqual([
+      {
+        html: expect.stringContaining("Spent: <code>1.8998</code> SOL ($189.98)"),
+        media: { fileId: "video-id", mediaType: "video" },
+      },
+    ]);
+    expect(sent[0]?.html.split("\n")).toContain(label);
+    expect(sent[0]?.html).toContain('<a href="https://solscan.io/tx/test-123456">[Txn]</a>');
+    expect(sent[0]?.html).toContain("111111...1112");
+    chatDb.upsertChatBuyAlerts(-1, { media_file_id: CHAT_MEDIA_DISABLED_SENTINEL });
+    expect(resolveBuyAlertMedia(chatDb.getChatBuyAlerts(-1))).toBeNull();
+    expect(resolveBuyAlertMedia(null)).toBeNull();
+  },
+);
 
 test("refreshing a partially delivered signature does not block expiry of an older neighbor", async () => {
   let now = 1_000;
