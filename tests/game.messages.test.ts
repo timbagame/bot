@@ -212,6 +212,7 @@ describe("updateGameMessageInternal", () => {
       payloadMedia?: { fileId: string; mediaType: string };
       edits?: Edits;
       targets?: Array<{ chatId: number; messageId: number }>;
+      maxFormats?: number;
     } = {},
   ) {
     const { gm, db } = makeManager();
@@ -226,7 +227,7 @@ describe("updateGameMessageInternal", () => {
     let formats = 0;
     gm.formatGameMessage = vi.fn(async () => {
       formats += 1;
-      if (formats > 2) throw new Error("Unexpected third card format in a single update");
+      if (formats > (options.maxFormats ?? 2)) throw new Error("Unexpected extra card format");
       return { messageText: "FORMATTED", keyboard };
     });
     gm.buildGameMessagePayload = vi.fn(async () => ({
@@ -643,25 +644,52 @@ describe("updateGameMessageInternal", () => {
     });
 
     test("drops a completion media edit that a newer edit replaced in the queue", async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const { gm, ctx, api } = setup({
+      const entered = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const captions: string[] = [];
+      const { gm, ctx, api, keyboard } = setup({
         usesVideo: true,
         payloadMedia: media,
-        edits: { media: async () => (await gate, { message_id: MSG }) },
+        maxFormats: 3,
+        edits: {
+          media: async (_chat: number, _message: number, input: { caption: string }) => {
+            captions.push(input.caption);
+            entered.resolve();
+            await gate.promise;
+            return { message_id: MSG };
+          },
+        },
       });
-      const call = () =>
-        gm.updateGameMessageInternal(ctx, GAME, "Coinflip", 1, "alice", "Completed", "TOK");
-      const first = call();
-      const second = call();
-      const third = call();
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      release();
-      await Promise.all([first, second, third]);
-      // The first edit was in flight, the second was replaced, the third ran after the first.
+      gm.buildGameMessagePayload = vi.fn(
+        async (_ctx: unknown, request: { creatorUsername: string }) => ({
+          text: request.creatorUsername,
+          keyboard,
+          media,
+        }),
+      );
+      const call = (caption: string): Promise<void> =>
+        gm.updateGameMessageInternal(ctx, GAME, "Coinflip", 1, caption, "Completed", "TOK");
+      const first = call("in flight");
+      const updates = [first];
+      try {
+        await Promise.race([entered.promise, first]);
+        expect(captions).toEqual(["in flight"]);
+
+        let superseded = false;
+        const middle = call("replaced").then(() => {
+          superseded = true;
+        });
+        updates.push(middle, call("latest"));
+        await Bun.sleep(0);
+        expect(superseded).toBe(true);
+        expect(captions).toEqual(["in flight"]);
+      } finally {
+        gate.resolve();
+        await Promise.all(updates);
+      }
+      expect(gm.formatGameMessage).toHaveBeenCalledTimes(3);
       expect(api.editMessageMedia).toHaveBeenCalledTimes(2);
+      expect(captions).toEqual(["in flight", "latest"]);
     });
   });
 });
