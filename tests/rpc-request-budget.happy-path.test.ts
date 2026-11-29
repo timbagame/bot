@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test, vi } from "bun:test";
 import {
   RpcRetryLaterError,
   backgroundRpc,
+  boundedRpc,
+  foregroundRpc,
   noteRpcRateLimit,
 } from "../src/utils/rpc-request-budget";
 
@@ -35,4 +37,141 @@ describe("backgroundRpc", () => {
     expect((failure as Error).message).toContain("cooling down");
     expect(called).toBe(false);
   });
+
+  test("a shorter retry reading cannot shorten the cooldown, and the exact end is permitted", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000);
+    const endpoint = "https://test-exact-cooldown.test/key-a";
+    const anotherKey = "https://test-exact-cooldown.test/key-b";
+    const signal = new AbortController().signal;
+    try {
+      expect(noteRpcRateLimit(endpoint, "7")).toBe(8_000);
+      expect(noteRpcRateLimit(anotherKey, "1")).toBe(8_000);
+      clock.mockReturnValue(7_999);
+      const error = await backgroundRpc(anotherKey, signal, async () => "unexpected").catch(
+        (failure: unknown) => failure,
+      );
+      expect(error).toMatchObject({
+        name: "RpcRetryLaterError",
+        message: "Recovery RPC is cooling down",
+        retryAt: 8_000,
+      });
+      clock.mockReturnValue(8_000);
+      expect(await backgroundRpc(anotherKey, signal, async () => "done")).toBe("done");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("paces two API keys on the same host at 500ms after a failed request", async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const controller = new AbortController();
+    const hits: Array<readonly [string, number]> = [];
+    const waitForTick = async () => {
+      for (let step = 0; step < 12; step += 1) await Promise.resolve();
+    };
+    let second: Promise<unknown> | undefined;
+    try {
+      const scope = "https://test-shared-key-budget.test";
+      await expect(
+        backgroundRpc(`${scope}/one`, controller.signal, async () => {
+          throw new Error("first request failed");
+        }),
+      ).rejects.toThrow("first request failed");
+      second = backgroundRpc(`${scope}/two`, controller.signal, async () => {
+        hits.push(["same host", now]);
+      }).catch((error: unknown) => error);
+      await waitForTick();
+      await backgroundRpc(
+        "https://test-separate-key-budget.test/other",
+        controller.signal,
+        async () => {
+          hits.push(["other host", now]);
+        },
+      );
+      for (let tick = 0; tick < 9; tick += 1) {
+        now += 50;
+        vi.advanceTimersByTime(50);
+        await waitForTick();
+      }
+      now += 49;
+      vi.advanceTimersByTime(49);
+      await waitForTick();
+      expect(hits).toEqual([["other host", 0]]);
+      now += 1;
+      vi.advanceTimersByTime(1);
+      await waitForTick();
+      expect(hits).toEqual([
+        ["other host", 0],
+        ["same host", 500],
+      ]);
+    } finally {
+      controller.abort();
+      await second;
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+test.each([
+  ["missing", null, 6_000],
+  ["malformed", "later", 6_000],
+  ["zero", "0", 2_000],
+  ["a past date", "Thu, 01 Jan 1970 00:00:00 GMT", 2_000],
+] as const)("a %s Retry-After uses the documented safe delay", (name, input, expected) => {
+  expect(
+    noteRpcRateLimit(`https://retry-${name.replaceAll(" ", "-")}.test/fixture`, input, 1_000),
+  ).toBe(expected);
+});
+
+test("bounded RPC stops hanging reads and clears a completed read's timer", async () => {
+  vi.useFakeTimers();
+  const never = Promise.withResolvers<string>();
+  try {
+    expect(await boundedRpc(async () => "done", 9)).toBe("done");
+    expect(vi.getTimerCount()).toBe(0);
+    const outcomes: unknown[] = [];
+    void boundedRpc(() => never.promise, 7).catch((error: unknown) => {
+      outcomes.push(error);
+    });
+    vi.advanceTimersByTime(6);
+    expect(outcomes).toEqual([]);
+    vi.advanceTimersByTime(1);
+    for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    expect(outcomes).toEqual([expect.objectContaining({ message: "RPC request timed out" })]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    never.resolve("cleanup");
+    vi.useRealTimers();
+  }
+});
+
+test("a failed foreground request releases the background lane", async () => {
+  const controller = new AbortController();
+  vi.useFakeTimers();
+  try {
+    const error = new Error("request failed");
+    await expect(
+      foregroundRpc(async () => {
+        throw error;
+      }),
+    ).rejects.toBe(error);
+    const calls: string[] = [];
+    const task = backgroundRpc(
+      "https://after-foreground-error.test",
+      controller.signal,
+      async () => {
+        calls.push("started");
+      },
+    ).catch((failure: unknown) => failure);
+    for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    controller.abort();
+    await task;
+    expect(calls).toEqual(["started"]);
+  } finally {
+    controller.abort();
+    vi.useRealTimers();
+  }
 });

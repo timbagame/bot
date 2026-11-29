@@ -118,13 +118,17 @@ describe("loadProgramContext", () => {
 
     test("derives the wallet from the trimmed mnemonic option", async () => {
       const mnemonic = process.env.MNEMONIC!;
-
-      const loaded = await loadProgramContext({ mnemonic: `  ${mnemonic}  ` });
-
       const expected = WalletManager.getInstance(mnemonic);
-      expect(loaded.wallet).toBe(expected);
-      expect(loaded.operatorKeypair).toBe(operatorKeypair);
-      expect(loaded.connection).toBe(expected.getConnection());
+      const getWallet = spyOn(WalletManager, "getInstance");
+      try {
+        const loaded = await loadProgramContext({ mnemonic: `  ${mnemonic}  ` });
+        expect(getWallet.mock.calls).toEqual([[mnemonic]]);
+        expect(loaded.wallet).toBe(expected);
+        expect(loaded.operatorKeypair).toBe(operatorKeypair);
+        expect(loaded.connection).toBe(expected.getConnection());
+      } finally {
+        getWallet.mockRestore();
+      }
     });
 
     test("falls back to the environment mnemonic when the option is blank", async () => {

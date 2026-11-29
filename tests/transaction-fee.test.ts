@@ -46,6 +46,7 @@ describe("getConfirmedTransactionFeeLamports", () => {
   test.each([
     ["missing transaction", null],
     ["missing meta", {}],
+    ["null meta", { meta: null }],
     ["non-numeric fee", { meta: { fee: "5000" } }],
     ["negative fee", { meta: { fee: -1 } }],
     ["fractional fee", { meta: { fee: 1.5 } }],
@@ -54,6 +55,7 @@ describe("getConfirmedTransactionFeeLamports", () => {
     expect(
       await getConfirmedTransactionFeeLamports(connectionReturning(value) as any, "sig"),
     ).toBeNull();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("returns null and warns when the RPC call fails", async () => {

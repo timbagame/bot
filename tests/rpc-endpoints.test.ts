@@ -327,17 +327,19 @@ test("subscription removals retain their owner while new listeners follow HTTP f
   });
   const connection = manager.getConnection();
   const id = connection.onLogs("all", () => {});
-  expect(typeof id).toBe("number");
+  expect(id).toBe(1);
   await connection.getSlot();
   expect(manager.getActiveEndpoint()).toBe(endpoints[1]);
   const replacementId = connection.onLogs("all", () => {});
-  expect(typeof replacementId).toBe("number");
-  expect(replacementId).not.toBe(id);
+  expect(replacementId).toBe(2);
   await connection.removeOnLogsListener(id);
   await connection.removeOnLogsListener(replacementId);
+  // Removal of a retired local ID falls back to the active connection.
+  await connection.removeOnLogsListener(id);
   expect(registrations).toEqual([endpoints[0], endpoints[1]]);
   expect(removals).toEqual([
     [endpoints[0], 7],
     [endpoints[1], 7],
+    [endpoints[1], id],
   ]);
 });

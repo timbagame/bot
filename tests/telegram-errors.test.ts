@@ -96,11 +96,26 @@ describe("telegram error helpers", () => {
     ).toBe(true);
   });
 
+  test("requires a Telegram 403 rather than similar text or a non-Telegram error code", () => {
+    const description = "Forbidden: bot can't initiate conversation with a user";
+    expect(isBotInitiationForbidden(description)).toBe(false);
+    expect(isBotInitiationForbidden(null)).toBe(false);
+    expect(isBotInitiationForbidden({ error_code: 400, description })).toBe(false);
+    expect(isBotInitiationForbidden({ error_code: 403, description: "other reason" })).toBe(false);
+  });
+
   test("isRateLimited detects 429 and retry-after messages", () => {
     expect(isRateLimited({ error_code: 429, description: "Too Many Requests" })).toBe(true);
     expect(isRateLimited({ description: "Too Many Requests: retry after 3" })).toBe(true);
     expect(isRateLimited("retry after 1")).toBe(true);
     expect(isRateLimited("not a rate limit")).toBe(false);
+  });
+
+  test("recognizes a bare numeric 429 and otherwise uses the response text", () => {
+    expect(isRateLimited({ error_code: 429 })).toBe(true);
+    expect(isRateLimited({ error_code: 400 })).toBe(false);
+    expect(isRateLimited(null)).toBe(false);
+    expect(isRateLimited({ message: "Retry After 123" })).toBe(true);
   });
 
   test("getRetryAfterSeconds reads retry_after from Telegram error objects and descriptions", () => {
@@ -110,5 +125,20 @@ describe("telegram error helpers", () => {
     expect(getRetryAfterSeconds({ description: "Too Many Requests: Retry After 0" })).toBe(0);
     expect(getRetryAfterSeconds({ description: "Too Many Requests" })).toBeNull();
     expect(getRetryAfterSeconds("retry after 9")).toBeNull();
+  });
+
+  test("prefers the structured delay, keeps zero, and reads the whole fallback delay", () => {
+    const description = "Too Many Requests: retry after 123";
+    expect(
+      getRetryAfterSeconds({ parameters: { retry_after: 0 }, retry_after: 7, description }),
+    ).toBe(0);
+    expect(getRetryAfterSeconds({ parameters: { retry_after: -2 }, description })).toBe(0);
+    expect(
+      getRetryAfterSeconds({ parameters: { retry_after: "4" }, retry_after: 7, description }),
+    ).toBe(7);
+    expect(getRetryAfterSeconds({ parameters: { retry_after: NaN }, description })).toBe(123);
+    expect(getRetryAfterSeconds({ retry_after: Infinity, description })).toBe(123);
+    expect(getRetryAfterSeconds({ description })).toBe(123);
+    expect(getRetryAfterSeconds(null)).toBeNull();
   });
 });

@@ -21,6 +21,21 @@ describe("isRetryableRpcError status codes", () => {
     expect(isRetryableRpcError({ code: 599, message: "weird" })).toBe(true);
     expect(isRetryableRpcError({ code: 404, message: "missing" })).toBe(false);
   });
+
+  test("follows nested causes and stops at a cycle", () => {
+    expect(isRetryableRpcError(null)).toBe(false);
+    expect(isRetryableRpcError({ cause: { code: "ETIMEDOUT" } })).toBe(true);
+    const nested: { cause?: unknown } = { cause: { message: "invalid input" } };
+    let reads = 0;
+    Object.defineProperty(nested, "cause", {
+      get() {
+        // Even an instrumented cycle guard must finish this fixture.
+        return ++reads === 1 ? nested : null;
+      },
+    });
+    expect(isRetryableRpcError(nested)).toBe(false);
+    expect(reads).toBe(1);
+  });
 });
 
 describe("RpcEndpointManager construction", () => {
@@ -46,6 +61,30 @@ describe("RpcEndpointManager construction", () => {
     expect(connection.rpcEndpoint).toBe("http://127.0.0.1:1/test");
     expect(connection.commitment).toBe("finalized");
     expect(Object.prototype.toString.call(connection)).toBe("[object Connection]");
+  });
+
+  test("de-duplicates endpoints after whitespace normalization and defaults to confirmed", () => {
+    const calls: unknown[] = [];
+    const manager = new RpcEndpointManager(
+      [
+        " https://rpc-first.example ",
+        "",
+        "https://rpc-first.example",
+        "https://rpc-second.example",
+      ],
+      {
+        connectionFactory: (endpoint, commitment) => {
+          calls.push([endpoint, commitment]);
+          return asConnection({});
+        },
+      },
+    );
+    expect(manager.getAllEndpoints()).toEqual([
+      "https://rpc-first.example",
+      "https://rpc-second.example",
+    ]);
+    expect(manager.getConnection().commitment).toBe("confirmed");
+    expect(calls).toEqual([["https://rpc-first.example", "confirmed"]]);
   });
 });
 
