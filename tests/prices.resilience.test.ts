@@ -236,21 +236,16 @@ describe("price utilities resilience", () => {
     const mints = await Promise.all(
       Array.from({ length: 55 }, async () => (await Keypair.generate()).publicKey.toBase58()),
     );
-    const requestSizes: number[] = [];
-    const fetchImpl = (async (url: string) => {
-      const ids = (new URL(url).searchParams.get("ids") ?? "").split(",").filter(Boolean);
-      requestSizes.push(ids.length);
-      return {
-        ok: true,
-        async json() {
-          return Object.fromEntries(ids.map((id) => [id, { usdPrice: 1 }]));
-        },
-      } as any;
-    }) as any;
+    const requests: string[][] = [];
+    const fetchImpl = async (input: RequestInfo | URL) => {
+      const ids = (new URL(String(input)).searchParams.get("ids") ?? "").split(",").filter(Boolean);
+      requests.push(ids);
+      return Response.json(Object.fromEntries(ids.map((id) => [id, { usdPrice: 1 }])));
+    };
 
     const prices = await getPricesUSD(mints, fetchImpl);
 
-    expect(requestSizes).toEqual([50, 5]);
+    expect(requests).toEqual([mints.slice(0, 50), mints.slice(50)]);
     expect(Object.keys(prices)).toHaveLength(55);
     expect(Object.values(prices).every((price) => price === 1)).toBe(true);
   });
