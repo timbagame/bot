@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import { createWalletMenuModule } from "../src/handlers/wallet-menu";
 import { applyHoldMarks, createMemoryHoldMarkStore } from "../src/services/hold-marks";
 import type { WalletTokenCensus } from "../src/utils/wallet";
@@ -95,6 +95,30 @@ const ensureBalanceCalled = (state: WalletState, expected: number) =>
   expect(state.balanceCalls).toBe(expected);
 
 describe("wallet menu cache guards", () => {
+  test("only the fresh read can refill the cache when a clear and both reads share one millisecond", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_730_000_000_000);
+    const { wallet } = createStubWallet();
+    const module = createModule(wallet);
+    const oldResult = Promise.withResolvers<number>();
+    const getBalance = mock(async () => 333);
+    getBalance.mockReturnValueOnce(oldResult.promise).mockResolvedValueOnce(222);
+    wallet.getBalance = getBalance;
+    const old = module.getCachedWalletData(1n);
+    try {
+      wallet.clearCachedWalletData(1n);
+      const fresh = await module.getCachedWalletData(1n);
+      expect(fresh.nativeSolBalance).toBe(222);
+      oldResult.resolve(111);
+      expect((await old).nativeSolBalance).toBe(111);
+      expect(await module.getCachedWalletData(1n)).toBe(fresh);
+      expect(getBalance).toHaveBeenCalledTimes(2);
+    } finally {
+      oldResult.resolve(111);
+      await Promise.allSettled([old]);
+      clock.mockRestore();
+    }
+  });
+
   test("a superseded fetch cannot drop the newer fetch from the pending cache", async () => {
     const { wallet } = createStubWallet();
     const module = createModule(wallet);
@@ -382,6 +406,46 @@ describe("wallet page seeds the action-menu snapshot", () => {
     expect(state.balanceCalls).toBe(1);
     expect(snapshot.solBalance).toBe(1000);
     expect(snapshot.tokenBalances.map((entry) => entry.ticker)).toEqual(["AAA", "BBB"]);
+  });
+
+  test("a page read that starts right after a clear can fill both caches in the same millisecond", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_730_000_000_000);
+    const { module, state, getFullFetches } = createPageModule({
+      tokenBalances: [],
+      heldMints: [],
+      complete: true,
+      page: 0,
+      pageCount: 1,
+    });
+    try {
+      await module.clearWalletCache(1n);
+      const fresh = await module.getWalletPageData(1n, 0, 8);
+      expect(module.peekWalletPageData(1n, 0, 8)?.data).toBe(fresh);
+      expect((await module.getCachedWalletData(1n)).nativeSolBalance).toBe(1_000);
+      expect(getFullFetches()).toBe(0);
+      expect(state.balanceCalls).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("a completed page cannot seed a cached wallet snapshot for a different RPC endpoint", async () => {
+    const page = { tokenBalances: [], heldMints: [], complete: true, page: 0, pageCount: 1 };
+    const reply = Promise.withResolvers<typeof page>();
+    const { wallet, state } = createStubWallet({
+      endpoint: "rpc-a",
+      balanceValue: 111,
+      getWalletTokenBalancePage: () => reply.promise,
+    });
+    const module = createModule(wallet, { holdMarks: createMemoryHoldMarkStore() });
+    const previous = module.getWalletPageData(1n, 0, 8);
+    wallet.connection.rpcEndpoint = "rpc-b";
+    state.balanceValue = 222;
+    reply.resolve(page);
+    expect((await previous).solBalance).toBe(111);
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
+    expect((await module.getCachedWalletData(1n)).nativeSolBalance).toBe(222);
+    expect(module.__test_getWalletSnapshotCacheKeys().sort()).toEqual(["1:rpc-a", "1:rpc-b"]);
   });
 
   test("multi-page, incomplete or unknown-token pages still trigger a full fetch", async () => {
