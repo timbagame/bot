@@ -39,7 +39,8 @@ export function decodeProgramEventLog(
 ): ProgramEvent | null {
   try {
     const event = decodeProgramEvent(Buffer.from(logBase64, "base64"));
-    if (event) return adapt(event);
+    const decoded = event && adapt(event);
+    if (decoded) return decoded;
   } catch {
     /* Keep the legacy caller's fallback behavior. */
   }
