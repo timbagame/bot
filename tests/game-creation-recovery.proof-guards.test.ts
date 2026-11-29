@@ -58,11 +58,12 @@ describe("restart jump to the expiry anchor", () => {
     ["an object with a length", { 0: 13, length: 1 }],
     ["empty", []],
     ["containing a non-integer slot", [1_000.5]],
+    ["containing a negative slot", [-1]],
     ["containing a slot after the tip", [1_000, 2_000]],
     ["not strictly increasing", [1_000, 1_000]],
     ["decreasing", [1_001, 1_000]],
   ] as const)
-    test(`a slot list that is ${label} leaves the creation unproven`, async () => {
+    test(`leaves the creation unproven with an invalid slot list (${label})`, async () => {
       const rpc = mock(rpcFor(blocks, 1_014, { getBlocks: slots }));
       expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
       expect(
@@ -177,6 +178,7 @@ describe("resuming from a saved checkpoint", () => {
       { checkedBlocks: 1, anchor: { slot: 13, hash: "hash13", height: 13 } },
     ],
     ["an invalid slot", { anchor: { slot: "14", hash: "hash14", height: 14 } }],
+    ["a negative cursor slot", { cursor: { slot: -1, hash: "hash12", height: 12 } }],
     ["an invalid cursor height", { cursor: { slot: 12, hash: "hash12", height: "12" } }],
     ["a numeric anchor hash", { anchor: { slot: 14, hash: 14, height: 14 } }],
     ["a missing cursor hash", { cursor: { slot: 12, height: 12 } }],
@@ -249,6 +251,27 @@ test("stops without consulting the witness when the finalized block is missing",
   const witness = mock(rpcFor(blocks, 14));
   expect(await proveExpiredCreationAbsent(input, primary, witness)).toBe(false);
   expect(witness.mock.calls.map(([method]) => method)).toEqual(["getGenesisHash"]);
+});
+
+test.each([null, "14", -1, 14.5, Number.MAX_SAFE_INTEGER + 1])(
+  "rejects an unusable finalized slot before asking for a block (%p)",
+  async (slot) => {
+    const blocks = chain(10, 14);
+    const primary = mock(rpcFor(blocks, 14, { getSlot: slot }));
+    const witness = rpcFor(blocks, 14);
+    expect(await proveExpiredCreationAbsent(input, primary, witness)).toBe(false);
+    expect(primary.mock.calls.map(([method]) => method)).toEqual(["getGenesisHash", "getSlot"]);
+  },
+);
+
+test("rejects a negative parent slot without requesting a block for it", async () => {
+  const blocks = chain(10, 14);
+  blocks.get(14).parentSlot = -1;
+  const primary = mock(rpcFor(blocks, 14));
+  expect(await proveExpiredCreationAbsent(input, primary, rpcFor(blocks, 14))).toBe(false);
+  expect(
+    primary.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
+  ).toEqual([14]);
 });
 
 test.each([

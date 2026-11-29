@@ -35,6 +35,10 @@ export type CreationProofProgress = {
   maxBlocks?: number;
 };
 
+function isFinalizedSlot(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export async function proveExpiredCreationAbsent(
   input: ExpiredCreation,
   primary: RecoveryRpc,
@@ -61,8 +65,8 @@ export async function proveExpiredCreationAbsent(
     Number.isSafeInteger(saved.checkedBlocks) &&
     saved.checkedBlocks >= 0 &&
     saved.checkedBlocks < 256 &&
-    Number.isSafeInteger(saved.anchor?.slot) &&
-    Number.isSafeInteger(saved.cursor?.slot) &&
+    isFinalizedSlot(saved.anchor?.slot) &&
+    isFinalizedSlot(saved.cursor?.slot) &&
     saved.cursor.slot <= saved.anchor.slot &&
     Number.isSafeInteger(saved.anchor?.height) &&
     Number.isSafeInteger(saved.cursor?.height) &&
@@ -85,6 +89,7 @@ export async function proveExpiredCreationAbsent(
       return false;
   } else {
     slot = await primary("getSlot", [{ commitment: "finalized" }]);
+    if (!isFinalizedSlot(slot)) return false;
     block = await primary("getBlock", [slot, config]);
     if (
       !block ||
@@ -106,9 +111,7 @@ export async function proveExpiredCreationAbsent(
         !slots.length ||
         slots.some(
           (value: unknown, index: number) =>
-            !Number.isSafeInteger(value) ||
-            Number(value) > slot ||
-            (index > 0 && Number(value) <= slots[index - 1]),
+            !isFinalizedSlot(value) || value > slot || (index > 0 && value <= slots[index - 1]),
         )
       )
         return false;
@@ -190,7 +193,7 @@ export async function proveExpiredCreationAbsent(
       return false;
     if (block.signatures.includes(input.signature)) return false;
     if (block.blockhash === input.blockhash) return true;
-    if (!Number.isSafeInteger(block.parentSlot) || block.parentSlot >= currentSlot) return false;
+    if (!isFinalizedSlot(block.parentSlot) || block.parentSlot >= currentSlot) return false;
     const parent = await primary("getBlock", [block.parentSlot, config]);
     if (
       !parent ||
