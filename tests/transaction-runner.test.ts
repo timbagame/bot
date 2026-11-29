@@ -59,6 +59,19 @@ describe("getConfirmationRetryDelays", () => {
       process.env.NODE_ENV = previous;
     }
   });
+
+  test("uses the default production backoff when NODE_ENV is absent", () => {
+    const previous = process.env.NODE_ENV;
+    try {
+      delete process.env.NODE_ENV;
+      expect(getConfirmationRetryDelays()).toEqual([2_000, 4_000, 8_000, 12_000, 16_000, 20_000]);
+      process.env.NODE_ENV = "TesT";
+      expect(getConfirmationRetryDelays()).toEqual([0, 0, 0, 0, 0, 0]);
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+  });
 });
 
 describe("confirmTransactionWithRecovery", () => {
@@ -199,6 +212,35 @@ describe("confirmTransactionWithRecovery", () => {
     await expect(
       confirmTransactionWithRecovery({ wallet, initialSignature: "s", operationLabel: "Op" }),
     ).rejects.toBe("boom");
+  });
+
+  test.each([
+    ["a missing failure value", null, "null"],
+    [
+      "a structured failure without a string message",
+      { message: { toLowerCase: "not a method" } },
+      "[object Object]",
+    ],
+    ["a symbol used as a failure sentinel", Symbol("confirm-failed"), "Symbol(confirm-failed)"],
+  ] as const)("preserves %s and does not retry", async (_label, failure, detail) => {
+    const resubmit = mock(async () => "never");
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw failure;
+      },
+    });
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "unconfirmed",
+        operationLabel: "Unjoin",
+        retryDelays: [0],
+        resubmit,
+      }),
+    ).rejects.toBe(failure);
+    expect(resubmit).not.toHaveBeenCalled();
+    expect(statusCalls).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledWith(`⚠️ Unjoin confirmation failed: ${detail}`);
   });
 
   test("resubmits after a timeout and returns the confirmed replacement", async () => {

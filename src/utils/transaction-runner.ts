@@ -3,7 +3,7 @@ import { TRANSACTION_RESUBMIT_ATTEMPTS } from "./constants";
 
 const CONFIRMATION_RETRY_DELAYS_MS = [2000, 4000, 8000, 12000, 16000, 20000];
 
-const isTestEnv = () => (process.env.NODE_ENV ?? "").toLowerCase() === "test";
+const isTestEnv = () => process.env.NODE_ENV?.toLowerCase() === "test";
 
 export const getConfirmationRetryDelays = (): number[] => {
   if (isTestEnv()) {
@@ -120,23 +120,21 @@ export const confirmTransactionWithRecovery = async (
     await wallet.confirmTransaction(currentSignature);
     logDebug(`✅ ${operationLabel} transaction confirmed: ${currentSignature}`);
     return currentSignature;
-  } catch (confirmError: any) {
-    console.warn(
-      `⚠️ ${operationLabel} confirmation failed: ${confirmError?.message ?? confirmError}`,
-    );
+  } catch (confirmError) {
+    const detail = (confirmError as { message?: unknown } | null | undefined)?.message;
+    console.warn(`⚠️ ${operationLabel} confirmation failed: ${String(detail ?? confirmError)}`);
 
-    const normalizedMessage = confirmError?.message?.toLowerCase?.() ?? "";
-    const isTimeout =
-      normalizedMessage.includes("timeout") ||
-      normalizedMessage.includes("timed out") ||
-      normalizedMessage.includes("not confirmed");
-    const isExpiration =
-      normalizedMessage.includes("expired before confirmation") ||
-      normalizedMessage.includes("last valid block height");
+    const normalizedMessage = typeof detail === "string" ? detail.toLowerCase() : undefined;
+    const shouldRecover =
+      normalizedMessage?.includes("timeout") ||
+      normalizedMessage?.includes("timed out") ||
+      normalizedMessage?.includes("not confirmed") ||
+      normalizedMessage?.includes("expired before confirmation") ||
+      normalizedMessage?.includes("last valid block height");
 
     let lastRecoveryError: Error | undefined;
 
-    if ((isTimeout || isExpiration) && resubmit) {
+    if (shouldRecover && resubmit) {
       for (let attempt = 0; attempt < TRANSACTION_RESUBMIT_ATTEMPTS; attempt++) {
         const attemptLabel = `${attempt + 1}/${TRANSACTION_RESUBMIT_ATTEMPTS}`;
         try {
@@ -179,13 +177,12 @@ export const confirmTransactionWithRecovery = async (
       }
     }
 
-    if (isTimeout || isExpiration) {
-      const retryPlan = retryDelays.length > 0 ? retryDelays : [];
+    if (shouldRecover) {
       const recoveryErrors: Error[] = lastRecoveryError ? [lastRecoveryError] : [];
 
-      for (let attempt = 0; attempt < retryPlan.length; attempt++) {
-        const delay = retryPlan[attempt] ?? 0;
-        const attemptLabel = `${attempt + 1}/${retryPlan.length}`;
+      for (const [attempt, retryDelay] of retryDelays.entries()) {
+        const delay = retryDelay ?? 0;
+        const attemptLabel = `${attempt + 1}/${retryDelays.length}`;
         logDebug(`🔄 ${operationLabel} confirmation retry ${attemptLabel} after ${delay}ms`);
         await sleep(delay);
 
@@ -254,7 +251,7 @@ export const confirmTransactionWithRecovery = async (
       }
 
       console.warn(
-        `⚠️ ${operationLabel} confirmation timed out after ${retryPlan.length} retries for ${currentSignature}`,
+        `⚠️ ${operationLabel} confirmation timed out after ${retryDelays.length} retries for ${currentSignature}`,
       );
       throw timeoutError;
     }
