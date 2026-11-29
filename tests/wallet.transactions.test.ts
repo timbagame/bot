@@ -85,7 +85,10 @@ const tokenAccountData = (options: {
 describe("getTokenBalance with createIfMissing", () => {
   test("reads the account that another request created in the meantime", async () => {
     const wallet = walletWith({});
-    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    // The recovery path does not sign anything. Use a fixed, on-curve public key.
+    const owner = new PublicKey(
+      Buffer.from("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "hex"),
+    );
     const ata = await getAssociatedTokenAddress(
       new PublicKey(USDC),
       owner,
@@ -111,15 +114,29 @@ describe("getTokenBalance with createIfMissing", () => {
       return "never";
     };
 
-    const balance = await wallet.getTokenBalance(TELEGRAM_ID, USDC, { createIfMissing: true });
+    const keys = spyOn(wallet, "getKeyPair").mockResolvedValue({
+      publicKey: owner,
+    } as unknown as Keypair);
+    try {
+      const balance = await wallet.getTokenBalance(TELEGRAM_ID, USDC, { createIfMissing: true });
 
-    expect(balance).toBe(777);
-    expect(ataReads).toBe(2);
-    expect(sent).toBe(0);
+      expect(balance).toBe(777);
+      expect(ataReads).toBe(2);
+      expect(sent).toBe(0);
+    } finally {
+      keys.mockRestore();
+    }
   });
 });
 
 describe("token metadata lookups", () => {
+  let mintId = 0;
+  const newMint = () => {
+    const bytes = new Uint8Array(32);
+    bytes[0] = 200;
+    bytes[1] = ++mintId;
+    return new PublicKey(bytes).toBase58();
+  };
   const mintAccount = (decimals: number) => ({
     owner: TOKEN_2022_PROGRAM_ID,
     data: Uint8Array.from(
@@ -136,7 +153,7 @@ describe("token metadata lookups", () => {
   const noNetwork = async () => ({ ok: false, status: 503, json: async () => ({}) });
 
   test("a failing local resolver falls back to the on-chain mint decimals", async () => {
-    const mint = (await Keypair.generate()).publicKey.toBase58();
+    const mint = newMint();
     const wallet = walletWith(
       {
         getAccountInfo: async (key: PublicKey) => (key.toBase58() === mint ? mintAccount(9) : null),
@@ -162,7 +179,7 @@ describe("token metadata lookups", () => {
       new Error("lookup exploded"),
     );
     try {
-      const mint = (await Keypair.generate()).publicKey.toBase58();
+      const mint = newMint();
       const failure = await wallet.getTokenMetadata(mint).catch((error) => error);
 
       expect(failure.message).toBe("Failed to get token metadata: lookup exploded");
@@ -177,7 +194,7 @@ describe("token metadata lookups", () => {
   });
 
   test("full metadata works without an injected fetch and memoizes decimals", async () => {
-    const mint = (await Keypair.generate()).publicKey.toBase58();
+    const mint = newMint();
     const wallet = walletWith(
       { getAccountInfo: async () => null },
       { tokenMetadataResolver: async () => ({ decimals: 7 }) },
@@ -204,7 +221,6 @@ describe("token metadata lookups", () => {
   describe("fetchMintDecimals", () => {
     const decimalsOf = (wallet: WalletManager, mint: string) =>
       (wallet as any).fetchMintDecimals(mint) as Promise<number>;
-    const newMint = async () => (await Keypair.generate()).publicKey.toBase58();
 
     test("prefers the parsed account info when the RPC provides it", async () => {
       const wallet = walletWith({
@@ -216,11 +232,11 @@ describe("token metadata lookups", () => {
         },
       });
 
-      expect(await decimalsOf(wallet, await newMint())).toBe(4);
+      expect(await decimalsOf(wallet, newMint())).toBe(4);
     });
 
     test("falls back to the raw mint account when parsed info fails or lacks decimals", async () => {
-      const mint = await newMint();
+      const mint = newMint();
       const connection: Record<string, unknown> = {
         getParsedAccountInfo: async () => {
           throw new Error("parsed unavailable");
@@ -239,7 +255,7 @@ describe("token metadata lookups", () => {
     });
 
     test("reports connections that cannot read accounts", async () => {
-      await expect(decimalsOf(walletWith({}), await newMint())).rejects.toThrow(
+      await expect(decimalsOf(walletWith({}), newMint())).rejects.toThrow(
         "RPC connection does not support getAccountInfo for mint metadata",
       );
     });
@@ -247,13 +263,13 @@ describe("token metadata lookups", () => {
     test("reports a mint that does not exist", async () => {
       const wallet = walletWith({ getAccountInfo: async () => null });
 
-      await expect(decimalsOf(wallet, await newMint())).rejects.toThrow(
+      await expect(decimalsOf(wallet, newMint())).rejects.toThrow(
         "Token mint account not found or has no data",
       );
     });
 
     test("does not report a malformed mint owner as a missing mint", async () => {
-      const mint = await newMint();
+      const mint = newMint();
       const ownerFailure = new Error("account not found");
       const wallet = walletWith({
         getAccountInfo: async () => ({
