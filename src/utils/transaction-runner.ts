@@ -13,14 +13,13 @@ export const getConfirmationRetryDelays = (): number[] => {
 };
 
 type ErrorWithCause = Error & { cause?: unknown };
-type ErrorWithLastSignature = Error & { lastSignature?: string };
 type TimeoutErrorWithRecovery = ErrorWithCause & { recoveryErrors?: Error[] };
 
-const hasLastSignature = (error: unknown): error is ErrorWithLastSignature =>
+const hasLastSignature = (error: unknown): error is { lastSignature: string } =>
   typeof error === "object" &&
   error !== null &&
   "lastSignature" in error &&
-  typeof (error as { lastSignature?: unknown }).lastSignature === "string";
+  typeof error.lastSignature === "string";
 
 export type TransactionProbe = {
   label: string;
@@ -164,8 +163,8 @@ export const confirmTransactionWithRecovery = async (
         } catch (resubmitError) {
           const normalizedError =
             resubmitError instanceof Error ? resubmitError : new Error(String(resubmitError));
-          const latestSignature = hasLastSignature(normalizedError)
-            ? normalizedError.lastSignature
+          const latestSignature = hasLastSignature(resubmitError)
+            ? resubmitError.lastSignature
             : undefined;
           if (latestSignature) {
             currentSignature = latestSignature;

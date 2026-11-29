@@ -223,6 +223,40 @@ describe("confirmTransactionWithRecovery", () => {
     ]);
   });
 
+  test.each([
+    [
+      "structured signature",
+      { lastSignature: "replacement", message: "retry failed" },
+      "replacement",
+    ],
+    ["missing signature", { message: "retry failed" }, "initial"],
+    ["numeric signature", { lastSignature: 42, message: "retry failed" }, "initial"],
+    ["empty signature", { lastSignature: "", message: "retry failed" }, "initial"],
+    ["plain retry error", "retry failed", "initial"],
+  ] as const)("checks the correct signature after a %s", async (_label, error, expected) => {
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw timeout();
+      },
+      statuses: (signature) =>
+        signature === expected ? { confirmationStatus: "confirmed" } : null,
+    });
+    const resubmit = mock(async () => {
+      throw error;
+    });
+
+    expect(
+      await confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "initial",
+        operationLabel: "wallet payment",
+        resubmit,
+        retryDelays: [0],
+      }),
+    ).toBe(expected);
+    expect(statusCalls).toEqual([expected]);
+  });
+
   test("an expired blockhash also triggers resubmission", async () => {
     const { wallet } = makeWallet({
       confirm: async (signature) => {
