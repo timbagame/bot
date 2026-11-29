@@ -44,9 +44,8 @@ export function decodeProgramEventLog(
   } catch {
     /* Keep the legacy caller's fallback behavior. */
   }
-  if (!decodeFallback) return null;
   try {
-    return decodeFallback(logBase64) ?? null;
+    return decodeFallback?.(logBase64) ?? null;
   } catch {
     return null;
   }

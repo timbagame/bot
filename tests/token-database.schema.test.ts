@@ -86,6 +86,44 @@ describe("TokenDatabase known_tokens schema upgrade", () => {
       errorSpy.mockRestore();
     }
   });
+
+  test("does not attempt a migration when the token program column already exists", () => {
+    withRawDatabase((raw) => {
+      raw.run(`CREATE TABLE known_tokens (
+        token_mint TEXT PRIMARY KEY,
+        token_ticker TEXT NOT NULL,
+        decimals INTEGER NOT NULL,
+        added_at INTEGER NOT NULL,
+        token_program_id TEXT
+      )`);
+      raw.run("INSERT INTO known_tokens VALUES ('present-mint', 'OLD', 6, 1, 'saved-program')");
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const db = TokenDatabase.getInstance();
+      expect(db.getKnownTokenByMint("present-mint")?.token_program_id).toBe("saved-program");
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("identifies a failure while reading the known tokens schema", () => {
+    withRawDatabase((raw) => {
+      raw.run("CREATE VIEW known_tokens AS SELECT * FROM missing_imported_tokens");
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() => TokenDatabase.getInstance()).not.toThrow();
+      expect(errors.mock.calls).toEqual([
+        ["[Token DB] Error during reading known_tokens schema:", expect.any(Error)],
+        ["Failed to ensure known_tokens schema:", expect.any(Error)],
+      ]);
+      expect(errors.mock.calls[0]?.[1]).toBe(errors.mock.calls[1]?.[1]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });
 
 test("a token added with a program keeps it through a lookup, ordered list and count", () => {

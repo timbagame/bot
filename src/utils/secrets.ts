@@ -34,7 +34,8 @@ export function readProtectedSecretFile(filePath: string, label: string): string
     const buffer = Buffer.alloc(MAX_SECRET_BYTES + 1);
     let length = 0;
     // Even a series of one-byte reads needs at most the buffer length in calls.
-    for (let readsLeft = buffer.length; readsLeft > 0 && length < buffer.length; readsLeft--) {
+    for (const _ of buffer.keys()) {
+      if (length >= buffer.length) break;
       const bytesRead = fs.readSync(fd, buffer, length, buffer.length - length, null);
       if (bytesRead === 0) break;
       length += bytesRead;

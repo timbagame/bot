@@ -21,3 +21,21 @@ test("a truncated known event without a fallback decodes to null", () => {
   const log = Buffer.concat([GAME_COMPLETED, Buffer.alloc(10)]).toString("base64");
   expect(decodeProgramEventLog(log)).toBeNull();
 });
+
+test("keeps malformed events absent when the fallback returns null or throws", () => {
+  const log = Buffer.concat([GAME_COMPLETED, Buffer.alloc(10)]).toString("base64");
+  const inputs: string[] = [];
+  expect(
+    decodeProgramEventLog(log, (entry) => {
+      inputs.push(entry);
+      return null;
+    }),
+  ).toBeNull();
+  expect(
+    decodeProgramEventLog(log, (entry) => {
+      inputs.push(entry);
+      throw new Error("fallback could not decode fixture");
+    }),
+  ).toBeNull();
+  expect(inputs).toEqual([log, log]);
+});
