@@ -115,6 +115,68 @@ describe("getUserGamesHistory fallbacks", () => {
     expect(result.lost.games[0]!.maxTickets).toBe(0);
   });
 
+  test.each([
+    ["negative", -3],
+    ["non-finite", Infinity],
+    ["invalid", "unavailable"],
+    ["zero", 0],
+  ] as const)("keeps the game row when the recorded amount is %s", async (_label, amount) => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_750_000_000_000);
+    let metadataCalls = 0;
+    try {
+      const { gm } = await build({
+        games: [
+          baseGame({ amount, completed_at: 0, token_ticker: "", token_mint: "", max_players: 0 }),
+        ],
+        wallet: {
+          getTokenMetadata: async () => {
+            metadataCalls += 1;
+            return { decimals: 9 };
+          },
+        },
+        db: { getGameParticipants: () => undefined },
+      });
+      const result = await gm.getUserGamesHistory(CTX, 12345n);
+      expect(result.lost.games).toHaveLength(1);
+      expect(result.lost.games[0]).toMatchObject({
+        amount: 0,
+        completedAt: 1_750_000_000_000,
+        tokenTicker: "TOKENS",
+        tokenMint: "",
+        tokenDecimals: 6,
+        ticketCount: 0,
+        maxTickets: 0,
+      });
+      expect(metadataCalls).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("keeps zero-decimal amounts and uses the ticket count for an unknown capacity", async () => {
+    const lookup: string[] = [];
+    const { gm } = await build({
+      games: [baseGame({ amount: 12, max_players: 0, token_mint: "ZERO_MINT" })],
+      wallet: {
+        getTokenMetadata: async (mint: string) => {
+          lookup.push(mint);
+          return { decimals: 0 };
+        },
+      },
+      db: { getGameParticipantsCount: () => 4 },
+    });
+
+    const result = await gm.getUserGamesHistory(CTX, 12345n);
+    expect(result.primaryDecimals).toBe(0);
+    expect(result.lost.games[0]).toMatchObject({
+      amount: 12,
+      tokenDecimals: 0,
+      ticketCount: 4,
+      maxTickets: 4,
+    });
+    expect(lookup).toEqual(["ZERO_MINT"]);
+  });
+
   test("uses a short player id when the creator has no username", async () => {
     const { gm } = await build({ games: [baseGame({ creator_telegram_id: "1234567890" })] });
     (gm as any).getUsernameFromTelegramId = async () => null;
