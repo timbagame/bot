@@ -33,12 +33,13 @@ export function readProtectedSecretFile(filePath: string, label: string): string
     // Bound the read too: another writer could grow the open file after fstat.
     const buffer = Buffer.alloc(MAX_SECRET_BYTES + 1);
     let length = 0;
-    while (length < buffer.length) {
+    // Even a series of one-byte reads needs at most the buffer length in calls.
+    for (let readsLeft = buffer.length; readsLeft > 0 && length < buffer.length; readsLeft--) {
       const bytesRead = fs.readSync(fd, buffer, length, buffer.length - length, null);
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    if (length !== stats.size || length > MAX_SECRET_BYTES) {
+    if (length !== stats.size) {
       throw new Error(`${label} has an invalid size`);
     }
     const value = buffer.toString("utf8", 0, length).trim();

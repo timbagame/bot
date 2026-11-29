@@ -44,6 +44,11 @@ describe("protected secrets", () => {
     expect(loadWalletMnemonic({ MNEMONIC_FILE: " \t ", MNEMONIC: ` \n${mnemonic}  ` })).toBe(
       mnemonic,
     );
+    expect(loadWalletMnemonic({ MNEMONIC: mnemonic })).toBe(mnemonic);
+    expect(() => loadWalletMnemonic({})).toThrow("MNEMONIC_FILE is required");
+    expect(() => loadWalletMnemonic({ MNEMONIC_FILE: secretFile("") })).toThrow(
+      "Wallet mnemonic file has an invalid size",
+    );
     expect(() =>
       loadWalletMnemonic({ MNEMONIC_FILE: `${file}.missing`, MNEMONIC: mnemonic }),
     ).toThrow(/ENOENT/);
@@ -59,6 +64,9 @@ describe("protected secrets", () => {
     ).toBe("env-token");
     expect(loadOracleApiToken({ ORACLE_API_TOKEN: " \t " })).toBeUndefined();
     expect(loadOracleApiToken({})).toBeUndefined();
+    expect(() => loadOracleApiToken({ ORACLE_API_TOKEN_FILE: secretFile("") })).toThrow(
+      "Oracle API token file has an invalid size",
+    );
     expect(() =>
       loadOracleApiToken({
         ORACLE_API_TOKEN_FILE: `${file}.missing`,
@@ -162,6 +170,26 @@ describe("protected secrets", () => {
     expect(() => readProtectedSecretFile(join(file, ".."), "Secret")).toThrow("regular file");
   });
 
+  test("rejects a non-regular file descriptor before attempting to read it", () => {
+    const file = secretFile("test-token");
+    const original = fs.fstatSync;
+    const fstat = spyOn(fs, "fstatSync").mockImplementationOnce(((fd: number) => {
+      const result = original(fd);
+      Object.defineProperty(result, "isFile", { value: () => false });
+      return result;
+    }) as typeof fs.fstatSync);
+    const read = spyOn(fs, "readSync");
+    try {
+      expect(() => readProtectedSecretFile(file, "Secret")).toThrow(
+        "Secret must be a regular file",
+      );
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+      fstat.mockRestore();
+    }
+  });
+
   test("validates the opened file even if its path becomes a protected replacement", () => {
     const file = secretFile("unprotected-token");
     chmodSync(file, 0o644);
@@ -242,8 +270,38 @@ describe("protected secrets", () => {
       writeFileSync(file, "x".repeat(4097));
       return stats;
     }) as typeof fs.fstatSync);
+    const read = spyOn(fs, "readSync");
     try {
       expect(() => readProtectedSecretFile(file, "Secret")).toThrow("invalid size");
+      expect(read.mock.calls.length).toBeGreaterThan(0);
+      const calls: ReadonlyArray<ReadonlyArray<unknown>> = read.mock.calls;
+      expect(calls.every((call) => typeof call[3] === "number" && call[3] > 0)).toBe(true);
+    } finally {
+      read.mockRestore();
+      hook.mockRestore();
+    }
+  });
+
+  test.each([7, 4096])("reads %i bytes one at a time and probes for EOF only once", (size) => {
+    const secret = "x".repeat(size);
+    const file = secretFile(secret);
+    const read = fs.readSync;
+    let eofReads = 0;
+    const hook = spyOn(fs, "readSync").mockImplementation(((
+      fd: number,
+      buffer: NodeJS.ArrayBufferView,
+      offset: number,
+      length: number,
+      position: number | bigint | null,
+    ) => {
+      const bytesRead = read(fd, buffer, offset, Math.min(length, 1), position);
+      if (bytesRead === 0 && ++eofReads > 1) throw new Error("Unexpected read after EOF");
+      return bytesRead;
+    }) as typeof fs.readSync);
+    try {
+      expect(readProtectedSecretFile(file, "Secret")).toBe(secret);
+      expect(eofReads).toBe(1);
+      expect(hook).toHaveBeenCalledTimes(size + 1);
     } finally {
       hook.mockRestore();
     }
