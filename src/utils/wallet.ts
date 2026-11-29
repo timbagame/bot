@@ -3012,6 +3012,9 @@ export class WalletManager {
       onPrepared,
       priorityFee,
     } = options;
+    const requestedResubmits = Math.ceil(Math.max(0, maxResubmits));
+    // A malformed limit must not authorize additional transactions.
+    const resubmitLimit = Number.isSafeInteger(requestedResubmits) ? requestedResubmits : 0;
 
     const startingSignature =
       typeof initialSignature === "string" && initialSignature.length > 0
@@ -3024,9 +3027,9 @@ export class WalletManager {
 
     let currentSignature = startingSignature;
 
-    let resubmitAttempts = 0;
+    let finalFailure: Error | undefined;
 
-    while (true) {
+    for (let resubmitAttempts = 0; resubmitAttempts <= resubmitLimit; resubmitAttempts += 1) {
       try {
         await this.confirmTransaction(currentSignature);
 
@@ -3048,17 +3051,17 @@ export class WalletManager {
           normalizedMessage.includes("expired before confirmation") ||
           normalizedMessage.includes("last valid block height");
 
-        if (!isRecoverable || resubmitAttempts >= maxResubmits) {
+        if (!isRecoverable || resubmitAttempts >= resubmitLimit) {
           const failure =
             error instanceof Error
               ? error
               : new Error(error?.message ?? String(error), { cause: error });
-          throw Object.assign(failure, { lastSignature: currentSignature });
+          finalFailure = Object.assign(failure, { lastSignature: currentSignature });
+          break;
         }
 
-        resubmitAttempts += 1;
         console.warn(
-          `♻️ ${operationLabel} resubmit ${resubmitAttempts}/${maxResubmits} after failure: ${
+          `♻️ ${operationLabel} resubmit ${resubmitAttempts + 1}/${maxResubmits} after failure: ${
             error?.message ?? error
           }`,
         );
@@ -3066,6 +3069,7 @@ export class WalletManager {
         currentSignature = await this.sendTransaction(instructions, signers, { priorityFee });
       }
     }
+    throw finalFailure;
   }
 
   private async estimateFee(
