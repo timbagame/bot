@@ -17,7 +17,7 @@ export function sanitizeTokenSymbol(symbol: unknown, mint?: string): string {
   if (!normalized) return abbreviateMint(mint);
 
   const graphemes = Array.from(
-    new Intl.Segmenter("en", { granularity: "grapheme" }).segment(normalized),
+    new Intl.Segmenter("en").segment(normalized),
     ({ segment }) => segment,
   );
   if (graphemes.length <= MAX_TOKEN_SYMBOL_GRAPHEMES) return normalized;
@@ -29,7 +29,7 @@ export function truncateTokenDisplay(value: unknown, maxGraphemes = 64): string 
     .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "")
     .trim();
   const graphemes = Array.from(
-    new Intl.Segmenter("en", { granularity: "grapheme" }).segment(normalized),
+    new Intl.Segmenter("en").segment(normalized),
     ({ segment }) => segment,
   );
   if (graphemes.length <= maxGraphemes) return normalized;

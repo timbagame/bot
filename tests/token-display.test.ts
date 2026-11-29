@@ -33,6 +33,14 @@ test("truncates general display text by grapheme instead of UTF-16 code units", 
   expect(truncateTokenDisplay("x".repeat(65))).toBe("x".repeat(63) + "…");
 });
 
+test("treats a flag as one displayed character at both truncation limits", () => {
+  const flag = "🇦🇷";
+  expect(sanitizeTokenSymbol(`${flag.repeat(9)}A`)).toBe(`${flag.repeat(9)}A`);
+  expect(sanitizeTokenSymbol(`${flag.repeat(9)}AB`)).toBe(`${flag.repeat(9)}…`);
+  expect(truncateTokenDisplay(`${flag}A`, 2)).toBe(`${flag}A`);
+  expect(truncateTokenDisplay(`${flag}AB`, 2)).toBe(`${flag}…`);
+});
+
 test("adds the mint only to tickers that collide after normalization", () => {
   expect(
     resolveTokenDisplaySymbols([
