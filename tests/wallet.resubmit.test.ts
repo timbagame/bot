@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Connection, Keypair, TransactionInstruction } from "#solana";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Connection, Keypair, PublicKey, TransactionInstruction } from "#solana";
 import { WalletManager } from "../src/utils/wallet";
 import { stubInstantTimers } from "./helpers/timers";
 
@@ -80,8 +80,10 @@ describe("WalletManager sendAndConfirmWithResubmits", () => {
       timeNow: () => Date.now(),
     });
 
+    const confirmed: string[] = [];
     (wallet as any).confirmTransaction = async (signature: string) => {
-      throw new Error(`Transaction ${signature} timed out`);
+      confirmed.push(signature);
+      if (confirmed.length <= 2) throw new Error(`Transaction ${signature} timed out`);
     };
 
     const ix = new TransactionInstruction({
@@ -95,7 +97,64 @@ describe("WalletManager sendAndConfirmWithResubmits", () => {
         operationLabel: "Failing transaction",
         maxResubmits: 1,
       }),
-    ).rejects.toThrow(/timed out/);
-    expect(connection.sendCalls).toBeGreaterThanOrEqual(2);
+    ).rejects.toMatchObject({ message: "Transaction SIG2 timed out", lastSignature: "SIG2" });
+    expect(confirmed).toEqual(["SIG1", "SIG2"]);
+    expect(connection.sendCalls).toBe(2);
+  });
+
+  test("keeps the original error and signature when resubmission is disabled", async () => {
+    const connection = new ResubmitConnection();
+    const wallet = WalletManager.createForTest(MNEMONIC, {
+      connection: connection as unknown as Connection,
+    });
+    const err = new Error("initial transaction timed out");
+    const confirm = spyOn(wallet, "confirmTransaction")
+      .mockResolvedValue(undefined)
+      .mockRejectedValueOnce(err);
+    const send = spyOn(wallet, "sendTransaction").mockResolvedValue("UNEXPECTED");
+    const ix = new TransactionInstruction({
+      programId: PublicKey.default,
+      keys: [],
+      data: Buffer.alloc(0),
+    });
+    const signer = { publicKey: PublicKey.default } as unknown as Keypair;
+    try {
+      await expect(
+        wallet.sendAndConfirmWithResubmits([ix], [signer], {
+          initialSignature: "initial",
+          maxResubmits: 0,
+        }),
+      ).rejects.toBe(err);
+      expect(err).toMatchObject({ lastSignature: "initial" });
+      expect(confirm.mock.calls).toEqual([["initial"]]);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+      send.mockRestore();
+    }
+  });
+
+  test("reports a plain provider error instead of throwing while attaching the signed transaction", async () => {
+    const wallet = WalletManager.createForTest(MNEMONIC, {
+      connection: new ResubmitConnection() as unknown as Connection,
+    });
+    const confirm = spyOn(wallet, "confirmTransaction")
+      .mockResolvedValue(undefined)
+      .mockRejectedValueOnce("provider unavailable");
+    const ix = new TransactionInstruction({
+      programId: PublicKey.default,
+      keys: [],
+      data: Buffer.alloc(0),
+    });
+    const signer = { publicKey: PublicKey.default } as unknown as Keypair;
+    try {
+      await expect(
+        wallet.sendAndConfirmWithResubmits([ix], [signer], {
+          initialSignature: "initial",
+        }),
+      ).rejects.toMatchObject({ message: "provider unavailable", lastSignature: "initial" });
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });

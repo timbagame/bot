@@ -3049,8 +3049,11 @@ export class WalletManager {
           normalizedMessage.includes("last valid block height");
 
         if (!isRecoverable || resubmitAttempts >= maxResubmits) {
-          (error as any).lastSignature = currentSignature;
-          throw error;
+          const failure =
+            error instanceof Error
+              ? error
+              : new Error(error?.message ?? String(error), { cause: error });
+          throw Object.assign(failure, { lastSignature: currentSignature });
         }
 
         resubmitAttempts += 1;
