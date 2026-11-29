@@ -371,7 +371,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     try {
       return await fetchPromise;
     } finally {
-      pendingWalletFetches.delete(cacheKey);
+      if (pendingWalletFetches.get(cacheKey) === fetchPromise) {
+        pendingWalletFetches.delete(cacheKey);
+      }
     }
   };
 

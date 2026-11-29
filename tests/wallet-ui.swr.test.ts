@@ -30,6 +30,7 @@ const page = (solBalance: number, fetchedAt?: number) => ({
 type Setup = {
   cached?: { data: ReturnType<typeof page>; fetchedAt: number };
   fresh?: () => Promise<ReturnType<typeof page>>;
+  callbackData?: string;
   callbackMessage?: Record<string, unknown> | null;
   editText?: (...args: any[]) => Promise<unknown>;
   editCaption?: (...args: any[]) => Promise<unknown>;
@@ -38,6 +39,7 @@ type Setup = {
 
 const run = async (setup: Setup) => {
   const calls: any[] = [];
+  const requested: Array<[bigint, number, number]> = [];
   let fetches = 0;
   const callbackMessage =
     setup.callbackMessage === null
@@ -52,7 +54,9 @@ const run = async (setup: Setup) => {
     from: { id: 1 },
     me: { id: 42 },
     chat: { id: 99, type: "private" },
-    callbackQuery: callbackMessage ? { id: "cb", message: callbackMessage } : undefined,
+    callbackQuery: callbackMessage
+      ? { id: "cb", data: setup.callbackData, message: callbackMessage }
+      : undefined,
     editMessageText: async (...args: any[]) => {
       calls.push(["ctxEditText", ...args]);
       return true;
@@ -81,8 +85,9 @@ const run = async (setup: Setup) => {
     getCachedWalletData: async () => {
       throw new Error("not used");
     },
-    getWalletPageData: async () => {
+    getWalletPageData: async (id, pageNumber, pageSize) => {
       fetches += 1;
+      requested.push([id, pageNumber, pageSize]);
       return setup.fresh ? setup.fresh() : page(2e9, NOW);
     },
     peekWalletPageData: () => setup.cached,
@@ -98,8 +103,19 @@ const run = async (setup: Setup) => {
     now: () => NOW,
   });
   await ctx.__walletBackgroundRefresh;
-  return { calls, captured, fetches: () => fetches };
+  return { calls, captured, requested, fetches: () => fetches };
 };
+
+test.each([
+  ["wallet_page_12", 12],
+  ["prefix_wallet_page_12", 0],
+  ["wallet_page_12_extra", 0],
+  ["wallet_page_-1", 0],
+  [undefined, 0],
+] as const)("fetches the intended wallet page for %p", async (callbackData, expectedPage) => {
+  const result = await run({ callbackData });
+  expect(result.requested).toEqual([[1n, expectedPage, 8]]);
+});
 
 describe("wallet updated label", () => {
   test("formats ages", () => {

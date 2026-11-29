@@ -310,6 +310,24 @@ describe("wrap and unwrap flows", () => {
     expect(lastText()).toContain("Wrap Failed");
   });
 
+  test.each([
+    ["a trailing unit", "100lamports"],
+    ["a fractional value", "100.1"],
+    ["an exponent", "1e4"],
+    ["an unsafe integer", "9007199254740993"],
+    ["a negative value", "-1"],
+    ["zero", "0"],
+  ])("rejects a wrap confirmation with %s before moving funds", async (_label, amount) => {
+    const wraps: unknown[][] = [];
+    stub(wallet, "wrapSol", async (...args: unknown[]) => {
+      wraps.push(args);
+      return "fake-wrap";
+    });
+    await press(`confirm_wrap_${amount}`, { userId: USER });
+    expect(wraps).toEqual([]);
+    expect(answers().at(-1)).toBe("❌ Wrap failed");
+  });
+
   test("wrap failures and invalid amounts show an error", async () => {
     stub(wallet, "wrapSol", async () => {
       throw new Error("rpc down");

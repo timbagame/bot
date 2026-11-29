@@ -906,11 +906,10 @@ export const createWalletTransactionsModule = (
 
     bot.callbackQuery(/^confirm_wrap_/, async (ctx) => {
       try {
-        const callbackData = ctx.callbackQuery?.data || "";
-        const lamportsRaw = callbackData.replace("confirm_wrap_", "");
-        const lamportsToWrap = Number.parseInt(lamportsRaw, 10);
+        const match = /^confirm_wrap_(\d+)$/.exec(ctx.callbackQuery?.data ?? "");
+        const lamportsToWrap = Number(match?.[1]);
 
-        if (!Number.isFinite(lamportsToWrap) || lamportsToWrap <= 0) {
+        if (!Number.isSafeInteger(lamportsToWrap) || lamportsToWrap <= 0) {
           throw new Error("Invalid wrap amount");
         }
 

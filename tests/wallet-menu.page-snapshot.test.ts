@@ -115,7 +115,12 @@ describe("wallet page snapshots (stale-while-revalidate)", () => {
     const module = createModule(wallet);
     Date.now = () => 3_000_000;
     await module.getWalletPageData(1n, 0, 8);
-    Date.now = () => 3_000_000 + WALLET_PAGE_SNAPSHOT_MAX_AGE_MS + 1;
+    expect(WALLET_PAGE_SNAPSHOT_MAX_AGE_MS).toBe(600_000);
+    Date.now = () => 3_600_000;
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeDefined();
+    Date.now = () => 3_600_001;
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
+    Date.now = () => 3_600_000;
     expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
   });
 
@@ -262,9 +267,11 @@ describe("wallet menu caches and limits", () => {
     const { wallet } = createStubWallet();
     const module = createModule(wallet);
 
-    for (let user = 1; user <= 5_001; user += 1) {
+    for (let user = 1; user <= 5_000; user += 1) {
       await module.getWalletPageData(BigInt(user), 0, 8);
     }
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeDefined();
+    await module.getWalletPageData(5_001n, 0, 8);
 
     expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
     expect(module.peekWalletPageData(2n, 0, 8)).toBeDefined();

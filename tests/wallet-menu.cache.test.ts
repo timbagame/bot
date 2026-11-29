@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { createWalletMenuModule } from "../src/handlers/wallet-menu";
 import { applyHoldMarks, createMemoryHoldMarkStore } from "../src/services/hold-marks";
 import type { WalletTokenCensus } from "../src/utils/wallet";
@@ -95,6 +95,27 @@ const ensureBalanceCalled = (state: WalletState, expected: number) =>
   expect(state.balanceCalls).toBe(expected);
 
 describe("wallet menu cache guards", () => {
+  test("a superseded fetch cannot drop the newer fetch from the pending cache", async () => {
+    const { wallet } = createStubWallet();
+    const module = createModule(wallet);
+    const firstResult = Promise.withResolvers<number>();
+    const freshResult = Promise.withResolvers<number>();
+    const getBalance = mock(async () => 333);
+    getBalance.mockReturnValueOnce(firstResult.promise).mockReturnValueOnce(freshResult.promise);
+    wallet.getBalance = getBalance;
+    const first = module.getCachedWalletData(1n);
+    wallet.clearCachedWalletData("1");
+    const fresh = module.getCachedWalletData(1n);
+    firstResult.resolve(100);
+    expect((await first).nativeSolBalance).toBe(100);
+
+    const concurrent = module.getCachedWalletData(1n);
+    freshResult.resolve(222);
+    expect((await fresh).nativeSolBalance).toBe(222);
+    expect((await concurrent).nativeSolBalance).toBe(222);
+    expect(getBalance).toHaveBeenCalledTimes(2);
+  });
+
   test("zero TTL forces repeated RPC calls", async () => {
     const { wallet, state } = createStubWallet();
     const module = createModule(wallet);
