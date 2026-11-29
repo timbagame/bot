@@ -235,6 +235,59 @@ describe("RpcEndpointManager call handling", () => {
     }
   });
 
+  test.each(["after a failed read", "during cluster verification"] as const)(
+    "does not start a fallback or a repeat read at the exact deadline %s",
+    async (stage) => {
+      let clock = 10_000;
+      let primaryCalls = 0;
+      const readTimeoutMs = 90;
+      const deadline = clock + readTimeoutMs;
+      const failure = resetError("primary temporarily unavailable");
+      const primaryRead = mock(async () => {
+        if (++primaryCalls > 1) return 44n;
+        if (stage === "after a failed read") clock = deadline;
+        throw failure;
+      });
+      const fallbackRead = mock(async () => 37n);
+      const primaryGenesis = mock(async () => "same-cluster");
+      const fallbackGenesis = mock(async () => {
+        clock = deadline;
+        return "same-cluster";
+      });
+      const first = "https://rpc-primary.example";
+      const second = "https://rpc-fallback.example";
+      const connectionFactory = mock((endpoint: string, _commitment: Commitment) =>
+        endpoint === first
+          ? asConnection({ getSlot: primaryRead, getGenesisHash: primaryGenesis })
+          : asConnection({ getSlot: fallbackRead, getGenesisHash: fallbackGenesis }),
+      );
+      const manager = new RpcEndpointManager([first], {
+        readTimeoutMs,
+        fallbackEndpoint: second,
+        connectionFactory,
+      });
+      const now = spyOn(Date, "now").mockImplementation(() => clock);
+      try {
+        await expect(manager.getConnection().getSlot()).rejects.toBe(failure);
+        expect(primaryRead).toHaveBeenCalledTimes(1);
+        expect(fallbackRead).not.toHaveBeenCalled();
+        const verified = stage === "during cluster verification";
+        expect(primaryGenesis).toHaveBeenCalledTimes(verified ? 1 : 0);
+        expect(fallbackGenesis).toHaveBeenCalledTimes(verified ? 1 : 0);
+        expect(connectionFactory.mock.calls).toEqual(
+          verified
+            ? [
+                [first, "confirmed"],
+                [second, "confirmed"],
+              ]
+            : [[first, "confirmed"]],
+        );
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
   test("rethrows a non-retryable error raised while verifying the fallback provider", async () => {
     const fatal = new Error("invalid genesis response");
     const manager = new RpcEndpointManager(["https://rpc-only"], {
