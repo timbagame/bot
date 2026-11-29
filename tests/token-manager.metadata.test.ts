@@ -488,6 +488,31 @@ describe("resolveGameTokenContext", () => {
     // A blank mint is only rejected when the Oracle policy does not decide support.
     expect(supports("   ", false)).toBe(contractCapabilities.oracleTokenPolicy);
   });
+
+  test("the configured game mint remains distinct from a case-different chat mint", async () => {
+    const configured = UNKNOWN_MINT;
+    const chatMint = configured.replace("Token", "token");
+    const chat = 77;
+    const tm = TokenManager.getInstance(createWalletStub(), ` ${configured} `, "BASE");
+    expect(await tm.addToken(configured, "BASE", 7)).toBe(true);
+    expect(await tm.addToken(chatMint, "OTHER", 5)).toBe(true);
+    tm.setChatDefaultToken(chat, chatMint, "OTHER", "123");
+
+    expect(await tm.resolveGameTokenContext(chat, " BASE ", "game")).toMatchObject({
+      success: true,
+      tokenMint: configured,
+      tokenTicker: "BASE",
+      decimals: 7,
+      tokenWasSpecified: true,
+    });
+
+    const other = await tm.resolveGameTokenContext(chat, "OTHER", "game");
+    if (contractCapabilities.oracleTokenPolicy) {
+      expect(other).toMatchObject({ success: true, tokenMint: chatMint, decimals: 5 });
+    } else {
+      expect(other).toEqual({ success: false, error: "unsupported_token", unknownToken: "OTHER" });
+    }
+  });
 });
 
 describe("TokenManager missing-decimals handling", () => {
