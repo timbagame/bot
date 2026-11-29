@@ -214,6 +214,20 @@ describe("game completion announcements", () => {
 
     expect(texts().some((text) => text.includes("<b>A&amp;B</b> won the coinflip!"))).toBe(true);
   });
+
+  test.each([
+    ["a blank winner", ""],
+    ["a cancellation", "cancelled"],
+    ["the empty Solana address", "11111111111111111111111111111111"],
+  ] as const)("does not announce %s", async (_label, winner) => {
+    const usernameFor = mock((_address: string) => "Unexpected Winner");
+    setup("coinflip", usernameFor);
+
+    await botModule.__test_processGameCompletion("GAME_WITHOUT_WINNER", winner);
+
+    expect(usernameFor).not.toHaveBeenCalled();
+    expect(callsTo("sendMessage")).toEqual([]);
+  });
 });
 
 describe("/leaderboard membership edge cases", () => {
