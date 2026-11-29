@@ -158,7 +158,11 @@ describe(`Timba ${contractVersion} generated client adapter`, () => {
     const addresses = await Promise.all(Array.from({ length: 101 }, () => publicKey()));
     const chunkSizes: number[] = [];
     const connection = {
-      getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+      getMultipleAccountsInfo: async (keys: PublicKey[], commitment: string) => {
+        expect(commitment).toBe("confirmed");
+        if (chunkSizes.length === 2 || keys.length === 0) {
+          throw new Error("Unexpected RPC chunk");
+        }
         chunkSizes.push(keys.length);
         return keys.map((key) =>
           key.equals(addresses[1]!)
@@ -189,4 +193,19 @@ describe(`Timba ${contractVersion} generated client adapter`, () => {
       "is not owned",
     );
   });
+
+  test.each([
+    ["short", []],
+    ["long", [null, null]],
+    ["sparse", Array<null>(1)],
+  ] as const)(
+    "rejects a %s batch response instead of inventing missing accounts",
+    async (_label, infos) => {
+      const connection = { getMultipleAccountsInfo: async () => infos } as unknown as Connection;
+      const program = createTimbaProgram(connection);
+      await expect(program.account.game.fetchMultiple([await publicKey()])).rejects.toThrow(
+        "Incomplete Timba account batch",
+      );
+    },
+  );
 });

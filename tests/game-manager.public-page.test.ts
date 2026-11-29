@@ -237,4 +237,29 @@ describe("GameManager active list batching", () => {
     expect(fetchNullable).toHaveBeenCalledTimes(1);
     expect(games).toHaveLength(1);
   });
+
+  test("keeps a game returned by the single lookup when the batch omits it", async () => {
+    const [missing, omitted] = await Promise.all([Keypair.generate(), Keypair.generate()]);
+    const missingAddress = missing.publicKey.toBase58();
+    const omittedAddress = omitted.publicKey.toBase58();
+    const fetchNullable = vi.fn(async (_address: PublicKey) => ({
+      ticketsCount: 1,
+      maxTickets: 2,
+    }));
+    const manager = createManager(
+      { account: { game: { fetchMultiple: async () => [null], fetchNullable } } },
+      {},
+      {
+        getActiveGames: () => [
+          { game_address: missingAddress, game_type: "coinflip" },
+          { game_address: omittedAddress, game_type: "coinflip" },
+        ],
+      },
+    );
+    stubFormatting(manager);
+
+    const games = await manager.getUserActiveGames({} as any, 7n);
+    expect(fetchNullable.mock.calls.map(([key]) => key.toBase58())).toEqual([omittedAddress]);
+    expect(games.map((row) => row.gameAddress)).toEqual([omittedAddress]);
+  });
 });

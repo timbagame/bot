@@ -39,7 +39,7 @@ export class TimbaAccountNotFoundError extends Error {
 export interface TimbaAccountClient<T = any> {
   fetch(address: PublicKey): Promise<T>;
   fetchNullable(address: PublicKey): Promise<T | null>;
-  /** Batch lookup: one RPC call per 100 addresses; missing accounts resolve to null. */
+  /** Batch lookup: one RPC call per 100 addresses. Absent accounts are null; incomplete batches reject. */
   fetchMultiple(addresses: PublicKey[]): Promise<Array<T | null>>;
   all(): Promise<Array<{ publicKey: PublicKey; account: T }>>;
 }
@@ -151,8 +151,13 @@ function accountClient<T>(options: {
     for (let offset = 0; offset < addresses.length; offset += MULTIPLE_ACCOUNTS_CHUNK_SIZE) {
       const chunk = addresses.slice(offset, offset + MULTIPLE_ACCOUNTS_CHUNK_SIZE);
       const infos = await options.connection.getMultipleAccountsInfo(chunk, "confirmed");
+      if (infos.length !== chunk.length) {
+        throw new Error("Incomplete Timba account batch");
+      }
       chunk.forEach((address, index) => {
-        results.push(decodeInfo(address, infos[index] as any));
+        const info = infos[index];
+        if (info === undefined) throw new Error("Incomplete Timba account batch");
+        results.push(decodeInfo(address, info));
       });
     }
     return results;

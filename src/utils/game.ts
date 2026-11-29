@@ -6827,7 +6827,7 @@ export class GameManager {
    */
   private async fetchGameAccountsBatch(addresses: string[]): Promise<Map<string, any | null>> {
     const accounts = new Map<string, any | null>();
-    const accountApi = this.program.account.game as any;
+    const accountApi = this.program.account.game;
     if (addresses.length === 0 || typeof accountApi?.fetchMultiple !== "function") {
       return accounts;
     }
@@ -6845,11 +6845,10 @@ export class GameManager {
     }
 
     try {
-      const fetched: Array<any | null> = await accountApi.fetchMultiple(
-        valid.map((entry) => entry.pda),
-      );
+      const fetched = await accountApi.fetchMultiple(valid.map((entry) => entry.pda));
       valid.forEach((entry, index) => {
-        accounts.set(entry.address, fetched[index] ?? null);
+        const account = fetched[index];
+        if (account !== undefined) accounts.set(entry.address, account);
       });
     } catch (error) {
       console.warn("Batch game account lookup failed; falling back to single lookups:", error);
