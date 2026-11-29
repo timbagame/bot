@@ -98,6 +98,7 @@ export class OracleClient {
   };
   private tokenPolicyRequest?: {
     oracleApiUrl: string;
+    id: symbol;
     promise: Promise<TokenPolicy[]>;
   };
 
@@ -179,10 +180,11 @@ export class OracleClient {
       return this.tokenPolicyRequest.promise;
     }
 
+    const id = Symbol();
     const promise = (async () => {
       try {
         const policies = expectStatus(await this.apiClient().tokenPolicies(), 200).data.policies;
-        if (this.oracleApiUrl === oracleApiUrl) {
+        if (this.tokenPolicyRequest?.id === id) {
           this.tokenPolicyCache = {
             oracleApiUrl,
             policies,
@@ -203,11 +205,11 @@ export class OracleClient {
       }
     })();
 
-    this.tokenPolicyRequest = { oracleApiUrl, promise };
+    this.tokenPolicyRequest = { oracleApiUrl, id, promise };
     try {
       return await promise;
     } finally {
-      if (this.tokenPolicyRequest?.promise === promise) {
+      if (this.tokenPolicyRequest?.id === id) {
         this.tokenPolicyRequest = undefined;
       }
     }
@@ -366,5 +368,6 @@ export class OracleClient {
   public setOracleUrl(url: string): void {
     this.oracleApiUrl = url;
     this.tokenPolicyCache = undefined;
+    this.tokenPolicyRequest = undefined;
   }
 }
