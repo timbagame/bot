@@ -1,6 +1,11 @@
 import { expect, spyOn, test, vi } from "bun:test";
 import { getEventListeners } from "node:events";
-import { backgroundRpc, foregroundRpc, noteRpcRateLimit } from "../src/utils/rpc-request-budget";
+import {
+  backgroundRpc,
+  foregroundRpc,
+  noteRpcRateLimit,
+  RpcRetryLaterError,
+} from "../src/utils/rpc-request-budget";
 import { mockDateNowWithReadLimit } from "./helpers/timers";
 
 const flushTasks = async () => {
@@ -26,7 +31,10 @@ test("background waits for foreground and rechecks shared-host cooldown", async 
     await foreground;
     vi.advanceTimersByTime(10);
     await flushTasks();
-    expect(outcomes).toEqual([expect.objectContaining({ retryAt: 11_000 })]);
+    expect(outcomes).toEqual([
+      expect.objectContaining({ retryAt: 11_000, message: "Recovery RPC is cooling down" }),
+    ]);
+    expect(outcomes[0]).toBeInstanceOf(RpcRetryLaterError);
   } finally {
     controller.abort();
     gate.resolve();

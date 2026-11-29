@@ -33,8 +33,7 @@ export function noteRpcRateLimit(
     if (Number.isFinite(seconds)) {
       requestedRetryAt = now + Math.max(1, seconds) * 1_000;
     } else {
-      const date = Date.parse(retryAfter);
-      if (Number.isFinite(date)) requestedRetryAt = Math.max(now + 1_000, date);
+      requestedRetryAt = Math.max(now + 1_000, Date.parse(retryAfter));
     }
   }
   // An unrepresentable deadline must not poison this host's cooldown indefinitely.
