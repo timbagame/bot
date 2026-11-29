@@ -4,6 +4,7 @@ import {
   TransactionHistory,
   createTransactionRecord,
   formatTransactionForDisplay,
+  type SwapStatRecord,
   type TransactionRecord,
 } from "../src/utils/transaction-history";
 import { getTestDatabasePath, resetTestDatabase } from "./helpers/database";
@@ -100,7 +101,13 @@ describe("swap_stats finance schema migration", () => {
       ]),
     );
     expect(db.getSwapsByWallet("wallet-f")).toEqual([
-      expect.objectContaining({ signature: "legacy-sig", amount_in: "5" }),
+      expect.objectContaining({
+        signature: "legacy-sig",
+        amount_in: "5",
+        sponsor_cost_lamports: null,
+        sponsor_reimbursement_lamports: null,
+        sponsor_cost_estimated: undefined,
+      }),
     ]);
     // The upgraded table accepts rows that use the new columns.
     db.recordSwap({
@@ -120,6 +127,81 @@ describe("swap_stats finance schema migration", () => {
     });
     expect(db.getReferralFees(1550, 1700)).toEqual([
       expect.objectContaining({ feeAmount: "70", feeBps: 100 }),
+    ]);
+  });
+});
+
+describe("swap finance evidence", () => {
+  const openHistory = () => Reflect.construct(TransactionHistory, []) as TransactionHistory;
+
+  test("keeps an exact zero cost distinct from estimates and unknown costs after reopening the database", () => {
+    const wallet = "wallet-f";
+    const swap: SwapStatRecord = {
+      signature: "measure",
+      wallet,
+      input_mint: "in",
+      output_mint: "out",
+      input_ticker: "IN",
+      output_ticker: "OUT",
+      amount_in: "7",
+      referral_applied: false,
+      timestamp: 2000,
+    };
+    const db = openHistory();
+    db.recordSwap({
+      ...swap,
+      fee_bps: 0,
+      sponsor_cost_lamports: "0",
+      sponsor_reimbursement_lamports: "0",
+      sponsor_cost_estimated: false,
+    });
+    db.recordSwap({
+      ...swap,
+      signature: "estimate",
+      sponsor_cost_lamports: "314",
+      sponsor_reimbursement_lamports: "92",
+      sponsor_cost_estimated: true,
+      referral_applied: true,
+      timestamp: 1000,
+      network: "devnet",
+    });
+    db.recordSwap({ ...swap, signature: "unknown", timestamp: 3000 });
+    db.recordSwap({ ...swap, signature: "other-wallet", wallet: "different" });
+    db.recordSwap({ ...swap, sponsor_cost_estimated: true, sponsor_cost_lamports: "999" });
+    db.close();
+
+    const reopened = openHistory();
+    const readSwaps = () => {
+      try {
+        return reopened.getSwapsByWallet(wallet);
+      } finally {
+        reopened.close();
+      }
+    };
+    expect(readSwaps()).toEqual([
+      expect.objectContaining({
+        signature: "estimate",
+        sponsor_cost_lamports: "314",
+        sponsor_reimbursement_lamports: "92",
+        sponsor_cost_estimated: true,
+        referral_applied: true,
+        network: "devnet",
+      }),
+      expect.objectContaining({
+        signature: "measure",
+        sponsor_cost_lamports: "0",
+        sponsor_reimbursement_lamports: "0",
+        sponsor_cost_estimated: false,
+        referral_applied: false,
+        fee_bps: 0,
+        network: "mainnet",
+      }),
+      expect.objectContaining({
+        signature: "unknown",
+        sponsor_cost_lamports: null,
+        sponsor_reimbursement_lamports: null,
+        sponsor_cost_estimated: undefined,
+      }),
     ]);
   });
 });
