@@ -55,6 +55,7 @@ describe("restart jump to the expiry anchor", () => {
 
   for (const [label, slots] of [
     ["not an array", { slots: [] }],
+    ["an object with a length", { 0: 13, length: 1 }],
     ["empty", []],
     ["containing a non-integer slot", [1_000.5]],
     ["containing a slot after the tip", [1_000, 2_000]],
@@ -119,11 +120,18 @@ describe("resuming from a saved checkpoint", () => {
 
   test("can resume a checkpoint at its anchor before any blocks were checked", async () => {
     const rpc = mock(rpcFor(chain(10, 14), 14));
+    const witness = rpcFor(chain(10, 14), 14);
     const atStart = { ...checkpoint, cursor: checkpoint.anchor, checkedBlocks: 0 };
     expect(
-      await proveExpiredCreationAbsent(input, rpc, rpc, { checkpoint: atStart, save: () => {} }),
+      await proveExpiredCreationAbsent(input, rpc, witness, {
+        checkpoint: atStart,
+        save: () => {},
+      }),
     ).toBe(true);
     expect(rpc.mock.calls.some(([method]) => method === "getSlot")).toBe(false);
+    expect(
+      rpc.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
+    ).toEqual([14, 13, 12, 11, 10]);
   });
 
   test("a resumed batch spends only its new block allowance and preserves the next retry deadline", async () => {
@@ -157,16 +165,21 @@ describe("resuming from a saved checkpoint", () => {
 
   test.each<[string, Record<string, unknown>]>([
     ["the wrong genesis hash", { genesis: "wrong" }],
-    ["a negative count", { checkedBlocks: -1 }],
+    ["a negative count", { checkedBlocks: -1, cursor: { slot: 12, hash: "hash12", height: 15 } }],
     ["a fractional count", { checkedBlocks: 2.5 }],
     ["a count inconsistent with the cursor height", { checkedBlocks: 1 }],
-    ["a count beyond the scan window", { checkedBlocks: 256 }],
+    ["a count of 256", { checkedBlocks: 256, cursor: { slot: 10, hash: "hash10", height: -242 } }],
     ["a cursor after its anchor", { cursor: { slot: 15, hash: "hash12", height: 12 } }],
     ["a missing cursor", { cursor: null }],
     ["a missing anchor", { anchor: null }],
-    ["an anchor at the expiry height", { anchor: { slot: 14, hash: "hash14", height: 13 } }],
+    [
+      "an anchor at the expiry height",
+      { checkedBlocks: 1, anchor: { slot: 13, hash: "hash13", height: 13 } },
+    ],
     ["an invalid slot", { anchor: { slot: "14", hash: "hash14", height: 14 } }],
     ["an invalid cursor height", { cursor: { slot: 12, hash: "hash12", height: "12" } }],
+    ["a numeric anchor hash", { anchor: { slot: 14, hash: 14, height: 14 } }],
+    ["a missing cursor hash", { cursor: { slot: 12, height: 12 } }],
   ])("restarts rather than trusting a persisted checkpoint with %s", async (_label, patch) => {
     const rpc = mock(rpcFor(chain(10, 14), 14));
     const saved = parseCreationProofCheckpoint(JSON.stringify({ ...checkpoint, ...patch }));
@@ -185,6 +198,30 @@ describe("resuming from a saved checkpoint", () => {
     );
   });
 
+  test("a changed anchor height stops before consulting the witness", async () => {
+    const blocks = chain(10, 14);
+    blocks.get(14).blockHeight = 15;
+    const primary = rpcFor(blocks, 14);
+    const witness = mock(rpcFor(blocks, 14));
+    expect(
+      await proveExpiredCreationAbsent(input, primary, witness, { checkpoint, save: () => {} }),
+    ).toBe(false);
+    expect(witness.mock.calls.map(([method]) => method)).toEqual(["getGenesisHash"]);
+  });
+
+  test("a changed cursor height stops before reading its parent", async () => {
+    const blocks = chain(10, 14);
+    blocks.get(12).blockHeight = 13;
+    const primary = mock(rpcFor(blocks, 14));
+    const witness = rpcFor(blocks, 14);
+    expect(
+      await proveExpiredCreationAbsent(input, primary, witness, { checkpoint, save: () => {} }),
+    ).toBe(false);
+    expect(
+      primary.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
+    ).toEqual([14, 12]);
+  });
+
   test("a missing cursor block is not trusted", async () => {
     const blocks = chain(10, 14);
     blocks.delete(12);
@@ -193,4 +230,34 @@ describe("resuming from a saved checkpoint", () => {
       false,
     );
   });
+});
+
+test("stops without reading the same block again when the finalized block is its own parent", async () => {
+  const blocks = chain(10, 14);
+  blocks.get(14).parentSlot = 14;
+  const primary = mock(rpcFor(blocks, 14));
+  const witness = rpcFor(blocks, 14);
+  expect(await proveExpiredCreationAbsent(input, primary, witness)).toBe(false);
+  expect(
+    primary.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
+  ).toEqual([14]);
+});
+
+test("stops without consulting the witness when the finalized block is missing", async () => {
+  const blocks = chain(10, 13);
+  const primary = mock(rpcFor(blocks, 14));
+  const witness = mock(rpcFor(blocks, 14));
+  expect(await proveExpiredCreationAbsent(input, primary, witness)).toBe(false);
+  expect(witness.mock.calls.map(([method]) => method)).toEqual(["getGenesisHash"]);
+});
+
+test.each([
+  ["missing blockhash validity context", "isBlockhashValid", { value: false }],
+  ["missing signature status response", "getSignatureStatuses", null],
+  ["missing account context", "getAccountInfo", { value: null }],
+] as const)("fails closed on %s", async (_label, method, result) => {
+  const blocks = chain(10, 14);
+  const primary = rpcFor(blocks, 14);
+  const witness = rpcFor(blocks, 14, { [method]: result });
+  expect(await proveExpiredCreationAbsent(input, primary, witness)).toBe(false);
 });
