@@ -81,6 +81,25 @@ describe("token-registry", () => {
     expect(networkSpy).not.toHaveBeenCalled();
   });
 
+  test("distinguishes an empty explicit override from an absent environment value", () => {
+    delete process.env.DEFAULT_TOKEN_TICKER;
+    expect(resolveDefaultToken({ mint: "FixtureMint" })).toEqual({
+      mint: "FixtureMint",
+      ticker: "TOKEN",
+    });
+
+    process.env.DEFAULT_TOKEN_MINT = "EnvironmentMint";
+    process.env.DEFAULT_TOKEN_TICKER = "ENV";
+    expect(resolveDefaultToken({ mint: "FixtureMint", ticker: "" })).toEqual({
+      mint: "FixtureMint",
+      ticker: "TOKEN",
+    });
+    expect(resolveDefaultToken({ mint: "", network: "mainnet" })).toEqual({
+      mint: "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump",
+      ticker: "TIMBA",
+    });
+  });
+
   test("buildTokenList dedupes default token and respects includeDefault", () => {
     networkSpy = spyOn(NetworkDetector, "getCurrentNetwork").mockReturnValue("mainnet");
 

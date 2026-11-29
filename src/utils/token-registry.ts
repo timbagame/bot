@@ -120,10 +120,10 @@ export function resolveDefaultToken(options?: {
   const mintOverride = options?.mint ?? process.env["DEFAULT_TOKEN_MINT"]?.trim();
   const tickerOverride = options?.ticker ?? process.env["DEFAULT_TOKEN_TICKER"]?.trim();
 
-  if (mintOverride && mintOverride.length > 0) {
+  if (mintOverride) {
     return {
       mint: mintOverride,
-      ticker: tickerOverride && tickerOverride.length > 0 ? tickerOverride : "TOKEN",
+      ticker: tickerOverride || "TOKEN",
     };
   }
 
