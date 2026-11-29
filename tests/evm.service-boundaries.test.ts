@@ -37,6 +37,33 @@ const transaction = (raw: EvmAction["raw"], hash: EvmAction["hash"]): EvmAction 
   hash,
 });
 
+test("wires the configured EVM chain and bounded RPC transport in order", () => {
+  const rpcUrls = ["http://127.0.0.1:1", "http://127.0.0.1:2"];
+  const configured = new EvmBotService(
+    { ...config, rpcUrls },
+    "unused test mnemonic",
+    "fixture-token",
+    store,
+  );
+  expect(configured.chain).toMatchObject({
+    id: 31337,
+    name: "Test chain",
+    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+    rpcUrls: { default: { http: rpcUrls } },
+  });
+  expect(configured.client.transport.retryCount).toBe(0);
+  expect(
+    configured.client.transport.transports.map(({ config, value }) => ({
+      url: value?.url,
+      retryCount: config.retryCount,
+      timeout: config.timeout,
+    })),
+  ).toEqual([
+    { url: "http://127.0.0.1:1", retryCount: 0, timeout: 3_000 },
+    { url: "http://127.0.0.1:2", retryCount: 0, timeout: 3_000 },
+  ]);
+});
+
 test.each([
   ["missing hash", "transaction", "0x11", null],
   ["missing bytes", "transaction", null, "0x22"],
@@ -84,6 +111,22 @@ test("replays only the saved bytes for a complete transaction without opening th
   }
 });
 
+test("does not rebroadcast after an unrecognized receipt lookup failure", async () => {
+  const action = transaction("0x11", "0x22");
+  store.add(action);
+  const receipt = spyOn(service.client, "getTransactionReceipt").mockRejectedValue(null);
+  const send = spyOn(service.client, "sendRawTransaction").mockResolvedValue("0x22");
+  try {
+    await expect(service.step(action)).rejects.toBeNull();
+    expect(receipt).toHaveBeenCalledWith({ hash: "0x22" });
+    expect(send).not.toHaveBeenCalled();
+    expect(store.action(action.id)).toMatchObject(action);
+  } finally {
+    send.mockRestore();
+    receipt.mockRestore();
+  }
+});
+
 test("uses the configured oracle path and sends JSON only for a request with input", async () => {
   const mockFetch = Object.assign(async () => Response.json({ ok: true }), {
     preconnect: () => {},
@@ -103,6 +146,27 @@ test("uses the configured oracle path and sends JSON only for a request with inp
     }
   } finally {
     fetch.mockRestore();
+  }
+});
+
+test("applies an oracle deadline and rejects an HTTP failure before reading its JSON", async () => {
+  let bodyReads = 0;
+  const response = new Response("busy", { status: 503 });
+  const readBody = spyOn(response, "json").mockImplementation(async () => {
+    bodyReads++;
+    return {};
+  });
+  const mockFetch = Object.assign(async () => response, { preconnect: () => {} });
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(mockFetch);
+  const deadline = spyOn(AbortSignal, "timeout");
+  try {
+    await expect(service.oracle("/evm/config")).rejects.toThrow("EVM oracle request failed");
+    expect(deadline.mock.calls).toEqual([[12_000]]);
+    expect(bodyReads).toBe(0);
+  } finally {
+    deadline.mockRestore();
+    fetch.mockRestore();
+    readBody.mockRestore();
   }
 });
 
