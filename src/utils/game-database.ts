@@ -599,21 +599,21 @@ export class GameDatabase extends BaseDatabase {
   } {
     const cutoffMs = Date.now() - daysOld * 24 * 60 * 60 * 1000;
 
-    // First delete participants for old games (due to FK constraint)
-    const participantsResult = this.run(
-      `DELETE FROM game_participants
+    const removeExpired = this.db.transaction(() => {
+      // Keep the game and its linked rows if any of the deletes fail.
+      const participantsResult = this.run(
+        `DELETE FROM game_participants
        WHERE game_address IN (
          SELECT game_address FROM games WHERE created_at < ?
        )`,
-      [cutoffMs],
-      "deleting old game participants",
-    );
+        [cutoffMs],
+        "deleting old game participants",
+      );
 
-    // A challenge is saved before its game reaches the chain, so a failed
-    // creation leaves one without a game row: those go by their own age.
-    for (const table of ["game_challenges", "game_challenge_extra_players"]) {
-      this.run(
-        `DELETE FROM ${table}
+      // A failed creation can leave a challenge without a game row.
+      for (const table of ["game_challenges", "game_challenge_extra_players"]) {
+        this.run(
+          `DELETE FROM ${table}
          WHERE game_address IN (
            SELECT game_address FROM games WHERE created_at < ?
          )
@@ -621,20 +621,23 @@ export class GameDatabase extends BaseDatabase {
            created_at < ?
            AND game_address NOT IN (SELECT game_address FROM games)
          )`,
-        [cutoffMs, cutoffMs],
-        "deleting old game challenges",
+          [cutoffMs, cutoffMs],
+          "deleting old game challenges",
+        );
+      }
+
+      const gamesResult = this.run(
+        "DELETE FROM games WHERE created_at < ?",
+        [cutoffMs],
+        "deleting old games",
       );
-    }
+      return {
+        participantsDeleted: participantsResult?.changes ?? 0,
+        gamesDeleted: gamesResult?.changes ?? 0,
+      };
+    });
 
-    // Then delete the games themselves
-    const gamesResult = this.run(
-      "DELETE FROM games WHERE created_at < ?",
-      [cutoffMs],
-      "deleting old games",
-    );
-
-    const participantsDeleted = participantsResult?.changes ?? 0;
-    const gamesDeleted = gamesResult?.changes ?? 0;
+    const { gamesDeleted, participantsDeleted } = removeExpired();
 
     if (gamesDeleted > 0 || participantsDeleted > 0) {
       console.log(

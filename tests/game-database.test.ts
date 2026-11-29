@@ -1,4 +1,5 @@
 import { expect, test, beforeEach, spyOn } from "bun:test";
+import type { Database } from "bun:sqlite";
 import fc from "fast-check";
 import { GameDatabase } from "../src/utils/game-database";
 import { GAME_CREATION_RATE_LIMIT_WINDOW_MS } from "../src/utils/constants";
@@ -1266,6 +1267,56 @@ test("cleanupOldGames drops the challenges of the games it deletes only", () => 
 
   expect(db.getGameChallenge("old_challenge")).toEqual([]);
   expect(db.getGameChallenge("live_challenge")).toEqual([CID]);
+});
+
+test("cleanupOldGames keeps a game and its linked rows if deleting the game fails", () => {
+  const db = GameDatabase.getInstance();
+  const raw = (db as unknown as { db: Database }).db;
+  const game = "old-protected-game";
+  db.saveGame(game, "creator", 100, "coinflip");
+  db.saveGameParticipant(game, "42", "player-wallet");
+  db.saveGameChallenge(game, [RIVAL, BO]);
+  raw.prepare("UPDATE games SET created_at = ? WHERE game_address = ?").run(1_000, game);
+  raw.exec(`CREATE TEMP TRIGGER prevent_test_game_cleanup BEFORE DELETE ON games
+    WHEN OLD.game_address = 'old-protected-game'
+    BEGIN SELECT RAISE(ABORT, 'test game delete failed'); END`);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    expect(() => db.cleanupOldGames()).toThrow("test game delete failed");
+    expect(db.gameExists(game)).toBe(true);
+    expect(db.getGameParticipants(game)).toEqual(["42"]);
+    expect(db.getGameChallenge(game)).toEqual([RIVAL, BO]);
+  } finally {
+    error.mockRestore();
+    raw.exec("DROP TRIGGER IF EXISTS prevent_test_game_cleanup");
+  }
+});
+
+test("cleanupOldGames leaves games at the production thirty-day boundary", () => {
+  const db = GameDatabase.getInstance();
+  const raw = (db as unknown as { db: Database }).db;
+  const now = 1_800_000_000_000;
+  const cutoff = now - 30 * 24 * 60 * 60 * 1_000;
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+
+  try {
+    db.saveGame("at-cutoff", "creator", 100, "coinflip");
+    db.saveGame("before-cutoff", "creator", 100, "coinflip");
+    db.saveGameParticipant("at-cutoff", "42", "boundary-wallet");
+    db.saveGameParticipant("before-cutoff", "43", "old-wallet");
+    raw.prepare("UPDATE games SET created_at = ? WHERE game_address = ?").run(cutoff, "at-cutoff");
+    raw
+      .prepare("UPDATE games SET created_at = ? WHERE game_address = ?")
+      .run(cutoff - 1, "before-cutoff");
+
+    expect(db.cleanupOldGames()).toEqual({ gamesDeleted: 1, participantsDeleted: 1 });
+    expect(db.gameExists("before-cutoff")).toBe(false);
+    expect(db.gameExists("at-cutoff")).toBe(true);
+    expect(db.getGameParticipants("at-cutoff")).toEqual(["42"]);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("cleanupOldGames drops old challenges whose game was never created", () => {
