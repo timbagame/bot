@@ -562,7 +562,12 @@ describe("typed game setup input", () => {
     expect(result.replies).toEqual([
       "❌ Invalid number of players. Please enter a number between 2 and 50.",
     ]);
-    expect(getGameSetupSession(`${CHAT}_30`)?.waitingFor).toBe("players_input");
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)).toMatchObject({
+      waitingFor: "players_input",
+      messageId: 41,
+      chatId: CHAT,
+    });
   });
 
   test("a valid player count shows the confirmation and uses the session price", async () => {
@@ -572,8 +577,10 @@ describe("typed game setup input", () => {
     const result = await input(h, "4", { failEdits: true });
 
     expect(result.replies[0]).toContain("Confirm Coinflip");
-    expect(getGameSetupSession(`${CHAT}_30`)).toMatchObject({
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)).toMatchObject({
       waitingFor: "setup",
+      messageId: 41,
       players: 4,
       tokenPriceUSD: 2,
     });
@@ -595,6 +602,8 @@ describe("typed game setup input", () => {
 
     const replied = await input(h, text, { failEdits: true });
     expect(replied.replies.at(-1)).toBe(message);
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)?.waitingFor).toBe("amount_input");
   });
 
   test("converts USD amounts with the live price and moves to player selection", async () => {
@@ -604,8 +613,10 @@ describe("typed game setup input", () => {
     const result = await input(h, "10 usd", { failEdits: true });
 
     expect(result.replies[0]).toContain("Amount: <b>20");
-    expect(getGameSetupSession(`${CHAT}_30`)).toMatchObject({
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)).toMatchObject({
       waitingFor: "setup",
+      messageId: 41,
       amount: "20",
       tokenPriceUSD: 0.5,
     });

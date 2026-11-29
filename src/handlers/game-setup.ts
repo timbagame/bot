@@ -116,7 +116,7 @@ export type CreatorCallbackContext = {
   userId: number;
   session?: GameSetupSession;
   tokenContext: TokenContext;
-  updateSession: (updates: Partial<GameSetupSession>) => GameSetupSession;
+  updateSession: (updates: Partial<GameSetupSession>, keyOverride?: string) => GameSetupSession;
   clearSession: () => void;
 };
 

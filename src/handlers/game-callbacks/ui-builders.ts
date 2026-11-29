@@ -216,7 +216,7 @@ export const presentCustomAmountPrompt = async (params: CustomAmountPromptParams
     `Min: ${contractMin} ${tokenTicker}`,
   ].join("\n");
 
-  await respondWithMenu(ctx, {
+  return respondWithMenu(ctx, {
     text: groupMessage,
     parseMode: "HTML",
     keyboard,
