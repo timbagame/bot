@@ -7,6 +7,21 @@ import {
 
 describe("outbound Telegram error guard", () => {
   test.each([
+    ["stack location", "at async checkout (/workspace/checkout.js:38:2)"],
+    ["bare source location", "file:///workspace/context.ts:24:15"],
+    ["cause header", "Caused by: invalid response shape"],
+    ["bare validator token", "unrecognized_keys"],
+    ["network error code", "EHOSTUNREACH"],
+    ["HTTP status message", "status was 403"],
+    ["failing fetch", "fetch unexpected result"],
+    ["contract diagnostics", "custom program error"],
+    ["structured nested diagnostic", '{"nested":[{"cOdE":"REJECTED"}]}'],
+    ["structured validator", '[{"metadata":{"issues":[{"unexpected":"shape"}]}}]'],
+  ] as const)("filters a %s without the other diagnostic markers", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test.each([
     `Failed to request Jupiter order: [
       { "expected": "string", "code": "invalid_type", "path": ["routePlan"] }
     ]`,

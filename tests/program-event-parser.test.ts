@@ -1,14 +1,42 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { PublicKey } from "#solana";
+import { EVENT_DISCRIMINATORS } from "@timbagame/protocol/contracts/events";
 import {
   LEGACY_PLAYER_REFUNDED_DISCRIMINATOR,
   decodeLegacyPlayerRefunded,
   decodeProgramEventLog,
   parseProgramEventLogs,
+  parseProgramEventsFromTransaction,
 } from "../src/utils/program-event-parser";
 
 const GAME = new PublicKey("11111111111111111111111111111112");
 const PLAYER = new PublicKey("So11111111111111111111111111111111111111112");
+
+test.each([
+  [0, "coinflip"],
+  [1, "giveaway"],
+] as const)("adapts a published %s game type to the bot's %s data", (tag, name) => {
+  const mint = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+  const payload = Buffer.alloc(146);
+  Buffer.from(EVENT_DISCRIMINATORS.GameCreated).copy(payload, 0);
+  GAME.toBuffer().copy(payload, 8);
+  PLAYER.toBuffer().copy(payload, 40);
+  payload.writeUInt8(tag, 72);
+  mint.toBuffer().copy(payload, 97);
+  const fallback = mock(() => null);
+  const event = decodeProgramEventLog(payload.toString("base64"), fallback);
+  expect(event).toMatchObject({
+    name: "GameCreated",
+    data: { gameKey: GAME, creator: PLAYER, tokenMint: mint, gameType: { [name]: {} } },
+  });
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+test("does not invent events from a missing transaction log", () => {
+  const program = { programId: GAME };
+  expect(parseProgramEventsFromTransaction(program, null)).toEqual([]);
+  expect(parseProgramEventsFromTransaction(program, undefined)).toEqual([]);
+});
 
 /** Encode a pre-moved_participant v0.2 PlayerUnjoined program-data payload. */
 function encodeLegacyPlayerRefunded(fields: {
@@ -155,6 +183,7 @@ describe("parseProgramEventLogs", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.name).toBe("TokenFeeWithdrawn");
     expect((events[0]?.data["tokenMint"] as PublicKey).equals(mint)).toBe(true);
+    expect(events[0]?.data["operator"]).toEqual(operator);
     expect(events[0]?.data["amount"]?.toString()).toBe("123");
   });
 

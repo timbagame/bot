@@ -3,7 +3,6 @@ import {
   confirmTransactionWithRecovery,
   getConfirmationRetryDelays,
 } from "../src/utils/transaction-runner";
-import { TRANSACTION_RESUBMIT_ATTEMPTS } from "../src/utils/constants";
 
 type Status = { err?: unknown; confirmationStatus?: string; confirmations?: number | null } | null;
 
@@ -18,6 +17,7 @@ const makeWallet = (options: {
     : {
         getSignatureStatuses: async (signatures: string[], config: unknown) => {
           expect(config).toEqual({ searchTransactionHistory: true });
+          if (statusCalls.length >= 6) throw new Error("Unexpected seventh status lookup");
           statusCalls.push(signatures[0]!);
           return { value: [options.statuses?.(signatures[0]!) ?? null] };
         },
@@ -35,7 +35,12 @@ let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
 beforeEach(() => {
   warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-  errorSpy = spyOn(console, "error").mockImplementation(() => {});
+  let errors = 0;
+  errorSpy = spyOn(console, "error").mockImplementation(() => {
+    // A mutant can decrement the resubmission index in a loop of caught errors.
+    // Stop it synchronously so it cannot starve the runner's timeout timer.
+    if (++errors > 6) throw new Error("Unexpected seventh recovery error");
+  });
 });
 afterEach(() => {
   warnSpy.mockRestore();
@@ -66,7 +71,11 @@ describe("confirmTransactionWithRecovery", () => {
     "treats %s as pending without claiming success or throwing a type error",
     async (_label, response) => {
       const failure = timeout();
-      const history = mock(async (_signatures: string[], _config: unknown) => response);
+      let calls = 0;
+      const history = mock(async (_signatures: string[], _config: unknown) => {
+        if (++calls > 1) throw new Error("Unexpected second status lookup");
+        return response;
+      });
       const wallet = {
         confirmTransaction: async () => {
           throw failure;
@@ -278,7 +287,7 @@ describe("confirmTransactionWithRecovery", () => {
     }).catch((caught) => caught);
 
     expect(error).toBe(original);
-    expect(attempts).toBe(TRANSACTION_RESUBMIT_ATTEMPTS);
+    expect(attempts).toBe(2);
     expect(error.cause).toBeInstanceOf(Error);
     expect(error.recoveryErrors).toHaveLength(1);
     expect(errorSpy.mock.calls[0]?.[1]?.message).toBe(

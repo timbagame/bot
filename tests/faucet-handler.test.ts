@@ -160,19 +160,59 @@ describe("faucet handler", () => {
   test.each([
     ["/faucet $1 4", "$1 worth of TOK", 4],
     ["/faucet 1 USD 4", "$1 worth of TOK", 4],
+    ["/faucet\t2$   4", "$2 worth of TOK", 4],
+    ["/faucet 3 us$ 4", "$3 worth of TOK", 4],
     ["/faucet 1 4", "1 TOK", 4],
     ["/faucet $1 WBTC 4", "$1 worth of TOK", 4],
     ["/faucet 1 WBTC 4", "1 TOK", 4],
   ])("accepts shared amount syntax: %s", async (command, display, claims) => {
     const explicitToken = command.includes("WBTC");
     const harness = createHarness({
-      parse: () => ({ ...parsed, tokenWasSpecified: explicitToken || command.includes(" USD ") }),
+      parse: () => ({
+        ...parsed,
+        tokenWasSpecified: explicitToken || / (?:usd|us\$) /i.test(command),
+      }),
     });
     await harness.module.handleCommand(harness.commandContext(command));
     const faucet = db.getFaucet(1);
     expect(faucet?.max_claims).toBe(claims);
     expect(faucet?.display_amount).toBe(display);
     expect(harness.replies.at(-1)?.text).toContain("Collected by: <b>0/4 users</b>");
+  });
+
+  test("expires 24 hours after creation, not a millisecond sooner", async () => {
+    let currentTime = 10_000;
+    const harness = createHarness({ now: () => currentTime });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 4"));
+
+    expect(db.getFaucet(1)?.expires_at).toBe(86_410_000);
+    currentTime = 86_409_999;
+    expect(await harness.module.expireDue()).toBe(0);
+    expect(db.getFaucet(1)?.status).toBe("active");
+    currentTime = 86_410_000;
+    expect(await harness.module.expireDue()).toBe(1);
+    expect(db.getFaucet(1)?.status).toBe("expired");
+  });
+
+  test("releases an unsubmitted claim at five minutes but keeps a submitted claim", async () => {
+    let currentTime = 10_000;
+    const harness = createHarness({ now: () => currentTime });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 4"));
+    expect(db.reserveClaim(1, 20n, currentTime).ok).toBe(true);
+    expect(db.reserveClaim(1, 21n, currentTime).ok).toBe(true);
+    db.recordClaimSignature(1, 21n, "submitted-signature", currentTime);
+
+    currentTime = 309_999;
+    expect(await harness.module.reconcile()).toBe(0);
+    expect(db.getClaim(1, 20n)?.status).toBe("processing");
+    currentTime = 310_000;
+    expect(await harness.module.reconcile()).toBe(1);
+    expect(db.getClaim(1, 20n)?.status).toBe("failed");
+    expect(db.getClaim(1, 21n)).toMatchObject({
+      status: "submitted",
+      transaction_signature: "submitted-signature",
+    });
+    expect(harness.transferSenders).toEqual([]);
   });
 
   test("rejects creation when existing faucets reserve the available balance", async () => {
@@ -632,8 +672,12 @@ describe("faucet handler", () => {
       await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
       await harness.module.handleClaim(harness.callbackContext(20), 1);
 
-      for (let attempt = 1; attempt < 5; attempt += 1) {
-        currentTime = db.getClaim(1, 20n)?.notification_next_attempt_at ?? currentTime;
+      for (const [index, nextAttempt] of [61_000, 361_000, 1_261_000, 4_861_000].entries()) {
+        expect(db.getClaim(1, 20n)?.notification_next_attempt_at).toBe(nextAttempt);
+        currentTime = nextAttempt - 1;
+        await harness.module.reconcile();
+        expect(db.getClaim(1, 20n)?.notification_attempts).toBe(index + 1);
+        currentTime = nextAttempt;
         await harness.module.reconcile();
       }
 
@@ -882,6 +926,22 @@ describe("buildFaucetMessage", () => {
     created_at: 0,
     expires_at: 1,
   } as const;
+
+  test.each([
+    [1, 0, "⬜⬜⬜⬜"],
+    [3, 1, "🟩⬜⬜⬜"],
+    [5, 2, "🟩🟩⬜⬜⬜"],
+    [30, 15, "🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜"],
+    [30, 30, "🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩"],
+  ] as const)("renders progress for %i slots with %i paid", (maxClaims, paidClaims, bar) => {
+    const text = buildFaucetMessage({
+      faucet: { ...faucet, max_claims: maxClaims },
+      paidClaims,
+      processingClaims: 0,
+      collectors: [],
+    });
+    expect(text.split("\n").at(-1)).toBe(bar);
+  });
 
   test("lists at most twenty collectors and counts the rest", () => {
     const collectors = Array.from({ length: 22 }, (_, index) => ({
