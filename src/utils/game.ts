@@ -6967,17 +6967,20 @@ export class GameManager {
       entries = cached.entries;
     } else {
       if (!this.publicGamesInFlight) {
-        this.publicGamesInFlight = this.fetchActivePublicGameEntries()
+        const scan = this.fetchActivePublicGameEntries()
           .then((fetched) => {
-            this.publicGamesCache = {
-              entries: fetched,
-              expiresAt: Date.now() + PUBLIC_GAMES_CACHE_TTL_MS,
-            };
+            if (this.publicGamesInFlight === scan) {
+              this.publicGamesCache = {
+                entries: fetched,
+                expiresAt: Date.now() + PUBLIC_GAMES_CACHE_TTL_MS,
+              };
+            }
             return fetched;
           })
           .finally(() => {
-            this.publicGamesInFlight = null;
+            if (this.publicGamesInFlight === scan) this.publicGamesInFlight = null;
           });
+        this.publicGamesInFlight = scan;
       }
       entries = await this.publicGamesInFlight;
     }
@@ -6989,6 +6992,8 @@ export class GameManager {
   /** Drop the cached /public list, e.g. after a game is created, joined or closed. */
   public invalidatePublicGamesCache(): void {
     this.publicGamesCache = null;
+    // A read started before the update must not populate the replacement cache.
+    this.publicGamesInFlight = null;
   }
 
   private static isPublicEntryExpired(account: any): boolean {

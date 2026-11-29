@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test, vi } from "bun:test";
+import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
+import type { Context } from "grammy";
 import { GameManager } from "../src/utils/game";
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -107,6 +108,74 @@ describe("GameManager.getActivePublicGamesPage", () => {
     await manager.getActivePublicGamesPage({} as any, { page: 0, pageSize: 5 });
     expect(all).toHaveBeenCalledTimes(3);
   });
+
+  test("refreshes a complete public scan at the exact eight-second deadline", async () => {
+    const start = 1_700_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const games = [await makeGame()];
+    const all = vi.fn(async () => games);
+    const manager = createManager(
+      { account: { game: { all } } },
+      { getTokenMetadata: async () => ({ symbol: "TIMBA" }) },
+    );
+    stubFormatting(manager);
+    const read = () => manager.getActivePublicGamesPage({} as Context, { page: 0, pageSize: 5 });
+    await read();
+    clock.mockReturnValue(start + 7_999);
+    await read();
+    expect(all).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(start + 8_000);
+    await read();
+    expect(all).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["old scan finishes first", "new scan finishes first"] as const)(
+    "keeps a new public scan after invalidation when the %s",
+    async (order) => {
+      const removed = [await makeGame()];
+      const current = [await makeGame()];
+      const oldRead = Promise.withResolvers<typeof removed>();
+      const newRead = Promise.withResolvers<typeof current>();
+      const all = vi.fn(() => newRead.promise).mockImplementationOnce(() => oldRead.promise);
+      const manager = createManager(
+        { account: { game: { all } } },
+        { getTokenMetadata: async () => ({ symbol: "TIMBA" }) },
+      );
+      stubFormatting(manager);
+      const read = async () => {
+        const page = await manager.getActivePublicGamesPage({} as Context, {
+          page: 0,
+          pageSize: 5,
+        });
+        return page.games.map((game) => game.gameAddress);
+      };
+      const initial = read();
+      manager.invalidatePublicGamesCache();
+      const updated = read();
+      let concurrent: ReturnType<typeof read> | undefined;
+      try {
+        expect(all).toHaveBeenCalledTimes(2);
+        if (order === "old scan finishes first") {
+          oldRead.resolve(removed);
+          await initial;
+          concurrent = read();
+          expect(all).toHaveBeenCalledTimes(2);
+        }
+        newRead.resolve(current);
+        const expected = current.map((game) => game.publicKey.toBase58());
+        await expect(updated).resolves.toEqual(expected);
+        if (concurrent) await expect(concurrent).resolves.toEqual(expected);
+        oldRead.resolve(removed);
+        await initial;
+        await expect(read()).resolves.toEqual(expected);
+        expect(all).toHaveBeenCalledTimes(2);
+      } finally {
+        oldRead.resolve(removed);
+        newRead.resolve(current);
+        await Promise.allSettled([initial, updated, concurrent]);
+      }
+    },
+  );
 
   test("drops games that expire while the list is cached", async () => {
     const soon = await makeGame({ createdAt: now() - 100, timeout: 102 });
