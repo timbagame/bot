@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   __test_reloadVerifiedTokenSnapshot,
   __test_setVerifiedTokenMints,
@@ -144,6 +144,39 @@ describe("verified token registry refresh", () => {
     }
   });
 
+  test.each([undefined, " \t "])(
+    "uses the working directory when BOT_DB_DIR is %p",
+    async (path) => {
+      const original = process.env["BOT_DB_DIR"];
+      const modulePath = "../src/utils/verified-token-registry.ts";
+      try {
+        if (path === undefined) delete process.env["BOT_DB_DIR"];
+        else process.env["BOT_DB_DIR"] = path;
+        const registry: typeof import("../src/utils/verified-token-registry") = await import(
+          `${modulePath}?default-directory-${path === undefined ? "unset" : "blank"}`
+        );
+        expect(registry.__test_snapshotPath).toBe(join(process.cwd(), "verified-tokens.json"));
+      } finally {
+        if (original === undefined) delete process.env["BOT_DB_DIR"];
+        else process.env["BOT_DB_DIR"] = original;
+      }
+    },
+  );
+
+  test("clears the request deadline immediately after reading the current list", async () => {
+    vi.useFakeTimers();
+    try {
+      respondWith(() => Response.json([{ id: BONK }]));
+      expect((await refresh()).has(BONK)).toBe(true);
+      const signal = requests[0]?.init?.signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      vi.advanceTimersByTime(3_000);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a persisted snapshot is loaded on the next start", async () => {
     respondWith(() => Response.json([{ id: BONK }]));
     await refresh();
@@ -162,6 +195,18 @@ describe("verified token registry refresh", () => {
     expect([...reloaded].sort()).toEqual([...new Set(localMints())].sort());
   });
 
+  test("loads a Unicode snapshot without exposing non-address defaults", () => {
+    writeFileSync(__test_snapshotPath, JSON.stringify({ savedAt: 100, label: "Crème 🇦🇷" }));
+    expect(__test_reloadVerifiedTokenSnapshot()).toEqual(new Set(localMints()));
+    writeFileSync(
+      __test_snapshotPath,
+      JSON.stringify({ savedAt: 100, label: "Crème 🇦🇷", mints: [BONK] }),
+    );
+    expect(__test_reloadVerifiedTokenSnapshot()).toEqual(new Set([...localMints(), BONK]));
+    writeFileSync(__test_snapshotPath, `\ufeff${JSON.stringify({ mints: [BONK] })}`);
+    expect(__test_reloadVerifiedTokenSnapshot()).toEqual(new Set(localMints()));
+  });
+
   test("skips the request entirely without an API key", async () => {
     delete process.env["JUPITER_API_KEY"];
     respondWith(() => Response.json([{ id: BONK }]));
@@ -173,7 +218,7 @@ describe("verified token registry refresh", () => {
   });
 
   test.each([
-    ["an HTTP error", () => new Response("rate limited", { status: 429 })],
+    ["an HTTP error with valid-looking data", () => Response.json([{ id: BONK }], { status: 429 })],
     ["an invalid payload", () => Response.json([{ id: "not-a-mint" }])],
     [
       "a network failure",

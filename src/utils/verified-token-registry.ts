@@ -23,7 +23,7 @@ function loadSnapshot(): { mints: Set<string>; savedAt: number } {
   const mints = new Set(localMints());
   try {
     const snapshot = verifiedTokenSnapshotSchema.parse(
-      JSON.parse(readFileSync(snapshotPath, "utf8")),
+      JSON.parse(readFileSync(snapshotPath).toString()),
     );
     for (const mint of snapshot.mints) mints.add(mint);
     return { mints, savedAt: snapshot.savedAt };
@@ -39,7 +39,7 @@ function saveSnapshot(mints: ReadonlySet<string>): void {
     writeFileSync(
       temporaryPath,
       JSON.stringify({ savedAt: Date.now(), mints: [...mints].sort() }),
-      { encoding: "utf8", mode: 0o600 },
+      { mode: 0o600 },
     );
     renameSync(temporaryPath, snapshotPath);
   } catch {
