@@ -400,7 +400,7 @@ export class WalletManager {
   private confirmationTimeoutMs = CONFIRMATION_TIMEOUT_MS;
   private signaturePollIntervalMs = SIGNATURE_POLL_INTERVAL_MS;
   private rebroadcastIntervalMs = REBROADCAST_INTERVAL_MS;
-  private mintProgramCache = new Map<string, TokenProgramDetection | null>();
+  private mintProgramCache = new Map<string, TokenProgramDetection | { missingUntil: number }>();
   private missingMintWarnings = new Map<string, number>();
   private nativeBalanceCache = createExpiringCache<number>(WALLET_RPC_CACHE_TTL_MS);
   private walletTokenBalanceCache =
@@ -672,7 +672,7 @@ export class WalletManager {
   ): void {
     for (const token of knownTokens) {
       const detection = this.mintProgramCache.get(token.token_mint);
-      if (detection) {
+      if (detection && "programId" in detection) {
         token.token_program_id = detection.programId.toBase58();
       }
     }
@@ -684,14 +684,19 @@ export class WalletManager {
     const mintKey = typeof mint === "string" ? new PublicKey(mint) : mint;
     const cacheKey = mintKey.toBase58();
     const cached = this.mintProgramCache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached;
+    if (cached) {
+      if ("programId" in cached) return cached;
+      if ((this.timeNow?.() ?? Date.now()) < cached.missingUntil) return null;
+      this.mintProgramCache.delete(cacheKey);
     }
 
     const detection = await detectTokenProgram(this.connection, mintKey);
     if (!detection) {
       this.logMissingMintWarning(cacheKey);
-      this.mintProgramCache.set(cacheKey, null);
+      // A missing mint may appear after the provider catches up or the mint is created.
+      this.mintProgramCache.set(cacheKey, {
+        missingUntil: (this.timeNow?.() ?? Date.now()) + WALLET_RPC_CACHE_TTL_MS,
+      });
       return null;
     }
     this.mintProgramCache.set(cacheKey, detection);

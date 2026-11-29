@@ -11,6 +11,7 @@ import {
   type WalletTokenBalance,
   type WalletTokenCensus,
 } from "../src/utils/wallet";
+import { stubInstantTimers } from "./helpers/timers";
 
 const MNEMONIC = process.env.MNEMONIC!;
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -218,6 +219,42 @@ describe("getTokenBalance", () => {
 
     expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(0);
     expect(messages(warnSpy)).toContain(`⚠️ Unsupported token mint detected: ${USDC}`);
+  });
+
+  test("rechecks a missing mint after the wallet cache window and reads the new balance", async () => {
+    const startedAt = 1_000_000;
+    let now = startedAt;
+    let mintReads = 0;
+    const mint = new PublicKey(USDC);
+    const data = Buffer.alloc(AccountLayout.span);
+    const wallet = walletWith(
+      {
+        getAccountInfo: async (key: PublicKey) => {
+          if (key.equals(mint)) {
+            mintReads += 1;
+            return mintReads === 1 ? null : { owner: TOKEN_PROGRAM_ID };
+          }
+          return { owner: TOKEN_PROGRAM_ID, data };
+        },
+      },
+      { timeNow: () => now },
+    );
+    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    AccountLayout.encode({ mint, owner, amount: 12_345n, state: 1 }, data);
+    const timers = stubInstantTimers();
+    try {
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(0);
+      now = startedAt + 19_999;
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(0);
+      expect(mintReads).toBe(1);
+      now += 1;
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(12_345);
+      now += 20_000;
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(12_345);
+      expect(mintReads).toBe(2);
+    } finally {
+      timers.restore();
+    }
   });
 
   test("gives up on auto-creating the account if the mint disappears meanwhile", async () => {
