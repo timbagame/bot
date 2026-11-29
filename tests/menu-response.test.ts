@@ -349,23 +349,28 @@ describe("respondWithMenu", () => {
     ctx.callbackQuery = undefined;
     ctx.__editAdapterTarget = { chatId: 321, messageId: 654 };
 
-    ctx.editMessageText = async () => {
-      const err: any = new Error("Too Many Requests");
-      err.error_code = 429;
-      err.description = "Too Many Requests: retry after 25";
-      throw err;
-    };
-
-    const result = await respondWithMenu(ctx as any, basePayload);
-
-    expect(result).toEqual({
-      messageId: 654,
-      chatId: 321,
-      respondedWithReply: false,
+    const error = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      description: "Too Many Requests: retry after 25",
     });
-
-    const replies = ctx.__calls.filter((c: any) => c.type === "reply");
-    expect(replies.length).toBe(0);
+    ctx.editMessageCaption = mock(async () => {
+      throw error;
+    });
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await respondWithMenu(ctx, basePayload)).toEqual({
+        messageId: 654,
+        chatId: 321,
+        respondedWithReply: false,
+      });
+      expect(ctx.editMessageCaption).toHaveBeenCalledTimes(1);
+      expect(ctx.__calls).toEqual([]);
+      expect(warnings.mock.calls).toEqual([
+        ["respondWithMenu: editMessage throttled, keeping current message", error],
+      ]);
+    } finally {
+      warnings.mockRestore();
+    }
   });
 
   test("falls back to reply when adapter edits cannot proceed", async () => {
@@ -489,5 +494,153 @@ describe("respondWithMenu", () => {
       chatId: null,
       respondedWithReply: false,
     });
+  });
+
+  test.each(["HTML", "Markdown", "MarkdownV2"] as const)(
+    "passes %s through the explicit caption edit with both target IDs intact",
+    async (parseMode) => {
+      const editMessageCaption = mock(
+        async (_chat: number, _message: number, _options: unknown) => ({}),
+      );
+      const ctx = makeCtx({ api: { editMessageCaption } });
+      expect(
+        await respondWithMenu(
+          ctx,
+          { ...basePayload, parseMode },
+          {
+            targetChatId: -123,
+            targetMessageId: 0,
+          },
+        ),
+      ).toEqual({ messageId: 0, chatId: -123, respondedWithReply: false });
+      expect(editMessageCaption.mock.calls).toEqual([
+        [
+          -123,
+          0,
+          { caption: basePayload.text, parse_mode: parseMode, reply_markup: basePayload.keyboard },
+        ],
+      ]);
+      expect(ctx.__calls).toEqual([]);
+    },
+  );
+
+  test("uses adapter text directly when its caption method is absent", async () => {
+    const ctx = makeCtx({ message: { caption: "not the adapter message" } });
+    ctx.__editAdapterTarget = { messageId: 0, chatId: -123 };
+    ctx.editMessageCaption = undefined;
+    expect(await respondWithMenu(ctx, basePayload)).toEqual({
+      messageId: 0,
+      chatId: -123,
+      respondedWithReply: false,
+    });
+    expect(ctx.__calls).toEqual([
+      {
+        type: "text",
+        args: [
+          basePayload.text,
+          {
+            parse_mode: "HTML",
+            reply_markup: basePayload.keyboard,
+            link_preview_options: { is_disabled: true },
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("replies without a reply anchor for a callback with no message", async () => {
+    const ctx = makeCtx({ replyResult: { message_id: 0 } });
+    ctx.callbackQuery = { inline_message_id: "inline-message" };
+    ctx.chat = { id: -505 };
+    expect(await respondWithMenu(ctx, basePayload)).toEqual({
+      messageId: 0,
+      chatId: -505,
+      respondedWithReply: true,
+    });
+    expect(ctx.__calls).toEqual([
+      {
+        type: "reply",
+        args: [
+          basePayload.text,
+          {
+            parse_mode: "HTML",
+            reply_markup: basePayload.keyboard,
+            link_preview_options: { is_disabled: true },
+            reply_to_message_id: undefined,
+          },
+        ],
+      },
+    ]);
+  });
+
+  test.each([
+    [
+      "callback with caption",
+      { caption: "existing" },
+      false,
+      [
+        "respondWithMenu: editMessageCaption failed, attempting text edit:",
+        "respondWithMenu: editMessageText failed after caption fallback, replying instead:",
+      ],
+    ],
+    [
+      "callback with text",
+      { text: "existing" },
+      false,
+      ["respondWithMenu: editMessageText failed, falling back to reply:"],
+    ],
+    [
+      "adapter",
+      {},
+      true,
+      [
+        "respondWithMenu: adapter editMessageCaption failed, attempting text edit:",
+        "respondWithMenu: adapter editMessageText failed, replying instead:",
+      ],
+    ],
+  ] as const)("logs each failed edit once for a %s", async (_label, message, adapter, expected) => {
+    const error = new Error("message cannot be edited");
+    const fail = async () => {
+      throw error;
+    };
+    const ctx = makeCtx({ message });
+    if (adapter) {
+      ctx.callbackQuery = undefined;
+      ctx.__editAdapterTarget = { chatId: 99, messageId: 71 };
+    }
+    ctx.editMessageCaption = fail;
+    ctx.editMessageText = fail;
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await respondWithMenu(ctx, basePayload)).toEqual({
+        messageId: 123,
+        chatId: 42,
+        respondedWithReply: true,
+      });
+      expect(warnings.mock.calls).toEqual(expected.map((message) => [message, error]));
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
+  test("keeps falsey edit errors silent and still sends a reply", async () => {
+    const ctx = makeCtx({ message: { caption: "existing" } });
+    ctx.editMessageCaption = async () => {
+      throw undefined;
+    };
+    ctx.editMessageText = async () => {
+      throw 0;
+    };
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await respondWithMenu(ctx, basePayload)).toEqual({
+        messageId: 123,
+        chatId: 42,
+        respondedWithReply: true,
+      });
+      expect(warnings).not.toHaveBeenCalled();
+    } finally {
+      warnings.mockRestore();
+    }
   });
 });
