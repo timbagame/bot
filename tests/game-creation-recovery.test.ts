@@ -101,36 +101,73 @@ describe("Finalized creation absence proof", () => {
     blocks.get(12).signatures.push(input.signature);
     expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
   });
-  for (const mutate of [
-    (blocks: Map<number, any>) => blocks.delete(12),
-    (blocks: Map<number, any>) => {
-      blocks.get(12).signatures = undefined;
-    },
-    (blocks: Map<number, any>) => {
-      blocks.get(12).blockhash = "other-fork";
-    },
-    (blocks: Map<number, any>) => {
-      blocks.get(12).blockHeight = 1;
-    },
-    (blocks: Map<number, any>) => {
-      blocks.get(12).parentSlot = 12;
-    },
-  ])
-    test("incomplete or inconsistent history stays reserved", async () => {
+  const invalidBlocks: Array<[string, (blocks: ReturnType<typeof fixture>["blocks"]) => unknown]> =
+    [
+      ["a missing block", (blocks) => blocks.delete(12)],
+      [
+        "no signature list",
+        (blocks) => {
+          blocks.get(12).signatures = undefined;
+        },
+      ],
+      [
+        "a malformed signature",
+        (blocks) => {
+          blocks.get(12).signatures = [23];
+        },
+      ],
+      [
+        "a different fork",
+        (blocks) => {
+          blocks.get(12).blockhash = "other-fork";
+        },
+      ],
+      [
+        "an inconsistent block height",
+        (blocks) => {
+          blocks.get(12).blockHeight = 1;
+        },
+      ],
+      [
+        "a non-integer parent slot",
+        (blocks) => {
+          blocks.get(12).parentSlot = 11.5;
+        },
+      ],
+      [
+        "a parent equal to its child",
+        (blocks) => {
+          blocks.get(12).parentSlot = 12;
+        },
+      ],
+    ];
+  for (const [label, mutate] of invalidBlocks)
+    test(`history with ${label} leaves the original creation reserved`, async () => {
       const { input, rpc, blocks } = fixture();
       mutate(blocks);
       expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
     });
-  for (const [method, result] of [
-    ["getGenesisHash", "other-chain"],
-    ["getBlock", { blockhash: "other-fork", blockHeight: 14 }],
-    ["getSignatureStatuses", { value: [{ confirmationStatus: "finalized", err: null }] }],
-    ["getSignatureStatuses", {}],
-    ["getAccountInfo", { context: { slot: 14 }, value: { data: "exists" } }],
-    ["getAccountInfo", { context: { slot: 12 }, value: null }],
-    ["isBlockhashValid", { context: { slot: 14 }, value: true }],
-  ])
-    test(`witness disagreement/lag in ${method} blocks replacement`, async () => {
+  for (const [label, method, result] of [
+    ["different chain", "getGenesisHash", "other-chain"],
+    ["different anchor hash", "getBlock", { blockhash: "other-fork", blockHeight: 14 }],
+    ["different anchor height", "getBlock", { blockhash: "hash14", blockHeight: 15 }],
+    [
+      "a finalized signature",
+      "getSignatureStatuses",
+      { value: [{ confirmationStatus: "finalized", err: null }] },
+    ],
+    ["missing status data", "getSignatureStatuses", {}],
+    ["no status entries", "getSignatureStatuses", { value: [] }],
+    ["multiple status entries", "getSignatureStatuses", { value: [null, null] }],
+    ["an existing account", "getAccountInfo", { context: { slot: 14 }, value: { data: "exists" } }],
+    ["absent account response", "getAccountInfo", null],
+    ["an old account context", "getAccountInfo", { context: { slot: 12 }, value: null }],
+    ["an invalid account context", "getAccountInfo", { context: { slot: "14" }, value: null }],
+    ["a still-valid blockhash", "isBlockhashValid", { context: { slot: 14 }, value: true }],
+    ["missing blockhash validity", "isBlockhashValid", null],
+    ["an old validity context", "isBlockhashValid", { context: { slot: 13 }, value: false }],
+  ] as const)
+    test(`witness reporting ${label} blocks replacement`, async () => {
       const { input, rpc } = fixture();
       const witness: RecoveryRpc = (m, p) => (m === method ? Promise.resolve(result) : rpc(m, p));
       expect(await proveExpiredCreationAbsent(input, rpc, witness)).toBe(false);
