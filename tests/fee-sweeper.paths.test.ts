@@ -5,6 +5,7 @@ import {
   __test_processTokenFee,
   __test_resolveFeeSweepTokens,
   __test_runReferralSweep,
+  __test_shouldSwapTokenBalance,
   __test_shouldWithdrawToken,
   __test_sweepTokensToSol,
   __test_unwrapWsolBalance,
@@ -97,6 +98,21 @@ describe("withdrawal threshold", () => {
     expect(small.shouldWithdraw).toBe(false);
     expect(unpriced).toMatchObject({ shouldWithdraw: false, tokenUsdValue: 0 });
   });
+
+  test.each([NaN, Infinity, -Infinity])(
+    "does not withdraw or swap a token when the returned price is %p",
+    async (invalidPrice) => {
+      const token = { mint: "M", ticker: "TKN" };
+      const resolver = price(invalidPrice);
+      expect(
+        await __test_shouldWithdrawToken(wallet, token, 6_000_000n, 6, resolver),
+      ).toMatchObject({ shouldWithdraw: false, tokenUsdValue: 0 });
+      expect(await __test_shouldSwapTokenBalance(token, 6_000_000n, 6, resolver)).toMatchObject({
+        shouldSwap: false,
+        usdValue: 0,
+      });
+    },
+  );
 });
 
 describe("SOL price validation before swaps", () => {
@@ -136,6 +152,11 @@ describe("SOL price validation before swaps", () => {
 
   test("accepts a price timestamped in seconds", async () => {
     expect(await run({ price: 100, timestamp: Math.floor(Date.now() / 1000) })).toBe(1);
+  });
+
+  test.each([NaN, Infinity])("rejects a non-finite SOL price timestamp %p", async (timestamp) => {
+    expect(await run({ price: 100, resolvedAt: timestamp, timestamp })).toBe(0);
+    expect(logged(warnSpy, "missing timestamp")).toBe(true);
   });
 
   test.each([
@@ -222,6 +243,20 @@ describe("token-to-SOL sweep details", () => {
 });
 
 describe("WSOL unwrap with the default balance reader", () => {
+  test("does not unwrap using an infinite SOL price", async () => {
+    const payer = await Keypair.generate();
+    const unwrapSolWithKeypair = mock(async () => ({ signature: "sig", remainingLamports: 0 }));
+    await __test_unwrapWsolBalance(
+      { getTokenMetadata: async () => ({ decimals: 9 }), unwrapSolWithKeypair } as any,
+      {} as any,
+      payer.publicKey,
+      payer,
+      price(Infinity),
+      async () => 100_000n,
+    );
+    expect(unwrapSolWithKeypair).not.toHaveBeenCalled();
+  });
+
   test("adds up every WSOL token account before unwrapping", async () => {
     const owner = (await Keypair.generate()).publicKey;
     const payer = await Keypair.generate();
@@ -319,6 +354,21 @@ describe("referral claims", () => {
     ).toBe(0);
     expect(logged(logSpy, "Collecting Jupiter referral fees (~$10.00)")).toBe(true);
     expect(logged(logSpy, "No referral fee transactions to claim")).toBe(true);
+  });
+
+  test("does not claim a referral account priced at infinity", async () => {
+    const s = await claimSetup({ transactions: [] });
+    const claim = spyOn(s.provider, "claimAllV2");
+    expect(
+      await __test_runReferralSweep(
+        s.connection as any,
+        s.payer,
+        referral,
+        price(Infinity),
+        () => s.provider as any,
+      ),
+    ).toBe(0);
+    expect(claim).not.toHaveBeenCalled();
   });
 
   test("signs each claim with a fresh blockhash and records claimed deltas", async () => {

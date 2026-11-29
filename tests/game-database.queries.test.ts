@@ -46,7 +46,43 @@ describe("GameDatabase query edge cases", () => {
     expect(db.getGame("G_TIME")?.created_at).toBe(123_456);
   });
 
+  test("normalizes invalid times without treating a zero timestamp as missing", () => {
+    const clock = spyOn(Date, "now").mockReturnValue(7_000);
+    try {
+      db.saveGame("INVALID", "1", 5, "coinflip", "", "", 0, 0, 0, NaN, Infinity, NaN);
+      expect(db.getGame("INVALID")).toMatchObject({
+        created_at: 7_000,
+        timeout_seconds: null,
+        expires_at: null,
+        token_mint: null,
+        token_ticker: null,
+        max_players: null,
+        min_players: null,
+        chat_id: null,
+      });
+      db.saveGame("ZERO", "1", 5, "coinflip", "mint", "TKN", 8, 2, -10, 0, 0, 0);
+      expect(db.getGame("ZERO")).toMatchObject({
+        created_at: 0,
+        timeout_seconds: 0,
+        expires_at: 0,
+        token_mint: "mint",
+        token_ticker: "TKN",
+        max_players: 8,
+        min_players: 2,
+        chat_id: -10,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   describe("participant address bookkeeping", () => {
+    test("an unknown game or a new game has no participant addresses", () => {
+      expect(db.getGameParticipantAddresses("UNKNOWN")).toEqual([]);
+      db.saveGame("NEW", "1", 5, "coinflip");
+      expect(db.getGameParticipantAddresses("NEW")).toEqual([]);
+    });
+
     test("ignores stored participant data that is not a list of addresses", () => {
       db.saveGame("G_P", "1", 5, "coinflip");
 
@@ -85,6 +121,26 @@ describe("GameDatabase query edge cases", () => {
       expect(db.getGameParticipantAddresses("G_U")).toEqual(["C"]); // saved addresses are de-duplicated
     });
   });
+
+  test("moves an existing joiner to the new slot and preserves order at both ends", () => {
+    db.saveGame("JOIN", "1", 5, "coinflip");
+    db.saveGameParticipantAddresses("JOIN", ["A", "B", "", " ", "A", "C"]);
+    expect(db.getGameParticipantAddresses("JOIN")).toEqual(["A", "B", "C"]);
+    db.recordGameParticipantJoined("JOIN", "B", -1, 3);
+    expect(db.getGameParticipantAddresses("JOIN")).toEqual(["B", "A", "C"]);
+    db.recordGameParticipantJoined("JOIN", "B", 99, 3);
+    expect(db.getGameParticipantAddresses("JOIN")).toEqual(["A", "C", "B"]);
+  });
+
+  test.each([-1, NaN, 1.5, 3])(
+    "uses the leaver address when the replacement index %p is invalid",
+    (invalid) => {
+      db.saveGame("UNJOIN", "1", 5, "coinflip");
+      db.saveGameParticipantAddresses("UNJOIN", ["A", "B", "C"]);
+      db.recordGameParticipantUnjoined("UNJOIN", "A", invalid, 2, "C");
+      expect(db.getGameParticipantAddresses("UNJOIN")).toEqual(["B", "C"]);
+    },
+  );
 
   describe("getCreatorInfo", () => {
     test("returns null for an unknown game", () => {

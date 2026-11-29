@@ -483,7 +483,7 @@ export class GameDatabase extends BaseDatabase {
     const addresses = this.getGameParticipantAddresses(gameAddress);
     const index = Number.isInteger(ticketIndex) && ticketIndex >= 0 ? ticketIndex : -1;
 
-    if (movedParticipant && index < addresses.length) {
+    if (movedParticipant && index >= 0 && index < addresses.length) {
       addresses[index] = movedParticipant;
     } else {
       const playerIndex = addresses.indexOf(playerAddress);

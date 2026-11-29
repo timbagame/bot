@@ -120,6 +120,11 @@ async function resolveFeeSweepTokens(
 const MIN_USD_THRESHOLD = 5;
 const SOL_DECIMALS = 9;
 
+const finiteUsdValue = (amount: number, price?: number): number => {
+  const value = amount * (price ?? 0);
+  return Number.isFinite(value) ? value : 0;
+};
+
 const normalizeTimestampMs = (timestamp: number): number => {
   if (!Number.isFinite(timestamp)) return timestamp;
   return timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp;
@@ -145,7 +150,7 @@ const validateSolPriceData = (
         ? priceData.timestamp
         : null;
 
-  if (timestamp === null) {
+  if (timestamp === null || !Number.isFinite(timestamp)) {
     return { isValid: false, reason: "missing timestamp" };
   }
 
@@ -190,7 +195,8 @@ const getSolBalanceUsdValue = async (
     priceResolver({ tokenMint: WSOL_MINT }),
   ]);
   const solPrice = solPriceData?.price ?? 0;
-  const usdValue = lamports > 0 && solPrice > 0 ? (lamports / LAMPORTS_PER_SOL) * solPrice : 0;
+  const usdValue =
+    lamports > 0 && solPrice > 0 ? finiteUsdValue(lamports / LAMPORTS_PER_SOL, solPrice) : 0;
   return { lamports, usdValue, solPrice, solPriceData };
 };
 
@@ -245,7 +251,7 @@ const shouldWithdrawToken = async (
   const formattedPending = wallet.formatTokenBalance(Number(pendingFees), decimals);
   const tokenAmount = Number(pendingFees) / 10 ** decimals;
   const priceData = await priceResolver({ tokenMint: config.mint });
-  const tokenUsdValue = tokenAmount * (priceData?.price ?? 0);
+  const tokenUsdValue = finiteUsdValue(tokenAmount, priceData?.price);
   if (tokenUsdValue < MIN_USD_THRESHOLD) {
     console.log(
       `ℹ️  Skipping ${config.ticker} withdrawal: ${formattedPending} ≈ $${tokenUsdValue.toFixed(
@@ -279,7 +285,7 @@ const shouldSwapTokenBalance = async (
   const price = await priceResolver({
     tokenMint: config.mint,
   });
-  const usdValue = amountDecimal * (price?.price ?? 0);
+  const usdValue = finiteUsdValue(amountDecimal, price?.price);
   if (usdValue < MIN_USD_THRESHOLD) {
     console.log(
       `ℹ️  ${config.ticker} balance ${amountDecimal.toFixed(6)} ≈ $${usdValue.toFixed(
@@ -311,7 +317,7 @@ const unwrapWsolBalance = async (
   const metadata = await wallet.getTokenMetadata(WSOL_MINT);
   const amountDecimal = Number(wsolBalanceLamports) / 10 ** metadata.decimals;
   const price = await priceResolver({ tokenMint: WSOL_MINT });
-  const usdValue = amountDecimal * (price?.price ?? 0);
+  const usdValue = finiteUsdValue(amountDecimal, price?.price);
 
   if (usdValue < MIN_USD_THRESHOLD) {
     console.log(
@@ -483,7 +489,7 @@ async function runReferralSweep(
 
     // Try to get price for this token
     const priceData = await priceResolver({ tokenMint: mint });
-    if (!priceData?.price) continue;
+    if (!priceData?.price || !Number.isFinite(priceData.price)) continue;
 
     // Fetch decimals for this token
     const mintInfo = await connection.getParsedAccountInfo(tokenAccount.account.mint);
@@ -495,10 +501,10 @@ async function runReferralSweep(
         : 9;
 
     const tokenAmount = Number(amount) / 10 ** decimals;
-    totalUsdValue += tokenAmount * priceData.price;
+    totalUsdValue += finiteUsdValue(tokenAmount, priceData.price);
   }
 
-  if (totalUsdValue < MIN_USD_THRESHOLD) {
+  if (!Number.isFinite(totalUsdValue) || totalUsdValue < MIN_USD_THRESHOLD) {
     console.log(
       `ℹ️  Skipping referral claim: total value ≈ $${totalUsdValue.toFixed(2)} (< $${MIN_USD_THRESHOLD}).`,
     );
