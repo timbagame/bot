@@ -688,8 +688,49 @@ describe("registered setup callbacks", () => {
       }
       return call;
     };
-    return { ...h, dispatch, pendingGameCreations };
+    const matchedArguments = (data: string) =>
+      handlers.flatMap(({ trigger }) => {
+        if (typeof trigger === "string") return trigger === data ? [[]] : [];
+        const match = trigger.exec(data);
+        return match ? [match.slice(1)] : [];
+      });
+    return { ...h, dispatch, matchedArguments, pendingGameCreations };
   };
+
+  test.each([
+    ["amount_coinflip_123.45_777", ["coinflip", "123.45", "777"]],
+    ["players_giveaway_123.45_12_888", ["giveaway", "123.45", "12", "888"]],
+    ["ga|payload", []],
+    ["gp|payload", []],
+  ] as const)("registers exactly one route for %s with the expected arguments", (data, args) => {
+    expect(registered().matchedArguments(data)).toEqual([[...args]]);
+  });
+
+  test.each([
+    "prefixed_amount_coinflip_12.34_777",
+    "amount_coinflip_12.x_777",
+    "amount_coinflip_12.34_777extra",
+    "prefixed_players_giveaway_12.34_12_777",
+    "players_giveaway_12.x_12_777",
+    "players_giveaway_12.34_12_777extra",
+    "prefixedga|payload",
+    "prefixedgp|payload",
+    "prefixed_confirm_game_retired",
+  ])("does not dispatch malformed or prefixed callback data %s", (data) => {
+    expect(registered().matchedArguments(data)).toEqual([]);
+  });
+
+  test.each(["game", "timeout", "visibility", "min_players"] as const)(
+    "acknowledges an old %s confirmation without restoring game setup",
+    async (kind) => {
+      const h = registered();
+      const { answers } = await h.dispatch(`confirm_${kind}_old`);
+      expect(answers).toEqual([
+        "This setup uses retired buttons. Start a new game with /coinflip or /giveaway.",
+      ]);
+      expect(h.pendingGameCreations.size).toBe(0);
+    },
+  );
 
   test("a confirmation is refused while the same creator's game is being created", async () => {
     const h = registered();
