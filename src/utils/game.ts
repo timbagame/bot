@@ -2404,32 +2404,26 @@ export class GameManager {
       };
     }
 
-    let updatedTokenBalance: number;
-    let updatedSolBalance: number;
-
     const retryDelays = getWrapBalanceRetryDelays();
-
-    for (let attempt = 0; ; attempt++) {
-      [updatedTokenBalance, updatedSolBalance] = await Promise.all([
+    const readBalances = () =>
+      Promise.all([
         this.wallet.getTokenBalance(telegramId, WSOL_MINT),
         this.wallet.getBalance(telegramId),
       ]);
+    let [updatedTokenBalance, updatedSolBalance] = await readBalances();
 
+    for (const [attempt, delay] of retryDelays.entries()) {
       if (updatedTokenBalance >= requiredLamports) {
         break;
       }
-
-      if (attempt >= retryDelays.length) {
-        break;
-      }
-      const delay = retryDelays[attempt] ?? 0;
 
       debugLog(
         `⏳ Waiting for WSOL balance propagation (attempt ${attempt + 1}/${
           retryDelays.length + 1
         })`,
       );
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, delay ?? 0));
+      [updatedTokenBalance, updatedSolBalance] = await readBalances();
     }
 
     if (updatedTokenBalance < requiredLamports) {

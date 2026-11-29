@@ -230,6 +230,35 @@ describe("GameManager ensureWrappedSolBalance", () => {
       timers.restore();
     }
   });
+
+  test("stops on the first complete wrapped balance without a delay or another read", async () => {
+    const timers = stubInstantTimers();
+    const requests: string[] = [];
+    const gm = setup({
+      wrapSol: async () => "wrap-sig",
+      getTokenBalance: async () => {
+        requests.push("WSOL");
+        if (requests.length > 2) throw new Error("unexpected repeated balance read");
+        return REQUIRED;
+      },
+      getBalance: async () => {
+        requests.push("SOL");
+        return 100;
+      },
+    });
+
+    try {
+      expect(await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create")).toEqual({
+        success: true,
+        tokenBalance: REQUIRED,
+        solBalance: 100,
+      });
+      expect(requests).toEqual(["WSOL", "SOL"]);
+      expect(timers.delays).toEqual([]);
+    } finally {
+      timers.restore();
+    }
+  });
 });
 
 describe("GameManager ensureUnjoinFeePayerBalance", () => {
