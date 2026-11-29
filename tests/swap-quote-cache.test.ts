@@ -23,9 +23,28 @@ describe("SwapQuoteCache", () => {
     expect(loadB).toHaveBeenCalledTimes(1);
   });
 
+  test("shares quotes when a caller explicitly sends the default route options", async () => {
+    const cache = new SwapQuoteCache();
+    const unqualified = makeJupiterParams();
+    const standard = makeJupiterParams({
+      onlyDirectRoutes: false,
+      swapMode: "ExactIn",
+      maxAccounts: 0,
+      platformFeeBps: 0,
+    });
+    const quote = makeJupiterQuote(unqualified, { outAmount: "222" });
+    const load = mock(async () => quote);
+
+    await expect(cache.getJupiterQuote(unqualified, load)).resolves.toBe(quote);
+    await expect(cache.getJupiterQuote(standard, load)).resolves.toBe(quote);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   test.each([
     ["default", undefined, 5_000],
     ["zero", 0, 5_000],
+    ["negative", -7, 5_000],
+    ["NaN", NaN, 5_000],
     ["infinity", Infinity, 5_000],
     ["custom", 10, 10],
   ] as const)("honors the expected expiry for %s TTL", async (_label, ttlMs, delay) => {

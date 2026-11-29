@@ -43,6 +43,35 @@ describe("calculateRouteCosts", () => {
     });
   });
 
+  test("keeps omitted and explicit defaults at the same fee boundary", () => {
+    for (const options of [
+      undefined,
+      {},
+      { paddingRounding: "ceil", requiredStrategy: "max" },
+    ] as const) {
+      expect(calculateRouteCosts(buildCosts(1), options)).toEqual({
+        routeLamports: 1,
+        paddingLamports: 1,
+        requiredLamports: 1,
+      });
+      expect(calculateRouteCosts(buildCosts(-10), options)).toEqual({
+        routeLamports: 0,
+        paddingLamports: 0,
+        requiredLamports: 0,
+      });
+    }
+    expect(
+      calculateRouteCosts(
+        { signatureFeeLamports: null },
+        { requiredStrategy: "sum", baseRequiredLamports: 10 },
+      ),
+    ).toEqual({
+      routeLamports: 0,
+      paddingLamports: 0,
+      requiredLamports: 10,
+    });
+  });
+
   test("handles rent-heavy routes for user payer", () => {
     const costs = calculateRouteCosts(buildCosts(2_310_000), {
       paddingRatio: 0.25,

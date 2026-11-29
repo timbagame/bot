@@ -30,10 +30,6 @@ const clampNumber = (value: number): number => {
   return Math.max(0, Math.trunc(value));
 };
 
-const roundPadding = (value: number, rounding: "ceil" | "round"): number => {
-  return rounding === "round" ? Math.round(value) : Math.ceil(value);
-};
-
 export const calculateRouteCosts = (
   costs: RouteLikeCosts | null | undefined,
   config?: RouteCostConfig,
@@ -48,9 +44,10 @@ export const calculateRouteCosts = (
   const paddingRatio = config?.paddingRatio ?? 0.25;
   const paddingExtraLamports = config?.paddingExtraLamports ?? 0;
   const minPaddingLamports = config?.minPaddingLamports ?? 0;
-  const paddingRounding = config?.paddingRounding ?? "ceil";
+  const paddingRounding = config?.paddingRounding;
 
-  const ratioPadding = roundPadding(routeLamports * paddingRatio, paddingRounding);
+  const rawPadding = routeLamports * paddingRatio;
+  const ratioPadding = paddingRounding === "round" ? Math.round(rawPadding) : Math.ceil(rawPadding);
   let paddingLamports = clampNumber(ratioPadding + paddingExtraLamports);
 
   if (routeLamports > 0) {
@@ -58,7 +55,7 @@ export const calculateRouteCosts = (
   }
 
   const baseRequiredLamports = Math.max(0, config?.baseRequiredLamports ?? 0);
-  const requiredStrategy = config?.requiredStrategy ?? "max";
+  const requiredStrategy = config?.requiredStrategy;
 
   const requiredLamports =
     requiredStrategy === "sum"

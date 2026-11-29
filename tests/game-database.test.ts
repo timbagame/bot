@@ -1,6 +1,5 @@
 import { expect, test, beforeEach, spyOn } from "bun:test";
 import fc from "fast-check";
-import type { GameData } from "../src/types";
 import { GameDatabase } from "../src/utils/game-database";
 import { GAME_CREATION_RATE_LIMIT_WINDOW_MS } from "../src/utils/constants";
 import { resetTestDatabase } from "./helpers/database";
@@ -24,6 +23,43 @@ test("saveGame is idempotent and preserves terminal state during hydration races
   expect(game.status).toBe("completed");
   expect(game.winner_address).toBe("winner-wallet");
   expect(game.completed_at).toBe(1234);
+});
+
+test.each([
+  ["zero", [0, 0, 0], [0, 0, 0]],
+  ["negative", [-1, -1, -1], [-1, -1, -1]],
+  ["finite", [60, 70_000, 10_000], [60, 70_000, 10_000]],
+  ["missing", [undefined, undefined, undefined], [null, null, 12_345]],
+  ["infinite", [Infinity, Infinity, Infinity], [null, null, 12_345]],
+  ["NaN", [NaN, NaN, NaN], [null, null, 12_345]],
+] as const)("stores game timing for the %s input", (_label, input, expected) => {
+  const db = GameDatabase.getInstance();
+  const clock = spyOn(Date, "now").mockReturnValue(12_345);
+  try {
+    db.saveGame(
+      "timed-game",
+      "11",
+      100,
+      "coinflip",
+      "mint",
+      "TOK",
+      5,
+      2,
+      -100,
+      input[0],
+      input[1],
+      input[2],
+    );
+    expect(db.getGame("timed-game")).toMatchObject({
+      timeout_seconds: expected[0],
+      expires_at: expected[1],
+      created_at: expected[2],
+      min_players: 2,
+      max_players: 5,
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("GameDatabase: CRUD for games, mappings, participants, and slot updates", () => {
@@ -683,17 +719,19 @@ test("getGamesExpiringBefore can paginate large batches by excluding processed e
 
   const seen = new Set<string>();
   const limit = 15;
-  let batch: GameData[];
   const excludes: string[] = [];
-  do {
-    batch = db.getGamesExpiringBefore(base + 1000, limit, excludes);
+  for (let page = 0; page < 4; page += 1) {
+    const batch = db.getGamesExpiringBefore(base + 1000, limit, excludes);
+    expect(batch).toHaveLength(15);
     for (const game of batch) {
+      expect(seen.has(game.game_address)).toBe(false);
       seen.add(game.game_address);
       excludes.push(game.game_address);
     }
-  } while (batch.length === limit);
+  }
 
-  expect(seen.size).toBe(total);
+  expect(db.getGamesExpiringBefore(base + 1000, limit, excludes)).toEqual([]);
+  expect(seen).toEqual(new Set(addresses));
 });
 
 test("getGamesExpiringBefore honors excludes and fills with oldest non-expiring", () => {
@@ -732,6 +770,54 @@ test("getGamesExpiringBefore honors excludes and fills with oldest non-expiring"
   const results = db.getGamesExpiringBefore(now + 1_000, 3, ["exp-1"]);
 
   expect(results.map((g) => g.game_address)).toEqual(["exp-2", "no-exp-1", "no-exp-2"]);
+});
+
+test("keeps positive and negative membership results until the exact 30-minute boundary", () => {
+  const db = GameDatabase.getInstance();
+  let now = 100_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    db.saveMembershipCache(-100, "1001", true);
+    db.saveMembershipCacheBatch(-100, [{ telegramId: "1002", isMember: false }]);
+    db.saveMembershipCache(-200, "1002", true);
+
+    now += 1_800_000;
+    expect(db.getCachedMembership(-100, "1001")).toBe(true);
+    expect(db.getCachedMembership(-100, "1002")).toBe(false);
+    expect(db.getCachedMemberships(-100, ["1001", "1002", "9000"])).toEqual(
+      new Map([
+        ["1001", true],
+        ["1002", false],
+      ]),
+    );
+    expect(db.getCachedMemberships(-200, ["1001", "1002"])).toEqual(new Map([["1002", true]]));
+
+    now += 1;
+    expect(db.getCachedMembership(-100, "1001")).toBeNull();
+    expect(db.getCachedMembership(-100, "1002")).toBeNull();
+    expect(db.getCachedMemberships(-100, ["1001", "1002"])).toEqual(new Map());
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("cleans membership entries one millisecond after the 24-hour retention window", () => {
+  const db = GameDatabase.getInstance();
+  let now = 100_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    db.saveMembershipCache(-100, "1001", true);
+    now += 86_400_000;
+    db.saveMembershipCache(-100, "1002", false);
+    expect(db.cleanupMembershipCache()).toBe(0);
+
+    now += 1;
+    expect(db.cleanupMembershipCache()).toBe(1);
+    expect(db.getCachedMembership(-100, "1001", 90_000_000)).toBeNull();
+    expect(db.getCachedMembership(-100, "1002")).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("findTelegramIdByUsername normalizes usernames", () => {
