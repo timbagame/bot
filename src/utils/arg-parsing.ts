@@ -1,6 +1,14 @@
 export type InferPlayersResult =
   { ok: true; value: number; source: "default" | "arg" } | { ok: false; error: string };
 
+/** Parses a complete decimal integer from a reply without accepting prefixes or rounding. */
+export function parseDecimalInteger(input: string): number | null {
+  const trimmed = input.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
 /**
  * Infer max players from command args in a robust, index-based way.
  *

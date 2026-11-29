@@ -1,5 +1,6 @@
 import { Bot, GrammyError, type InlineKeyboard, type Context } from "grammy";
 import { formatTokenAmount, parseTokenAmount } from "@timbagame/protocol/amounts";
+import { parseDecimalInteger } from "../utils/arg-parsing";
 import {
   createAmountMenuKeyboard,
   createPlayerSelectionKeyboard,
@@ -228,8 +229,8 @@ export function registerEvmSetup(
         s.amount = formatTokenAmount(raw, s.token.decimals);
         s.screen = "players";
       } else {
-        const value = Number(ctx.message.text);
-        if (!Number.isInteger(value) || value < (s.type === "coinflip" ? 2 : 1) || value > 100)
+        const value = parseDecimalInteger(ctx.message.text);
+        if (value === null || value < (s.type === "coinflip" ? 2 : 1) || value > 100)
           throw new Error("players");
         s.players = value;
         s.minPlayers = Math.min(s.minPlayers, value);

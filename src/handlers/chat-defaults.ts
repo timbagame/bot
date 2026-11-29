@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { GameDatabase } from "../utils/game-database";
 import { formatDuration } from "../utils/format-time";
+import { parseDecimalInteger } from "../utils/arg-parsing";
 
 import {
   DEFAULT_COINFLIP_MAX_PLAYERS,
@@ -63,13 +64,6 @@ const formatMediaSummary = (mediaId: string | null | undefined): string => {
 const formatBuyAlertMediaSummary = (mediaId: string | null | undefined): string => {
   if (!mediaId || mediaId === CHAT_MEDIA_DISABLED_SENTINEL) return "None";
   return "Custom";
-};
-
-const parseSettingsInteger = (input: string): number | null => {
-  const trimmed = input.trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) return null;
-  const value = Number(trimmed);
-  return Number.isSafeInteger(value) ? value : null;
 };
 
 export const isChatDefaultsMediaSetting = (
@@ -526,7 +520,7 @@ const handlePlayersUpdate = async (
     return;
   }
 
-  const parsed = parseSettingsInteger(input);
+  const parsed = parseDecimalInteger(input);
   const clamped = parsed === null ? null : clampChatPlayers(parsed, target, maxLimit);
   if (clamped === null) {
     await deps.replyErrorToMessage(
@@ -573,7 +567,7 @@ const handleTimeoutUpdate = async (
     return;
   }
 
-  const parsed = parseSettingsInteger(input);
+  const parsed = parseDecimalInteger(input);
   if (parsed === null) {
     await deps.replyErrorToMessage(ctx, "❌ Please enter a valid number of seconds.");
     return;
@@ -1277,7 +1271,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
         return true;
       }
 
-      const rate = parseSettingsInteger(userMessage);
+      const rate = parseDecimalInteger(userMessage);
       if (rate === null || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
         await deps.replyErrorToMessage(
           ctx,

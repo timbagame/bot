@@ -241,9 +241,12 @@ describe("interactive game setup", () => {
     await clickLabel("📊 Custom Players", setupId);
     expect(getGameSetupSession(`${CHAT}_${setupId}`)?.waitingFor).toBe("players_input");
 
-    await replyTo(setupId, "1");
-    expect(messageText(lastMessage())).toContain("Invalid number of players");
-    await replyTo(setupId, "7");
+    for (const invalid of ["1", "2.5", "2e1", "0x10", "7players"]) {
+      await replyTo(setupId, invalid);
+      expect(messageText(lastMessage())).toContain("Invalid number of players");
+      expect(getGameSetupSession(`${CHAT}_${setupId}`)?.waitingFor).toBe("players_input");
+    }
+    await replyTo(setupId, " +07 ");
     expect(messageText(lastMessage())).toContain("Players: <b>7</b>");
   });
 

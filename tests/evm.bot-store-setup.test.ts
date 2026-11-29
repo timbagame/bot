@@ -246,6 +246,40 @@ describe("EVM setup custom players prompt", () => {
       );
       expect(after.input).toBe("players");
       expect(after.prompt).toBe(100 + sent.length);
+
+      const readSetup = () => {
+        const current = store.db
+          .query<{ body: string }, [string]>("SELECT body FROM setups WHERE id=?")
+          .get(row.id);
+        if (!current) throw new Error("The saved game setup is missing");
+        return JSON.parse(current.body);
+      };
+      let updateId = 3;
+      const replyWith = (text: string) =>
+        bot.handleUpdate({
+          update_id: updateId,
+          message: {
+            message_id: updateId++,
+            date: 1,
+            chat,
+            from,
+            text,
+            reply_to_message: {
+              message_id: after.prompt,
+              date: 1,
+              chat,
+              text: "player prompt",
+              reply_to_message: undefined,
+            },
+          },
+        });
+      for (const invalid of ["2.5", "2e1", "0x10", "7players"]) {
+        await replyWith(invalid);
+        expect(readSetup()).toMatchObject({ input: "players", prompt: after.prompt, players: 2 });
+      }
+      await replyWith(" +07 ");
+      expect(readSetup()).toMatchObject({ screen: "confirm", players: 7 });
+      expect(readSetup().input).toBeUndefined();
     } finally {
       store.db.close();
     }

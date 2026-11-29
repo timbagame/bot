@@ -2,6 +2,7 @@ import { InlineKeyboard, type Bot, type Context, type MiddlewareFn } from "gramm
 import type { NextFunction } from "grammy";
 import { PublicKey } from "#solana";
 import { isMissingAccountError } from "../utils/account-errors";
+import { parseDecimalInteger } from "../utils/arg-parsing";
 
 import {
   DEFAULT_GAME_TIMEOUT,
@@ -640,7 +641,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       const inputText = ctx.message.text.trim();
 
       if (userSession.waitingFor === "players_input") {
-        const players = Number.parseInt(inputText, 10);
+        const players = parseDecimalInteger(inputText);
         const minPlayers = getMinPlayersFloor(userSession.gameType as "coinflip" | "giveaway");
         const maxPlayers = Math.max(
           minPlayers,
@@ -651,7 +652,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           `🔍 Custom players input: "${inputText}" -> ${players} (gameType: ${userSession.gameType}, min: ${minPlayers}, max: ${maxPlayers})`,
         );
 
-        if (Number.isNaN(players) || players < minPlayers || players > maxPlayers) {
+        if (players === null || players < minPlayers || players > maxPlayers) {
           const errorMessage = `❌ Invalid number of players. Please enter a number between ${minPlayers} and ${maxPlayers}.`;
           try {
             await ctx.api.editMessageText(
