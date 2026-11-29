@@ -1,5 +1,6 @@
-import { expect, spyOn, test, vi } from "bun:test";
+import { expect, test, vi } from "bun:test";
 import { backgroundRpc, foregroundRpc, noteRpcRateLimit } from "../src/utils/rpc-request-budget";
+import { mockDateNowWithReadLimit } from "./helpers/timers";
 
 const flushTasks = async () => {
   for (let step = 0; step < 12; step += 1) await Promise.resolve();
@@ -7,7 +8,7 @@ const flushTasks = async () => {
 
 test("background waits for foreground and rechecks shared-host cooldown", async () => {
   vi.useFakeTimers();
-  const now = spyOn(Date, "now").mockReturnValue(1_000);
+  const now = mockDateNowWithReadLimit(() => 1_000);
   const gate = Promise.withResolvers<void>();
   const controller = new AbortController();
   const outcomes: unknown[] = [];
@@ -47,6 +48,7 @@ test("aborted background work never calls the provider", async () => {
 });
 test("aborting while background work waits for foreground traffic rejects without calling", async () => {
   vi.useFakeTimers();
+  const now = mockDateNowWithReadLimit(() => 1_000);
   const gate = Promise.withResolvers<void>();
   const controller = new AbortController();
   const reason = new Error("scan cancelled");
@@ -68,6 +70,7 @@ test("aborting while background work waits for foreground traffic rejects withou
     controller.abort();
     gate.resolve();
     await foreground;
+    now.mockRestore();
     vi.useRealTimers();
   }
 });

@@ -6,6 +6,7 @@ import {
   foregroundRpc,
   noteRpcRateLimit,
 } from "../src/utils/rpc-request-budget";
+import { mockDateNowWithReadLimit } from "./helpers/timers";
 
 describe("backgroundRpc", () => {
   test("runs the request and returns its result when idle", async () => {
@@ -64,8 +65,8 @@ describe("backgroundRpc", () => {
 
   test("paces two API keys on the same host at 500ms after a failed request", async () => {
     vi.useFakeTimers();
-    let now = 0;
-    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    let now = 1_000;
+    const clock = mockDateNowWithReadLimit(() => now);
     const controller = new AbortController();
     const hits: Array<readonly [string, number]> = [];
     const waitForTick = async () => {
@@ -97,13 +98,13 @@ describe("backgroundRpc", () => {
       now += 49;
       vi.advanceTimersByTime(49);
       await waitForTick();
-      expect(hits).toEqual([["other host", 0]]);
+      expect(hits).toEqual([["other host", 1_000]]);
       now += 1;
       vi.advanceTimersByTime(1);
       await waitForTick();
       expect(hits).toEqual([
-        ["other host", 0],
-        ["same host", 500],
+        ["other host", 1_000],
+        ["same host", 1_500],
       ]);
     } finally {
       controller.abort();
@@ -149,6 +150,29 @@ test("bounded RPC stops hanging reads and clears a completed read's timer", asyn
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     never.resolve("cleanup");
+    vi.useRealTimers();
+  }
+});
+
+test("bounded RPC preserves both synchronous and asynchronous provider errors", async () => {
+  vi.useFakeTimers();
+  const failure = new Error("provider disconnected");
+  try {
+    const outcomes: unknown[] = [];
+    void boundedRpc(() => {
+      throw failure;
+    }, 2_000).then(
+      (value) => outcomes.push(value),
+      (error: unknown) => outcomes.push(error),
+    );
+    void boundedRpc(() => Promise.reject(failure), 2_000).then(
+      (value) => outcomes.push(value),
+      (error: unknown) => outcomes.push(error),
+    );
+    for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    expect(outcomes).toEqual([failure, failure]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
     vi.useRealTimers();
   }
 });

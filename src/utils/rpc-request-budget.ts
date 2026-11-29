@@ -74,7 +74,7 @@ export async function backgroundRpc<T>(
       signal.throwIfAborted();
       if (lane.cooldown > Date.now())
         throw new RpcRetryLaterError("Recovery RPC is cooling down", lane.cooldown);
-      while (foregroundRequests > 0 || lane.next > Date.now()) {
+      while (Date.now() < lane.next || foregroundRequests > 0) {
         await delay(Math.max(10, Math.min(50, lane.next - Date.now())), signal);
       }
       signal.throwIfAborted();
@@ -91,15 +91,11 @@ export async function backgroundRpc<T>(
 export async function boundedRpc<T>(request: () => Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      request(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("RPC request timed out")),
-          Math.max(1, timeoutMs),
-        );
-      }),
-    ]);
+    const response = Promise.resolve(request());
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    timer = setTimeout(() => reject(new Error("RPC request timed out")), Math.max(1, timeoutMs));
+    void response.then(resolve, reject);
+    return await promise;
   } finally {
     clearTimeout(timer);
   }

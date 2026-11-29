@@ -1,3 +1,5 @@
+import { spyOn } from "bun:test";
+
 /**
  * Collapses every `setTimeout` delay to 0ms so retry/backoff/poll sleeps in the
  * code under test do not burn wall-clock time. Callbacks still run
@@ -19,3 +21,11 @@ export const stubInstantTimers = () => {
     },
   };
 };
+export function mockDateNowWithReadLimit(readNow: () => number, maxReads = 1_000) {
+  let reads = 0;
+  return spyOn(Date, "now").mockImplementation(() => {
+    reads += 1;
+    if (reads > maxReads) throw new Error("Polling exceeded the fake clock read limit");
+    return readNow();
+  });
+}
