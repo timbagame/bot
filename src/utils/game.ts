@@ -6470,60 +6470,46 @@ export class GameManager {
     // This ensures /games and /lb show matching numbers
     const playerStats = this.gameDb.getPlayerGlobalStats(telegramIdStr);
 
-    let wonUsd = 0;
-    let lostUsd = 0;
-
-    // Convert won amounts to USD
-    if (playerStats?.wonAmountByToken) {
-      for (const [tokenMint, wonAmount] of Object.entries(playerStats.wonAmountByToken)) {
-        if (wonAmount <= 0) continue;
-        try {
-          let decimals = 9;
-          try {
-            const meta = await this.wallet.getTokenMetadata(tokenMint);
-            if (meta?.decimals != null) decimals = meta.decimals;
-          } catch {
-            /* ignore */
-          }
-
-          const priceResult = await getUsdPrice({
-            tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
-          });
-          if (priceResult?.price && priceResult.price > 0) {
-            const divisor = Math.pow(10, decimals);
-            wonUsd += (wonAmount / divisor) * priceResult.price;
-          }
-        } catch {
-          /* ignore */
-        }
+    // Use one valuation per mint so a quote change cannot create a profit or loss.
+    const quotes = new Map<string, { price: number; divisor: number } | null>();
+    const readQuote = async (tokenMint: string) => {
+      let decimals = 9;
+      try {
+        const meta = await this.wallet.getTokenMetadata(tokenMint);
+        decimals = meta?.decimals ?? decimals;
+      } catch {
+        // Keep the default units if metadata is unavailable.
       }
-    }
 
-    // Convert lost amounts to USD
-    if (playerStats?.lostAmountByToken) {
-      for (const [tokenMint, lostAmount] of Object.entries(playerStats.lostAmountByToken)) {
-        if (lostAmount <= 0) continue;
-        try {
-          let decimals = 9;
-          try {
-            const meta = await this.wallet.getTokenMetadata(tokenMint);
-            if (meta?.decimals != null) decimals = meta.decimals;
-          } catch {
-            /* ignore */
-          }
-
-          const priceResult = await getUsdPrice({
-            tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
-          });
-          if (priceResult?.price && priceResult.price > 0) {
-            const divisor = Math.pow(10, decimals);
-            lostUsd += (lostAmount / divisor) * priceResult.price;
-          }
-        } catch {
-          /* ignore */
-        }
+      try {
+        const lookup = await getUsdPrice({
+          tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
+        });
+        const price = lookup?.price;
+        return typeof price === "number" && Number.isFinite(price) && price > 0
+          ? { price, divisor: Math.pow(10, decimals) }
+          : null;
+      } catch {
+        return null;
       }
-    }
+    };
+
+    const totalUsd = async (amounts: Readonly<Record<string, number>> | undefined) => {
+      let total = 0;
+      for (const [tokenMint, amount] of Object.entries(amounts ?? {})) {
+        if (amount <= 0) continue;
+        let quote = quotes.get(tokenMint);
+        if (quote === undefined) {
+          quote = await readQuote(tokenMint);
+          quotes.set(tokenMint, quote);
+        }
+        if (quote) total += (amount / quote.divisor) * quote.price;
+      }
+      return total;
+    };
+
+    const wonUsd = await totalUsd(playerStats?.wonAmountByToken);
+    const lostUsd = await totalUsd(playerStats?.lostAmountByToken);
 
     return {
       won: {

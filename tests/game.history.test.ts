@@ -348,6 +348,34 @@ describe("getUserGamesHistory fallbacks", () => {
     expect(askedMints).toContain(WSOL_MINT);
     expect(askedMints).not.toContain("SOL");
   });
+
+  test("values equal wins and losses for the same mint with one shared quote", async () => {
+    const mint = "COIN_MINT";
+    const { gm } = await build({
+      games: [],
+      stats: {
+        wonAmountByToken: { [mint]: 500_000 },
+        lostAmountByToken: { [mint]: 500_000 },
+      },
+    });
+    priceSpy.mockResolvedValueOnce({ price: 2, identifier: mint, resolvedAt: 0 });
+    priceSpy.mockResolvedValueOnce({ price: 3, identifier: mint, resolvedAt: 1 });
+
+    const result = await gm.getUserGamesHistory(CTX, 12345n);
+    expect(result.won.totalUsd).toBe(1);
+    expect(result.lost.totalUsd).toBe(1);
+    expect(priceSpy.mock.calls).toEqual([[{ tokenMint: mint }]]);
+  });
+
+  test("does not put an unrepresentable quote in the history dollar totals", async () => {
+    const mint = "COIN_MINT";
+    const { gm } = await build({ games: [], stats: { wonAmountByToken: { [mint]: 500_000 } } });
+    priceSpy.mockResolvedValue({ price: Infinity, identifier: mint, resolvedAt: 0 });
+
+    const result = await gm.getUserGamesHistory(CTX, 12345n);
+    expect(result.won.totalUsd).toBe(0);
+    expect(result.lost.totalUsd).toBe(0);
+  });
 });
 
 describe("formatGamesHeader and formatGamesMessage", () => {
