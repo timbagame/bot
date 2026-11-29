@@ -125,9 +125,14 @@ export class EvmBotService {
     });
   }
   async step(action: EvmAction) {
-    const { raw: savedRaw, hash: savedHash } = action;
+    const { phase, raw: savedRaw, hash: savedHash } = action;
     const body = JSON.parse(action.body) as ActionBody;
-    if (savedRaw !== null || savedHash !== null) {
+    if (
+      phase === "approval" ||
+      phase === "transaction" ||
+      savedRaw !== null ||
+      savedHash !== null
+    ) {
       if (!savedRaw || !savedHash) throw new Error("Incomplete saved EVM transaction");
       const receipt = await this.client
         .getTransactionReceipt({ hash: savedHash })
@@ -156,7 +161,7 @@ export class EvmBotService {
         this.store.update(action);
         return;
       }
-      if (action.phase === "approval") {
+      if (phase === "approval") {
         if (!body.token || body.approvalAmount === undefined)
           throw new Error("Missing durable approval context");
         const wallet = this.wallet(action.user);

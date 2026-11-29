@@ -38,16 +38,19 @@ const transaction = (raw: EvmAction["raw"], hash: EvmAction["hash"]): EvmAction 
 });
 
 test.each([
-  ["missing hash", "0x11", null],
-  ["missing bytes", null, "0x22"],
+  ["missing hash", "transaction", "0x11", null],
+  ["missing bytes", "transaction", null, "0x22"],
+  ["no transaction bytes or hash", "transaction", null, null],
+  ["no approval bytes or hash", "approval", null, null],
+  ["unexpected saved bytes in a new action", "new", "0x11", null],
 ] as const)(
-  "does not start a new action when a saved transaction has %s",
-  async (_label, raw, hash) => {
+  "does not start a new action when the saved state has %s",
+  async (_label, phase, raw, hash) => {
     const wallet = spyOn(service, "wallet").mockImplementation(() => {
       throw new Error("Unexpected wallet initialization");
     });
     try {
-      const action = transaction(raw, hash);
+      const action = { ...transaction(raw, hash), phase };
       store.add(action);
       await expect(service.step(action)).rejects.toThrow("Incomplete saved EVM transaction");
       expect(wallet).not.toHaveBeenCalled();
