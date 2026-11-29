@@ -113,6 +113,39 @@ describe("backgroundRpc", () => {
       vi.useRealTimers();
     }
   });
+
+  test("does not spin on a lane that will unlock in one millisecond", async () => {
+    vi.useFakeTimers();
+    let now = 1_000;
+    const clock = mockDateNowWithReadLimit(() => now);
+    const controller = new AbortController();
+    const endpoint = "https://near-budget-boundary.test/rpc";
+    const hits: number[] = [];
+    const flush = async () => {
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    };
+    try {
+      await backgroundRpc(endpoint, controller.signal, async () => undefined);
+      now = 1_499;
+      void backgroundRpc(endpoint, controller.signal, async () => {
+        hits.push(now);
+      }).catch((error: unknown) => error);
+      await flush();
+      now = 1_500;
+      vi.advanceTimersByTime(1);
+      await flush();
+      expect(hits).toEqual([]);
+      now = 1_509;
+      vi.advanceTimersByTime(9);
+      await flush();
+      expect(hits).toEqual([1_509]);
+    } finally {
+      controller.abort();
+      await flush();
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
 
 test.each([

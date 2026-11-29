@@ -1,4 +1,5 @@
-import { expect, test, vi } from "bun:test";
+import { expect, spyOn, test, vi } from "bun:test";
+import { getEventListeners } from "node:events";
 import { backgroundRpc, foregroundRpc, noteRpcRateLimit } from "../src/utils/rpc-request-budget";
 import { mockDateNowWithReadLimit } from "./helpers/timers";
 
@@ -62,15 +63,113 @@ test("aborting while background work waits for foreground traffic rejects withou
     await flushTasks();
     expect(outcomes).toEqual([]);
     expect(vi.getTimerCount()).toBe(1);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
     controller.abort(reason);
     await flushTasks();
     expect(outcomes).toEqual([reason]);
     expect(vi.getTimerCount()).toBe(0);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   } finally {
     controller.abort();
     gate.resolve();
     await foreground;
     now.mockRestore();
     vi.useRealTimers();
+  }
+});
+
+test.each([
+  ["released", true],
+  ["still busy", false],
+] as const)(
+  "aborting at the end of a delay works when foreground traffic is %s",
+  async (_label, releaseForeground) => {
+    vi.useFakeTimers();
+    const now = mockDateNowWithReadLimit(() => 1_000);
+    const gate = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    const reason = new Error("cancelled at the end of the delay");
+    const outcomes: unknown[] = [];
+    const foreground = foregroundRpc(() => gate.promise);
+    const removeEventListener = controller.signal.removeEventListener.bind(controller.signal);
+    const cleanup = spyOn(controller.signal, "removeEventListener").mockImplementation(
+      (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: EventListenerOptions | boolean,
+      ) => {
+        removeEventListener(type, listener, options);
+        if (type === "abort") controller.abort(reason);
+      },
+    );
+    try {
+      void backgroundRpc(
+        "https://abort-after-delay.test/rpc",
+        controller.signal,
+        async () => "called",
+      ).then(
+        (result) => outcomes.push(result),
+        (error: unknown) => outcomes.push(error),
+      );
+      await flushTasks();
+      expect(vi.getTimerCount()).toBe(1);
+      if (releaseForeground) {
+        gate.resolve();
+        await foreground;
+      }
+
+      vi.advanceTimersByTime(10);
+      await flushTasks();
+      expect(outcomes).toEqual([reason]);
+    } finally {
+      controller.abort();
+      gate.resolve();
+      await foreground;
+      cleanup.mockRestore();
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a cooling host rejects a background request even while foreground work is held", async () => {
+  vi.useFakeTimers();
+  const clock = mockDateNowWithReadLimit(() => 1_000);
+  const gate = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  const endpoint = "https://cooldown-before-wait.test/rpc";
+  const outcomes: unknown[] = [];
+  const foreground = foregroundRpc(() => gate.promise);
+  try {
+    noteRpcRateLimit(endpoint, "10");
+    void backgroundRpc(endpoint, controller.signal, async () => "called").then(
+      (result) => outcomes.push(result),
+      (error: unknown) => outcomes.push(error),
+    );
+    await flushTasks();
+    expect(outcomes).toEqual([expect.objectContaining({ retryAt: 11_000 })]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    controller.abort();
+    gate.resolve();
+    await foreground;
+    clock.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test("a request already cancelled reports the abort even when the host is cooling down", async () => {
+  const clock = mockDateNowWithReadLimit(() => 1_000);
+  const controller = new AbortController();
+  const endpoint = "https://abort-before-cooldown.test/rpc";
+  const reason = new Error("already cancelled");
+  try {
+    noteRpcRateLimit(endpoint, "10");
+    controller.abort(reason);
+    await expect(backgroundRpc(endpoint, controller.signal, async () => "called")).rejects.toBe(
+      reason,
+    );
+  } finally {
+    clock.mockRestore();
   }
 });
