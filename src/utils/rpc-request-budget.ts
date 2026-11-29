@@ -27,7 +27,7 @@ export function noteRpcRateLimit(
   now = Date.now(),
 ): number {
   const seconds = retryAfter == null ? NaN : Number(retryAfter);
-  const date = retryAfter == null ? NaN : Date.parse(retryAfter);
+  const date = Date.parse(retryAfter ?? "");
   const fallback = now + 5_000;
   const requestedRetryAt = Number.isFinite(seconds)
     ? now + Math.max(1, seconds) * 1000
