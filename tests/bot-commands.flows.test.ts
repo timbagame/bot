@@ -32,6 +32,7 @@ let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
 let savedTokenManager: any;
 let parseResult: any;
+let parseAmount: ReturnType<typeof mock>;
 
 beforeEach(async () => {
   USER += 1;
@@ -52,8 +53,9 @@ beforeEach(async () => {
       tokenWasSpecified: true,
     },
   };
+  parseAmount = mock(async () => parseResult);
   botModule.__test_setTokenManager({
-    parseAmount: async () => parseResult,
+    parseAmount,
     resolveSwapToken: async (mint: string) => ({
       token_mint: mint,
       token_ticker: "BONK",
@@ -137,6 +139,13 @@ describe("/withdraw", () => {
 
     await withdraw(`${recipient} 2 SOL`);
 
+    // SOL is not a game token, so the amount is read like a tip, not a bet.
+    expect(parseAmount.mock.calls[0]).toEqual([
+      ["/withdraw", recipient, "2", "SOL"],
+      2,
+      USER,
+      "tip",
+    ]);
     expect((transferSol.mock.calls[0] as any[])[2]).toBe(2 * LAMPORTS);
     expect(lastText()).toContain("✅ Withdrawal of 2 SOL sent");
   });
