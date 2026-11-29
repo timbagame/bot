@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test";
 import {
   confirmTransactionWithRecovery,
   getConfirmationRetryDelays,
@@ -57,6 +57,93 @@ describe("getConfirmationRetryDelays", () => {
 });
 
 describe("confirmTransactionWithRecovery", () => {
+  test.each([
+    ["absent RPC result", undefined],
+    ["null RPC result", null],
+    ["missing value field", {}],
+    ["empty status list", { value: [] }],
+  ] as const)(
+    "treats %s as pending without claiming success or throwing a type error",
+    async (_label, response) => {
+      const failure = timeout();
+      const history = mock(async (_signatures: string[], _config: unknown) => response);
+      const wallet = {
+        confirmTransaction: async () => {
+          throw failure;
+        },
+        getConnection: () => ({ getSignatureStatuses: history }),
+      } as unknown as Parameters<typeof confirmTransactionWithRecovery>[0]["wallet"];
+      await expect(
+        confirmTransactionWithRecovery({
+          wallet,
+          initialSignature: "pending-signature",
+          operationLabel: "Cancel",
+          retryDelays: [0],
+        }),
+      ).rejects.toBe(failure);
+      expect(history.mock.calls).toEqual([
+        [["pending-signature"], { searchTransactionHistory: true }],
+      ]);
+      expect(failure.cause).toMatchObject({
+        message: "Transaction pending-signature still pending after retry 1",
+      });
+    },
+  );
+
+  test("does not wait or attach recovery errors when explicitly asked not to retry", async () => {
+    const failure = timeout();
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw failure;
+      },
+    });
+    const probe = mock(async () => true);
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "unconfirmed",
+        operationLabel: "Join",
+        retryDelays: [],
+        probes: [{ check: probe, label: "skip this" }],
+      }),
+    ).rejects.toBe(failure);
+    expect(probe).not.toHaveBeenCalled();
+    expect(statusCalls).toEqual([]);
+    expect(Object.hasOwn(failure, "recoveryErrors")).toBe(false);
+  });
+
+  test("waits for the configured delay before checking transaction history", async () => {
+    vi.useFakeTimers();
+    try {
+      const { wallet, statusCalls } = makeWallet({
+        confirm: async () => {
+          throw timeout();
+        },
+        statuses: () => ({ confirmationStatus: "confirmed" }),
+      });
+      const outcomes: unknown[] = [];
+      void confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "waiting",
+        operationLabel: "Join",
+        retryDelays: [12],
+      }).then(
+        (signature) => outcomes.push(signature),
+        (error: unknown) => outcomes.push(error),
+      );
+      await Promise.resolve();
+      vi.advanceTimersByTime(11);
+      for (let step = 0; step < 6; step += 1) await Promise.resolve();
+      expect(statusCalls).toEqual([]);
+      vi.advanceTimersByTime(1);
+      for (let step = 0; step < 9; step += 1) await Promise.resolve();
+      expect(statusCalls).toEqual(["waiting"]);
+      expect(outcomes).toEqual(["waiting"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("returns the original signature when it confirms", async () => {
     const { wallet } = makeWallet({});
     const logger = mock(() => {});

@@ -72,7 +72,9 @@ export const createExpiredGameScanner = (deps: ExpiredGameScanDeps) => {
     try {
       const accounts = await api.fetchMultiple(candidates.map((candidate) => candidate.gamePda));
       candidates.forEach((candidate, index) => {
-        loaded.set(candidate.game.game_address, accounts[index] ?? null);
+        const account = accounts[index];
+        // Only an explicit null reports absence. Retry omitted entries individually.
+        if (account !== undefined) loaded.set(candidate.game.game_address, account);
       });
     } catch (error) {
       console.warn("Batch expired-game lookup failed; checking games individually:", error);

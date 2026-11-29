@@ -3,6 +3,7 @@ import {
   __test_clearPriceServiceCache,
   rememberPriceLookup,
   getUsdPrice,
+  getCachedPriceLookup,
 } from "../src/utils/price-service";
 import * as priceModule from "../src/utils/prices";
 import { WSOL_MINT } from "../src/utils/token-registry";
@@ -94,6 +95,36 @@ describe("token price cache", () => {
 
       expect(resolved?.price).toBe(0.97);
       expect(live).toHaveBeenCalledTimes(1);
+    });
+
+    test("uses a hint at the exact age boundary and refreshes it one millisecond later", async () => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+      const live = vi.spyOn(priceModule, "resolveTokenPriceUSD").mockResolvedValue({
+        price: 0.93,
+        identifier: USDC,
+      });
+      const atBoundary = await getUsdPrice({ tokenMint: USDC, hint: hint({ resolvedAt: 40_000 }) });
+      expect(atBoundary).toMatchObject({ price: 1.25, resolvedAt: 40_000 });
+      expect(live).not.toHaveBeenCalled();
+      __test_clearPriceServiceCache();
+      clock.mockReturnValue(100_001);
+      expect(
+        await getUsdPrice({ tokenMint: USDC, hint: hint({ resolvedAt: 40_000 }) }),
+      ).toMatchObject({ price: 0.93, resolvedAt: 100_001 });
+      expect(live).toHaveBeenCalledTimes(1);
+    });
+
+    test("does not cache a hint under a blank mint or invent a fresh timestamp", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(1_000);
+      const lookup = hint({ resolvedAt: 0 });
+      expect(rememberPriceLookup(lookup, { tokenMint: "  " })).toMatchObject({
+        resolvedAt: 0,
+        tokenMint: USDC,
+      });
+      expect(getCachedPriceLookup({ tokenMint: "  " })).toBeNull();
+      expect(getCachedPriceLookup({ tokenMint: USDC })).toBeNull();
+      expect(await getUsdPrice({ tokenMint: "  ", hint: lookup })).toMatchObject({ resolvedAt: 0 });
+      expect(getCachedPriceLookup({ tokenMint: USDC })).toBeNull();
     });
 
     test("a hint with a mint answers a request without one", async () => {

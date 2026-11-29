@@ -18,35 +18,15 @@ const normalize = (value?: string | null): string | null => {
   return trimmed;
 };
 
-const buildCacheKeys = (request: PriceLookupRequest): string[] => {
-  const keys = new Set<string>();
-  const normalizedMint = normalize(request.tokenMint);
-
-  if (normalizedMint) {
-    keys.add(normalizedMint);
-  }
-
-  return Array.from(keys.values());
-};
-
 const isHintFresh = (hint: CachedPriceLookup): boolean => {
   const now = Date.now();
   return now - hint.resolvedAt <= TOKEN_PRICE_CACHE_TTL_MS;
 };
 
 const matchesRequest = (hint: CachedPriceLookup, request: PriceLookupRequest): boolean => {
-  const keys = buildCacheKeys(request);
-  const hintKeys = new Set(
-    buildCacheKeys({
-      tokenMint: hint.tokenMint,
-    }),
-  );
-
-  if (keys.length === 0) {
-    return hintKeys.size > 0;
-  }
-
-  return keys.some((key) => hintKeys.has(key));
+  const requestMint = normalize(request.tokenMint);
+  const hintMint = normalize(hint.tokenMint);
+  return hintMint !== null && (requestMint === null || requestMint === hintMint);
 };
 
 export function rememberPriceLookup(
@@ -59,23 +39,15 @@ export function rememberPriceLookup(
     resolvedAt: (lookup as CachedPriceLookup).resolvedAt ?? Date.now(),
   };
 
-  const keys = buildCacheKeys(request);
-  for (const key of keys) {
-    priceCache.setWithTTL(key, entry);
-  }
+  const key = normalize(request.tokenMint);
+  if (key !== null) priceCache.setWithTTL(key, entry);
 
   return entry;
 }
 
 export function getCachedPriceLookup(request: PriceLookupRequest): CachedPriceLookup | null {
-  const keys = buildCacheKeys(request);
-  for (const key of keys) {
-    const cached = priceCache.get(key);
-    if (cached) {
-      return cached;
-    }
-  }
-  return null;
+  const key = normalize(request.tokenMint);
+  return key === null ? null : (priceCache.get(key) ?? null);
 }
 
 const maybeUseHint = (

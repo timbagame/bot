@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { Keypair } from "../src/utils/solana";
@@ -12,11 +12,12 @@ import {
 } from "../src/utils/keypairs";
 
 const dir = mkdtempSync(join(tmpdir(), "keypairs-test-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const writeKeypair = async (name: string) => {
   const keypair = await Keypair.generate();
   const file = join(dir, name);
-  writeFileSync(file, JSON.stringify(Array.from(keypair.secretKey)));
+  writeFileSync(file, JSON.stringify(Array.from(keypair.secretKey)), { mode: 0o600 });
   return { keypair, file };
 };
 
@@ -109,6 +110,24 @@ describe("resolveKeypairFromEnv", () => {
     await expect(resolveKeypairFromEnv("TEST_KEYPAIR_PATH", fallback, "Role")).rejects.toThrow(
       `Role: failed to load keypair from ${join(dir, "nope.json")}`,
     );
+  });
+
+  test("keeps the JSON parsing error as a cause when adding the operator role and path", async () => {
+    const file = join(dir, "broken-config.json");
+    writeFileSync(file, "not JSON");
+    process.env["TEST_KEYPAIR_PATH"] = file;
+    const fallback = await Keypair.generate();
+    const result = await resolveKeypairFromEnv(
+      "TEST_KEYPAIR_PATH",
+      fallback,
+      "Fixture payer",
+    ).catch((error: unknown) => error);
+    expect(result).toBeInstanceOf(Error);
+    const failure = result as Error;
+    expect(failure.message).toContain(`Fixture payer: failed to load keypair from ${file}`);
+    expect(failure.cause).toBeInstanceOf(Error);
+    expect((failure.cause as Error).cause).toBeInstanceOf(SyntaxError);
+    expect(logSpy).not.toHaveBeenCalled();
   });
 });
 

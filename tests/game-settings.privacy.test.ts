@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { resolveAdvancedOptions, resolveGamePrivacy } from "../src/utils/game-settings";
+import {
+  clampMinPlayers,
+  clampTimeoutSeconds,
+  resolveAdvancedOptions,
+  resolveGamePrivacy,
+} from "../src/utils/game-settings";
 import type { ChatGameSettings } from "../src/types";
 
 const chat = (privacy: Partial<ChatGameSettings>): ChatGameSettings => ({
@@ -98,5 +103,32 @@ describe("resolveAdvancedOptions privacy", () => {
     expect(resolveAdvancedOptions("coinflip", 2, undefined, undefined, settings).isPrivate).toBe(
       false,
     );
+  });
+});
+
+describe("game limits", () => {
+  test.each([
+    ["coinflip", 9, 8, 4, 4],
+    ["coinflip", 9, 4, 8, 4],
+    ["coinflip", 9, 8, 0, 2],
+    ["coinflip", 2.5, 8, 4, 3],
+    ["giveaway", 0, 8, 4, 1],
+    ["giveaway", NaN, 8, undefined, 1],
+  ] as const)(
+    "keeps a %s player minimum of %p within %p/%p",
+    (kind, requested, max, limit, expected) => {
+      expect(clampMinPlayers(kind, requested, max, limit)).toBe(expected);
+    },
+  );
+
+  test.each([
+    [undefined, 3_600],
+    [NaN, 3_600],
+    [0, 300],
+    [299.9, 300],
+    [360.5, 361],
+    [86_401, 86_400],
+  ])("clamps a timeout of %p seconds to %p", (requested, expected) => {
+    expect(clampTimeoutSeconds(requested)).toBe(expected);
   });
 });
