@@ -106,6 +106,32 @@ test.each([
   }
 });
 
+test.each([undefined, "", " \t ", "0", "-1", "invalid", "Infinity"])(
+  "ignores a non-positive or absent age override (%p)",
+  async (value) => {
+    const now = 1_700_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now * 1_000);
+    const next = mock(async () => {});
+    const answer = mock(async () => true);
+    try {
+      if (value !== undefined) {
+        process.env["MAX_UPDATE_AGE_SEC"] = value;
+        process.env["MAX_MESSAGE_AGE_SEC"] = value;
+      }
+      for (const age of [60, 61]) {
+        await recentUpdateGuard(
+          { message: { date: now - age }, answerCallbackQuery: answer } as unknown as Context,
+          next,
+        );
+      }
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(answer).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
 test.each([
   ["editedMessage", "edit_date"],
   ["channelPost", "date"],

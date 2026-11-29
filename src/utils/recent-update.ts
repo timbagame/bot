@@ -24,21 +24,13 @@ function getUpdateUnixSeconds(ctx: Context): number | null {
 }
 
 function resolveMaxAgeSec(ctx: Context): number {
-  const legacyOverride = process.env["MAX_UPDATE_AGE_SEC"];
-  if (legacyOverride) {
-    const parsed = Number(legacyOverride);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
+  const legacyOverride = Number(process.env["MAX_UPDATE_AGE_SEC"]);
+  if (Number.isFinite(legacyOverride) && legacyOverride > 0) return legacyOverride;
 
-  const isCallback = Boolean((ctx as any).callbackQuery);
+  const isCallback = Boolean(ctx.callbackQuery);
   const envKey = isCallback ? "MAX_CALLBACK_AGE_SEC" : "MAX_MESSAGE_AGE_SEC";
-  const envValue = process.env[envKey];
-  if (envValue) {
-    const parsed = Number(envValue);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
+  const ageOverride = Number(process.env[envKey]);
+  if (Number.isFinite(ageOverride) && ageOverride > 0) return ageOverride;
 
   return isCallback ? DEFAULT_MAX_CALLBACK_AGE_SEC : DEFAULT_MAX_MESSAGE_AGE_SEC;
 }
