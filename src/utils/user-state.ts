@@ -19,19 +19,15 @@ const pendingTransactions = new Map<string, GenericState>();
 
 const buildNamespacedKey = (namespace: string, key: string): string => `${namespace}:${key}`;
 
-const stripTimestamp = <T>(state?: GenericState): T | undefined => {
-  if (!state) {
-    return undefined;
-  }
-
+const stripTimestamp = <T>(state: GenericState): T => {
   const rest = { ...state };
   Reflect.deleteProperty(rest, "timestamp");
   return rest as T;
 };
 
 const getNamespacedState = <T>(namespace: string, key: string, clear = false): T | undefined => {
-  const raw = getUserState<T & { timestamp: number }>(buildNamespacedKey(namespace, key), clear);
-  return stripTimestamp<T>(raw as unknown as GenericState | undefined);
+  const raw = getUserState<GenericState>(buildNamespacedKey(namespace, key), clear);
+  return raw === undefined ? undefined : stripTimestamp<T>(raw);
 };
 
 const setNamespacedState = <T>(namespace: string, key: string, state: T): void => {
@@ -135,7 +131,7 @@ export const upsertGameSetupSession = (
 
   const next: GameSetupSessionState = {
     ...DEFAULT_GAME_SETUP_SESSION,
-    ...(existing ?? {}),
+    ...existing,
     ...updates,
   };
 
@@ -195,7 +191,7 @@ export const findInputSession = (
     }
     const session = stripTimestamp<InputSessionState>(value);
     const key = namespacedKey.slice(prefix.length);
-    if (session && predicate(key, session) && (!latest || value.timestamp >= latest.timestamp)) {
+    if (predicate(key, session) && (!latest || value.timestamp >= latest.timestamp)) {
       latest = { key, session, timestamp: value.timestamp };
     }
   }
@@ -250,10 +246,7 @@ const listNamespaceEntries = <T>(namespace: string): Array<[string, T]> => {
       continue;
     }
 
-    const stripped = stripTimestamp<T>(value);
-    if (stripped) {
-      results.push([key.slice(prefix.length), stripped]);
-    }
+    results.push([key.slice(prefix.length), stripTimestamp<T>(value)]);
   }
 
   return results;
