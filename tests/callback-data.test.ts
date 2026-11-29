@@ -95,6 +95,59 @@ test("includes the exact 64-byte Telegram boundary", () => {
   expect(callback.isCallbackSafeLength("")).toBe(false);
 });
 
+test("keeps already-sent game buttons compatible with the current bot", () => {
+  const input = { gameType: "giveaway" as const, amount: "1.25", creatorId: "42", players: 35 };
+  const confirm = { ...input, timeoutSeconds: 600, minPlayers: 1, isPrivate: true };
+  const timeout = { ...input, deltaMinutes: -1 };
+  const minimum = { ...input, deltaPlayers: 1 };
+  const visibility = { ...input, isPrivate: false };
+  const amount = { gameType: input.gameType, amount: input.amount, creatorId: input.creatorId };
+
+  expect(callback.encodeGameConfirmPayload(confirm)).toBe("cg|g|2:3h|z|go|1|1|n16");
+  expect(callback.decodeGameConfirmPayload("cg|g|2:3h|z|go|1|1|n16")).toEqual(confirm);
+  expect(callback.encodeTimeoutChangePayload(timeout)).toBe("ct|g|2:3h|z|-1|n16");
+  expect(callback.decodeTimeoutChangePayload("ct|g|2:3h|z|-1|n16")).toEqual(timeout);
+  expect(callback.encodeMinPlayersChangePayload(minimum)).toBe("cm|g|2:3h|z|1|n16");
+  expect(callback.decodeMinPlayersChangePayload("cm|g|2:3h|z|1|n16")).toEqual(minimum);
+  expect(callback.encodeVisibilityPayload(visibility)).toBe("cv|g|2:3h|z|0|n16");
+  expect(callback.decodeVisibilityPayload("cv|g|2:3h|z|0|n16")).toEqual(visibility);
+  expect(callback.encodePlayersSelectionPayload(input)).toBe("gp|g|2:3h|z|n16");
+  expect(callback.decodePlayersSelectionPayload("gp|g|2:3h|z|n16")).toEqual(input);
+  expect(callback.encodeAmountSelectionPayload(amount)).toBe("ga|g|2:3h|n16");
+  expect(callback.decodeAmountSelectionPayload("ga|g|2:3h|n16")).toEqual(amount);
+  expect(callback.encodeCustomPlayersPayload(amount)).toBe("gcp|g|2:3h|n16");
+  expect(callback.decodeCustomPlayersPayload("gcp|g|2:3h|n16")).toEqual(amount);
+});
+
+test.each([
+  ["zero", 0, "0", 0],
+  ["negative zero", -0, "0", 0],
+  ["round up", 1.5, "2", 2],
+  ["upper safe integer", 9_007_199_254_740_991, "2gosa7pa2gv", 9_007_199_254_740_991],
+] as const)("encodes the expected player count for %s", (_label, count, encoded, rounded) => {
+  const input = { gameType: "coinflip" as const, amount: "0", creatorId: "0", players: count };
+  expect(callback.encodePlayersSelectionPayload(input)).toBe(`gp|c|0:0|${encoded}|n0`);
+  const decoded = callback.decodePlayersSelectionPayload(`gp|c|0:0|${encoded}|n0`);
+  expect(decoded?.players).toBe(rounded);
+  expect(decoded?.amount).toBe("0");
+  expect(decoded?.creatorId).toBe("0");
+});
+
+test.each([
+  ["negative", -1],
+  ["negative fraction", -0.1],
+  ["not a number", NaN],
+  ["infinite", Infinity],
+  ["outside the safe integer range", Number.MAX_SAFE_INTEGER + 1],
+] as const)("rejects a %s unsigned player count", (_label, count) => {
+  expect(callback.encodePlayersSelectionPayload({ ...base, players: count })).toBeNull();
+});
+
+test.each(["", "2"])("rejects an unknown visibility field '%s'", (value) => {
+  expect(callback.decodeGameConfirmPayload(`cg|g|2:3h|z|go|1|${value}|n16`)).toBeNull();
+  expect(callback.decodeVisibilityPayload(`cv|g|2:3h|z|${value}|n16`)).toBeNull();
+});
+
 test("round-trips Unicode creator IDs as text", () => {
   const payload = { ...base, gameType: "giveaway" as const, amount: "7", creatorId: "club-é-🟢" };
   expect(

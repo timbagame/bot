@@ -183,7 +183,7 @@ export const decodeGameConfirmPayload = (
   const players = decodeUnsigned(parts[3]);
   const timeoutSeconds = decodeUnsigned(parts[4]);
   const minPlayers = decodeUnsigned(parts[5]);
-  const isPrivate = parts[6] === "1";
+  const visibility = parts[6];
   const creatorId = decodeCreatorId(parts[7]);
 
   if (
@@ -192,6 +192,7 @@ export const decodeGameConfirmPayload = (
     players === null ||
     timeoutSeconds === null ||
     minPlayers === null ||
+    (visibility !== "0" && visibility !== "1") ||
     !creatorId
   ) {
     return null;
@@ -203,7 +204,7 @@ export const decodeGameConfirmPayload = (
     players,
     timeoutSeconds,
     minPlayers,
-    isPrivate,
+    isPrivate: visibility === "1",
     creatorId,
   };
 };
@@ -296,10 +297,16 @@ export const decodeVisibilityPayload = (
   const gameType = fromGameTypeCode(parts[1]);
   const amount = decodeAmount(parts[2]);
   const players = decodeUnsigned(parts[3]);
-  const isPrivate = parts[4] === "1";
+  const visibility = parts[4];
   const creatorId = decodeCreatorId(parts[5]);
 
-  if (!gameType || amount === null || players === null || !creatorId) {
+  if (
+    !gameType ||
+    amount === null ||
+    players === null ||
+    (visibility !== "0" && visibility !== "1") ||
+    !creatorId
+  ) {
     return null;
   }
 
@@ -307,7 +314,7 @@ export const decodeVisibilityPayload = (
     gameType,
     amount,
     players,
-    isPrivate,
+    isPrivate: visibility === "1",
     creatorId,
   };
 };
