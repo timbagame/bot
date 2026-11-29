@@ -423,6 +423,7 @@ export class TokenManager {
             tokenDecimals = resolvedToken.decimals;
             resolvedTokenMint = resolvedToken.token_mint;
             resolvedTokenTicker = resolvedToken.token_ticker;
+            isSol = false; // An explicit token replaces the default's native SOL status.
 
             const requestedNativeSolByTicker =
               resolvedToken.isNativeSol && candidateLooksLikeTicker && candidateUpper === "SOL";

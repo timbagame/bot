@@ -427,6 +427,51 @@ describe("resolveGameTokenContext", () => {
     });
   });
 
+  test.each(["game", "tip"] as const)(
+    "an explicit USDC %s does not inherit a native SOL default",
+    async (context) => {
+      const tm = TokenManager.getInstance(createWalletStub(), "SOL", "SOL");
+
+      expect(await tm.resolveGameTokenContext(undefined, "USDC", context)).toEqual({
+        success: true,
+        tokenMint: USDC_MINT,
+        tokenTicker: "USDC",
+        decimals: 6,
+        isSol: false,
+        tokenWasSpecified: true,
+        requestedNativeSol: false,
+      });
+      expect(
+        await tm.parseAmount(["/amount", "1.25", "USDC"], 1, undefined, context),
+      ).toMatchObject({
+        success: true,
+        data: {
+          amount: 1_250_000,
+          formattedAmount: "1.25 USDC",
+          tokenMint: USDC_MINT,
+          isSol: false,
+        },
+      });
+    },
+  );
+
+  test.each([
+    ["game", "wrapped", WSOL_MINT, false],
+    ["tip", "native", "SOL", true],
+  ] as const)("an explicit SOL %s uses %s SOL", async (context, _kind, mint, isSol) => {
+    const tm = TokenManager.getInstance(createWalletStub(), "SOL", "SOL");
+
+    expect(await tm.resolveGameTokenContext(undefined, " SOL ", context)).toEqual({
+      success: true,
+      tokenMint: mint,
+      tokenTicker: "SOL",
+      decimals: 9,
+      isSol,
+      tokenWasSpecified: true,
+      requestedNativeSol: true,
+    });
+  });
+
   test("game token support without a chat default follows the contract policy", async () => {
     const tm = makeManager();
     await tm.addToken(UNKNOWN_MINT, "SIDE", 6);
