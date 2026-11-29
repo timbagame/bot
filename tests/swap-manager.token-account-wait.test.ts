@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "bun:test";
+import { describe, expect, spyOn, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { SwapManager } from "../src/utils/swap-manager";
 
@@ -15,6 +15,68 @@ const createSwapManager = (connection: any, walletOverrides: Record<string, any>
 };
 
 describe("SwapManager token-account setup wait", () => {
+  const account = { data: new Uint8Array() };
+  const keys = [new PublicKey("11111111111111111111111111111111"), new PublicKey(WSOL)];
+
+  test.each([
+    ["empty", []],
+    ["short", [account]],
+    ["sparse", Array<null>(2)],
+    ["missing entry", [account, undefined]],
+    ["null entry", [account, null]],
+    ["extra entry", [account, account, account]],
+  ] as const)("keeps polling after the %s account response", async (_case, incomplete) => {
+    const getMultipleAccountsInfo = vi.fn(
+      async (
+        _keys: PublicKey[],
+        _commitment: string,
+      ): Promise<readonly (typeof account | null | undefined)[]> => [account, account],
+    );
+    getMultipleAccountsInfo.mockResolvedValueOnce(incomplete);
+    const { sm, sleeps } = createSwapManager({ getMultipleAccountsInfo });
+
+    await sm["waitForTokenAccounts"](keys);
+
+    expect(getMultipleAccountsInfo.mock.calls).toEqual([
+      [keys, "confirmed"],
+      [keys, "confirmed"],
+    ]);
+    expect(sleeps).toEqual([250]);
+  });
+
+  test("stops a hung lookup at the 2-second visibility deadline", async () => {
+    vi.useFakeTimers();
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const pending = Promise.withResolvers<(typeof account)[]>();
+    const getMultipleAccountsInfo = vi.fn(() => pending.promise);
+    const { sm, sleeps } = createSwapManager({ getMultipleAccountsInfo });
+    const outcomes: unknown[] = [];
+    const flush = async () => {
+      for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
+    };
+    try {
+      void sm["waitForTokenAccounts"](keys).then(
+        () => outcomes.push("done"),
+        (error: unknown) => outcomes.push(error),
+      );
+      now.mockReturnValue(1_001_999);
+      vi.advanceTimersByTime(1_999);
+      await flush();
+      expect(outcomes).toEqual([]);
+      now.mockReturnValue(1_002_000);
+      vi.advanceTimersByTime(1);
+      await flush();
+      expect(outcomes).toEqual(["done"]);
+      expect(getMultipleAccountsInfo).toHaveBeenCalledTimes(1);
+      expect(sleeps).toEqual([]);
+    } finally {
+      pending.resolve([account, account]);
+      await flush();
+      now.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   test("stops polling as soon as the created accounts are visible", async () => {
     const created = (await Keypair.generate()).publicKey;
     let polls = 0;
