@@ -113,6 +113,28 @@ describe("WalletManager.getBlockchainTime cache", () => {
     await manager.getBlockchainTime();
     expect(slotCalls).toBe(2);
   });
+
+  test("refreshes exactly at five seconds and when the local clock goes back", async () => {
+    const clock = { now: 5_000_000 };
+    let reads = 0n;
+    const { manager } = createManager(
+      {
+        getSlot: async () => 42n,
+        getBlockTime: async () => 1_700_000_000n + 10n * ++reads,
+      },
+      clock,
+    );
+
+    expect(await manager.getBlockchainTime()).toBe(1_700_000_010);
+    expect(await manager.getBlockchainTime()).toBe(1_700_000_010);
+    clock.now = 5_004_999;
+    expect(await manager.getBlockchainTime()).toBe(1_700_000_014);
+    clock.now = 5_005_000;
+    expect(await manager.getBlockchainTime()).toBe(1_700_000_020);
+    clock.now = 5_004_999;
+    expect(await manager.getBlockchainTime()).toBe(1_700_000_030);
+    expect(reads).toBe(3n);
+  });
 });
 
 describe("WalletManager.getKeyPair async derivation", () => {

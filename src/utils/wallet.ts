@@ -3207,11 +3207,10 @@ export class WalletManager {
   private async fetchBlockchainTime(): Promise<number> {
     try {
       const slot = await this.connection.getSlot();
-      const blockTime = await this.connection.getBlockTime(slot);
-      if (!blockTime) {
+      const normalized = Number(await this.connection.getBlockTime(slot));
+      if (!Number.isSafeInteger(normalized) || normalized <= 0) {
         throw new Error("Could not get blockchain time");
       }
-      const normalized = Number(blockTime);
       this.blockchainTimeCache = { blockTime: normalized, fetchedAtMs: this.currentTimeMs() };
       return normalized;
     } catch (error) {
@@ -3225,15 +3224,12 @@ export class WalletManager {
     lastValidBlockHeight: number;
   }> {
     const now = Date.now();
-    if (
-      !forceFresh &&
-      this.blockhashCache &&
-      now - this.blockhashCache.timestamp < BLOCKHASH_CACHE_DURATION
-    ) {
-      return {
-        blockhash: this.blockhashCache.blockhash,
-        lastValidBlockHeight: this.blockhashCache.lastValidBlockHeight,
-      };
+    const cached = this.blockhashCache;
+    if (!forceFresh && cached) {
+      const age = now - cached.timestamp;
+      if (age >= 0 && age < BLOCKHASH_CACHE_DURATION) {
+        return { blockhash: cached.blockhash, lastValidBlockHeight: cached.lastValidBlockHeight };
+      }
     }
 
     await this.throttle("blockhash");

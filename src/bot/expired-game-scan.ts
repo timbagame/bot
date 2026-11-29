@@ -93,10 +93,9 @@ export const createExpiredGameScanner = (deps: ExpiredGameScanDeps) => {
       const cutoffMs = nowMs + deps.lookaheadMs;
       const processedAddresses: string[] = [];
       const blockTime = await deps.getBlockchainTime();
-      const currentTime =
-        typeof blockTime === "number" && Number.isFinite(blockTime) ? blockTime : undefined;
+      const currentTime = Number.isFinite(blockTime) ? blockTime : undefined;
       let batchCount = 0;
-      let expiringGames: GameData[] = [];
+      let expiringGames: GameData[];
 
       do {
         expiringGames = deps.getGamesExpiringBefore(cutoffMs, batchSize, processedAddresses);

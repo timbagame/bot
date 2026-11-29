@@ -52,16 +52,19 @@ describe("GameManager ensureWrappedSolBalance", () => {
     return gm;
   };
 
-  test("returns the current balances untouched when the WSOL balance already covers the stake", async () => {
-    const wrapSol = async () => {
-      throw new Error("should not wrap");
-    };
-    const gm = setup({ wrapSol });
+  test.each([1_000, 1_500])(
+    "does not wrap when %i WSOL already covers the stake",
+    async (balance) => {
+      const wrapSol = async () => {
+        throw new Error("should not wrap");
+      };
+      const gm = setup({ wrapSol });
 
-    const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 1_500, 777, "create");
+      const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, balance, 777, "create");
 
-    expect(result).toEqual({ success: true, tokenBalance: 1_500, solBalance: 777 });
-  });
+      expect(result).toEqual({ success: true, tokenBalance: balance, solBalance: 777 });
+    },
+  );
 
   describe("when the WSOL balance covers only part of the stake", () => {
     const CURRENT = 400;
@@ -167,6 +170,7 @@ describe("GameManager ensureWrappedSolBalance", () => {
       wrapSol: async () => "wrap-sig",
       getTokenBalance: async () => {
         tokenReads += 1;
+        if (tokenReads > 7) throw new Error("Unexpected eighth WSOL lookup");
         return 10;
       },
       getBalance: async () => 50_000,
@@ -201,7 +205,7 @@ describe("GameManager ensureWrappedSolBalance", () => {
     ).toBe(true);
   });
 
-  test("polls with the production backoff schedule outside the test environment", async () => {
+  test("uses the complete production backoff and accepts the exact stake and SOL reserve", async () => {
     const previousEnv = process.env.NODE_ENV;
     const timers = stubInstantTimers();
     let reads = 0;
@@ -209,17 +213,18 @@ describe("GameManager ensureWrappedSolBalance", () => {
       wrapSol: async () => "wrap-sig",
       getTokenBalance: async () => {
         reads += 1;
-        return reads >= 3 ? REQUIRED : 0;
+        if (reads > 7) throw new Error("Unexpected eighth WSOL lookup");
+        return reads === 7 ? REQUIRED : 0;
       },
-      getBalance: async () => 90_000,
+      getBalance: async () => 100,
     });
 
     try {
       process.env.NODE_ENV = "production";
       const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create");
 
-      expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 90_000 });
-      expect(timers.delays).toEqual([250, 500]);
+      expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 100 });
+      expect(timers.delays).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000]);
     } finally {
       process.env.NODE_ENV = previousEnv;
       timers.restore();
