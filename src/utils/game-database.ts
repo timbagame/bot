@@ -501,8 +501,9 @@ export class GameDatabase extends BaseDatabase {
     completedAt?: number,
     totalPot?: number,
   ): void {
-    const timestamp = completedAt || Date.now();
-    const params: any[] = [winnerAddress, timestamp, "completed"];
+    const timestamp =
+      typeof completedAt === "number" && Number.isFinite(completedAt) ? completedAt : Date.now();
+    const params: Array<string | number> = [winnerAddress, timestamp, "completed"];
     let sql = "UPDATE games SET winner_address = ?, completed_at = ?, status = ?";
 
     if (totalPot !== undefined) {

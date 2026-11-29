@@ -76,6 +76,32 @@ describe("GameDatabase query edge cases", () => {
     }
   });
 
+  test.each([
+    ["zero", 0, 0],
+    ["known", 123, 123],
+    ["pre-epoch", -1, -1],
+    ["unknown", undefined, 7_000],
+    ["NaN", Number.NaN, 7_000],
+    ["infinite", Number.POSITIVE_INFINITY, 7_000],
+  ] as const)(
+    "records the %s explicit completion timestamp and zero pot",
+    (_label, time, expected) => {
+      const clock = spyOn(Date, "now").mockReturnValue(7_000);
+      try {
+        db.saveGame("DONE", "1", 5, "coinflip");
+        db.completeGame("DONE", "winner", time, 0);
+        expect(db.getGame("DONE")).toMatchObject({
+          status: "completed",
+          winner_address: "winner",
+          completed_at: expected,
+          total_amount: 0,
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
   test("keeps membership at the exact age boundary and samples a batch clock only once", () => {
     const now = 2_000_000;
     const clock = spyOn(Date, "now").mockReturnValue(now);
