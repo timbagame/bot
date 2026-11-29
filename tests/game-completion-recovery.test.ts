@@ -15,6 +15,32 @@ const botModulePromise = import("../src/bot");
 
 const createTestGameAddress = async () => (await Keypair.generate()).publicKey.toBase58();
 
+const checkedHistory = <T>(records: T[]) => {
+  const invalidOffsets: number[] = [];
+  const rejectNegativeOffset = (offset: number) => {
+    if (offset >= 0) return;
+    invalidOffsets.push(offset);
+    throw new RangeError("Completion history read moved backwards");
+  };
+  const rows = new Proxy(records, {
+    get(target, property, receiver) {
+      if (property !== "slice") return Reflect.get(target, property, receiver);
+      return (offset: number, end: number) => {
+        rejectNegativeOffset(offset);
+        return new Proxy(target.slice(offset, end), {
+          get(window, index, windowReceiver) {
+            if (typeof index === "string" && /^-\d+$/.test(index)) {
+              rejectNegativeOffset(Number(index));
+            }
+            return Reflect.get(window, index, windowReceiver);
+          },
+        });
+      };
+    },
+  });
+  return { rows, invalidOffsets };
+};
+
 const createCompletionEvent = (
   gameAddress: string,
   overrides: Partial<Record<string, unknown>> = {},
@@ -152,14 +178,16 @@ describe("Game completion recovery", () => {
 
   test("the default parser reads events for the configured program", async () => {
     const gameAddress = await createTestGameAddress();
+    const history = checkedHistory([{ signature: "sig-1" }]);
     const connectionStub = {
-      getSignaturesForAddress: async () => [{ signature: "sig-1" }],
+      getSignaturesForAddress: async () => history.rows,
       getTransaction: async () => ({ meta: { logMessages: ["Program log: nothing here"] } }),
     };
     const originalGetConnection = botModule.wallet.getConnection.bind(botModule.wallet);
     botModule.wallet.getConnection = () => connectionStub as any;
     try {
       expect(await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress)).toBeNull();
+      expect(history.invalidOffsets).toEqual([]);
     } finally {
       botModule.wallet.getConnection = originalGetConnection;
     }
@@ -168,17 +196,19 @@ describe("Game completion recovery", () => {
   test("history lookups without a program, signatures or transactions find nothing", async () => {
     const gameAddress = await createTestGameAddress();
     const originalGetConnection = botModule.wallet.getConnection.bind(botModule.wallet);
-    let signatures: Array<{ signature?: string }> = [];
+    let history = checkedHistory<{ signature?: string }>([]);
     botModule.wallet.getConnection = () =>
       ({
-        getSignaturesForAddress: async () => signatures,
+        getSignaturesForAddress: async () => history.rows,
         getTransaction: async () => null,
       }) as any;
     try {
       expect(await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress)).toBeNull();
+      expect(history.invalidOffsets).toEqual([]);
 
-      signatures = [{ signature: "" }, { signature: "missing-tx" }];
+      history = checkedHistory([{ signature: "" }, { signature: "missing-tx" }]);
       expect(await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress)).toBeNull();
+      expect(history.invalidOffsets).toEqual([]);
 
       botModule.__test_setProgram(undefined);
       expect(await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress)).toBeNull();
@@ -275,9 +305,9 @@ describe("Game completion recovery", () => {
 
   test("fetch completion history continues after empty batches", async () => {
     const gameAddress = await createTestGameAddress();
-    const signatures = Array.from({ length: 6 }, (_, index) => ({
-      signature: `completion-${index}`,
-    }));
+    const history = checkedHistory(
+      Array.from({ length: 6 }, (_, index) => ({ signature: `completion-${index}` })),
+    );
 
     const transactionResponses: Array<{ meta: { logMessages: string[] } } | null> = [
       null,
@@ -295,7 +325,7 @@ describe("Game completion recovery", () => {
     let txCallCount = 0;
 
     const connectionStub = {
-      getSignaturesForAddress: async () => signatures,
+      getSignaturesForAddress: async () => history.rows,
       getTransaction: async () => {
         const response = transactionResponses[txCallCount];
         txCallCount += 1;
@@ -321,6 +351,7 @@ describe("Game completion recovery", () => {
     try {
       const details = await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress);
 
+      expect(history.invalidOffsets).toEqual([]);
       expect(details).toEqual({
         winnerAddress: "WinnerPubkey",
         totalPot: 24_240,
