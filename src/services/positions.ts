@@ -427,10 +427,18 @@ export function buildTokenPositions(args: {
 
     const { qty, costSol, costUsdc, costUsdt, buyCount, sellCount } = lot;
     const costUsd = costUsdc + costUsdt;
-    const markedUsd = costUsd + (solPriceUsd > 0 ? costSol * solPriceUsd : 0);
+    // A USD average must include all costs. A missing SOL price is not zero cost.
+    const solCostUsd =
+      costSol > 0
+        ? solPriceUsd > 0 && Number.isFinite(solPriceUsd)
+          ? costSol * solPriceUsd
+          : null
+        : 0;
+    const markedUsd = solCostUsd === null ? null : costUsd + solCostUsd;
     const avgEntrySol = costSol > 0 ? costSol / qty : null;
     const priceUsd = args.pricesUsd[holding.mint] ?? 0;
-    const avgEntryUsd = markedUsd > 0 ? markedUsd / qty : null;
+    const avgEntryUsd =
+      markedUsd !== null && Number.isFinite(markedUsd) && markedUsd > 0 ? markedUsd / qty : null;
     const pnlPercent =
       avgEntryUsd != null && avgEntryUsd > 0 && priceUsd > 0
         ? (priceUsd - avgEntryUsd) / avgEntryUsd

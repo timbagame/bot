@@ -651,6 +651,72 @@ test("mixed SOL and USDC buys share one weighted USD average", () => {
   expect(formatPositionMessage(position!)).toContain("Spent: 1 SOL + 50 USDC, 2 buys");
 });
 
+test("mixed-cost positions wait for the SOL quote instead of reporting a partial cost basis", async () => {
+  const address = "mixed-cost-quote-outage";
+  const requests: string[][] = [];
+  const loader = {
+    walletAddress: address,
+    getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 150, decimals: 6 }],
+    getSwaps: () => [
+      swap({
+        signature: "sol-buy",
+        amount_in: "1000000000",
+        amount_out: "100000000",
+        timestamp: 1,
+      }),
+      swap({
+        signature: "usdc-buy",
+        input_mint: USDC_MINT,
+        input_ticker: "USDC",
+        amount_in: "50000000",
+        amount_out: "50000000",
+        timestamp: 2,
+      }),
+    ],
+    fetchPricesUSD: async (mints: string[]): Promise<Record<string, number>> => {
+      requests.push(mints);
+      return requests.length === 1 ? { [TIMBA]: 2 } : { [WSOL_MINT]: 100 };
+    },
+  };
+
+  try {
+    const [incomplete] = await loadTokenPositionsForWallet(loader);
+    expect(incomplete).toMatchObject({
+      avgEntryUsd: null,
+      pnlPercent: null,
+      unrealizedUsd: null,
+      priceUsd: 2,
+      solSpent: 1,
+      usdcSpent: 50,
+    });
+    const incompleteCard = incomplete && formatPositionMessage(incomplete);
+    expect(incompleteCard).toContain("Avg entry: -");
+    expect(incompleteCard).toContain("Unrealized: -");
+
+    const [complete] = await loadTokenPositionsForWallet(loader);
+    expect(complete).toMatchObject({ avgEntryUsd: 1, pnlPercent: 1, unrealizedUsd: 150 });
+    expect(requests).toEqual([[WSOL_MINT, TIMBA], [WSOL_MINT]]);
+  } finally {
+    clearPositionSnapshot(address);
+  }
+});
+
+test("a stablecoin-only position has a complete USD cost basis without a SOL quote", () => {
+  const [position] = buildTokenPositions({
+    fills: fromSwaps([
+      swap({
+        input_mint: USDC_MINT,
+        input_ticker: "USDC",
+        amount_in: "50000000",
+        amount_out: "50000000",
+      }),
+    ]),
+    holdings: [{ mint: TIMBA, ticker: "TIMBA", balance: 50, decimals: 6 }],
+    pricesUsd: { [TIMBA]: 2 },
+  });
+  expect(position).toMatchObject({ avgEntryUsd: 1, pnlPercent: 1, unrealizedUsd: 50 });
+});
+
 test("selling more than the tracked lot just closes the books", () => {
   const fills = fromSwaps([
     swap({ signature: "buy", amount_in: "1000000000", amount_out: "100000000", timestamp: 1 }),
