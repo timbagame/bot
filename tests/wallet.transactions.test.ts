@@ -547,6 +547,28 @@ describe("confirmTransaction polling", () => {
     expect(logged[1]).toContain("plain failure");
   });
 
+  test.each(["RPC timeout", "RPC request Timed Out", "RPC status 429"])(
+    "backs off the same signature after %s",
+    async (message) => {
+      const calls: string[][] = [];
+      const wallet = walletWith({
+        getSignatureStatuses: async (signatures: string[]) => {
+          calls.push(signatures);
+          if (calls.length === 1) throw new Error(message);
+          return { value: [{ confirmationStatus: "confirmed" }] };
+        },
+      });
+      const clock = useWalletConfirmationClock(wallet);
+      try {
+        await wallet.confirmTransaction("SIG_RPC_RETRY");
+        expect(calls).toEqual([["SIG_RPC_RETRY"], ["SIG_RPC_RETRY"]]);
+        expect(clock.delays).toEqual([800]);
+      } finally {
+        clock.restore();
+      }
+    },
+  );
+
   test("allows two blocks of grace but rejects the next block if no status is found", async () => {
     const heights: number[] = [];
     let elapsed = () => 0;
@@ -710,6 +732,62 @@ describe("confirmTransaction polling", () => {
         await expect(wallet.confirmTransaction("SIG_LATE_EXPIRED")).rejects.toThrow(
           "expired before confirmation (last valid block height 100, current 200)",
         );
+      } finally {
+        clock.restore();
+      }
+    });
+
+    test.each([true, false])(
+      "checks history when the last RPC timed out and the signature is found=%p",
+      async (confirmed) => {
+        const signature = "SIG_LAST_READ_TIMEOUT";
+        const history = spyOn(
+          { lookup: async () => (confirmed ? { meta: { err: null } } : null) },
+          "lookup",
+        );
+        let elapsed = () => 0;
+        const { wallet, clock } = lateStatus(null, {
+          getSignatureStatuses: async () => {
+            if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw new Error("RPC request timed out");
+            return { value: [null] };
+          },
+          getBlockHeight: async () => (elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
+          getTransaction: history,
+        });
+        elapsed = clock.elapsed;
+        (wallet as any).pendingSignatures.set(signature, {
+          blockhash: "BH",
+          lastValidBlockHeight: 100,
+          recordedAt: Date.now(),
+        });
+        try {
+          const observation = wallet.confirmTransaction(signature);
+          if (confirmed) await expect(observation).resolves.toBeUndefined();
+          else await expect(observation).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+          expect(history).toHaveBeenCalledWith(signature, { commitment: "confirmed" });
+          expect(history).toHaveBeenCalledTimes(1);
+          expect(messages(warnSpy)).toContain(
+            `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
+          );
+        } finally {
+          history.mockRestore();
+          clock.restore();
+        }
+      },
+    );
+
+    test("preserves a non-transient error from the final provider read", async () => {
+      const error = new TypeError("invalid provider result");
+      let elapsed = () => 0;
+      const { wallet, clock } = lateStatus(null, {
+        getSignatureStatuses: async () => {
+          if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw error;
+          return { value: [null] };
+        },
+      });
+      elapsed = clock.elapsed;
+      try {
+        await expect(wallet.confirmTransaction("SIG_INVALID_PROVIDER")).rejects.toBe(error);
       } finally {
         clock.restore();
       }

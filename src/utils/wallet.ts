@@ -2336,6 +2336,15 @@ export class WalletManager {
     );
     const hasStatusesMethod = typeof boundGetSignatureStatuses === "function";
 
+    const isTransientStatusLookupError = (error: unknown): boolean => {
+      const detail = (error as { message?: unknown } | null | undefined)?.message;
+      if (typeof detail !== "string") return false;
+      const message = detail.toLowerCase();
+      return (
+        message.includes("429") || message.includes("timeout") || message.includes("timed out")
+      );
+    };
+
     const fetchStatus = async (useHistory: boolean) => {
       if (hasStatusesMethod) {
         const response = await boundGetSignatureStatuses(
@@ -2435,11 +2444,8 @@ export class WalletManager {
         let status: any = null;
         try {
           status = await fetchStatus(shouldUseHistory);
-        } catch (error: any) {
-          if (
-            typeof error?.message === "string" &&
-            (error.message.includes("429") || error.message.includes("timeout"))
-          ) {
+        } catch (error) {
+          if (isTransientStatusLookupError(error)) {
             networkRetryCount += 1;
             console.warn(
               `⚠️ Network issue checking ${signature} (poll ${pollCount}, ${elapsed}ms), retrying with longer delay`,
@@ -2517,7 +2523,17 @@ export class WalletManager {
       }
 
       console.log(`🔄 Performing final status check for ${signature} after ${pollCount} polls`);
-      const finalStatus = await fetchStatus(true);
+      const { status: finalStatus, available: finalStatusAvailable } = await fetchStatus(true).then(
+        (status) => ({ status, available: true }),
+        (error: unknown) => {
+          if (!isTransientStatusLookupError(error)) throw error;
+          networkRetryCount += 1;
+          console.warn(
+            `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
+          );
+          return { status: null, available: false };
+        },
+      );
       const finalNow = Date.now();
 
       if (finalStatus) {
@@ -2551,9 +2567,12 @@ export class WalletManager {
         );
       }
 
-      const finalExpirationMessage = await checkForExpiration(finalNow, true);
-      if (finalExpirationMessage) {
-        throw new Error(finalExpirationMessage);
+      // A failed RPC request is not an empty status. Verify from history first.
+      if (finalStatusAvailable) {
+        const finalExpirationMessage = await checkForExpiration(finalNow, true);
+        if (finalExpirationMessage) {
+          throw new Error(finalExpirationMessage);
+        }
       }
     } finally {
       this.pendingSignatures.delete(signature);
