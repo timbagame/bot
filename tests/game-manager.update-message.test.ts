@@ -82,6 +82,20 @@ function ctxStub(
   return ctx;
 }
 
+function completedCoinflipDb(extra: Record<string, unknown> = {}) {
+  let playerReads = 0;
+  return makeDbStub({
+    gameOverride: { game_type: "coinflip" },
+    extra: {
+      ...extra,
+      getPlayerTelegramId: () => {
+        if (++playerReads > 5) throw new Error("Unexpected sixth player mapping lookup");
+        return null;
+      },
+    },
+  });
+}
+
 describe("GameManager.updateGameMessage routing", () => {
   test("coinflip active -> edits caption only", async () => {
     resetGM();
@@ -138,7 +152,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" } }),
+      completedCoinflipDb(),
     );
     const ctx = ctxStub();
     const addr = new PublicKey("11111111111111111111111111111112").toBase58();
@@ -309,7 +323,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" } }),
+      completedCoinflipDb(),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -355,7 +369,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" }, extra: { saveGameMessage } }),
+      completedCoinflipDb({ saveGameMessage }),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -408,7 +422,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" }, extra: { saveGameMessage } }),
+      completedCoinflipDb({ saveGameMessage }),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -459,7 +473,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" }, extra: { saveGameMessage } }),
+      completedCoinflipDb({ saveGameMessage }),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },

@@ -1,4 +1,4 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, spyOn } from "bun:test";
 import fc from "fast-check";
 import type { Context } from "grammy";
 import { TELEGRAM_USERNAME_CACHE_TTL_MS } from "../src/utils/constants";
@@ -473,17 +473,33 @@ describe("GameManager Username Resolution", () => {
 
     test("falls back to address when mapping missing", async () => {
       resetGM();
+      const address = "BPFLoader1111111111111111111111111111111111";
+      const lookups: string[] = [];
       const gm = GameManager.getInstance(
         makeProgramStub(),
         makeWalletStub(),
-        makeDbStub({ extra: { getPlayerTelegramId: () => null } }),
+        makeDbStub({
+          extra: {
+            getPlayerTelegramId: (publicKey: string) => {
+              lookups.push(publicKey);
+              if (lookups.length > 5) throw new Error("Unexpected sixth player mapping lookup");
+              return null;
+            },
+          },
+        }),
       );
       const ctx = {
         chat: { id: 1, type: "private" },
         api: { getChatMember: async () => ({ user: {} }) },
-      } as any;
-      const label = await gm.getPlayerUsername(ctx, "BPFLoader1111111111111111111111111111111111");
-      expect(label).toBe("BPFL…1111");
+      } as unknown as Context;
+      const timer = spyOn(globalThis, "setTimeout");
+      try {
+        expect(await gm.getPlayerUsername(ctx, address)).toBe("BPFL…1111");
+        expect(lookups).toEqual([address, address, address, address, address]);
+        expect(timer.mock.calls.map(([, delay]) => delay)).toEqual([1, 1, 1, 1]);
+      } finally {
+        timer.mockRestore();
+      }
     });
 
     test("retries until telegram id mapping appears", async () => {
@@ -508,7 +524,7 @@ describe("GameManager Username Resolution", () => {
       const gm = GameManager.getInstance(makeProgramStub(), makeWalletStub(), stubDb);
       const label = await gm.getPlayerUsername(ctx, "LazyPublicKey");
       expect(label).toBe("@delayed");
-      expect(attempts).toBeGreaterThan(1);
+      expect(attempts).toBe(2);
     });
   });
 
