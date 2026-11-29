@@ -21,23 +21,19 @@ export function buyEventFromSwap(input: SwapBuyInput): BuyEvent | null {
     return null;
   }
 
-  const decimals = Number.isFinite(input.outputDecimals) ? input.outputDecimals : 0;
-  const rawOut = Number(input.outputAmountRaw);
-  if (!Number.isFinite(rawOut) || rawOut <= 0) {
-    return null;
-  }
-  const tokenAmount = decimals > 0 ? rawOut / 10 ** decimals : rawOut;
+  const decimals = Number.isFinite(input.outputDecimals) ? Math.max(0, input.outputDecimals) : 0;
+  const tokenAmount = Number(input.outputAmountRaw) / 10 ** decimals;
   if (!Number.isFinite(tokenAmount) || tokenAmount <= 0) {
     return null;
   }
 
   const inputMint = input.inputMint.trim();
-  const inputDecimals =
-    typeof input.inputDecimals === "number" && Number.isFinite(input.inputDecimals)
-      ? Math.max(0, Math.trunc(input.inputDecimals))
-      : inputMint === WSOL_MINT
-        ? 9
-        : 0;
+  const requestedDecimals = input.inputDecimals ?? NaN;
+  const inputDecimals = Number.isFinite(requestedDecimals)
+    ? Math.max(0, Math.trunc(requestedDecimals))
+    : inputMint === WSOL_MINT
+      ? 9
+      : 0;
   const rawIn = Number(input.inputAmountRaw);
   const inputAmount = Number.isFinite(rawIn) && rawIn > 0 ? rawIn / 10 ** inputDecimals : null;
   let solAmount: number | null = null;
@@ -47,16 +43,18 @@ export function buyEventFromSwap(input: SwapBuyInput): BuyEvent | null {
     }
   }
 
+  const inputSymbol = input.inputTicker?.trim() || (inputMint === WSOL_MINT ? "SOL" : null);
+
   return {
     signature,
     mint: outputMint,
     trader,
     solAmount,
     inputAmount,
-    inputSymbol: input.inputTicker?.trim() || (inputMint === WSOL_MINT ? "SOL" : null),
+    inputSymbol,
     tokenAmount,
     dex: "unknown",
     dexId: "jupiter",
-    quoteSymbol: input.inputTicker?.trim() || (inputMint === WSOL_MINT ? "SOL" : null),
+    quoteSymbol: inputSymbol,
   };
 }

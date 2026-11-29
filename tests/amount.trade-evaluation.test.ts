@@ -3,7 +3,121 @@ import { evaluateTradeAmount, presentTradeAmount } from "../src/utils/amount";
 
 const token = (balance: number, decimals = 6) => ({ balance, decimals });
 
+describe("evaluateTradeAmount SOL balance boundaries", () => {
+  const sol = { assetTicker: "SOL", decimals: 9, solBalance: 100_000_000 };
+
+  test("allows spending the exact balance when no fee reservation is requested", () => {
+    expect(
+      evaluateTradeAmount({ ...sol, amount: "0.1", solFeeBufferLamports: 50_000_000 }),
+    ).toEqual({
+      kind: "absolute",
+      rawAmount: 100_000_000,
+      displayAmount: undefined,
+      normalizedAmount: "0.1",
+    });
+  });
+
+  test("rejects one unit beyond an unbuffered SOL balance", () => {
+    expect(() => evaluateTradeAmount({ ...sol, amount: "0.100000001" })).toThrow(
+      "Insufficient SOL balance",
+    );
+  });
+
+  test("leaves the safety reserve behind and presents max without a formatter", () => {
+    expect(presentTradeAmount({ ...sol, amount: "max", userSolBufferLamports: 1 })).toEqual({
+      kind: "max",
+      rawAmount: 99_999_999,
+      normalizedAmount: "max",
+      displayAmount: "max",
+    });
+  });
+
+  test("allows spending down to the exact fee reserve", () => {
+    const defaults = { ...sol, applySolFeeBuffer: true, solFeeBufferLamports: 25_000_000 };
+    expect(evaluateTradeAmount({ ...defaults, amount: "0.075" }).rawAmount).toBe(75_000_000);
+    expect(() => evaluateTradeAmount({ ...defaults, amount: "0.075000001" })).toThrow(
+      "Insufficient SOL balance for this purchase",
+    );
+  });
+
+  test("calculates percentages against the spendable balance", () => {
+    expect(
+      evaluateTradeAmount({
+        ...sol,
+        amount: "50%",
+        applySolFeeBuffer: true,
+        solFeeBufferLamports: 20_000_000,
+      }),
+    ).toEqual({
+      kind: "percentage",
+      rawAmount: 40_000_000,
+      displayAmount: undefined,
+      normalizedAmount: "0.04",
+    });
+  });
+
+  test("shows the reserve when fees use all SOL and no display callback is provided", () => {
+    expect(() =>
+      evaluateTradeAmount({
+        ...sol,
+        amount: "max",
+        applySolFeeBuffer: true,
+        solFeeBufferLamports: sol.solBalance,
+      }),
+    ).toThrow("Not enough SOL to cover purchase and fees (keep ~100000000 lamports for fees)");
+  });
+
+  test("omits fee hints when the reserve is zero or the caller suppresses it", () => {
+    expect(() =>
+      evaluateTradeAmount({ ...sol, solBalance: 0, amount: "max", applySolFeeBuffer: true }),
+    ).toThrow(/^Not enough SOL to cover purchase and fees$/);
+    expect(() =>
+      evaluateTradeAmount({
+        ...sol,
+        amount: "max",
+        applySolFeeBuffer: true,
+        solFeeBufferLamports: sol.solBalance,
+        omitSolFeeBufferHint: true,
+      }),
+    ).toThrow(/^Not enough SOL to cover purchase and fees$/);
+  });
+
+  test("names the safety reserve if max would leave no spendable SOL", () => {
+    expect(() =>
+      evaluateTradeAmount({ ...sol, amount: "max", userSolBufferLamports: sol.solBalance }),
+    ).toThrow("Not enough SOL to keep 100000000 lamports as a safety buffer when using max amount");
+  });
+});
+
 describe("evaluateTradeAmount token edge cases", () => {
+  test("accepts spending the exact token balance", () => {
+    expect(
+      evaluateTradeAmount({
+        amount: "1.23",
+        assetTicker: "TOK",
+        decimals: 2,
+        solBalance: 0,
+        tokenBalance: token(123, 2),
+      }),
+    ).toEqual({
+      kind: "absolute",
+      rawAmount: 123,
+      displayAmount: undefined,
+      normalizedAmount: "1.23",
+    });
+  });
+
+  test("rejects spending one raw unit above the token balance", () => {
+    expect(() =>
+      evaluateTradeAmount({
+        amount: "1.24",
+        assetTicker: "TOK",
+        decimals: 2,
+        solBalance: 0,
+        tokenBalance: token(123, 2),
+      }),
+    ).toThrow("Insufficient token balance");
+  });
   test("rejects a token trade when no balance snapshot exists", () => {
     expect(() =>
       evaluateTradeAmount({ amount: "1", assetTicker: "BONK", decimals: 5, solBalance: 1e9 }),
@@ -95,9 +209,30 @@ describe("presentTradeAmount display fallbacks", () => {
         assetTicker: "USDC",
         decimals: 6,
         solBalance: 0,
-        tokenBalance: token(5_000_000, 6),
+        tokenBalance: token(5_000_000, 0),
       }).displayAmount,
-    ).toBe("1.5");
+    ).toBe("1500000");
+    expect(
+      presentTradeAmount({
+        amount: "1.5",
+        assetTicker: "TOK",
+        decimals: 3,
+        solBalance: 0,
+        tokenBalance: token(5_000, 2),
+      }).displayAmount,
+    ).toBe("15");
+  });
+
+  test("uses the exact amount if a display callback produces an empty string", () => {
+    expect(
+      presentTradeAmount({
+        amount: "0.5",
+        assetTicker: "SOL",
+        decimals: 9,
+        solBalance: 1_000_000_000,
+        formatSol: () => "",
+      }).displayAmount,
+    ).toBe("0.5");
   });
 
   test("prefers the provided formatters", () => {

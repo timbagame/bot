@@ -25,13 +25,13 @@ export function isNewHolderFromBalances(args: {
     return true;
   }
 
-  const uiAmount = pre.uiTokenAmount?.uiAmount;
-  if (typeof uiAmount === "number" && Number.isFinite(uiAmount)) {
+  const uiAmount = pre.uiTokenAmount?.uiAmount ?? NaN;
+  if (Number.isFinite(uiAmount)) {
     return uiAmount <= 0;
   }
 
-  const raw = pre.uiTokenAmount?.amount?.trim();
-  if (raw != null && raw !== "") {
+  const raw = pre.uiTokenAmount?.amount;
+  if (raw != null) {
     try {
       return BigInt(raw) <= 0n;
     } catch {

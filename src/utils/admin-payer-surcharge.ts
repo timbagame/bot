@@ -78,22 +78,31 @@ export function calculateAdminPayerFeeBps(options: AdminPayerSurchargeOptions): 
     maxFeeBps = MAX_REFERRAL_FEE_BPS,
   } = options;
 
+  const fallback = clampBps(
+    Number.isFinite(baseFeeBps) ? baseFeeBps : minFeeBps,
+    minFeeBps,
+    maxFeeBps,
+  );
+  const pricesAndAmounts = [
+    tradeAmountRaw,
+    tradePriceUsd,
+    deficitLamports,
+    solPriceUsd,
+    baseFeeBps,
+  ];
   if (
-    tradeAmountRaw <= 0 ||
+    !Number.isInteger(tradeDecimals) ||
     tradeDecimals < 0 ||
-    tradePriceUsd <= 0 ||
-    deficitLamports <= 0 ||
-    solPriceUsd <= 0 ||
-    baseFeeBps <= 0
+    !pricesAndAmounts.every((value) => Number.isFinite(value) && value > 0)
   ) {
-    return clampBps(baseFeeBps, minFeeBps, maxFeeBps);
+    return fallback;
   }
 
   const tradeUsd = (tradeAmountRaw / Math.pow(10, tradeDecimals)) * tradePriceUsd;
   const deficitUsd = (deficitLamports / LAMPORTS_PER_SOL) * solPriceUsd;
 
-  if (tradeUsd <= 0 || deficitUsd <= 0) {
-    return clampBps(baseFeeBps, minFeeBps, maxFeeBps);
+  if (!Number.isFinite(tradeUsd) || tradeUsd === 0 || !Number.isFinite(deficitUsd)) {
+    return fallback;
   }
 
   const extraBps = Math.ceil((deficitUsd / tradeUsd) * 10_000);

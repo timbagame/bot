@@ -15,6 +15,25 @@ describe("parseTradeAmountInput", () => {
     });
   });
 
+  test.each(["0%", "Infinity%", "1%2", "2 SOL%", "10%%", "0x10%"])(
+    "rejects a percentage that does not specify a valid positive share (%s)",
+    (amount) => {
+      expect(() => parseTradeAmountInput(amount)).toThrow("Invalid percentage format");
+    },
+  );
+
+  test.each<[string, number]>([
+    ["100 %", 100],
+    [".5%", 0.5],
+    [".05%", 0.05],
+    ["+3.5%", 3.5],
+    ["1e1%", 10],
+    ["15e-1%", 1.5],
+    ["5e01%", 50],
+  ])("parses the whole percentage expression %s", (amount, percentage) => {
+    expect(parseTradeAmountInput(amount)).toEqual({ kind: "percentage", percentage });
+  });
+
   test("parses numeric input", () => {
     expect(parseTradeAmountInput("  1.5 ")).toEqual({
       kind: "absolute",

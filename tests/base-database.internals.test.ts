@@ -30,6 +30,16 @@ class ProbeDatabase extends BaseDatabase {
     return this.getCount(sql, params, "counting probes");
   }
 
+  unbound() {
+    const insert = this.run("INSERT INTO probe VALUES (3, 'third')");
+    return {
+      insert,
+      get: this.get<{ label: string }>("SELECT label FROM probe WHERE id = 3"),
+      all: this.all<{ label: string }>("SELECT label FROM probe"),
+      count: this.getCount("SELECT count(*) AS count FROM probe"),
+    };
+  }
+
   close() {
     this.db.close();
   }
@@ -52,6 +62,14 @@ afterEach(() => {
 });
 
 describe("BaseDatabase statement cache", () => {
+  test("reuses a compiled SQL statement on repeat reads", () => {
+    const query = "SELECT 1 AS n";
+    expect(db.select(query)).toEqual([{ n: 1 }]);
+    const first = db.cachedStatement(query);
+    expect(db.select(query)).toEqual([{ n: 1 }]);
+    expect(db.cachedStatement(query)).toBe(first);
+  });
+
   test("drops every cached statement once the cache reaches its limit and keeps working", () => {
     for (let i = 0; i < 256; i += 1) {
       expect(db.select(`SELECT ${i} AS n`)).toEqual([{ n: i }]);
@@ -73,6 +91,14 @@ describe("BaseDatabase statement cache", () => {
 });
 
 describe("BaseDatabase.getCount", () => {
+  test("runs queries with no bindings or operation label", () => {
+    const result = db.unbound();
+    expect(result.insert.changes).toBe(1);
+    expect(result.get).toEqual({ label: "third" });
+    expect(result.all).toEqual([{ label: "third" }]);
+    expect(result.count).toBe(1);
+  });
+
   test("returns the count column, or zero when the query yields no row", () => {
     db.insert(1, "a");
     db.insert(2, "b");
@@ -83,6 +109,7 @@ describe("BaseDatabase.getCount", () => {
   test("logs and rethrows when the underlying query fails", () => {
     expect(() => db.count("SELECT COUNT(*) AS count FROM missing_table")).toThrow(/missing_table/);
     const messages = errorSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+    expect(messages).toHaveLength(1);
     expect(
       messages.some((m: string) => m.includes("[Probe DB] Error during counting probes:")),
     ).toBe(true);

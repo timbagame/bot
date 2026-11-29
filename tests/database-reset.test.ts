@@ -82,6 +82,28 @@ describe("database reset", () => {
     }
   });
 
+  test("preserves a SQLite URI instead of making it a bot data path", () => {
+    const uri = "file:synthetic-reset?mode=memory&cache=shared";
+    expect(database.resolveDatabaseFilename(uri)).toBe(uri);
+  });
+
+  test("clears a user table ending in sqlite_ without erasing internal statistics", () => {
+    const db = new Database(":memory:");
+    try {
+      db.run("CREATE TABLE ordinary_sqlite_ (id INTEGER PRIMARY KEY, label TEXT)");
+      db.run("CREATE INDEX label_idx ON ordinary_sqlite_(label)");
+      db.run("INSERT INTO ordinary_sqlite_ VALUES (1, 'test')");
+      db.run("ANALYZE");
+      const stats = db.query("SELECT * FROM sqlite_stat1").all();
+      expect(stats).not.toEqual([]);
+      database.clearDatabaseForTesting(db);
+      expect(db.query("SELECT * FROM ordinary_sqlite_").all()).toEqual([]);
+      expect(db.query("SELECT * FROM sqlite_stat1").all()).toEqual(stats);
+    } finally {
+      db.close();
+    }
+  });
+
   test("clears foreign-key tables without changing foreign-key enforcement", () => {
     const db = new Database(":memory:");
     try {

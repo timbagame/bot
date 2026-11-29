@@ -48,12 +48,12 @@ export function clearDatabaseForTesting(db: Database): void {
 export abstract class BaseDatabase {
   protected db: Database;
   private readonly name: string;
-  private readonly statements = new Map<string, Statement>();
+  private readonly statements = new Map<string, Statement<unknown, SQLQueryBindings[]>>();
 
   protected constructor(filename: string, initStatements: string[], name: string) {
     const resolvedFilename = resolveDatabaseFilename(filename);
     this.name = name;
-    this.db = new Database(resolvedFilename, { create: true });
+    this.db = new Database(resolvedFilename);
 
     try {
       // WAL + synchronous=NORMAL turns each write from a blocking journal fsync on
@@ -72,7 +72,7 @@ export abstract class BaseDatabase {
     }
   }
 
-  private prepare(sql: string): Statement {
+  private prepare(sql: string): Statement<unknown, SQLQueryBindings[]> {
     const cached = this.statements.get(sql);
     if (cached) return cached;
 
@@ -80,20 +80,20 @@ export abstract class BaseDatabase {
       for (const statement of this.statements.values()) statement.finalize();
       this.statements.clear();
     }
-    const statement = this.db.prepare(sql);
+    const statement = this.db.prepare<unknown, SQLQueryBindings[]>(sql);
     this.statements.set(sql, statement);
     return statement;
   }
 
   protected run(
     sql: string,
-    params: SQLQueryBindings | SQLQueryBindings[] = [],
+    params?: SQLQueryBindings | SQLQueryBindings[],
     operation: string = "running statement",
   ): Changes {
     try {
       const stmt = this.prepare(sql);
       const normalizedParams = this.normalizeParams(params);
-      return stmt.run(...(normalizedParams as any));
+      return stmt.run(...normalizedParams);
     } catch (error) {
       return this.handleError(`during ${operation}`, error);
     }
@@ -101,13 +101,13 @@ export abstract class BaseDatabase {
 
   protected get<T>(
     sql: string,
-    params: SQLQueryBindings | SQLQueryBindings[] = [],
+    params?: SQLQueryBindings | SQLQueryBindings[],
     operation: string = "executing query",
   ): T | null {
     try {
       const stmt = this.prepare(sql);
       const normalizedParams = this.normalizeParams(params);
-      const result = stmt.get(...(normalizedParams as any)) as T | undefined;
+      const result = stmt.get(...normalizedParams) as T | null;
       return result ?? null;
     } catch (error) {
       return this.handleError(`during ${operation}`, error);
@@ -116,13 +116,13 @@ export abstract class BaseDatabase {
 
   protected all<T>(
     sql: string,
-    params: SQLQueryBindings | SQLQueryBindings[] = [],
+    params?: SQLQueryBindings | SQLQueryBindings[],
     operation: string = "executing query",
   ): T[] {
     try {
       const stmt = this.prepare(sql);
       const normalizedParams = this.normalizeParams(params);
-      return stmt.all(...(normalizedParams as any)) as T[];
+      return stmt.all(...normalizedParams) as T[];
     } catch (error) {
       return this.handleError(`during ${operation}`, error);
     }
@@ -130,15 +130,11 @@ export abstract class BaseDatabase {
 
   protected getCount(
     sql: string,
-    params: SQLQueryBindings | SQLQueryBindings[] = [],
+    params?: SQLQueryBindings | SQLQueryBindings[],
     operation: string = "executing count query",
   ): number {
-    try {
-      const result = this.get<{ count: number }>(sql, params, operation);
-      return result?.count ?? 0;
-    } catch (error) {
-      this.handleError(`during ${operation}`, error);
-    }
+    const result = this.get<{ count: number }>(sql, params, operation);
+    return result?.count ?? 0;
   }
 
   private normalizeParams(

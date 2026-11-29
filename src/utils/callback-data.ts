@@ -1,10 +1,13 @@
 import type { GameType } from "../types";
+import { formatAmount } from "./format-amount";
 
 export const CALLBACK_DATA_LIMIT = 64;
 
 const CALLBACK_SEPARATOR = "|";
 const AMOUNT_SEPARATOR = ":";
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+// A Solana token stores the decimal count in one unsigned byte.
+const MAX_AMOUNT_SCALE = 255;
 
 const CALLBACK_PREFIX = {
   confirmGame: "cg",
@@ -22,7 +25,7 @@ const toGameTypeCode = (gameType: GameType): "c" | "g" => {
   return gameType === "coinflip" ? "c" : "g";
 };
 
-const fromGameTypeCode = (code: string): GameType | null => {
+const fromGameTypeCode = (code: string | undefined): GameType | null => {
   if (code === "c") return "coinflip";
   if (code === "g") return "giveaway";
   return null;
@@ -30,57 +33,46 @@ const fromGameTypeCode = (code: string): GameType | null => {
 
 const decodeBase36ToBigInt = (value: string): bigint | null => {
   if (value.length === 0) return null;
-  const isNegative = value.startsWith("-");
-  const raw = isNegative ? value.slice(1) : value;
   let result = 0n;
 
-  for (const char of raw.toLowerCase()) {
+  for (const char of value.toLowerCase()) {
     const idx = ALPHABET.indexOf(char);
     if (idx === -1) return null;
     result = result * 36n + BigInt(idx);
   }
 
-  return isNegative ? -result : result;
+  return result;
 };
 
 const encodeUnsigned = (value: number): string | null => {
-  if (!Number.isFinite(value) || value < 0) return null;
-  const rounded = Math.round(value);
-  if (rounded < 0) return null;
-  return rounded.toString(36);
+  return value < 0 ? null : encodeSigned(value);
 };
 
 const encodeSigned = (value: number): string | null => {
-  if (!Number.isFinite(value)) return null;
   const rounded = Math.round(value);
-  return rounded.toString(36);
+  return Number.isSafeInteger(rounded) ? rounded.toString(36) : null;
 };
 
 const decodeUnsigned = (value: string | undefined): number | null => {
-  if (!value) return null;
-  const parsed = Number.parseInt(value, 36);
-  if (!Number.isFinite(parsed) || parsed < 0) return null;
-  return parsed;
+  const parsed = decodeSigned(value);
+  return parsed === null || parsed < 0 ? null : parsed;
 };
 
 const decodeSigned = (value: string | undefined): number | null => {
-  if (!value) return null;
+  if (!value || !/^-?[0-9a-z]+$/i.test(value)) return null;
   const parsed = Number.parseInt(value, 36);
-  if (!Number.isFinite(parsed)) return null;
-  return parsed;
+  return Number.isSafeInteger(parsed) ? parsed : null;
 };
 
 const normalizeAmount = (amount: string): { digits: bigint; scale: number } | null => {
   if (typeof amount !== "string") return null;
   const trimmed = amount.trim();
   if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
-  const [intPartRaw = "0", fractionRaw = ""] = trimmed.split(".");
-  const intPart = intPartRaw.replace(/^0+(?=\d)/, "") || "0";
-  const fraction = fractionRaw.replace(/0+$/, "");
-  const scale = fraction.length;
-  const digitsString = `${intPart}${fraction}`;
-  const digits = digitsString.length > 0 ? BigInt(digitsString) : 0n;
-  return { digits, scale };
+  const decimalPoint = trimmed.indexOf(".");
+  if (decimalPoint === -1) return { digits: BigInt(trimmed), scale: 0 };
+  const fraction = trimmed.slice(decimalPoint + 1).replace(/0+$/, "");
+  if (fraction.length > MAX_AMOUNT_SCALE) return null;
+  return { digits: BigInt(trimmed.slice(0, decimalPoint) + fraction), scale: fraction.length };
 };
 
 const encodeAmount = (amount: string): string | null => {
@@ -93,22 +85,14 @@ const encodeAmount = (amount: string): string | null => {
 
 const decodeAmount = (encoded: string | undefined): string | null => {
   if (!encoded) return null;
-  const [scaleStr, digitsStr] = encoded.split(AMOUNT_SEPARATOR);
-  if (scaleStr === undefined || digitsStr === undefined) return null;
-  const scale = Number.parseInt(scaleStr, 36);
-  if (!Number.isFinite(scale) || scale < 0) return null;
-  const digits = decodeBase36ToBigInt(digitsStr);
+  const separator = encoded.indexOf(AMOUNT_SEPARATOR);
+  if (separator < 1) return null;
+  const scale = decodeUnsigned(encoded.slice(0, separator));
+  if (scale === null || scale > MAX_AMOUNT_SCALE) return null;
+  const digits = decodeBase36ToBigInt(encoded.slice(separator + 1));
   if (digits === null) return null;
 
-  const decimal = digits.toString(10);
-  if (scale === 0) {
-    return decimal;
-  }
-
-  const padded = decimal.padStart(scale + 1, "0");
-  const intPart = padded.slice(0, -scale) || "0";
-  const fracPart = padded.slice(-scale).replace(/0+$/, "");
-  return fracPart.length > 0 ? `${intPart}.${fracPart}` : intPart;
+  return formatAmount(digits, scale);
 };
 
 const encodeCreatorId = (creatorId?: string): string | null => {
@@ -140,10 +124,8 @@ const decodeCreatorId = (encoded: string | undefined): string | null => {
 };
 
 const buildCallback = (parts: string[]): string | null => {
-  if (parts.some((part) => part === "")) return null;
   const payload = parts.join(CALLBACK_SEPARATOR);
-  if (Buffer.byteLength(payload, "utf-8") > CALLBACK_DATA_LIMIT) return null;
-  return payload;
+  return isCallbackSafeLength(payload) ? payload : null;
 };
 
 const parseCallbackParts = (
@@ -151,7 +133,7 @@ const parseCallbackParts = (
   expectedPrefix: CallbackPrefix,
   totalParts: number,
 ): string[] | null => {
-  if (!data) return null;
+  if (!data || !isCallbackSafeLength(data)) return null;
   const parts = data.split(CALLBACK_SEPARATOR);
   if (parts[0] !== expectedPrefix) return null;
   if (parts.length !== totalParts) return null;
@@ -197,13 +179,13 @@ export const decodeGameConfirmPayload = (
 ): EncodedGameConfirmPayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.confirmGame, 8);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const players = decodeUnsigned(parts[3]!);
-  const timeoutSeconds = decodeUnsigned(parts[4]!);
-  const minPlayers = decodeUnsigned(parts[5]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const players = decodeUnsigned(parts[3]);
+  const timeoutSeconds = decodeUnsigned(parts[4]);
+  const minPlayers = decodeUnsigned(parts[5]);
   const isPrivate = parts[6] === "1";
-  const creatorId = decodeCreatorId(parts[7]!);
+  const creatorId = decodeCreatorId(parts[7]);
 
   if (
     !gameType ||
@@ -260,11 +242,11 @@ export const decodeTimeoutChangePayload = (
 ): EncodedTimeoutChangePayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.timeoutChange, 6);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const players = decodeUnsigned(parts[3]!);
-  const deltaMinutes = decodeSigned(parts[4]!);
-  const creatorId = decodeCreatorId(parts[5]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const players = decodeUnsigned(parts[3]);
+  const deltaMinutes = decodeSigned(parts[4]);
+  const creatorId = decodeCreatorId(parts[5]);
 
   if (!gameType || amount === null || players === null || deltaMinutes === null || !creatorId) {
     return null;
@@ -312,11 +294,11 @@ export const decodeVisibilityPayload = (
 ): EncodedVisibilityPayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.visibility, 6);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const players = decodeUnsigned(parts[3]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const players = decodeUnsigned(parts[3]);
   const isPrivate = parts[4] === "1";
-  const creatorId = decodeCreatorId(parts[5]!);
+  const creatorId = decodeCreatorId(parts[5]);
 
   if (!gameType || amount === null || players === null || !creatorId) {
     return null;
@@ -364,11 +346,11 @@ export const decodeMinPlayersChangePayload = (
 ): EncodedMinPlayersChangePayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.minPlayersChange, 6);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const players = decodeUnsigned(parts[3]!);
-  const deltaPlayers = decodeSigned(parts[4]!);
-  const creatorId = decodeCreatorId(parts[5]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const players = decodeUnsigned(parts[3]);
+  const deltaPlayers = decodeSigned(parts[4]);
+  const creatorId = decodeCreatorId(parts[5]);
 
   if (!gameType || amount === null || players === null || deltaPlayers === null || !creatorId) {
     return null;
@@ -410,9 +392,9 @@ export const decodeAmountSelectionPayload = (
 ): EncodedAmountSelectionPayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.amountSelection, 4);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const creatorId = decodeCreatorId(parts[3]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const creatorId = decodeCreatorId(parts[3]);
 
   if (!gameType || amount === null || !creatorId) {
     return null;
@@ -455,10 +437,10 @@ export const decodePlayersSelectionPayload = (
 ): EncodedPlayersSelectionPayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.playersSelection, 5);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const players = decodeUnsigned(parts[3]!);
-  const creatorId = decodeCreatorId(parts[4]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const players = decodeUnsigned(parts[3]);
+  const creatorId = decodeCreatorId(parts[4]);
 
   if (!gameType || amount === null || players === null || !creatorId) {
     return null;
@@ -499,9 +481,9 @@ export const decodeCustomPlayersPayload = (
 ): EncodedCustomPlayersPayload | null => {
   const parts = parseCallbackParts(data, CALLBACK_PREFIX.customPlayers, 4);
   if (!parts) return null;
-  const gameType = fromGameTypeCode(parts[1]!);
-  const amount = decodeAmount(parts[2]!);
-  const creatorId = decodeCreatorId(parts[3]!);
+  const gameType = fromGameTypeCode(parts[1]);
+  const amount = decodeAmount(parts[2]);
+  const creatorId = decodeCreatorId(parts[3]);
 
   if (!gameType || amount === null || !creatorId) {
     return null;
@@ -515,6 +497,5 @@ export const decodeCustomPlayersPayload = (
 };
 
 export const isCallbackSafeLength = (callback: string | undefined | null) => {
-  if (!callback) return false;
-  return Buffer.byteLength(callback, "utf-8") <= CALLBACK_DATA_LIMIT;
+  return Boolean(callback && Buffer.byteLength(callback) <= CALLBACK_DATA_LIMIT);
 };

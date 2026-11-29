@@ -3,6 +3,7 @@ import {
   calculateAdminPayerFeeBps,
   calculateReferralFeeBps,
   computeRequiredAdminLamports,
+  type AdminPayerSurchargeOptions,
 } from "../src/utils/admin-payer-surcharge";
 
 describe("calculateAdminPayerFeeBps", () => {
@@ -75,6 +76,43 @@ describe("calculateAdminPayerFeeBps", () => {
 });
 
 describe("calculateAdminPayerFeeBps degenerate values", () => {
+  const trade = {
+    baseFeeBps: 85,
+    tradeAmountRaw: 100,
+    tradeDecimals: 0,
+    tradePriceUsd: 2,
+    deficitLamports: 1_000_000,
+    solPriceUsd: 200,
+  };
+
+  test("charges the exact surcharge for a zero-decimal token priced above a dollar", () => {
+    expect(calculateAdminPayerFeeBps(trade)).toBe(95);
+  });
+
+  test.each<[keyof AdminPayerSurchargeOptions, number]>([
+    ["tradeAmountRaw", 0],
+    ["tradeAmountRaw", -1],
+    ["tradeAmountRaw", NaN],
+    ["tradeDecimals", -1],
+    ["tradeDecimals", 0.5],
+    ["tradePriceUsd", 0],
+    ["tradePriceUsd", -1],
+    ["tradePriceUsd", Infinity],
+    ["deficitLamports", -1],
+    ["solPriceUsd", 0],
+    ["solPriceUsd", -1],
+    ["solPriceUsd", NaN],
+  ])("keeps the base fee for invalid %s (%p)", (field, value) => {
+    expect(calculateAdminPayerFeeBps({ ...trade, [field]: value })).toBe(85);
+  });
+
+  test("falls back to the minimum when the base fee is not usable", () => {
+    for (const baseFeeBps of [0, -1, NaN]) {
+      expect(
+        calculateAdminPayerFeeBps({ ...trade, baseFeeBps, deficitLamports: 100_000_000 }),
+      ).toBe(50);
+    }
+  });
   test("returns the clamped base fee when the trade value underflows to zero", () => {
     expect(
       calculateAdminPayerFeeBps({
