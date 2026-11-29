@@ -567,23 +567,36 @@ describe("confirmTransaction polling", () => {
     }
   });
 
-  test("a non-network status error is logged and rethrown", async () => {
-    for (const thrown of [new Error("boom"), "plain failure"]) {
+  test.each([
+    [new Error("boom"), "boom"],
+    ["plain failure", "plain failure"],
+  ] as const)(
+    "logs and rethrows a non-network status error %p without polling again",
+    async (thrown, message) => {
+      const calls: string[][] = [];
       const wallet = walletWith({
-        getSignatureStatuses: async () => {
-          throw thrown;
+        getSignatureStatuses: async (signatures: string[]) => {
+          calls.push(signatures);
+          if (calls.length === 1) throw thrown;
+          // If a mutation retries a permanent error, resolve immediately so the assertion fails.
+          return { value: [{ confirmationStatus: "confirmed" }] };
         },
       });
-
-      await expect(wallet.confirmTransaction("SIG_ERR")).rejects.toBe(thrown);
-    }
-    const logged = messages(errorSpy).filter((line) =>
-      line.includes("Error checking transaction status"),
-    );
-    expect(logged).toHaveLength(2);
-    expect(logged[0]).toContain("boom");
-    expect(logged[1]).toContain("plain failure");
-  });
+      const clock = useWalletConfirmationClock(wallet);
+      try {
+        await expect(wallet.confirmTransaction("SIG_ERR")).rejects.toBe(thrown);
+        expect(calls).toEqual([["SIG_ERR"]]);
+        expect(clock.delays).toEqual([]);
+        const logged = messages(errorSpy).filter((line) =>
+          line.includes("Error checking transaction status"),
+        );
+        expect(logged).toHaveLength(1);
+        expect(logged[0]).toContain(message);
+      } finally {
+        clock.restore();
+      }
+    },
+  );
 
   test.each(["RPC timeout", "RPC request Timed Out", "RPC status 429"])(
     "backs off the same signature after %s",
