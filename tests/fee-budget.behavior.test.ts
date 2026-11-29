@@ -183,6 +183,30 @@ test.each([
   expect(await manager.getSingleTransactionLamports()).toBe(100 + priority);
 });
 
+test.each([
+  [0n, 37],
+  [100n, 100],
+  [9_007_199_254_740_993n, 37],
+] as const)("uses a safe whole lamport fee when the RPC returns %p", async (fee, expected) => {
+  const { connection } = connectionFor(fee);
+  const manager = FeeBudgetManager.createForTest(connection, {
+    fallbackSingleTxLamports: 37,
+    singleTxMultiplier: 1,
+    singleTxExtraLamports: 0,
+  });
+  expect(await manager.getSingleTransactionLamports()).toBe(expected);
+});
+
+test("falls back if a valid base fee overflows when the safety multiplier is applied", async () => {
+  const { connection } = connectionFor(9_007_199_254_740_991n);
+  const manager = FeeBudgetManager.createForTest(connection, {
+    fallbackSingleTxLamports: 37,
+    singleTxMultiplier: 2,
+    singleTxExtraLamports: 0,
+  });
+  expect(await manager.getSingleTransactionLamports()).toBe(37);
+});
+
 test("logs a failed estimate and still applies the multiplier to the fallback base fee", async () => {
   const { connection, getFee } = connectionFor();
   const outage = new Error("fee RPC down");

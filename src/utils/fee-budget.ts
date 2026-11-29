@@ -275,7 +275,7 @@ export class FeeBudgetManager implements FeeBudgetProvider {
     const computation = (async () => {
       try {
         const value = await compute();
-        if (Number.isFinite(value) && value > 0) {
+        if (Number.isSafeInteger(value) && value > 0) {
           this.cache.setWithTTL(key, value);
           return value;
         }
@@ -361,7 +361,7 @@ export class FeeBudgetManager implements FeeBudgetProvider {
       const rawLamports = typeof fee === "number" ? fee : (fee?.value ?? null);
       const lamports = rawLamports === null ? null : Number(rawLamports);
 
-      if (typeof lamports === "number" && Number.isFinite(lamports) && lamports > 0) {
+      if (lamports !== null && Number.isSafeInteger(lamports) && lamports > 0) {
         return lamports;
       }
     } catch (error) {
