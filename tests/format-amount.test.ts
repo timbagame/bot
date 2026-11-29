@@ -215,6 +215,8 @@ test.each<[number, number | undefined, string]>([
   [5e-7, Number.NaN, "0"],
   [5e-7, 6, "0.000001"],
   [-1.2e-10, undefined, "-0.0000"],
+  [1.2e-100, undefined, "0.0000"],
+  [-1.2e-200, undefined, "-0.0000"],
 ])("formatTokenDisplay(%p) with %p decimals is %s", (value, decimals, expected) => {
   expect(formatTokenDisplay(value, decimals === undefined ? {} : { decimals })).toBe(expected);
 });

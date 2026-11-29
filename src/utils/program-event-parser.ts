@@ -45,6 +45,7 @@ export function decodeProgramEventLog(
     /* Keep the legacy caller's fallback behavior. */
   }
   try {
+    // Stryker disable next-line OptionalChaining: Calling an absent fallback throws, and this catch returns the same null.
     return decodeFallback?.(logBase64) ?? null;
   } catch {
     return null;
