@@ -478,6 +478,30 @@ describe("faucet handler", () => {
     expect(harness.replies.at(-1)?.text).toContain("faucet is empty");
   });
 
+  test.each([
+    "INSUFFICIENT BALANCE",
+    "insufficient lamports",
+    "attempt to debit an account but found no record of a prior credit",
+  ])(
+    "finds %s in mixed program logs even if the RPC cause points back to the error",
+    async (reason) => {
+      const error = new Error("Transaction simulation failed");
+      const nested = { cause: error, logs: ["Program started", `Program log: ${reason}`] };
+      Object.assign(error, { cause: nested });
+      const harness = createHarness({
+        transfer: async () => {
+          throw error;
+        },
+      });
+      await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+      await harness.module.handleClaim(harness.callbackContext(20), 1);
+
+      expect(db.getFaucet(1)?.status).toBe("empty");
+      expect(db.getClaim(1, 20n)?.status).toBe("failed");
+      expect(harness.replies.at(-1)?.text).toContain("faucet is empty");
+    },
+  );
+
   test("keeps the faucet active when balance verification is unavailable", async () => {
     let balanceAvailable = true;
     const harness = createHarness({
@@ -657,6 +681,38 @@ describe("faucet handler", () => {
     expect(db.getFaucet(1)?.status).toBe("completed");
     expect(harness.edits.at(-1)?.text).toContain("Completed");
   });
+
+  test.each([400, 403])(
+    "does not retry a completed claim when Telegram rejects the notification with code %i",
+    async (code) => {
+      let currentTime = 1_000;
+      let attempts = 0;
+      const warning = spyOn(console, "warn").mockImplementation(() => {});
+      const harness = createHarness({
+        now: () => currentTime,
+        notify: async () => {
+          attempts++;
+          throw { error_code: code, description: "Recipient unavailable" };
+        },
+      });
+      try {
+        await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+        await harness.module.handleClaim(harness.callbackContext(20), 1);
+        currentTime += 60_000;
+        await harness.module.reconcile();
+
+        expect(attempts).toBe(1);
+        expect(harness.transferSenders).toEqual([10n]);
+        expect(db.getClaim(1, 20n)).toMatchObject({
+          status: "paid",
+          notification_status: "failed",
+          notification_next_attempt_at: null,
+        });
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
 
   test("retries transient private notification failures without paying twice", async () => {
     let currentTime = 1_000;
