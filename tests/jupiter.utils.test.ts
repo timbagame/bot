@@ -400,6 +400,15 @@ describe("resolveAppliedFeeBps", () => {
     expect(resolveAppliedFeeBps({})).toBe(null);
   });
 
+  test.each([12.5, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "does not use an invalid fee rate or substitute a total fee when a platform rate was supplied (%p)",
+    (feeBps) => {
+      expect(resolveAppliedFeeBps({ feeBps })).toBeNull();
+      expect(resolveAppliedFeeBps({ platformFee: { feeBps, amount: "1" } })).toBeNull();
+      expect(resolveAppliedFeeBps({ feeBps: 90, platformFee: { feeBps, amount: "1" } })).toBeNull();
+    },
+  );
+
   test("does not mistake gasless recoup in total feeBps for the referral fee", async () => {
     const request = {
       inputMint: "So11111111111111111111111111111111111111112",

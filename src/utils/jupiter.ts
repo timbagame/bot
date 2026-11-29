@@ -231,13 +231,8 @@ const extractJupiterErrorMessage = (errorText: string): string => {
 export const resolveAppliedFeeBps = (
   data: Pick<JupiterOrderResponse, "feeBps" | "platformFee">,
 ): number | null => {
-  if (typeof data.platformFee?.feeBps === "number" && Number.isFinite(data.platformFee.feeBps)) {
-    return data.platformFee.feeBps;
-  }
-  if (typeof data.feeBps === "number" && Number.isFinite(data.feeBps)) {
-    return data.feeBps;
-  }
-  return null;
+  const feeBps = data.platformFee?.feeBps ?? data.feeBps;
+  return typeof feeBps === "number" && Number.isSafeInteger(feeBps) && feeBps >= 0 ? feeBps : null;
 };
 
 export interface JupiterExecuteResponse {
