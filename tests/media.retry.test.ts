@@ -11,6 +11,66 @@ import {
 const originalSetTimeout = setTimeout;
 
 describe("media retry helpers", () => {
+  test("does not schedule a media retry beyond the native timer range", async () => {
+    vi.useFakeTimers();
+    const error = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      parameters: { retry_after: 2_147_483.648 },
+    });
+    const outcomes: unknown[] = [];
+    let attempts = 0;
+    try {
+      void awaitTelegramRetry(async () => {
+        attempts += 1;
+        throw error;
+      }).then(
+        (value) => outcomes.push(value),
+        (failure: unknown) => outcomes.push(failure),
+      );
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+      expect(attempts).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(outcomes).toEqual([error]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  test("waits for the full delay at the native timer limit", async () => {
+    vi.useFakeTimers();
+    const error = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      parameters: { retry_after: 2_147_483.647 },
+    });
+    const outcomes: unknown[] = [];
+    let attempts = 0;
+    const flush = async () => {
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    };
+    try {
+      void awaitTelegramRetry(async () => {
+        attempts += 1;
+        if (attempts === 1) throw error;
+        return "sent";
+      }).then(
+        (result) => outcomes.push(result),
+        (failure: unknown) => outcomes.push(failure),
+      );
+      await flush();
+      vi.advanceTimersByTime(2_147_483_646);
+      await flush();
+      expect(attempts).toBe(1);
+      vi.advanceTimersByTime(1);
+      await flush();
+      expect(attempts).toBe(2);
+      expect(outcomes).toEqual(["sent"]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   test("awaitTelegramRetry stops when error not retryable", async () => {
     let attempts = 0;
     const error = new Error("forbidden");

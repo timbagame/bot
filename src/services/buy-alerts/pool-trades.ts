@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { WSOL_MINT } from "../../utils/constants";
+import { MAX_TIMER_DELAY_MS } from "../../utils/retry-delay";
 import { fetchDexScreenerPoolStats } from "./dexscreener";
 import { mapDexFromPool } from "./parser";
 import type { BuyEvent, BuyFeed, PairStats } from "./types";
@@ -12,7 +13,6 @@ const GECKO_MIN_REQUEST_INTERVAL_MS = 10_000;
 const GECKO_DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const GECKO_MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 const GECKO_RATE_LIMIT_LOG_INTERVAL_MS = 60_000;
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 export const POOL_TRADE_POLL_MS = GECKO_MIN_REQUEST_INTERVAL_MS;
 export const MAX_SEEN_SIGNATURES_PER_MINT = 400;
 

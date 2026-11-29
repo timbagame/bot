@@ -127,6 +127,16 @@ describe("telegram error helpers", () => {
     expect(getRetryAfterSeconds("retry after 9")).toBeNull();
   });
 
+  test("rejects Retry-After hints that cannot be represented in milliseconds", () => {
+    expect(getRetryAfterSeconds({ parameters: { retry_after: 1e308 } })).toBeNull();
+    expect(
+      getRetryAfterSeconds({ description: `Too Many Requests: retry after ${"9".repeat(35)}` }),
+    ).toBeNull();
+    expect(
+      getRetryAfterSeconds({ retry_after: 1e308, description: "Too Many Requests: retry after 7" }),
+    ).toBe(7);
+  });
+
   test("prefers the structured delay, keeps zero, and reads the whole fallback delay", () => {
     const description = "Too Many Requests: retry after 123";
     expect(

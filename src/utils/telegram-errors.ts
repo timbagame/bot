@@ -1,3 +1,5 @@
+import { retrySecondsToMilliseconds } from "./retry-delay";
+
 const getErrorString = (value: unknown): string => {
   if (typeof value === "string") {
     return value;
@@ -95,17 +97,14 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
     (typeof (error as any).retry_after === "number" ? (error as any).retry_after : undefined);
 
   if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
-    return Math.max(0, retryAfter);
+    const seconds = Math.max(0, retryAfter);
+    if (retrySecondsToMilliseconds(seconds) !== null) return seconds;
   }
 
   const description = getErrorString(error);
   const match = description.match(/retry after (\d+)/i);
-  if (match) {
-    // The capture group only matches digits, so the parsed value is always a non-negative integer.
-    return Number.parseInt(match[1]!, 10);
-  }
-
-  return null;
+  const seconds = Number.parseInt(match?.[1] ?? "", 10);
+  return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
 
 export const shouldFallbackToReply = (error: unknown): boolean =>

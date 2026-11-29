@@ -2,7 +2,8 @@
  * Utility helpers for dealing with Telegram media operations.
  */
 
-import { getErrorDescription, isMessageNotModified } from "./telegram-errors";
+import { getErrorDescription, getRetryAfterSeconds, isMessageNotModified } from "./telegram-errors";
+import { MAX_TIMER_DELAY_MS } from "./retry-delay";
 
 const isTooManyRequestsError = (error: any): boolean => {
   if (!error || typeof error !== "object") return false;
@@ -12,30 +13,6 @@ const isTooManyRequestsError = (error: any): boolean => {
 
   const description = getErrorDescription(error);
   return description.toLowerCase().includes("too many requests");
-};
-
-const parseRetryAfterSeconds = (error: any): number => {
-  if (!error || typeof error !== "object") return 1;
-
-  const parameters = (error as any).parameters;
-  const retryAfter =
-    (parameters && typeof parameters.retry_after === "number"
-      ? parameters.retry_after
-      : undefined) ??
-    (typeof (error as any).retry_after === "number" ? (error as any).retry_after : undefined);
-
-  if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
-    return Math.max(0, retryAfter);
-  }
-
-  const description = getErrorDescription(error);
-  const match = description.match(/retry after (\d+)/i);
-  if (match) {
-    // The capture group only matches digits, so the parsed value is always a non-negative integer.
-    return Number.parseInt(match[1]!, 10);
-  }
-
-  return 1;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -116,8 +93,10 @@ export const awaitTelegramRetry = async <T>(
         throw error;
       }
 
-      const delaySeconds = parseRetryAfterSeconds(error);
-      await sleep(delaySeconds * 1000);
+      const delayMs = (getRetryAfterSeconds(error) ?? 1) * 1_000;
+      // Do not retry early when the provider's delay exceeds the native timer range.
+      if (delayMs > MAX_TIMER_DELAY_MS) throw error;
+      await sleep(delayMs);
     }
   }
 };
