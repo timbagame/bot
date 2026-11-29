@@ -49,7 +49,9 @@ export function readProtectedSecretFile(filePath: string, label: string): string
   }
 }
 
-export function loadWalletMnemonic(env: NodeJS.ProcessEnv = process.env): string {
+export function loadWalletMnemonic(
+  env: Pick<NodeJS.ProcessEnv, "MNEMONIC_FILE" | "MNEMONIC"> = process.env,
+): string {
   const file = env.MNEMONIC_FILE?.trim();
   const mnemonic = file
     ? readProtectedSecretFile(file, "Wallet mnemonic file")
@@ -60,7 +62,9 @@ export function loadWalletMnemonic(env: NodeJS.ProcessEnv = process.env): string
   return mnemonic;
 }
 
-export function loadOracleApiToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function loadOracleApiToken(
+  env: Pick<NodeJS.ProcessEnv, "ORACLE_API_TOKEN_FILE" | "ORACLE_API_TOKEN"> = process.env,
+): string | undefined {
   const file = env.ORACLE_API_TOKEN_FILE?.trim();
   return file
     ? readProtectedSecretFile(file, "Oracle API token file")

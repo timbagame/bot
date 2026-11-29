@@ -38,6 +38,35 @@ describe("protected secrets", () => {
     ).toBe("token");
   });
 
+  test("uses a configured mnemonic file before the development environment value", () => {
+    const file = secretFile(`  ${mnemonic}\n`);
+    expect(loadWalletMnemonic({ MNEMONIC_FILE: ` ${file} `, MNEMONIC: "invalid" })).toBe(mnemonic);
+    expect(loadWalletMnemonic({ MNEMONIC_FILE: " \t ", MNEMONIC: ` \n${mnemonic}  ` })).toBe(
+      mnemonic,
+    );
+    expect(() =>
+      loadWalletMnemonic({ MNEMONIC_FILE: `${file}.missing`, MNEMONIC: mnemonic }),
+    ).toThrow(/ENOENT/);
+  });
+
+  test("uses a configured oracle token file and only falls back when no path was supplied", () => {
+    const file = secretFile("file-token\n");
+    expect(
+      loadOracleApiToken({ ORACLE_API_TOKEN_FILE: ` ${file} `, ORACLE_API_TOKEN: "env-token" }),
+    ).toBe("file-token");
+    expect(
+      loadOracleApiToken({ ORACLE_API_TOKEN_FILE: " \t ", ORACLE_API_TOKEN: " env-token  " }),
+    ).toBe("env-token");
+    expect(loadOracleApiToken({ ORACLE_API_TOKEN: " \t " })).toBeUndefined();
+    expect(loadOracleApiToken({})).toBeUndefined();
+    expect(() =>
+      loadOracleApiToken({
+        ORACLE_API_TOKEN_FILE: `${file}.missing`,
+        ORACLE_API_TOKEN: "env-token",
+      }),
+    ).toThrow(/ENOENT/);
+  });
+
   test("rejects group-readable files", () => {
     const file = secretFile("token");
     chmodSync(file, 0o640);
@@ -57,7 +86,12 @@ describe("protected secrets", () => {
     const target = secretFile("token");
     const link = `${target}-link`;
     symlinkSync(target, link);
-    expect(() => readProtectedSecretFile(link, "Secret")).toThrow("not a symlink");
+    expect(() => readProtectedSecretFile(link, "Secret")).toThrow(
+      expect.objectContaining({
+        message: "Secret must be a regular file, not a symlink",
+        cause: expect.objectContaining({ code: "ELOOP" }),
+      }),
+    );
   });
 
   test("rejects invalid BIP-39 mnemonics", () => {
