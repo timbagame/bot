@@ -1,5 +1,6 @@
 import { TransactionOutcomeUnknownError, type WalletManager } from "./wallet";
 import { TRANSACTION_RESUBMIT_ATTEMPTS } from "./constants";
+import { stringifyErrorDetail } from "./errors/parser";
 
 const CONFIRMATION_RETRY_DELAYS_MS = [2000, 4000, 8000, 12000, 16000, 20000];
 
@@ -122,7 +123,9 @@ export const confirmTransactionWithRecovery = async (
     return currentSignature;
   } catch (confirmError) {
     const detail = (confirmError as { message?: unknown } | null | undefined)?.message;
-    console.warn(`⚠️ ${operationLabel} confirmation failed: ${String(detail ?? confirmError)}`);
+    console.warn(
+      `⚠️ ${operationLabel} confirmation failed: ${stringifyErrorDetail(detail ?? confirmError)}`,
+    );
 
     const normalizedMessage = typeof detail === "string" ? detail.toLowerCase() : undefined;
     const outcomeUnknown = confirmError instanceof TransactionOutcomeUnknownError;
@@ -163,7 +166,9 @@ export const confirmTransactionWithRecovery = async (
           return currentSignature;
         } catch (resubmitError) {
           const normalizedError =
-            resubmitError instanceof Error ? resubmitError : new Error(String(resubmitError));
+            resubmitError instanceof Error
+              ? resubmitError
+              : new Error(stringifyErrorDetail(resubmitError));
           const latestSignature = hasLastSignature(resubmitError)
             ? resubmitError.lastSignature
             : undefined;
@@ -205,7 +210,9 @@ export const confirmTransactionWithRecovery = async (
             }
           } catch (probeError) {
             const normalizedProbeError =
-              probeError instanceof Error ? probeError : new Error(String(probeError));
+              probeError instanceof Error
+                ? probeError
+                : new Error(stringifyErrorDetail(probeError));
             console.error(
               `❌ Probe "${probe.label}" failed during ${operationLabel} retry ${attemptLabel}`,
               normalizedProbeError,
@@ -235,7 +242,7 @@ export const confirmTransactionWithRecovery = async (
           const normalizedError =
             statusProbeError instanceof Error
               ? statusProbeError
-              : new Error(String(statusProbeError));
+              : new Error(stringifyErrorDetail(statusProbeError));
           console.error(
             `❌ Failed to verify transaction status during ${operationLabel} retry ${attemptLabel}`,
             normalizedError,
@@ -245,7 +252,9 @@ export const confirmTransactionWithRecovery = async (
       }
 
       const timeoutError: TimeoutErrorWithRecovery =
-        recoveryFailure instanceof Error ? recoveryFailure : new Error(String(recoveryFailure));
+        recoveryFailure instanceof Error
+          ? recoveryFailure
+          : new Error(stringifyErrorDetail(recoveryFailure));
       if (recoveryErrors.length > 0) {
         timeoutError.recoveryErrors = recoveryErrors;
       }

@@ -87,6 +87,7 @@ import {
 } from "./constants";
 import { formatAmount } from "./format-amount";
 import { isMissingAccountError } from "./account-errors";
+import { stringifyErrorDetail } from "./errors/parser";
 import { WSOL_MINT } from "./token-registry";
 import { resolveTokenMetadata } from "./token-metadata";
 import { isMintDecimals } from "./token-decimals";
@@ -3063,10 +3064,13 @@ export class WalletManager {
         }
 
         return currentSignature;
-      } catch (error: any) {
-        const normalizedMessage = error?.message?.toLowerCase?.() ?? "";
+      } catch (error) {
+        const detail = (error as { message?: unknown } | null | undefined)?.message;
+        const errorText = typeof detail === "string" ? detail : undefined;
+        const normalizedMessage = errorText?.toLowerCase();
         const shouldResubmit =
           !(error instanceof TransactionOutcomeUnknownError) &&
+          normalizedMessage !== undefined &&
           (normalizedMessage.includes("timeout") ||
             normalizedMessage.includes("timed out") ||
             normalizedMessage.includes("not confirmed") ||
@@ -3077,15 +3081,13 @@ export class WalletManager {
           const failure =
             error instanceof Error
               ? error
-              : new Error(error?.message ?? String(error), { cause: error });
+              : new Error(stringifyErrorDetail(detail ?? error), { cause: error });
           finalFailure = Object.assign(failure, { lastSignature: currentSignature });
           break;
         }
 
         console.warn(
-          `♻️ ${operationLabel} resubmit ${resubmitAttempts + 1}/${maxResubmits} after failure: ${
-            error?.message ?? error
-          }`,
+          `♻️ ${operationLabel} resubmit ${resubmitAttempts + 1}/${maxResubmits} after failure: ${errorText}`,
         );
 
         currentSignature = await this.sendTransaction(instructions, signers, { priorityFee });

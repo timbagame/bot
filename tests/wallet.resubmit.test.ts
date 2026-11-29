@@ -168,13 +168,20 @@ describe("WalletManager sendAndConfirmWithResubmits", () => {
     },
   );
 
-  test("reports a plain provider error instead of throwing while attaching the signed transaction", async () => {
+  test.each([
+    ["plain message", "provider unavailable", "provider unavailable"],
+    ["null error", null, "null"],
+    ["numeric message", { message: 429 }, "429"],
+    ["non-callable lowercase conversion", { message: { toLowerCase: 42 } }, "[object Object]"],
+    ["unprintable message", { message: Object.create(null) }, "Unknown error"],
+  ])("keeps the original cause and signature for %s", async (_label, providerFailure, message) => {
     const wallet = WalletManager.createForTest(MNEMONIC, {
       connection: new ResubmitConnection() as unknown as Connection,
     });
     const confirm = spyOn(wallet, "confirmTransaction")
       .mockResolvedValue(undefined)
-      .mockRejectedValueOnce("provider unavailable");
+      .mockRejectedValueOnce(providerFailure);
+    const send = spyOn(wallet, "sendTransaction").mockResolvedValue("UNEXPECTED");
     const ix = new TransactionInstruction({
       programId: PublicKey.default,
       keys: [],
@@ -182,12 +189,16 @@ describe("WalletManager sendAndConfirmWithResubmits", () => {
     });
     const signer = { publicKey: PublicKey.default } as unknown as Keypair;
     try {
-      await expect(
-        wallet.sendAndConfirmWithResubmits([ix], [signer], {
+      const failure = await wallet
+        .sendAndConfirmWithResubmits([ix], [signer], {
           initialSignature: "initial",
-        }),
-      ).rejects.toMatchObject({ message: "provider unavailable", lastSignature: "initial" });
+        })
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({ message, lastSignature: "initial" });
+      expect(failure instanceof Error && failure.cause).toBe(providerFailure);
+      expect(send).not.toHaveBeenCalled();
     } finally {
+      send.mockRestore();
       confirm.mockRestore();
     }
   });

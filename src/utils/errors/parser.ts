@@ -20,17 +20,17 @@ const TRANSACTION_EXPIRED_PATTERNS = [
 // This also matches the "Check signature" form.
 const SIGNATURE_PATTERNS = [/signature ([A-Za-z0-9]{44,})/, /\b([A-Za-z0-9]{80,88})\b/];
 
-export const stringifyUnknownError = (error: unknown): string => {
+/** Keep printable thrown values as-is, including empty and null status sentinels. */
+export const stringifyErrorDetail = (detail: unknown): string => {
   try {
-    if (error != null) {
-      const message = String(error);
-      if (message) return message;
-    }
+    return String(detail);
   } catch {
-    // Providers can throw objects without a usable string representation.
+    return "Unknown error";
   }
-  return "Unknown error";
 };
+
+export const stringifyUnknownError = (error: unknown): string =>
+  (error == null ? "" : stringifyErrorDetail(error)) || "Unknown error";
 
 export const extractLamportsInfo = (
   errorMessage: string,

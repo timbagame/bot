@@ -341,6 +341,27 @@ describe("confirmTransactionWithRecovery", () => {
     expect(statusCalls).toEqual(["original"]);
   });
 
+  test("leaves an unprintable provider failure intact without retrying", async () => {
+    const failure = Object.create(null);
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw failure;
+      },
+    });
+    const resubmit = mock(async () => "not-sent");
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "original",
+        operationLabel: "Player join",
+        resubmit,
+      }),
+    ).rejects.toBe(failure);
+    expect(warnSpy).toHaveBeenCalledWith("⚠️ Player join confirmation failed: Unknown error");
+    expect(resubmit).not.toHaveBeenCalled();
+    expect(statusCalls).toEqual([]);
+  });
+
   test("does not replace an already retried transaction with an unknown outcome", async () => {
     const pending = new TransactionOutcomeUnknownError(
       "replacement",

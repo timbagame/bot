@@ -7,6 +7,8 @@ import {
   extractSignature,
   isTransactionExpiredError,
   isTransactionTimeoutError,
+  stringifyErrorDetail,
+  stringifyUnknownError,
 } from "../src/utils/errors/parser";
 
 const connection = new Connection("http://localhost:8899");
@@ -23,6 +25,19 @@ beforeEach(() => {
   debugSpy = spyOn(console, "debug").mockImplementation(() => {});
 });
 afterEach(() => debugSpy.mockRestore());
+
+test.each([
+  ["null", null, "null", "Unknown error"],
+  ["undefined", undefined, "undefined", "Unknown error"],
+  ["an empty string", "", "", "Unknown error"],
+  ["an explicit zero", 0, "0", "0"],
+  ["an opaque symbol", Symbol("status"), "Symbol(status)", "Symbol(status)"],
+  ["an object with no conversion", Object.create(null), "Unknown error", "Unknown error"],
+  ["an object with empty text", { toString: () => "" }, "", "Unknown error"],
+])("handles %s according to the caller's diagnostic policy", (_label, value, detail, fallback) => {
+  expect(stringifyErrorDetail(value)).toBe(detail);
+  expect(stringifyUnknownError(value)).toBe(fallback);
+});
 
 describe("collectErrorLogs", () => {
   test("ignores non-object errors", async () => {
