@@ -417,6 +417,84 @@ describe("getAllWalletTokenBalances edge cases", () => {
     expect(errors).toHaveLength(1);
   });
 
+  test("keeps funded ATA balances when an RPC batch has missing and extra rows", async () => {
+    const mints = fixtureMints(5);
+    const [_missing, first, zero, second, foreign] = mints;
+    if (!first || !zero || !second || !foreign) throw new Error("Missing token fixtures");
+    const requests: string[][] = [];
+    const order: string[] = [];
+    let infoRows: Array<{ owner: PublicKey; data: Buffer; lamports: number } | null> = [];
+    const wallet = walletWith(
+      baseConnection({
+        getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+          requests.push(keys.map((key) => key.toBase58()));
+          return infoRows;
+        },
+      }),
+    );
+    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    const account = (mint: PublicKey, amount: bigint, programId = TOKEN_PROGRAM_ID) => {
+      const data = Buffer.alloc(AccountLayout.span);
+      AccountLayout.encode({ mint, owner, amount, state: 1 }, data);
+      return { owner: programId, data, lamports: 1 };
+    };
+    infoRows = [
+      null,
+      account(first, 7_500_000n),
+      account(zero, 0n),
+      account(second, 2_500_000n),
+      account(foreign, 1n, TOKEN_2022_PROGRAM_ID),
+      account(first, 1_000_000n),
+    ];
+    const metadata = spyOn(wallet, "getFullTokenMetadata").mockImplementation(async (mint) => {
+      order.push(`metadata ${mint}`);
+      return { decimals: 6, symbol: mint === first.toBase58() ? "FIRST" : "SECOND" };
+    });
+    const format = wallet.formatTokenBalance.bind(wallet);
+    const display = spyOn(wallet, "formatTokenBalance").mockImplementation((raw, decimals) => {
+      order.push(`format ${raw}`);
+      return format(raw, decimals);
+    });
+    const { censuses, onCensus } = collectCensus();
+    try {
+      const balances = await wallet.getAllWalletTokenBalances(
+        TELEGRAM_ID,
+        mints.map((mint) => knownToken(mint.toBase58(), mint.toBase58())),
+        { onCensus },
+      );
+      expect(requests).toEqual([
+        await Promise.all(
+          mints.map(async (mint) => (await getAssociatedTokenAddress(mint, owner)).toBase58()),
+        ),
+      ]);
+      expect(
+        balances.map(({ mint, ticker, rawBalance, formattedBalance }) => [
+          mint,
+          ticker,
+          rawBalance,
+          formattedBalance,
+        ]),
+      ).toEqual([
+        [first.toBase58(), "FIRST", "7500000", "7.5"],
+        [second.toBase58(), "SECOND", "2500000", "2.5"],
+      ]);
+      expect(order).toEqual([
+        `metadata ${first.toBase58()}`,
+        `metadata ${second.toBase58()}`,
+        "format 7500000",
+        "format 2500000",
+      ]);
+      expect(censuses).toEqual([
+        { complete: true, heldMints: [first.toBase58(), second.toBase58()], scannedMints: [] },
+      ]);
+      expect(messages(logSpy)).toContain("📦 Loaded 3 known token accounts via ATA lookups");
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      display.mockRestore();
+      metadata.mockRestore();
+    }
+  });
+
   test("discovery skips malformed accounts and keeps zero balances out of the result", async () => {
     const zeroMint = await newMint();
     const unknownMint = await newMint();
