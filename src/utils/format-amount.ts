@@ -77,7 +77,8 @@ export function formatAmount(
   const { sign, digits } = toBigIntString(raw);
 
   // Always reserve at least one digit before the decimal point.
-  const padded = digits.padStart(decimals + 1, "0");
+  const leadingZeros = Math.max(decimals + 1 - digits.length, 0);
+  const padded = "0".repeat(leadingZeros) + digits;
   let integerPart = decimals === 0 ? padded : padded.slice(0, -decimals) || "0";
   const fractional = decimals === 0 ? "" : padded.slice(-decimals);
   const desired = Math.max(0, Math.min(maxFractionDigits, decimals));

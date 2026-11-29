@@ -97,6 +97,12 @@ test("formatAmount default maxFractionDigits equals decimals", () => {
   expect(formatAmount(1, 18)).toBe("0.000000000000000001");
 });
 
+test("formatAmount reports an infinite scale as invalid instead of an allocation error", () => {
+  const invalidScale = () => formatAmount(15n, Infinity);
+  expect(invalidScale).toThrow(RangeError);
+  expect(invalidScale).toThrow(/Infinity/i);
+});
+
 test.each<[string, number | bigint | string, number, FormatOptions, string]>([
   ["number zero", 0, 2, { trim: false }, "0.00"],
   ["negative number zero", -0, 2, { trim: false }, "-0.00"],
