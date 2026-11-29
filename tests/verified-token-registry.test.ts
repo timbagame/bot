@@ -144,18 +144,24 @@ describe("verified token registry refresh", () => {
     }
   });
 
-  test.each([undefined, " \t "])(
-    "uses the working directory when BOT_DB_DIR is %p",
-    async (path) => {
+  test.each([
+    ["unset", undefined, ""],
+    ["blank", " \t ", ""],
+    ["relative", " ./verified-token-fixture ", "verified-token-fixture"],
+  ] as const)(
+    "resolves the snapshot path when BOT_DB_DIR is %s",
+    async (label, path, relativeDirectory) => {
       const original = process.env["BOT_DB_DIR"];
       const modulePath = "../src/utils/verified-token-registry.ts";
       try {
         if (path === undefined) delete process.env["BOT_DB_DIR"];
         else process.env["BOT_DB_DIR"] = path;
         const registry: typeof import("../src/utils/verified-token-registry") = await import(
-          `${modulePath}?default-directory-${path === undefined ? "unset" : "blank"}`
+          `${modulePath}?snapshot-directory-${label}`
         );
-        expect(registry.__test_snapshotPath).toBe(join(process.cwd(), "verified-tokens.json"));
+        expect(registry.__test_snapshotPath).toBe(
+          join(process.cwd(), relativeDirectory, "verified-tokens.json"),
+        );
       } finally {
         if (original === undefined) delete process.env["BOT_DB_DIR"];
         else process.env["BOT_DB_DIR"] = original;

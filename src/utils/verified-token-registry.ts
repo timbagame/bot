@@ -14,8 +14,9 @@ const verifiedTokenSnapshotSchema = z.object({
 const jupiterVerifiedTokensSchema = z.array(z.object({ id: SolanaAddressSchema }).passthrough());
 
 const localMints = () => getSupportedTokens().map((token) => token.mint);
+const configuredSnapshotDir = process.env["BOT_DB_DIR"]?.trim();
 const snapshotPath = join(
-  resolve(process.env["BOT_DB_DIR"]?.trim() || process.cwd()),
+  configuredSnapshotDir ? resolve(configuredSnapshotDir) : process.cwd(),
   "verified-tokens.json",
 );
 
