@@ -228,7 +228,6 @@ export const confirmTransactionWithRecovery = async (
             statusProbeError instanceof Error
               ? statusProbeError
               : new Error(String(statusProbeError));
-          recoveryErrors.push(normalizedError);
           console.error(
             `❌ Failed to verify transaction status during ${operationLabel} retry ${attemptLabel}`,
             normalizedError,

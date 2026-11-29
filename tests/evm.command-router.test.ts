@@ -42,6 +42,7 @@ test.each([
   ["/withdraw", "ETH  "],
   ["/withdraw 0xfixture", "ETH  0xfixture"],
   ["/withdraw 0xfixture 2", "ETH 2 0xfixture"],
+  ["/withdraw 0xfixture 2  ", "ETH 2 0xfixture"],
   ["/wh@TimbaBot   0xfixture\t  2.75    TOKEN   ", "TOKEN 2.75 0xfixture"],
 ])("normalizes the withdrawal field order for %s", (text, args) => {
   expect(routeNetworkCommand(text, "TimbaBot", "evm")).toEqual({ command: "ewithdraw", args });

@@ -14,7 +14,7 @@ import {
   getConfirmationRetryDelays,
 } from "../src/utils/transaction-runner";
 
-type Status = { err?: unknown; confirmationStatus?: string; confirmations?: number | null } | null;
+type Status = { err?: unknown; confirmationStatus?: string; confirmations?: unknown } | null;
 
 const makeWallet = (options: {
   confirm?: (signature: string) => Promise<void>;
@@ -430,6 +430,31 @@ describe("confirmTransactionWithRecovery", () => {
     ]);
   });
 
+  test("does not confirm a non-string signature returned by a resubmission callback", async () => {
+    const original = timeout();
+    const { wallet } = makeWallet({
+      confirm: async () => {
+        throw original;
+      },
+    });
+    // This fixture represents a malformed response from outside the type-checked boundary.
+    const resubmit = mock(async () => 42 as unknown as string);
+    await expect(
+      confirmTransactionWithRecovery({
+        wallet,
+        initialSignature: "original-signature",
+        operationLabel: "Withdraw",
+        resubmit,
+        retryDelays: [],
+      }),
+    ).rejects.toBe(original);
+    expect(wallet.confirmTransaction.mock.calls).toEqual([["original-signature"]]);
+    expect(resubmit).toHaveBeenCalledTimes(2);
+    expect(original.cause).toMatchObject({
+      message: "Resubmission callback did not return a transaction signature",
+    });
+  });
+
   test.each([
     ["confirmed", { confirmationStatus: "confirmed" }],
     ["finalized", { confirmationStatus: "finalized" }],
@@ -451,6 +476,31 @@ describe("confirmTransactionWithRecovery", () => {
       }),
     ).toBe("s");
   });
+
+  test.each(["2", true, null])(
+    "leaves a transaction pending for a non-numeric count %j",
+    async (confirmations) => {
+      const original = timeout();
+      const { wallet, statusCalls } = makeWallet({
+        confirm: async () => {
+          throw original;
+        },
+        statuses: () => ({ confirmationStatus: "processed", confirmations }),
+      });
+      await expect(
+        confirmTransactionWithRecovery({
+          wallet,
+          initialSignature: "pending-signature",
+          operationLabel: "Withdraw",
+          retryDelays: [0],
+        }),
+      ).rejects.toBe(original);
+      expect(statusCalls).toEqual(["pending-signature"]);
+      expect(original.cause).toMatchObject({
+        message: "Transaction pending-signature still pending after retry 1",
+      });
+    },
+  );
 
   test("a failed on-chain status aborts recovery", async () => {
     const { wallet } = makeWallet({

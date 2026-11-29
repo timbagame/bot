@@ -27,8 +27,10 @@ export function routeNetworkCommand(text: string, username: string, network: "so
   if (!command) return null;
   let args = parsed[3] ?? "";
   if (command === "ewithdraw") {
-    const [address, amount, symbol = "ETH"] = args.trim().split(/\s+/);
-    args = `${symbol} ${amount ?? ""} ${address ?? ""}`;
+    // A split without a limit always contains the first field, even when it is empty.
+    const fields = args.trim().split(/\s+/) as [string, string?, string?];
+    const [address, amount = "", symbol = "ETH"] = fields;
+    args = `${symbol} ${amount} ${address}`;
   }
   return { command, args };
 }
