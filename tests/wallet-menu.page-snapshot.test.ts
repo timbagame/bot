@@ -278,7 +278,7 @@ describe("wallet menu caches and limits", () => {
     expect(module.peekWalletPageData(5_001n, 0, 8)).toBeDefined();
   });
 
-  test("views on messages evicted from the activity log are treated as stale", async () => {
+  test("the activity log keeps 5,000 messages and evicts the least recently touched view", async () => {
     const middlewares: Array<(ctx: any, next: () => Promise<void>) => Promise<void>> = [];
     const { wallet } = createStubWallet();
     const module = createModule(wallet, {
@@ -294,9 +294,16 @@ describe("wallet menu caches and limits", () => {
 
     await touch(0);
     const view = module.captureMessageView(1, 0);
-    for (let messageId = 1; messageId <= 5_000; messageId += 1) await touch(messageId);
+    for (let messageId = 1; messageId < 5_000; messageId += 1) await touch(messageId);
+    expect(view()).toBe(true);
+    const leastRecent = module.captureMessageView(1, 1);
 
+    await touch(0);
     expect(view()).toBe(false);
+    const refreshed = module.captureMessageView(1, 0);
+    await touch(5_000);
+    expect(leastRecent()).toBe(false);
+    expect(refreshed()).toBe(true);
     expect(module.captureMessageView(1, 5_000)()).toBe(true);
   });
 });
