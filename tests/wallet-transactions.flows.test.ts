@@ -513,6 +513,20 @@ describe("input handlers guard their sessions", () => {
       reply: (text: string, options?: unknown) => bot.api.sendMessage(USER, text, options),
     }) as any;
 
+  test("cannot create a send confirmation after the selected token is gone", async () => {
+    const currentWallet = { solBalance: 5 * LAMPORTS, tokenBalances: [] };
+    botModule.__test_setWalletCache(BigInt(USER), currentWallet);
+
+    await expect(
+      botModule.__test_handleAddressInput(
+        ctxFor(USER),
+        { initiatorId: String(USER), token: "GONE", amount: "1" },
+        recipient,
+      ),
+    ).rejects.toThrow("Token GONE not found in wallet");
+    expect(lastText()).toBeUndefined();
+  });
+
   test("reject input from someone other than the prompt's owner", async () => {
     await expect(
       botModule.__test_handleAddressInput(

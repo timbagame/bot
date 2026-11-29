@@ -511,11 +511,10 @@ export const createWalletTransactionsModule = (
       const telegramId = requireTelegramId(ctx, "send confirmation");
       const { tokenBalances } = await getCachedWalletData(telegramId);
       const selectedToken = findWalletToken(tokenBalances, token);
-      if (selectedToken) {
-        const safety = await wallet.getTokenTransferSafety(selectedToken.mint);
-        if (safety.blockedReason) throw new Error(safety.blockedReason);
-        transferWarnings = safety.warnings;
-      }
+      if (!selectedToken) throw new Error(`Token ${token} not found in wallet`);
+      const safety = await wallet.getTokenTransferSafety(selectedToken.mint);
+      if (safety.blockedReason) throw new Error(safety.blockedReason);
+      transferWarnings = safety.warnings;
     }
 
     const txId = generateTransactionId();
