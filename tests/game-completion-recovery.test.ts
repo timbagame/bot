@@ -142,6 +142,33 @@ describe("Game completion recovery", () => {
     });
   });
 
+  test.each(["GameCompleted", "gameCompleted"] as const)(
+    "accepts %s after an empty event and an unrelated game event",
+    async (name) => {
+      const gameAddress = await createTestGameAddress();
+      const wrongEvent = {
+        ...createCompletionEvent(gameAddress, { winner: "WrongWinner" }),
+        name: "PlayerJoined",
+      };
+      const rightEvent = {
+        ...createCompletionEvent(gameAddress, { winner: "ActualWinner" }),
+        name,
+      };
+      const parser = {
+        parseLogs: () => [null, wrongEvent, rightEvent],
+      } as unknown as Parameters<typeof botModule.__test_parseCompletionEventFromLogs>[1];
+
+      expect(
+        botModule.__test_parseCompletionEventFromLogs(["Program log"], parser, gameAddress),
+      ).toEqual({
+        winnerAddress: "ActualWinner",
+        totalPot: 24_240,
+        feeAmountRaw: "240",
+        winnerAmount: 24_000,
+      });
+    },
+  );
+
   test("accepts plain and bigint amounts and ignores unreadable ones", async () => {
     const gameAddress = await createTestGameAddress();
     const parse = (overrides: Record<string, unknown>) =>
