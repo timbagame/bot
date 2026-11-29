@@ -26,14 +26,17 @@ export function noteRpcRateLimit(
   retryAfter: string | null,
   now = Date.now(),
 ): number {
-  const seconds = retryAfter == null ? NaN : Number(retryAfter);
-  const date = Date.parse(retryAfter ?? "");
   const fallback = now + 5_000;
-  const requestedRetryAt = Number.isFinite(seconds)
-    ? now + Math.max(1, seconds) * 1000
-    : Number.isFinite(date)
-      ? Math.max(now + 1000, date)
-      : fallback;
+  let requestedRetryAt = fallback;
+  if (retryAfter != null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) {
+      requestedRetryAt = now + Math.max(1, seconds) * 1_000;
+    } else {
+      const date = Date.parse(retryAfter);
+      if (Number.isFinite(date)) requestedRetryAt = Math.max(now + 1_000, date);
+    }
+  }
   // An unrepresentable deadline must not poison this host's cooldown indefinitely.
   const retryAt = Number.isSafeInteger(Math.ceil(requestedRetryAt)) ? requestedRetryAt : fallback;
   const lane = laneFor(endpoint);
