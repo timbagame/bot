@@ -10,6 +10,7 @@ import {
   WALLET_UPDATED_JUST_NOW_MS,
   buildWalletCaption,
   formatWalletUpdatedLabel,
+  type WalletTokenBalance,
 } from "../src/utils/wallet-ui";
 import { RateLimitExceededError } from "../src/utils/rate-limiter";
 
@@ -19,9 +20,13 @@ const NOW = 5_000_000;
 const tgError = (description: string, code = 400) =>
   Object.assign(new Error(description), { description, error_code: code });
 
-const page = (solBalance: number, fetchedAt?: number) => ({
+const page = (
+  solBalance: number,
+  fetchedAt?: number,
+  tokenBalances: WalletTokenBalance[] = [],
+) => ({
   solBalance,
-  tokenBalances: [],
+  tokenBalances,
   page: 0,
   pageCount: 1,
   ...(fetchedAt === undefined ? {} : { fetchedAt }),
@@ -177,6 +182,14 @@ describe("showWalletUI stale-while-revalidate", () => {
     expect(captured[0]).toContain("SOL: <code>1</code>");
   });
 
+  test("balances at the five-second cache limit get a fresh read", async () => {
+    const { fetches, calls } = await run({
+      cached: { data: page(1e9), fetchedAt: NOW - 5_000 },
+    });
+    expect(fetches()).toBe(1);
+    expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+  });
+
   test("older cached pages render at once, then the message is edited when balances changed", async () => {
     const { captured, fetches, calls } = await run({
       cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
@@ -202,6 +215,53 @@ describe("showWalletUI stale-while-revalidate", () => {
     expect(fetches()).toBe(1);
     expect(calls.some(([kind]) => kind.startsWith("api"))).toBe(false);
   });
+
+  const usdc: WalletTokenBalance = {
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    ticker: "USDC",
+    balance: 9_007_199_254_740_992,
+    decimals: 6,
+    rawBalance: "9007199254740992",
+  };
+
+  test.each([
+    ["exact raw units", { ...usdc, rawBalance: "9007199254740993" }],
+    ["mint", { ...usdc, mint: "So11111111111111111111111111111111111111112" }],
+    ["numeric-only balance", { ...usdc, rawBalance: undefined, balance: 1 }],
+  ])(
+    "a change in %s refreshes the original message before its label expires",
+    async (_name, token) => {
+      const { calls, captured } = await run({
+        cached: { data: page(1e9, undefined, [usdc]), fetchedAt: NOW - 12_000 },
+        fresh: async () => page(1e9, NOW, [token]),
+      });
+      expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+      expect(calls[1]?.slice(1, 4)).toEqual([99, 11, captured[1]]);
+      expect(captured[1]).not.toContain("Updated");
+    },
+  );
+
+  test("refreshes a numeric-only balance even when cached and fresh SOL are equal", async () => {
+    const token = { ...usdc, rawBalance: undefined, balance: 1_000_000 };
+    const { calls, captured } = await run({
+      cached: { data: page(1e9, undefined, [token]), fetchedAt: NOW - 12_000 },
+      fresh: async () => page(1e9, NOW, [{ ...token, balance: 2_000_000 }]),
+    });
+    expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+    expect(captured[0]).toContain("USDC: <code>1</code>");
+    expect(captured[1]).toContain("USDC: <code>2</code>");
+  });
+
+  test.each(["page", "pageCount"] as const)(
+    "refreshes changed %s even when all balances match",
+    async (field) => {
+      const { calls } = await run({
+        cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
+        fresh: async () => ({ ...page(1e9, NOW), [field]: 2 }),
+      });
+      expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+    },
+  );
 
   test("unchanged balances still refresh a stale Updated label", async () => {
     const { calls } = await run({
