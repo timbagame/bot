@@ -185,6 +185,38 @@ describe("recoverPendingGameCreations", () => {
     expect(recover).toHaveBeenCalledTimes(1);
   });
 
+  test("reads at most 25 pending records and starts four recoveries at a time", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const getPendingGameCreations = spyOn(
+      botModule.__test_getGameDatabase(),
+      "getPendingGameCreations",
+    );
+
+    const started: string[] = [];
+    let releaseFirstRecord: (() => void) | undefined;
+    recover.mockImplementation((_context: unknown, record: { game_address: string }) => {
+      if (started.includes(record.game_address)) throw new Error("record already attempted");
+      started.push(record.game_address);
+      if (record.game_address !== "Game0") return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        releaseFirstRecord = () => resolve(false);
+      });
+    });
+
+    const sweep = botModule.__test_recoverPendingGameCreations();
+    const firstBatch = [...started];
+    releaseFirstRecord?.();
+    try {
+      await sweep;
+      expect(getPendingGameCreations).toHaveBeenCalledWith(1_000_000, 25);
+      expect(firstBatch).toEqual(["Game0", "Game1", "Game2", "Game3"]);
+      expect(started).toEqual(pending.map(({ game_address }) => game_address));
+    } finally {
+      clock.mockRestore();
+      getPendingGameCreations.mockRestore();
+    }
+  });
+
   test("a failing sweep is logged and can run again", async () => {
     botModule.__test_setGameDatabase({
       getPendingGameCreations: () => {

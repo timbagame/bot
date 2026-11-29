@@ -142,6 +142,30 @@ describe("token metadata cache", () => {
     wallet.getTokenMetadata = originalGetTokenMetadata;
   });
 
+  test("keeps exactly 200 recent mints at the production capacity", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const fetch = spyOn(wallet, "getTokenMetadata").mockResolvedValue({ decimals: 6 });
+    try {
+      for (let index = 0; index < 200; index++) {
+        expect((await __test_getCachedTokenMetadata(`Mint-${index}`)).decimals).toBe(6);
+      }
+      await __test_getCachedTokenMetadata("Mint-0");
+      expect(fetch).toHaveBeenCalledTimes(200);
+
+      await __test_getCachedTokenMetadata("Mint-200");
+      await __test_getCachedTokenMetadata("Mint-0");
+      await __test_getCachedTokenMetadata("Mint-2");
+      expect(fetch).toHaveBeenCalledTimes(201);
+
+      await __test_getCachedTokenMetadata("Mint-1");
+      expect(fetch).toHaveBeenCalledTimes(202);
+      expect(fetch).toHaveBeenLastCalledWith("Mint-1");
+    } finally {
+      fetch.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   test("wraps metadata errors with context", async () => {
     const mint = "ErrorMint99999999999999999999999999999999";
     const originalGetTokenMetadata = wallet.getTokenMetadata;

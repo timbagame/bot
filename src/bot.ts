@@ -396,9 +396,8 @@ const setTokenMetadataCacheEntry = (mint: string, entry: CachedTokenMetadata): v
   cachedTokenMetadata.delete(mint);
   cachedTokenMetadata.set(mint, entry);
 
-  while (cachedTokenMetadata.size > TOKEN_METADATA_CACHE_MAX_ENTRIES) {
-    const oldestKey = cachedTokenMetadata.keys().next().value;
-    if (!oldestKey) {
+  for (const oldestKey of cachedTokenMetadata.keys()) {
+    if (!(cachedTokenMetadata.size > TOKEN_METADATA_CACHE_MAX_ENTRIES) || !oldestKey) {
       break;
     }
     cachedTokenMetadata.delete(oldestKey);
@@ -3410,7 +3409,8 @@ const recoverPendingGameCreations = async (): Promise<void> => {
   recoveringGameCreations = true;
   try {
     const pending = gameDb.getPendingGameCreations(Date.now(), 25);
-    for (let offset = 0; offset < pending.length; offset += 4) {
+    for (const offset of pending.keys()) {
+      if (offset % 4 !== 0) continue;
       await Promise.all(
         pending.slice(offset, offset + 4).map(async (record) => {
           try {

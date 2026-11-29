@@ -21,6 +21,24 @@ describe("outbound Telegram error guard", () => {
     expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
   });
 
+  test("continues searching for a diagnostic after null and primitive values", () => {
+    const text = JSON.stringify([null, false, 2, "plain", { outer: { statusText: "Busy" } }]);
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test.each([
+    [5, true],
+    [6, false],
+  ] as const)(
+    "inspects structured messages through object depth 5 (depth %i)",
+    (depth, blocked) => {
+      let value: object = { statusText: "Busy" };
+      for (let index = 0; index < depth; index++) value = { child: value };
+      const text = JSON.stringify(value);
+      expect(guardOutboundText(text)).toBe(blocked ? GENERIC_USER_ERROR_MESSAGE : text);
+    },
+  );
+
   test.each([
     `Failed to request Jupiter order: [
       { "expected": "string", "code": "invalid_type", "path": ["routePlan"] }
