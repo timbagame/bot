@@ -443,6 +443,50 @@ describe("keyboards: player selection and confirm", () => {
     expect(texts).toContain("Min 2");
     expect(texts).toContain("MAX");
   });
+
+  test.each([
+    [5, [null, null, null, 5, 5], [55, 355, 715, 1435]],
+    [10, [-5, null, null, 5, 10], [50, 350, 710, 1430]],
+    [15, [-5, -5, null, 5, 15], [45, 345, 705, 1425]],
+    [60, [-30, -15, null, 30, 60], [null, 300, 660, 1380]],
+    [1080, [-600, -360, null, 360, 360], [-1020, -720, -360, 360]],
+    [1440, [-720, -360, null, null, null], [-1380, -1080, -720, null]],
+  ] as const)("encodes the timeout controls at %i minutes", (minutes, multipliers, presets) => {
+    const keyboard = createGameConfirmKeyboard("coinflip", "30", "6", "318", {
+      timeoutSeconds: minutes * 60,
+    });
+    const [confirm, multiplierRow, presetRow] = keyboard.inline_keyboard;
+    expect(confirm).toHaveLength(1);
+    expect(multiplierRow).toHaveLength(multipliers.length);
+    expect(presetRow).toHaveLength(presets.length);
+
+    const create = confirm?.[0];
+    if (!create || !("callback_data" in create)) throw new Error("Missing game confirmation");
+    expect(decodeGameConfirmPayload(create.callback_data)).toMatchObject({
+      timeoutSeconds: minutes * 60,
+      creatorId: "318",
+    });
+
+    for (const [row, deltas] of [
+      [multiplierRow, multipliers],
+      [presetRow, presets],
+    ] as const) {
+      for (const [index, deltaMinutes] of deltas.entries()) {
+        const button = row?.[index];
+        if (!button || !("callback_data" in button)) throw new Error("Missing timeout control");
+        if (deltaMinutes === null) expect(button.callback_data).toBe("noop");
+        else {
+          expect(decodeTimeoutChangePayload(button.callback_data)).toEqual({
+            gameType: "coinflip",
+            amount: "30",
+            players: 6,
+            deltaMinutes,
+            creatorId: "318",
+          });
+        }
+      }
+    }
+  });
 });
 
 describe("keyboards: callback overflow protection", () => {
