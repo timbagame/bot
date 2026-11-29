@@ -28,6 +28,7 @@ import {
   SIGNATURE_HISTORY_SEARCH_DELAY_MS,
 } from "../src/utils/constants";
 import { stubInstantTimers } from "./helpers/timers";
+import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
 const MNEMONIC = process.env.MNEMONIC!;
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -59,20 +60,6 @@ const walletWith = (connection: Record<string, unknown>, deps: Record<string, un
     connection: { rpcEndpoint: "http://localhost:8899", ...connection } as any,
     ...deps,
   });
-
-/** A fake clock: `sleep` only moves time forward, so polling loops run instantly. */
-const useFakeClock = (wallet: WalletManager) => {
-  const state = { now: 1_700_000_000_000 };
-  const start = state.now;
-  const nowSpy = spyOn(Date, "now").mockImplementation(() => state.now);
-  (wallet as any).sleep = async (ms: number) => {
-    state.now += ms;
-  };
-  return {
-    elapsed: () => state.now - start,
-    restore: () => nowSpy.mockRestore(),
-  };
-};
 
 const tokenAccountData = (options: {
   amount: bigint;
@@ -453,7 +440,7 @@ describe("confirmTransaction polling", () => {
         return calls < 25 ? { value: null } : { value: { confirmationStatus: "finalized" } };
       },
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     try {
       await wallet.confirmTransaction("SIG_SINGLE");
 
@@ -484,13 +471,13 @@ describe("confirmTransaction polling", () => {
         };
       },
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     elapsed = clock.elapsed;
     try {
       await wallet.confirmTransaction("SIG_HISTORY");
 
-      expect(history[0]).toBe(false);
-      expect(history.at(-1)).toBe(true);
+      expect(history).toEqual([...Array<boolean>(20).fill(false), ...Array<boolean>(4).fill(true)]);
+      expect(clock.elapsed()).toBe(9_200);
       expect(messages(logSpy).some((line) => line.includes("history lookup enabled after"))).toBe(
         true,
       );
@@ -513,7 +500,7 @@ describe("confirmTransaction polling", () => {
         };
       },
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     try {
       await wallet.confirmTransaction("SIG_PROCESSED");
 
@@ -545,6 +532,35 @@ describe("confirmTransaction polling", () => {
     expect(logged[1]).toContain("plain failure");
   });
 
+  test("allows two blocks of grace but rejects the next block if no status is found", async () => {
+    const heights: number[] = [];
+    let elapsed = () => 0;
+    const wallet = walletWith({
+      getSignatureStatuses: async () => ({ value: [null] }),
+      getBlockHeight: async () => {
+        heights.push(elapsed());
+        return heights.length === 1 ? 102 : 103;
+      },
+    });
+    const signature = "SIG_GRACE";
+    const clock = useWalletConfirmationClock(wallet);
+    elapsed = clock.elapsed;
+    (wallet as any).pendingSignatures.set(signature, {
+      blockhash: "BH",
+      lastValidBlockHeight: 100,
+      recordedAt: Date.now(),
+    });
+    try {
+      await expect(wallet.confirmTransaction(signature)).rejects.toThrow(
+        "expired before confirmation (last valid block height 100, current 103)",
+      );
+      expect(heights).toEqual([1_200, 2_400]);
+      expect((wallet as any).pendingSignatures.has(signature)).toBe(false);
+    } finally {
+      clock.restore();
+    }
+  });
+
   test("block height read failures never decide the outcome", async () => {
     const wallet = walletWith({
       getSignatureStatuses: async () => ({ value: [null] }),
@@ -561,7 +577,7 @@ describe("confirmTransaction polling", () => {
       lastValidBlockHeight: 10,
       recordedAt: Date.now(),
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     try {
       const failure = await wallet.confirmTransaction("SIG_HEIGHT").catch((error) => error);
 
@@ -593,7 +609,7 @@ describe("confirmTransaction polling", () => {
       });
       fastProbe(wallet);
       (wallet as any).postTimeoutProbeBackoffMs = 0;
-      const clock = useFakeClock(wallet);
+      const clock = useWalletConfirmationClock(wallet);
       elapsed = clock.elapsed;
       return { wallet, clock };
     };
