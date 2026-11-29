@@ -223,7 +223,12 @@ describe("updateGameMessageInternal", () => {
     };
     const ctx: any = { api };
     const keyboard = [[{ text: "Join", callback_data: "join" }]];
-    gm.formatGameMessage = vi.fn(async () => ({ messageText: "FORMATTED", keyboard }));
+    let formats = 0;
+    gm.formatGameMessage = vi.fn(async () => {
+      formats += 1;
+      if (formats > 2) throw new Error("Unexpected third card format in a single update");
+      return { messageText: "FORMATTED", keyboard };
+    });
     gm.buildGameMessagePayload = vi.fn(async () => ({
       text: "PAYLOAD",
       keyboard,
@@ -311,6 +316,16 @@ describe("updateGameMessageInternal", () => {
       expect(api.editMessageText).toHaveBeenCalledTimes(1);
     });
 
+    test("does not redraw a card already formatted as completed, regardless of case", async () => {
+      const { gm, run, api } = setup();
+      gm.getPersistedTerminalUpdate = queue([null, terminal], terminal);
+      await run("cOmPlEtEd");
+      expect(gm.formatGameMessage.mock.calls.map((call: unknown[]) => call[5])).toEqual([
+        "cOmPlEtEd",
+      ]);
+      expect(api.editMessageText).toHaveBeenCalledTimes(1);
+    });
+
     test("drops the update when a newer one supersedes it after formatting", async () => {
       const { gm, run, api } = setup();
       gm.isSupersededActiveGameMessageUpdate = queue([false, true], false);
@@ -338,6 +353,18 @@ describe("updateGameMessageInternal", () => {
       ]);
       const edited = api.editMessageText.mock.calls.map((c: unknown[]) => c[0]).sort();
       expect(edited).toEqual([1, 2]);
+    });
+
+    test("discards an active payload when completion lands before its Telegram edit", async () => {
+      const { gm, run, api } = setup();
+      gm.getPersistedTerminalUpdate = queue([null, null, null, terminal], terminal);
+      await run("Active");
+      expect(gm.buildGameMessagePayload.mock.calls.map((call: unknown[]) => call[1])).toEqual([
+        expect.objectContaining({ status: "Active", winnerAddress: undefined }),
+        expect.objectContaining({ status: "Completed", winnerAddress: "W", totalPot: 9 }),
+      ]);
+      expect(api.editMessageText).toHaveBeenCalledTimes(1);
+      expect(api.editMessageText).toHaveBeenCalledWith(CHAT, MSG, "PAYLOAD", expect.any(Object));
     });
 
     test("stops editing remaining chats once superseded before building the payload", async () => {

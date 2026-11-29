@@ -3649,6 +3649,7 @@ export class GameManager {
     updateGeneration?: number,
     updateRequest?: GameMessageUpdateRequest,
     updateOptions?: GameMessageUpdateOptions,
+    isTerminalRedraw = false,
   ): Promise<void> {
     const request = updateRequest ?? {
       status,
@@ -3700,6 +3701,27 @@ export class GameManager {
 
     if (!messageMap || messageMap.size === 0) return;
 
+    const redrawAsTerminal = async (terminal: TerminalGameMessageUpdate): Promise<void> => {
+      // An update may switch once from active to terminal. A terminal redraw must not restart.
+      if (isTerminalRedraw) return;
+      await this.updateGameMessageInternal(
+        ctx,
+        gameAddress,
+        gameType,
+        amount,
+        creatorUsername,
+        terminal.status,
+        tokenTicker,
+        terminal.winnerAddress,
+        terminal.totalPot,
+        terminal.winnerSignature,
+        updateGeneration,
+        request,
+        undefined,
+        true,
+      );
+    };
+
     let messageTextValue = "";
     let inlineKeyboardValue: any;
 
@@ -3727,20 +3749,7 @@ export class GameManager {
         winnerSignature,
       );
       if (terminalBeforeDispatch && status.toLowerCase() !== "completed") {
-        await this.updateGameMessageInternal(
-          ctx,
-          gameAddress,
-          gameType,
-          amount,
-          creatorUsername,
-          terminalBeforeDispatch.status,
-          tokenTicker,
-          terminalBeforeDispatch.winnerAddress,
-          terminalBeforeDispatch.totalPot,
-          terminalBeforeDispatch.winnerSignature,
-          updateGeneration,
-          request,
-        );
+        await redrawAsTerminal(terminalBeforeDispatch);
         return;
       }
 
@@ -4141,20 +4150,7 @@ export class GameManager {
 
       const redirect = terminalRedirect as TerminalGameMessageUpdate | null;
       if (redirect) {
-        await this.updateGameMessageInternal(
-          ctx,
-          gameAddress,
-          gameType,
-          amount,
-          creatorUsername,
-          redirect.status,
-          tokenTicker,
-          redirect.winnerAddress,
-          redirect.totalPot,
-          redirect.winnerSignature,
-          updateGeneration,
-          request,
-        );
+        await redrawAsTerminal(redirect);
       }
     } catch (error) {
       console.error("Error in updateGameMessage (preparation):", error);
