@@ -177,4 +177,38 @@ describe("detectTokenProgram", () => {
       lookup.mockRestore();
     }
   });
+
+  test("keeps the caller's key at the RPC boundary and reports canonical mint and owner addresses", async () => {
+    class DisplayKey extends PublicKey {
+      override toString(): string {
+        return "display-only";
+      }
+    }
+
+    const mint = new DisplayKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    const owner = new DisplayKey("11111111111111111111111111111111");
+    const connection = new Connection("http://localhost:8899");
+    const lookup = spyOn(connection, "getAccountInfo").mockResolvedValue({
+      owner,
+      data: Buffer.alloc(0),
+      executable: false,
+      lamports: 0n,
+      rentEpoch: 0n,
+      space: 0n,
+    });
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(detectTokenProgram(connection, mint)).rejects.toThrow(
+        `Token mint ${mint.toBase58()} is owned by an unknown program (${owner.toBase58()})`,
+      );
+      expect(lookup.mock.calls[0]?.[0]).toBe(mint);
+      expect(log).toHaveBeenCalledWith(
+        `Error checking token program for ${mint.toBase58()}:`,
+        expect.any(Error),
+      );
+    } finally {
+      lookup.mockRestore();
+      log.mockRestore();
+    }
+  });
 });
