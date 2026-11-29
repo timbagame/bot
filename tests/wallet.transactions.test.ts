@@ -252,23 +252,22 @@ describe("token metadata lookups", () => {
       );
     });
 
-    test("reports a mint whose owner lookup says it is missing", async () => {
+    test("does not report a malformed mint owner as a missing mint", async () => {
       const mint = await newMint();
+      const ownerFailure = new Error("account not found");
       const wallet = walletWith({
         getAccountInfo: async () => ({
           owner: {
             equals: () => {
-              throw new Error("account not found");
+              throw ownerFailure;
             },
           },
           data: Buffer.alloc(0),
         }),
       });
 
-      await expect(decimalsOf(wallet, mint)).rejects.toThrow(
-        "Token mint account not found or has no data",
-      );
-      expect(messages(warnSpy)).toContain(`⚠️ Unsupported token mint detected: ${mint}`);
+      await expect(decimalsOf(wallet, mint)).rejects.toBe(ownerFailure);
+      expect(messages(warnSpy)).not.toContain(`⚠️ Unsupported token mint detected: ${mint}`);
     });
   });
 });
