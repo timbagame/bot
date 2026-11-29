@@ -120,6 +120,61 @@ describe("Integrator fee calculations", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["only the payer", { adminPayer: "sponsor-payer" }],
+    ["only the close authority", { adminCloseAuthority: "sponsor-authority" }],
+    ["neither key", {}],
+  ] as const)("uses the sender when %s is configured", async (_case, config) => {
+    __test_setReferralConfig({ referralAccount: REFERRAL_ACCOUNT, ...config });
+    const price = vi.spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
+
+    await expect(
+      resolveIntegratorSwapParams({
+        inputMint: ADMIN_REF_MINT1,
+        outputMint: WSOL_MINT,
+        inputTicker: "USDC",
+        inputDecimals: 6,
+        inputAmountRaw: 5_000_000,
+        userPublicKey: "sender-public-key",
+        availableSolLamports: 0,
+        solFeeBufferLamports: 10_000_000,
+      }),
+    ).resolves.toEqual({
+      referralAccount: REFERRAL_ACCOUNT,
+      referralFee: 100,
+      payer: "sender-public-key",
+      closeAuthority: "sender-public-key",
+      payerKind: "user",
+    });
+    expect(price).not.toHaveBeenCalled();
+  });
+
+  test("keeps a sponsored unwrap on the base fee when the price service is unavailable", async () => {
+    __test_setReferralConfig({
+      referralAccount: REFERRAL_ACCOUNT,
+      adminPayer: "sponsor-payer",
+      adminCloseAuthority: "sponsor-authority",
+    });
+    const price = vi.spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
+    await expect(
+      resolveIntegratorSwapParams({
+        inputMint: WSOL_MINT,
+        outputMint: "SOL",
+        inputTicker: "SOL",
+        inputDecimals: 9,
+        inputAmountRaw: 100_000_000,
+        userPublicKey: "sender-public-key",
+        availableSolLamports: 0,
+      }),
+    ).resolves.toMatchObject({
+      payerKind: "admin",
+      payer: "sponsor-payer",
+      closeAuthority: "sponsor-authority",
+      referralFee: 100,
+    });
+    expect(price.mock.calls).toEqual([[{ tokenMint: WSOL_MINT }], [{ tokenMint: WSOL_MINT }]]);
+  });
+
   test("applies extra referral fee to reimburse admin gas payer shortfall", async () => {
     __test_setReferralConfig({
       referralAccount: REFERRAL_ACCOUNT,
@@ -377,6 +432,7 @@ describe("calculateDynamicReferralFee", () => {
   });
 
   test("returns base fee when shortfallLamports is zero", async () => {
+    const price = vi.spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
     const result = await calculateDynamicReferralFee({
       inputMint: "SomeMint111111111111111111111111111111111",
       inputTicker: "TKN",
@@ -387,9 +443,11 @@ describe("calculateDynamicReferralFee", () => {
     });
 
     expect(result).toBe(85);
+    expect(price).not.toHaveBeenCalled();
   });
 
   test("returns base fee when shortfallLamports is negative", async () => {
+    const price = vi.spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
     const result = await calculateDynamicReferralFee({
       inputMint: "SomeMint111111111111111111111111111111111",
       inputTicker: "TKN",
@@ -400,7 +458,25 @@ describe("calculateDynamicReferralFee", () => {
     });
 
     expect(result).toBe(85);
+    expect(price).not.toHaveBeenCalled();
   });
+
+  test.each([0, -5, NaN, Infinity])(
+    "does not request a trade price for %p raw units",
+    async (amount) => {
+      const price = vi.spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
+      await expect(
+        calculateDynamicReferralFee({
+          inputMint: ADMIN_REF_MINT1,
+          inputTicker: "USDC",
+          inputDecimals: 6,
+          inputAmountRaw: amount,
+          shortfallLamports: 100_000,
+        }),
+      ).resolves.toBe(100);
+      expect(price.mock.calls).toEqual([[{ tokenMint: WSOL_MINT }]]);
+    },
+  );
 
   test("calculates dynamic fee based on deficit/trade ratio", async () => {
     vi.spyOn(priceService, "getUsdPrice").mockImplementation(async (opts: any) => {
