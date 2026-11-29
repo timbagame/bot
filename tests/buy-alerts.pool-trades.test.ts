@@ -52,6 +52,7 @@ test("parseRetryAfterMs accepts seconds and HTTP dates", () => {
   expect(parseRetryAfterMs(" 0.125 ", now)).toBe(125);
   expect(parseRetryAfterMs("0", now)).toBe(0);
   expect(parseRetryAfterMs("-1", now)).toBeNull();
+  expect(parseRetryAfterMs("1e308", now)).toBeNull();
   expect(parseRetryAfterMs("Thu, 03 Sep 2026 19:59:59 GMT", now)).toBe(0);
   expect(parseRetryAfterMs("Thu, 03 Sep 2026 20:00:45 GMT", now)).toBe(45_000);
   expect(parseRetryAfterMs("invalid", now)).toBeNull();
@@ -214,6 +215,64 @@ test("rememberSignature evicts the oldest hashes once the per-mint cap is hit", 
   expect(known.has("a")).toBe(false);
   expect([...known]).toEqual(["b", "c"]);
   expect(rememberSignature(known, "b", 2)).toBe(false);
+});
+
+test("rememberSignature keeps the most recent 400 hashes at its default limit", () => {
+  const known = new Set<string>();
+  for (let index = 0; index < 400; index++) {
+    expect(rememberSignature(known, `sig-${index}`)).toBe(true);
+  }
+  expect(rememberSignature(known, "sig-0")).toBe(false);
+  expect(known.size).toBe(400);
+
+  expect(rememberSignature(known, "sig-400")).toBe(true);
+  expect(known.size).toBe(400);
+  expect(known.has("sig-1")).toBe(true);
+  expect(known.has("sig-0")).toBe(false);
+});
+
+test("does not start another request when a cooldown exceeds the timer range", async () => {
+  const retryAfter = 2_147_483_648;
+  let now = 1_000;
+  let requests = 0;
+  const waits: number[] = [];
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 1_000,
+    fetchPairStats: async () => ({
+      priceUsd: 1,
+      marketCapUsd: 1,
+      priceChangeH24: 1,
+      url: null,
+      dexId: "raydium",
+      quoteSymbol: "SOL",
+      pairAddress: "pair-slow",
+      tokenName: "TOKEN",
+    }),
+    fetchTrades: async () => {
+      if (++requests === 1) throw new GeckoRateLimitError(retryAfter);
+      return { data: [] };
+    },
+    now: () => now,
+    wait: async (delay) => {
+      waits.push(delay);
+    },
+    onError: () => {},
+  });
+
+  try {
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(requests).toBe(1);
+    expect(waits).toEqual([]);
+
+    now += retryAfter;
+    await poller.pollNow();
+    expect(requests).toBe(2);
+    expect(waits).toEqual([]);
+  } finally {
+    poller.stop();
+  }
 });
 
 test("pool trade poller watches every discovered pool", async () => {

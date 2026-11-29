@@ -12,6 +12,7 @@ const GECKO_MIN_REQUEST_INTERVAL_MS = 10_000;
 const GECKO_DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const GECKO_MAX_RATE_LIMIT_COOLDOWN_MS = 15 * 60_000;
 const GECKO_RATE_LIMIT_LOG_INTERVAL_MS = 60_000;
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 export const POOL_TRADE_POLL_MS = GECKO_MIN_REQUEST_INTERVAL_MS;
 export const MAX_SEEN_SIGNATURES_PER_MINT = 400;
 
@@ -31,7 +32,8 @@ export function parseRetryAfterMs(value: string | null, nowMs = Date.now()): num
 
   const seconds = Number(normalized);
   if (Number.isFinite(seconds)) {
-    return seconds < 0 ? null : Math.round(seconds * 1_000);
+    const delayMs = Math.round(seconds * 1_000);
+    return seconds >= 0 && Number.isSafeInteger(delayMs) ? delayMs : null;
   }
 
   const retryAt = Date.parse(normalized);
@@ -264,13 +266,17 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   };
 
   const waitForTradeSlot = async () => {
-    if (minRequestIntervalMs <= 0) return;
+    if (minRequestIntervalMs <= 0) return true;
     const current = now();
     const scheduled = Math.max(current, nextTradeFetchAt);
+    const delayMs = scheduled - current;
+    // Longer timers can fire almost immediately. Keep the deadline and retry on a later cycle.
+    if (delayMs > MAX_TIMER_DELAY_MS) return false;
     nextTradeFetchAt = scheduled + minRequestIntervalMs;
-    if (scheduled > current) {
-      await wait(scheduled - current);
+    if (delayMs > 0) {
+      await wait(delayMs);
     }
+    return true;
   };
 
   const deferAfterTradeFailure = (error: unknown) => {
@@ -301,7 +307,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
 
     let payload: unknown;
     try {
-      await waitForTradeSlot();
+      if (!(await waitForTradeSlot())) return false;
       if (!stillWatching(mint, watch)) {
         return false;
       }
