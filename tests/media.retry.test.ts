@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test, vi } from "bun:test";
 import fc from "fast-check";
 import {
   awaitTelegramRetry,
@@ -49,6 +49,7 @@ describe("media retry helpers", () => {
               awaitTelegramRetry(
                 async () => {
                   attempts += 1;
+                  if (attempts > maxAttempts) throw new Error("retry fixture exhausted");
                   throw err;
                 },
                 { maxAttempts },
@@ -151,12 +152,52 @@ describe("media retry helpers", () => {
       awaitTelegramRetry(
         async () => {
           attempts += 1;
+          if (attempts > 2) throw new Error("retry fixture exhausted");
           throw error;
         },
         { maxAttempts: 2 },
       ),
     ).rejects.toBe(error);
     expect(attempts).toBe(2);
+  });
+
+  test.each([
+    ["default", undefined, 3],
+    ["non-finite", Infinity, 3],
+    ["NaN", NaN, 3],
+    ["unsafe integer", Number.MAX_VALUE, 3],
+    ["zero", 0, 1],
+    ["negative infinity", -Infinity, 1],
+    ["fractional", 1.5, 2],
+  ] as const)("bounds %s Telegram retry counts", async (_label, maxAttempts, expected) => {
+    vi.useFakeTimers();
+    const failure = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      parameters: { retry_after: 0 },
+    });
+    const outcomes: unknown[] = [];
+    let attempts = 0;
+    try {
+      const run = awaitTelegramRetry(
+        async () => {
+          if (++attempts > expected) throw new Error("retry fixture exhausted");
+          throw failure;
+        },
+        { maxAttempts },
+      );
+      void run.then(
+        (result) => outcomes.push(result),
+        (error: unknown) => outcomes.push(error),
+      );
+      for (let tick = 0; tick < 32; tick++) {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      }
+      expect(attempts).toBe(expected);
+      expect(outcomes).toEqual([failure]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("awaitTelegramRetry waits one second when a 429 carries no retry-after hint", async () => {

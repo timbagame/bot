@@ -52,7 +52,6 @@ type QueuedEditTask<T> = {
 };
 
 type QueuedEditState = {
-  inFlight: boolean;
   pending?: QueuedEditTask<any>;
 };
 
@@ -75,7 +74,6 @@ const runQueuedMediaEdit = async <T>(key: string, task: QueuedEditTask<T>): Prom
     return;
   }
 
-  state.inFlight = false;
   messageMediaEditQueue.delete(key);
 };
 
@@ -85,7 +83,7 @@ export const enqueueMessageMediaEdit = <T>(
 ): Promise<QueuedEditResult<T>> => {
   const state = messageMediaEditQueue.get(key);
   if (!state) {
-    const nextState: QueuedEditState = { inFlight: true };
+    const nextState: QueuedEditState = {};
     messageMediaEditQueue.set(key, nextState);
 
     return new Promise<QueuedEditResult<T>>((resolve, reject) => {
@@ -107,7 +105,8 @@ export const awaitTelegramRetry = async <T>(
   operation: () => Promise<T>,
   options: { maxAttempts?: number } = {},
 ): Promise<T> => {
-  const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+  const requestedAttempts = Math.ceil(Math.max(1, options.maxAttempts ?? 3));
+  const maxAttempts = Number.isSafeInteger(requestedAttempts) ? requestedAttempts : 3;
 
   for (let attempt = 1; ; attempt += 1) {
     try {
