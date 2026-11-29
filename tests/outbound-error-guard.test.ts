@@ -26,6 +26,11 @@ describe("outbound Telegram error guard", () => {
     expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
   });
 
+  test("preserves structured user text that only contains short strings and primitive values", () => {
+    const text = '[{"room":["a",["b"],1,null,false]}]';
+    expect(guardOutboundText(text)).toBe(text);
+  });
+
   test.each([
     [5, true],
     [6, false],

@@ -30,7 +30,8 @@ const looksLikeSerializedDiagnostic = (text: string): boolean => {
     if (!parsed || typeof parsed !== "object") return false;
 
     const inspect = (value: unknown, depth = 0): boolean => {
-      if (!value || typeof value !== "object" || depth > 5) return false;
+      if (depth > 5) return false;
+      if (!value || typeof value !== "object") return false;
       if (Array.isArray(value)) return value.some((entry) => inspect(entry, depth + 1));
 
       const record = value as Record<string, unknown>;
