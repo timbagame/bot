@@ -50,7 +50,7 @@ const parseEnvNumber = (
   fallback: number,
   options: { min?: number; label?: string } = {},
 ): number => {
-  if (value === undefined) return fallback;
+  if (!value?.trim()) return fallback;
   const parsed = Number(value);
 
   if (!Number.isFinite(parsed)) {

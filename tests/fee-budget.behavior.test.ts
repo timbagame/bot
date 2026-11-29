@@ -93,6 +93,28 @@ test("warns exactly when the cache TTL is below its minimum", () => {
   }
 });
 
+test.each(["", " \t\n "])("treats blank fee overrides %j as unset, not zero", (empty) => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const overrides = Object.fromEntries(Object.keys(env).map((key) => [key, empty]));
+    expect(loadFeeBudgetConfigFromEnv(overrides)).toEqual(loadFeeBudgetConfigFromEnv({}));
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("keeps explicit zero and surrounding whitespace on valid fee overrides", () => {
+  const config = loadFeeBudgetConfigFromEnv({
+    FEE_CACHE_TTL_MS: "  100  ",
+    FEE_SINGLE_TX_EXTRA_LAMPORTS: " 0 ",
+    FEE_GAME_BUFFER_MULTIPLIER: " 1.5 ",
+  });
+  expect(config.cacheTtlMs).toBe(100);
+  expect(config.singleTxExtraLamports).toBe(0);
+  expect(config.gameBufferMultiplier).toBe(1.5);
+});
+
 test("uses the configured default buffer formulas before any RPC calls", async () => {
   const keys = Object.keys(env) as Array<keyof typeof env>;
   const original = keys.map((key) => [key, process.env[key]] as const);
