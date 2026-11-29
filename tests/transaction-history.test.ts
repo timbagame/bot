@@ -187,6 +187,54 @@ describe("TransactionHistory query helpers", () => {
     TransactionHistory.resetForTesting();
   });
 
+  test("keeps a failed source checkpoint and moves to the oldest pending source", () => {
+    const history = TransactionHistory.getInstance();
+    const clock = spyOn(Date, "now").mockReturnValue(1_000);
+    const source = {
+      sourceType: "program" as const,
+      address: "11111111111111111111111111111111",
+      startTimeMs: 123,
+    };
+    const error = "x".repeat(500) + " not part of the stored error";
+    try {
+      history.ensureFinanceBackfillSource({ ...source, sourceKey: "b" });
+      history.ensureFinanceBackfillSource({ ...source, sourceKey: "a" });
+      expect(history.getNextFinanceBackfillSource()?.sourceKey).toBe("a");
+
+      clock.mockReturnValue(2_000);
+      history.advanceFinanceBackfillSource("a", "checkpoint", false, 4);
+      history.recordFinanceBackfillError("a", error);
+      history.ensureFinanceBackfillSource({ ...source, sourceKey: "a", startTimeMs: 999 });
+      expect(history.getFinanceBackfillProgress()).toEqual({
+        totalSources: 2,
+        completedSources: 0,
+        processedTransactions: 4,
+        lastError: "x".repeat(500),
+      });
+      expect(history.getNextFinanceBackfillSource()?.sourceKey).toBe("b");
+
+      clock.mockReturnValue(3_000);
+      history.advanceFinanceBackfillSource("b", "finished", true, 1);
+      expect(history.getNextFinanceBackfillSource()).toMatchObject({
+        sourceKey: "a",
+        beforeSignature: "checkpoint",
+        startTimeMs: 123,
+        lastError: "x".repeat(500),
+        processedTransactions: 4,
+      });
+      history.advanceFinanceBackfillSource("a", "recovered", true, 2);
+      expect(history.getNextFinanceBackfillSource()).toBeNull();
+      expect(history.getFinanceBackfillProgress()).toEqual({
+        totalSources: 2,
+        completedSources: 2,
+        processedTransactions: 7,
+        lastError: null,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("TransactionHistory: query helpers and cleanup", () => {
     const db = TransactionHistory.getInstance();
     const now = Date.now();
@@ -249,6 +297,43 @@ describe("TransactionHistory query helpers", () => {
     // Cleanup: set a far-future keep window to avoid deletions
     const removedNone = db.cleanOldTransactions(3650);
     expect(removedNone).toBe(0);
+  });
+
+  test("keeps pending transactions and keeps completed ones at the exact 90-day limit", () => {
+    const history = TransactionHistory.getInstance();
+    const now = 1_730_000_000_000;
+    const cutoff = now - 7_776_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      for (const [signature, offset, status] of [
+        ["old-success", -1, "SUCCESS"],
+        ["old-failed", -2, "FAILED"],
+        ["old-pending", -3, "PENDING"],
+        ["at-limit", 0, "SUCCESS"],
+        ["after-limit", 1, "FAILED"],
+      ] as const) {
+        const transaction = createTransactionRecord(
+          "retention",
+          "BUY",
+          signature,
+          "SOL",
+          "TOK",
+          "1",
+          "2",
+          status,
+        );
+        history.addTransaction({ ...transaction, timestamp: cutoff + offset });
+      }
+      expect(history.cleanOldTransactions()).toBe(2);
+      expect(history.getUserHistory("retention").map(({ signature }) => signature)).toEqual([
+        "after-limit",
+        "at-limit",
+        "old-pending",
+      ]);
+      expect(history.cleanOldTransactions()).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

@@ -44,6 +44,34 @@ describe("Jupiter referral ledger", () => {
     ).toBeNull();
     expect(referralDeltaFromTransaction(transaction("125", "125"), ACCOUNT.toBase58())).toBeNull();
   });
+
+  test.each([
+    ["a newly funded account", false, true, 23n],
+    ["a closed account", true, false, -19n],
+  ] as const)(
+    "reads %s using the read-only lookup table index",
+    (_name, hasPre, hasPost, delta) => {
+      const data = transaction("19", "23");
+      const unrelated = {
+        accountIndex: 1,
+        mint: OTHER.toBase58(),
+        uiTokenAmount: { amount: "400" },
+      };
+      const funds = (amount: string) => ({
+        accountIndex: 2,
+        mint: MINT,
+        uiTokenAmount: { amount },
+      });
+      data.meta.loadedAddresses = {
+        writable: [new PublicKey(new Uint8Array(32).fill(7))],
+        readonly: [ACCOUNT],
+      };
+      data.meta.preTokenBalances = hasPre ? [unrelated, funds("19")] : [unrelated];
+      data.meta.postTokenBalances = hasPost ? [unrelated, funds("23")] : [unrelated];
+
+      expect(referralDeltaFromTransaction(data, ACCOUNT.toBase58())).toEqual({ mint: MINT, delta });
+    },
+  );
 });
 
 describe("incremental finance backfill", () => {
@@ -237,6 +265,36 @@ describe("incremental finance backfill", () => {
       { signature: "signature-2", completed: false, processed: 1 },
     ]);
     expect(history.events).toHaveLength(2);
+  });
+
+  test("does not recognize referral earnings from a failed transaction", async () => {
+    const history = createHistory();
+    const connection = {
+      getSignaturesForAddress: async () => [{ signature: "failed", blockTime: 100, slot: 1 }],
+      getTransaction: async () => {
+        const failed = transaction("100", "125");
+        failed.meta.err = { InstructionError: [0, { Custom: 1 }] };
+        return failed;
+      },
+    } as unknown as ConstructorParameters<typeof FinanceLedgerService>[0];
+    const service = new FinanceLedgerService(
+      connection,
+      program,
+      history.store,
+      undefined,
+      referralReader,
+      {
+        requestDelayMs: 0,
+      },
+    );
+
+    expect((await service.backfillNextBatch(0)).processedTransactions).toBe(1);
+    expect(history.events).toEqual([]);
+    expect(history.errors).toEqual([]);
+    expect(history.advances).toEqual([
+      { signature: "failed", completed: false, processed: 1 },
+      { signature: "failed", completed: true, processed: 0 },
+    ]);
   });
 
   test("keeps completed transaction progress when a later request is rate-limited", async () => {
