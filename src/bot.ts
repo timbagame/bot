@@ -6070,8 +6070,6 @@ bot.on("message:text", async (ctx, next) => {
 
   const userMessage = ctx.message.text.trim();
 
-  const previousSessionType = inputSession.type;
-
   try {
     if (inputSession.type === "send_custom_amount") {
       await handleCustomAmountInput(ctx, inputSession, userMessage);
@@ -6087,16 +6085,10 @@ bot.on("message:text", async (ctx, next) => {
       await chatDefaultsModule.handleSettingsInput(ctx, inputSession, userMessage);
     }
 
-    const updatedSession = getInputSession(sessionKey);
-    const sessionTransitioned = updatedSession && updatedSession.type !== previousSessionType;
-
-    // Clear session after successful processing unless a new session replaced it
-    if (!sessionTransitioned) {
-      clearInputSession(sessionKey);
-    }
+    clearInputSession(sessionKey, lockerId);
   } catch (error) {
     // Clear session even on error to prevent stuck states
-    clearInputSession(sessionKey);
+    clearInputSession(sessionKey, lockerId);
     console.error("Error handling user input:", error);
 
     // Try to update the original message with error
@@ -6112,7 +6104,7 @@ bot.on("message:text", async (ctx, next) => {
       });
     }
   } finally {
-    clearInputSessionProcessing(sessionKey);
+    clearInputSessionProcessing(sessionKey, lockerId);
   }
 });
 
@@ -6185,7 +6177,7 @@ const handleMediaForChatDefaults = async (
           "Files sent as documents are not supported.",
         { parse_mode: "HTML" },
       );
-      clearInputSession(sessionKey);
+      clearInputSession(sessionKey, lockerId);
       return;
     }
 
@@ -6193,15 +6185,15 @@ const handleMediaForChatDefaults = async (
     (ctx as any).__mediaType = mediaType;
     await chatDefaultsModule.handleSettingsInput(ctx, inputSession, "");
 
-    clearInputSession(sessionKey);
+    clearInputSession(sessionKey, lockerId);
   } catch (error) {
-    clearInputSession(sessionKey);
+    clearInputSession(sessionKey, lockerId);
     console.error("Error handling media input for chat defaults:", error);
     await replyEphemeralToSender(ctx, "❌ <b>Error processing media</b>\n\nPlease try again.", {
       parse_mode: "HTML",
     });
   } finally {
-    clearInputSessionProcessing(sessionKey);
+    clearInputSessionProcessing(sessionKey, lockerId);
   }
 };
 

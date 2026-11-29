@@ -335,12 +335,13 @@ export function registerLightningDeposits(
       pending.session.initiatorId !== String(ctx.from.id)
     )
       return await next();
-    if (!markInputSessionProcessing(pending.key, String(ctx.message.message_id))) return;
+    const lockerId = String(ctx.message.message_id);
+    if (!markInputSessionProcessing(pending.key, lockerId)) return;
     try {
       const accepted = await amount(ctx, ctx.message.text, pending.session.messageId);
-      if (accepted !== false) clearInputSession(pending.key);
+      if (accepted !== false) clearInputSession(pending.key, lockerId);
     } finally {
-      clearInputSessionProcessing(pending.key);
+      clearInputSessionProcessing(pending.key, lockerId);
     }
   });
   bot.callbackQuery(/^ln_(create|status|cancel):([0-9a-f-]{36})$/, async (ctx) => {

@@ -213,7 +213,9 @@ export const findInputSession = (
   return latest ? { key: latest.key, session: latest.session } : undefined;
 };
 
-export const clearInputSession = (key: string): void => {
+export const clearInputSession = (key: string, lockerId?: string): void => {
+  // An async handler may finish after another prompt has replaced this key.
+  if (lockerId !== undefined && getInputSession(key)?.processingBy !== lockerId) return;
   clearNamespacedState(INPUT_SESSION_NAMESPACE, key);
 };
 
@@ -226,18 +228,8 @@ const getInputSessionNamespacedKey = (key: string): string =>
 
 export const markInputSessionProcessing = (key: string, lockerId: string): boolean => {
   const namespacedKey = getInputSessionNamespacedKey(key);
-  const existing = userStates.get(namespacedKey);
-  if (!existing) {
-    return false;
-  }
-
-  if (
-    existing["processing"] === true &&
-    typeof existing["processingBy"] === "string" &&
-    existing["processingBy"] !== lockerId
-  ) {
-    return false;
-  }
+  const existing = getUserState<InputSessionState>(namespacedKey);
+  if (!existing || existing.processing === true) return false;
 
   userStates.set(namespacedKey, {
     ...existing,
@@ -248,16 +240,10 @@ export const markInputSessionProcessing = (key: string, lockerId: string): boole
   return true;
 };
 
-export const clearInputSessionProcessing = (key: string): void => {
+export const clearInputSessionProcessing = (key: string, lockerId: string): void => {
   const namespacedKey = getInputSessionNamespacedKey(key);
-  const existing = userStates.get(namespacedKey);
-  if (!existing) {
-    return;
-  }
-
-  if (!existing["processing"] && !existing["processingBy"]) {
-    return;
-  }
+  const existing = getUserState<InputSessionState>(namespacedKey);
+  if (!existing || existing.processingBy !== lockerId) return;
 
   const sanitized = { ...existing };
   Reflect.deleteProperty(sanitized, "processing");

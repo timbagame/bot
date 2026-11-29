@@ -156,6 +156,6 @@ test("ignores duplicate replies while another handler is processing", async () =
   expect(sessionEntry.processing).toBe(true);
   expect(sessionEntry.processingBy).toBe(lockerId);
 
-  clearInputSessionProcessing(sessionKey);
+  clearInputSessionProcessing(sessionKey, lockerId);
   __test_clearRawState(`${INPUT_NAMESPACE_PREFIX}${sessionKey}`);
 });

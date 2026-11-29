@@ -280,11 +280,11 @@ describe("joining a game", () => {
   });
 
   test.each([
-    [{ id: 7, username: "@@bob" }, "@bob"],
-    [{ id: 7, first_name: "Ann", last_name: "Lee" }, "Ann Lee"],
-    [{ id: 7, username: "@", first_name: "Ann" }, null],
-    [{ id: 7, first_name: " ", last_name: "" }, null],
-  ])("derives the display name from %p", async (from, expected) => {
+    ["a repeated at sign", { id: 7, username: "@@bob" }, "@bob"],
+    ["a first and last name", { id: 7, first_name: "Ann", last_name: "Lee" }, "Ann Lee"],
+    ["an empty handle", { id: 7, username: "@", first_name: "Ann" }, null],
+    ["an empty name", { id: 7, first_name: " ", last_name: "" }, null],
+  ])("derives the display name from %s", async (_label, from, expected) => {
     const h = setup();
 
     await run(h, `join_${GAME}`, from);
