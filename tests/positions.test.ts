@@ -1286,6 +1286,58 @@ test("a concurrent load with nothing new to price reuses the shared prices", asy
   clearPositionSnapshot();
 });
 
+test.each(["old quote finishes first", "new quote finishes first"] as const)(
+  "keeps the refreshed wallet snapshot when the %s",
+  async (order) => {
+    const address = `refresh-${order}`;
+    const oldQuote = Promise.withResolvers<Record<string, number>>();
+    const newQuote = Promise.withResolvers<Record<string, number>>();
+    const older = { [WSOL_MINT]: 100, [TIMBA]: 1 };
+    const newer = { [WSOL_MINT]: 100, [TIMBA]: 2 };
+    let priceCalls = 0;
+    const loader = {
+      walletAddress: address,
+      getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 100, decimals: 6 }],
+      getSwaps: () => [swap({ amount_in: "1000000000", amount_out: "100000000" })],
+      fetchPricesUSD: () => (++priceCalls === 1 ? oldQuote.promise : newQuote.promise),
+    };
+    const flush = async () => {
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+    };
+    const read = async () => (await loadTokenPositionsForWallet(loader))[0]?.priceUsd;
+    const initial = read();
+    let updated: ReturnType<typeof read> | undefined;
+    let concurrent: ReturnType<typeof read> | undefined;
+    try {
+      await flush();
+      expect(priceCalls).toBe(1);
+      clearPositionSnapshot(address);
+      updated = read();
+      await flush();
+      expect(priceCalls).toBe(2);
+      if (order === "old quote finishes first") {
+        oldQuote.resolve(older);
+        await initial;
+        concurrent = read();
+        await flush();
+        expect(priceCalls).toBe(2);
+      }
+      newQuote.resolve(newer);
+      expect(await updated).toBe(2);
+      if (concurrent) expect(await concurrent).toBe(2);
+      oldQuote.resolve(older);
+      await initial;
+      expect(await read()).toBe(2);
+      expect(priceCalls).toBe(2);
+    } finally {
+      oldQuote.resolve(older);
+      newQuote.resolve(newer);
+      await Promise.allSettled([initial, updated, concurrent]);
+      clearPositionSnapshot(address);
+    }
+  },
+);
+
 test("newly known token metadata rebuilds cached fills", async () => {
   clearPositionSnapshot();
   const swaps = [

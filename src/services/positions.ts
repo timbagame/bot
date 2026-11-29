@@ -712,7 +712,7 @@ async function resolvePositionWork(
     );
   }
 
-  const next: PositionWorkCache = {
+  return {
     expiresAt: now + POSITION_SNAPSHOT_TTL_MS,
     fills,
     swapFingerprint,
@@ -723,8 +723,6 @@ async function resolvePositionWork(
     pricesUsd,
     pricedMints,
   };
-  positionWorkCache.set(args.walletAddress, next);
-  return next;
 }
 
 export function clearPositionSnapshot(walletAddress?: string): void {
@@ -763,8 +761,12 @@ export async function loadTokenPositionsForWallet(
   pendingPositionWork.set(cacheKey, workPromise);
   try {
     const work = await workPromise;
+    // Refresh can replace this request while prices are loading.
+    if (pendingPositionWork.get(cacheKey) === workPromise) {
+      positionWorkCache.set(cacheKey, work);
+    }
     return buildTokenPositions({ fills: work.fills, holdings, pricesUsd: work.pricesUsd });
   } finally {
-    pendingPositionWork.delete(cacheKey);
+    if (pendingPositionWork.get(cacheKey) === workPromise) pendingPositionWork.delete(cacheKey);
   }
 }
