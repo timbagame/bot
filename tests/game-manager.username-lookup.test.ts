@@ -117,6 +117,24 @@ describe("Telegram name lookup", () => {
     expect(lookups).toHaveLength(1);
   });
 
+  test("a failed lookup remembers the fallback again when the hints were cleared meanwhile", async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    const pending = new Promise<never>((_resolve, reject) => {
+      fail = reject;
+    });
+    const { gm, ctx, ctxFor } = setup();
+    ctx.api.getChatMember = async () => pending;
+    gm.primeUsernameCache(ctxFor(3), "5", "Hint", false);
+    const lookup = gm.getUsernameFromTelegramId(ctx, "5");
+    // Another lookup found no handle and cleared the hints while this one waits.
+    gm.clearTelegramUsernames("5");
+    fail(new Error("synthetic lookup failure"));
+    expect(await lookup).toBe("Hint");
+    expect(await gm.getUsernameFromTelegramId(ctxFor(2), "5", { allowNetworkLookup: false })).toBe(
+      "Hint",
+    );
+  });
+
   test("a failed lookup falls back to the stored name and caches it", async () => {
     const { gm, ctx, lookups } = setup(
       () => {

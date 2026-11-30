@@ -2638,9 +2638,9 @@ export class GameManager {
             this.setCachedUsername(cacheKey, resolved);
             return resolved;
           } catch (fetchError) {
-            // The fallback is already a remembered hint: either it came from the
-            // hints or it was remembered when it was read from the database above.
             if (fallbackCandidate) {
+              // Remember it again: the hints may have been cleared during the lookup.
+              this.rememberTelegramUsername(trimmedId, fallbackCandidate);
               this.setCachedUsername(cacheKey, fallbackCandidate);
               return fallbackCandidate;
             }
@@ -3638,7 +3638,6 @@ export class GameManager {
     updateGeneration?: number,
     updateRequest?: GameMessageUpdateRequest,
     updateOptions?: GameMessageUpdateOptions,
-    isTerminalRedraw = false,
   ): Promise<void> {
     const request = updateRequest ?? {
       status,
@@ -3691,11 +3690,8 @@ export class GameManager {
     if (!messageMap || messageMap.size === 0) return;
 
     const redrawAsTerminal = async (terminal: TerminalGameMessageUpdate): Promise<void> => {
-      // An update may switch once from active to terminal. A terminal redraw must not restart.
-      // A terminal redraw has the status Completed, and only a status that is not Completed
-      // redirects. So this guard and the flag below keep the one-pass bound for later changes.
-      // Stryker disable next-line ConditionalExpression: no current path reaches it with the flag set.
-      if (isTerminalRedraw) return;
+      // An update may switch once from active to terminal. The redraw has the status
+      // Completed, and only a status that is not Completed redirects, so it cannot restart.
       await this.updateGameMessageInternal(
         ctx,
         gameAddress,
@@ -3709,9 +3705,6 @@ export class GameManager {
         terminal.winnerSignature,
         updateGeneration,
         request,
-        undefined,
-        // Stryker disable next-line BooleanLiteral: no current path reaches it with the flag set.
-        true,
       );
     };
 
@@ -5624,9 +5617,9 @@ export class GameManager {
         });
       } else {
         const maxAttempts = 2;
-        // Each attempt ends with a break or a throw, and the last attempt never retries.
-        // Stryker disable next-line EqualityOperator,ConditionalExpression: so the loop bound is never what stops it.
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        // Each attempt ends with a break, a continue, or a throw. Only the retry check
+        // below decides if another attempt runs, and the last attempt never retries.
+        for (let attempt = 0; ; attempt++) {
           let setupInstructions: TransactionInstruction[] = [];
           try {
             const { accounts: joinAccounts, setupInstructions: setupIxs } =
@@ -6473,13 +6466,12 @@ export class GameManager {
         const lookup = await getUsdPrice({
           tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
         });
-        // Number.isFinite is false for every value that is not a number, and a missing price is 0.
-        // Stryker disable next-line OptionalChaining: a missing lookup throws into the catch, which also returns null.
+        // A missing lookup has no price. Number.isFinite is false for every value that is
+        // not a number. A zero or negative price adds nothing to a total.
+        // Stryker disable next-line OptionalChaining: a missing lookup throws into the catch, and a null quote also adds nothing.
         const price = lookup?.price ?? 0;
-        // A zero price adds zero to a total, the same as no quote.
-        // Stryker disable next-line EqualityOperator: so the boundary at zero cannot change a total.
-        return Number.isFinite(price) && price > 0
-          ? { price, divisor: Math.pow(10, decimals) }
+        return Number.isFinite(price)
+          ? { price: Math.max(price, 0), divisor: Math.pow(10, decimals) }
           : null;
       } catch {
         return null;
@@ -8590,7 +8582,6 @@ export class GameManager {
     for (const telegramId of participantTelegramIds) {
       try {
         const playerPubkeyStr = this.gameDb.getPlayerPublicKey(telegramId);
-        // Stryker disable next-line ConditionalExpression,BlockStatement: a missing key also fails the parse below, and the catch marks it unavailable too.
         if (!playerPubkeyStr) {
           unavailable.push(telegramId);
           continue;
@@ -8605,6 +8596,8 @@ export class GameManager {
           isCreator,
         });
       } catch (error) {
+        // A player without a key is normal. A stored key that does not parse is bad data.
+        console.warn(`⚠️ Stored wallet key for player ${telegramId} is not valid:`, error);
         unavailable.push(telegramId);
       }
     }

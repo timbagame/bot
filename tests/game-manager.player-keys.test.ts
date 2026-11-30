@@ -137,7 +137,7 @@ describe("player key analysis", () => {
   });
 
   test("players without a valid key and unmatched wallets are unavailable", () => {
-    const { info } = analyze(
+    const { info, warnings } = analyze(
       { creator: CREATOR, participants: ["a", "b", "c", "d"], ticketsCount: 2 },
       {
         players: ["2", "3", "4"],
@@ -147,6 +147,10 @@ describe("player key analysis", () => {
       },
     );
     expect(info.unavailable).toEqual(["2", "3", "4", "walletA", "walletB"]);
+    // Only the stored key that does not parse is reported. A missing or empty key is normal.
+    expect(warnings).toEqual([
+      ["⚠️ Stored wallet key for player 3 is not valid:", expect.any(Error)],
+    ]);
     expect(info.unmatchedParticipants).toEqual(["walletA", "walletB"]);
     expect(info.canCompleteCleanup).toBe(false);
     expect(info).toMatchObject({ total: 4, onChainParticipants: 4, onChainTickets: 2 });
