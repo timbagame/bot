@@ -259,7 +259,7 @@ describe("isPendingGameCreationLifetimeExpired", () => {
     });
     for (const lastValid of [null, undefined, -1, 1.5, Number.NaN, "abc"]) {
       expect(
-        await (manager as any).isPendingGameCreationLifetimeExpired(
+        await manager["isPendingGameCreationLifetimeExpired"](
           makePending({ last_valid_block_height: lastValid }),
         ),
       ).toBe(false);
@@ -281,7 +281,7 @@ describe("isPendingGameCreationLifetimeExpired", () => {
     });
 
     expect(
-      await (manager as any).isPendingGameCreationLifetimeExpired(
+      await manager["isPendingGameCreationLifetimeExpired"](
         makePending({ last_valid_block_height: 0 }),
       ),
     ).toBe(true);
@@ -429,7 +429,7 @@ describe("rebroadcastPendingGameCreation", () => {
       }, 10),
     });
 
-    await (manager as any).rebroadcastPendingGameCreation(
+    await manager["rebroadcastPendingGameCreation"](
       makePending({
         signed_transaction_base64: fixture.wire,
         transaction_blockhash: fixture.blockhash,
@@ -448,7 +448,7 @@ describe("rebroadcastPendingGameCreation", () => {
     const manager = makeManager({ db: stubDb, wallet: wallet(async () => fixture.signature) });
     const before = Date.now();
 
-    await (manager as any).rebroadcastPendingGameCreation(
+    await manager["rebroadcastPendingGameCreation"](
       makePending({
         signed_transaction_base64: fixture.wire,
         transaction_blockhash: fixture.blockhash,
@@ -483,7 +483,7 @@ describe("rebroadcastPendingGameCreation", () => {
     });
 
     await expect(
-      (manager as any).rebroadcastPendingGameCreation(
+      manager["rebroadcastPendingGameCreation"](
         makePending({
           signed_transaction_base64: partial,
           transaction_blockhash: fixture.blockhash,
@@ -493,7 +493,7 @@ describe("rebroadcastPendingGameCreation", () => {
       ),
     ).rejects.toThrow();
     expect(sends).toEqual([]);
-    expect(finishes[0]![2]).toBe("unknown");
+    expect(finishes[0]?.[2]).toBe("unknown");
   });
 
   for (const [label, claim, message] of [

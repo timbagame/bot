@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
+import type { GameData } from "../src/types";
 import { GameManager } from "../src/utils/game";
+import { fake, itemAt } from "./helpers/fakes";
 
 const GAME = "BPFLoader1111111111111111111111111111111111";
 const MINT = "So11111111111111111111111111111111111111112";
@@ -665,13 +667,13 @@ describe("failed records", () => {
         pending: makePending({ state: "failed", creation_message_id: messageId }),
       });
       const finished: unknown[][] = [];
-      (t.manager as any).finishCreationPlaceholder = async (...args: unknown[]) => {
+      t.manager["finishCreationPlaceholder"] = async (...args: unknown[]) => {
         finished.push(args);
       };
 
       expect(await t.run()).toBe(true);
       expect(finished).toHaveLength(1);
-      expect(finished[0]![2]).toBe(true);
+      expect(finished[0]?.[2]).toBe(true);
       expect(t.log).toEqual(cleared ? [["clearIfState", ["failed"]]] : []);
     });
   }
@@ -756,8 +758,8 @@ describe("game account not yet visible, other outcomes", () => {
       wallet: { getTransactionOutcome: async () => "unknown" },
     });
     const rebroadcasts: unknown[] = [];
-    (t.manager as any).isPendingGameCreationLifetimeExpired = async () => expired;
-    (t.manager as any).rebroadcastPendingGameCreation = async (record: unknown) => {
+    t.manager["isPendingGameCreationLifetimeExpired"] = async () => expired;
+    t.manager["rebroadcastPendingGameCreation"] = async (record: unknown) => {
       rebroadcasts.push(record);
     };
     return { ...t, rebroadcasts };
@@ -791,7 +793,7 @@ describe("game account not yet visible, other outcomes", () => {
     test(`an expired record without its ${label} is not checked for absence`, async () => {
       const t = await liveAttempt({ ...sendable, ...missing }, true);
       const proofs: unknown[] = [];
-      (t.manager as any).wallet.proveGameCreationAbsent = async (...args: unknown[]) => {
+      t.manager["wallet"].proveGameCreationAbsent = async (...args: unknown[]) => {
         proofs.push(args);
         return true;
       };
@@ -806,7 +808,7 @@ describe("game account not yet visible, other outcomes", () => {
   test("an expired record that is not proven absent is kept for manual reconciliation", async () => {
     const t = await liveAttempt(sendable, true);
     const proofs: unknown[][] = [];
-    (t.manager as any).wallet.proveGameCreationAbsent = async (...args: unknown[]) => {
+    t.manager["wallet"].proveGameCreationAbsent = async (...args: unknown[]) => {
       proofs.push(args);
       return false;
     };
@@ -831,8 +833,8 @@ describe("game account not yet visible, other outcomes", () => {
       },
       db: transitions,
     });
-    (t.manager as any).isPendingGameCreationLifetimeExpired = async () => true;
-    (t.manager as any).finishCreationPlaceholder = async () => {};
+    t.manager["isPendingGameCreationLifetimeExpired"] = async () => true;
+    t.manager["finishCreationPlaceholder"] = async () => {};
 
     expect(await t.run()).toBe(true);
     expect(transitions.calls[0]?.[3]).toMatchObject({
@@ -865,7 +867,7 @@ describe("game account not yet visible, other outcomes", () => {
           getLatestBlockhash: async () => blockhash,
         },
       });
-      (t.manager as any).isPendingGameCreationLifetimeExpired = async () => true;
+      t.manager["isPendingGameCreationLifetimeExpired"] = async () => true;
       return t;
     };
 
@@ -917,7 +919,7 @@ describe("confirmed account inputs", () => {
   };
   const deliveredGame = async (t: Awaited<ReturnType<typeof makeAttempt>>) => {
     expect(await t.run()).toBe(true);
-    return t.delivered[0]![2];
+    return itemAt(t.delivered, 0)[2];
   };
 
   test("an account without a creator or a mint keeps the requested mint", async () => {
@@ -930,7 +932,7 @@ describe("confirmed account inputs", () => {
   test("a record without a creator id skips the creator check and mapping", async () => {
     const keyRequests: unknown[] = [];
     const t = await attemptWith({}, { creator_telegram_id: "" });
-    (t.manager as any).wallet.getKeyPair = async (...args: unknown[]) => {
+    t.manager["wallet"].getKeyPair = async (...args: unknown[]) => {
       keyRequests.push(args);
       return Keypair.generate();
     };
@@ -1006,17 +1008,15 @@ describe("confirmed account inputs", () => {
 
   test("a game that the chain read cannot hydrate is active with the record ticker", async () => {
     const t = await attemptWith({});
-    (t.manager as any).hydrateGameDataFromChain = async () => null;
+    t.manager["hydrateGameDataFromChain"] = async () => null;
 
     expect(await deliveredGame(t)).toMatchObject({ status: "active", token_ticker: "TOK" });
   });
 
   test("the hydrated game fields reach the card", async () => {
     const t = await attemptWith({});
-    (t.manager as any).hydrateGameDataFromChain = async () => ({
-      status: "active",
-      total_amount: 42,
-    });
+    t.manager["hydrateGameDataFromChain"] = async () =>
+      fake<GameData>({ status: "active", total_amount: 42 });
 
     expect((await deliveredGame(t)).total_amount).toBe(42);
   });
