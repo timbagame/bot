@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   Connection,
   Keypair,
@@ -9,6 +9,7 @@ import {
 } from "#solana";
 import { WalletManager } from "../src/utils/wallet";
 import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
+import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
 const mnemonic =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -121,4 +122,44 @@ test("waits once before using a confirmed post-timeout history result", async ()
   expect(reads).toBe(1);
   expect(probes).toBe(1);
   expect(timers.delays).toEqual([2_000]);
+});
+
+test("reports bigint confirmation counts while polling and on the final status check", async () => {
+  const pendingCounts = [0n, 2n, 3n];
+  const wallet = walletWith({
+    getSignatureStatuses: async () => {
+      const confirmations = pendingCounts.shift();
+      if (confirmations === undefined) throw new Error("Unexpected fourth status lookup");
+      return {
+        context: { slot: 1n },
+        value: [{ slot: 1n, confirmations, err: null, confirmationStatus: "processed" }],
+      };
+    },
+    getTransaction: async () => null,
+    getSignatureStatus: async () => ({
+      context: { slot: 1n },
+      value: { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+    }),
+  });
+  Object.defineProperty(wallet, "confirmationTimeoutMs", { value: 800 });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "polling confirmation diagnostics"),
+    ).resolves.toBeUndefined();
+    expect(pendingCounts).toEqual([]);
+    expect(
+      log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("📊")),
+    ).toEqual([
+      `📊 Transaction ${signature} status update (poll 1, 0ms): processed (0 confirmations)`,
+      `📊 Transaction ${signature} status update (poll 2, 400ms): processed (2 confirmations)`,
+      `📊 Final status for ${signature}: processed (3 confirmations) (polls=2, history=not-used, firstStatus=0ms, networkRetries=0)`,
+    ]);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
 });

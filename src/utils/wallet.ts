@@ -327,6 +327,10 @@ type MetadataLoader = {
 // UTILITY FUNCTIONS
 // ================================
 
+function statusConfirmationCount(value: unknown): number | bigint | null {
+  return typeof value === "bigint" || typeof value === "number" ? value : null;
+}
+
 const retryWithBackoff = async <T>(
   operation: () => Promise<T>,
   maxRetries: number = MAX_RETRIES,
@@ -2314,7 +2318,7 @@ export class WalletManager {
     let pollCount = 0;
     let lastStatusLabel: "no-result" | null = null;
     let lastConfirmationStatus: string | null = null;
-    let lastConfirmations: number | null = null;
+    let lastConfirmations: number | bigint | null = null;
     let historySearchEnabled = false;
     let historyEnabledAt: number | null = null;
     let firstStatusObservedAt: number | null = null;
@@ -2470,8 +2474,7 @@ export class WalletManager {
 
         if (status) {
           const currentStatus = status.confirmationStatus || "unknown";
-          const currentConfirmations =
-            typeof status.confirmations === "number" ? status.confirmations : null;
+          const currentConfirmations = statusConfirmationCount(status.confirmations);
 
           if (
             currentStatus !== lastConfirmationStatus ||
@@ -2547,8 +2550,7 @@ export class WalletManager {
         }
 
         const finalStatusLabel = finalStatus.confirmationStatus || "unknown";
-        const finalConfirmations =
-          typeof finalStatus.confirmations === "number" ? finalStatus.confirmations : null;
+        const finalConfirmations = statusConfirmationCount(finalStatus.confirmations);
 
         if (finalStatusLabel === "confirmed" || finalStatusLabel === "finalized") {
           console.log(
