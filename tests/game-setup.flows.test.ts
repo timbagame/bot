@@ -128,6 +128,29 @@ const replyTo = (messageId: number, text: string, userId = CREATOR) =>
   sendText(text, { ...group(userId), replyTo: messageId });
 
 describe("interactive game setup", () => {
+  test("rejects a broken compact amount callback and identifies the route that rejected it", async () => {
+    const setupId = await openSetup();
+    const key = `${CHAT}_${setupId}`;
+    const original = getGameSetupSession(key);
+    const brokenCallback = "ga|invalid";
+    expect(original).toBeDefined();
+    resetCalls();
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await press(brokenCallback, { ...group(), messageId: setupId });
+
+      expect(answers()).toEqual(["❌ Unable to process action"]);
+      expect(messageCalls()).toEqual([]);
+      expect(getGameSetupSession(key)).toEqual(original);
+      expect(createCalls).toEqual([]);
+      expect(warnings.mock.calls).toContainEqual([
+        "amount_compact: unable to resolve creator id from callback",
+      ]);
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
   test("amount, players and advanced options lead to a created game", async () => {
     const setupId = await openSetup();
     await clickLabel("5", setupId);

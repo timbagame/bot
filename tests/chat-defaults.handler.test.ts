@@ -1621,6 +1621,27 @@ describe("chat defaults menus and inputs", () => {
     ]);
   });
 
+  test.each([
+    "chat_defaults_set_privacy_giveaway_private_stale",
+    "old_chat_defaults_set_privacy_coinflip_clear",
+    "old_chat_defaults_set_join_external_off",
+    "chat_defaults_set_join_external_off_stale",
+  ])("does not apply a partially matching settings callback %s", async (data) => {
+    const h = setup();
+    chatDb.upsertChatGameSettings(99, {
+      coinflip_default_privacy: "private",
+      giveaway_default_privacy: "public",
+      join_notifications_external: true,
+      set_by_telegram_id: "456",
+    });
+    const prior = chatDb.getChatGameSettings(99);
+
+    expect(await h.press(data)).toBe(false);
+    expect(chatDb.getChatGameSettings(99)).toEqual(prior);
+    expect(h.answers).toEqual([]);
+    expect(h.menus).toEqual([]);
+  });
+
   test("without a usable actor the group command leaves settings intact", async () => {
     const h = setup();
     h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
