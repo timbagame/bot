@@ -176,9 +176,15 @@ test("a null single-status response counts as no status, not as a lookup failure
   const log = spyOn(console, "log").mockImplementation(() => {});
   const error = spyOn(console, "error").mockImplementation(() => {});
   try {
-    await expect(
-      withinTestDeadline(wallet.confirmTransaction(signature), "null single status"),
-    ).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+    const failure = await withinTestDeadline(
+      wallet.confirmTransaction(signature),
+      "null single status",
+    ).catch((thrown: unknown) => thrown);
+    expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+    // A failed lookup also ends as an unknown outcome, so the timeout text tells the two apart.
+    expect(failure).toMatchObject({
+      message: `Transaction confirmation timeout after 0ms. Transaction may still succeed - check signature ${signature}`,
+    });
   } finally {
     error.mockRestore();
     log.mockRestore();
