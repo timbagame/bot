@@ -18,6 +18,9 @@ const normalize = (value?: string | null): string | null => {
   return trimmed;
 };
 
+// A request without a mint maps to "", and nothing is ever stored under "".
+const cacheKey = (mint?: string | null): string => normalize(mint) ?? "";
+
 const isHintFresh = (hint: CachedPriceLookup): boolean => {
   const now = Date.now();
   return now - hint.resolvedAt <= TOKEN_PRICE_CACHE_TTL_MS;
@@ -39,15 +42,14 @@ export function rememberPriceLookup(
     resolvedAt: (lookup as CachedPriceLookup).resolvedAt ?? Date.now(),
   };
 
-  const key = normalize(request.tokenMint);
-  if (key !== null) priceCache.setWithTTL(key, entry);
+  const key = cacheKey(request.tokenMint);
+  if (key) priceCache.setWithTTL(key, entry);
 
   return entry;
 }
 
 export function getCachedPriceLookup(request: PriceLookupRequest): CachedPriceLookup | null {
-  const key = normalize(request.tokenMint);
-  return key === null ? null : (priceCache.get(key) ?? null);
+  return priceCache.get(cacheKey(request.tokenMint)) ?? null;
 }
 
 const maybeUseHint = (
