@@ -57,50 +57,73 @@ function makeCtx(options: MakeCtxOptions = {}) {
 }
 
 describe("wallet handler showWalletUI", () => {
-  test("edits existing wallet media for bot-authored callback messages", async () => {
-    const ctx: any = makeCtx();
-    ctx.callbackQuery = {
-      message: {
-        message_id: 11,
-        from: { id: 42, is_bot: true },
-      },
-    };
-    let capturedLines: any;
-    const deps: any = {
-      wallet: {
-        getKeyPair: () => ({
-          publicKey: { toBase58: () => "WALLETADDR11111111111111111111111111111111" },
+  test.each([
+    ["an explicit bot author", undefined, 42, true, "edit"],
+    ["the matching bot ID", 42, 42, false, "edit"],
+    ["a serialized matching ID", 42, "42", false, "edit"],
+    ["another user", 42, 7, false, "video"],
+    ["a missing author ID", 42, undefined, false, "video"],
+    ["a missing bot ID", undefined, 42, false, "video"],
+    ["both IDs missing", undefined, undefined, false, "video"],
+  ] as const)(
+    "renders the wallet for %s with the correct media operation",
+    async (_label, botId, authorId, authorIsBot, expectedOperation) => {
+      const ctx: any = makeCtx();
+      ctx.me.id = botId;
+      ctx.callbackQuery = {
+        message: {
+          message_id: 11,
+          from: { id: authorId, is_bot: authorIsBot },
+        },
+      };
+      let capturedLines: any;
+      const deps: any = {
+        wallet: {
+          getKeyPair: () => ({
+            publicKey: { toBase58: () => "WALLETADDR11111111111111111111111111111111" },
+          }),
+          formatSolBalance: (_: number) => "0.000000",
+          formatTokenBalance: (n: number, d: number) => (n / Math.pow(10, d)).toFixed(0),
+        },
+        getCachedWalletData: async () => ({
+          solBalance: 0,
+          tokenBalances: [{ mint: "EPjF...USDC", ticker: "USDC", balance: 1000000, decimals: 6 }],
         }),
-        formatSolBalance: (_: number) => "0.000000",
-        formatTokenBalance: (n: number, d: number) => (n / Math.pow(10, d)).toFixed(0),
-      },
-      getCachedWalletData: async () => ({
-        solBalance: 0,
-        tokenBalances: [{ mint: "EPjF...USDC", ticker: "USDC", balance: 1000000, decimals: 6 }],
-      }),
-      fetchPricesUSD: async (references: string[]) => {
-        const record: Record<string, number> = {};
-        for (const reference of references) {
-          record[reference] = 1;
-        }
-        return record;
-      },
-      buildWalletCaption: (_: string, lines: any) => {
-        capturedLines = lines;
-        return "CAPTION";
-      },
-      createWalletKeyboard: () => ({ rows: [] }) as any,
-      WINNER_VIDEO_ID: "VID",
-    };
-    await showWalletUI(ctx, deps);
-    const calls = ctx.__calls;
-    expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toBe("edit");
-    expect(capturedLines).toEqual([
-      { ticker: "SOL", amount: "0.000000", copyAmount: "0", usdValue: "0", unit: "SOL" },
-      { ticker: "USDC", mint: "EPjF...USDC", amount: "1", copyAmount: "1", usdValue: "1" },
-    ]);
-  });
+        fetchPricesUSD: async (references: string[]) => {
+          const record: Record<string, number> = {};
+          for (const reference of references) {
+            record[reference] = 1;
+          }
+          return record;
+        },
+        buildWalletCaption: (_: string, lines: any) => {
+          capturedLines = lines;
+          return "CAPTION";
+        },
+        createWalletKeyboard: () => ({ rows: [] }) as any,
+        WINNER_VIDEO_ID: "VID",
+      };
+      await showWalletUI(ctx, deps);
+      const calls = ctx.__calls;
+      expect(calls).toHaveLength(1);
+      expect(calls[0][0]).toBe(expectedOperation);
+      if (expectedOperation === "edit") {
+        expect(calls[0][1]).toEqual({
+          type: "video",
+          media: "VID",
+          caption: "CAPTION",
+          parse_mode: "HTML",
+        });
+      } else {
+        expect(calls[0][1]).toBe("VID");
+        expect(calls[0][2]).toMatchObject({ caption: "CAPTION", parse_mode: "HTML" });
+      }
+      expect(capturedLines).toEqual([
+        { ticker: "SOL", amount: "0.000000", copyAmount: "0", usdValue: "0", unit: "SOL" },
+        { ticker: "USDC", mint: "EPjF...USDC", amount: "1", copyAmount: "1", usdValue: "1" },
+      ]);
+    },
+  );
 
   test("sends new wallet video when invoked via command context", async () => {
     const ctx: any = makeCtx();
