@@ -2124,14 +2124,13 @@ export class GameManager {
     const fetchGameAccountNullable = async (): Promise<any | null> => {
       try {
         const accountInterface = this.program.account.game as any;
-        const fetchNullable = accountInterface?.fetchNullable?.bind(accountInterface);
+        const fetchNullable = accountInterface.fetchNullable?.bind(accountInterface);
         if (fetchNullable) {
           return await fetchNullable(gamePda);
         }
         return await accountInterface.fetch(gamePda);
       } catch (error: any) {
-        const message = error?.message?.toLowerCase?.() ?? "";
-        if (message.includes("account does not exist")) {
+        if (error?.message?.toLowerCase?.()?.includes("account does not exist")) {
           return null;
         }
         throw error;
@@ -2140,11 +2139,13 @@ export class GameManager {
 
     if (operationType === "Game creation") {
       probes.push({
+        // Stryker disable next-line StringLiteral: this probe never throws, so its label shows only in debug traces, which print only with TIMBA_DEBUG=true.
         label: "Game account exists",
         check: async () => {
           try {
             const gameAccount = await fetchGameAccountNullable();
             return Boolean(gameAccount);
+            // Stryker disable next-line BlockStatement: an empty catch returns undefined, which the probe runner also reads as not confirmed.
           } catch {
             return false;
           }
@@ -2152,20 +2153,20 @@ export class GameManager {
       });
     } else if (operationType === "Game close") {
       probes.push({
+        // Stryker disable next-line StringLiteral: this probe never throws, so its label shows only in debug traces, which print only with TIMBA_DEBUG=true.
         label: "Game account closed",
         check: async () => {
           try {
             const gameAccount = await fetchGameAccountNullable();
             return !gameAccount;
+            // Stryker disable next-line BlockStatement: an empty catch returns undefined, which the probe runner also reads as not confirmed.
           } catch {
             return false;
           }
         },
       });
-    } else if (
-      (operationType === "Player join" || operationType === "Player unjoin") &&
-      playerPubkey
-    ) {
+    } else if (playerPubkey) {
+      // Only a player join or a player unjoin is left here.
       probes.push({
         label:
           operationType === "Player join"
@@ -2209,10 +2210,9 @@ export class GameManager {
               "Game account still exists after timeout (attempted recovery).",
             );
           }
-        } else if (
-          (operationType === "Player join" || operationType === "Player unjoin") &&
-          playerPubkey
-        ) {
+        } else if (playerPubkey) {
+          // Only a player join or a player unjoin is left here.
+          // Stryker disable next-line ArrowFunction: undefined and false both mean not joined.
           const isInGame = await this.isPlayerInGame(gamePda, playerPubkey).catch(() => false);
           const violation = operationType === "Player join" ? !isInGame : isInGame;
           if (violation && !hasCause) {
