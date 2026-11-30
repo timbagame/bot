@@ -767,6 +767,63 @@ describe("EVM game commands", () => {
     expect(h.readContract).not.toHaveBeenCalled();
   });
 
+  test.each(["/egiveaway", "/egiveaway TEST"])(
+    "the exact EVM command %s opens setup without reading a balance",
+    async (command) => {
+      await h.text(command);
+
+      const menu = h.calls.find((call) => call.method === "editMessageText");
+      expect(menu?.payload.text).toContain("Token: <b>TEST</b> (Anvil)");
+      expect(h.store.pending()).toEqual([]);
+      expect(h.readContract).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["", " TEST"])(
+    "a direct EVM amount with token suffix %p keeps the first raw unit and player index",
+    async (tokenSuffix) => {
+      const amount = "0.000000000000000001";
+      const account = h.runtime.service.account("1").address;
+      h.balances.set(account, 1n);
+      const createdAt = 1_700_000_000_001;
+      const clock = spyOn(Date, "now").mockReturnValue(createdAt);
+      try {
+        await h.text(`/egiveaway ${amount}${tokenSuffix} 1 public`);
+      } finally {
+        clock.mockRestore();
+      }
+
+      const actions = h.store.pending();
+      expect(actions).toHaveLength(1);
+      const [pending] = actions;
+      if (!pending) throw new Error("Expected a single queued giveaway");
+      expect(JSON.parse(pending.body)).toEqual({
+        token: tokenAddress,
+        amount: "1",
+        gameType: 1,
+        createdAt,
+        minPlayers: 1,
+        maxPlayers: 1,
+        isPrivate: false,
+        timeout: 3_600,
+      });
+      expect(h.replies()).toEqual(["⏳ Creating game…"]);
+    },
+  );
+
+  test.each(["0", "-1", "1e2"])(
+    "the direct EVM route refuses amount %s before reading a balance",
+    async (amount) => {
+      await h.text(`/egiveaway ${amount} TEST 1`);
+
+      expect(h.replies()).toEqual([
+        "Use /ga AMOUNT [TOKEN] [PLAYERS] [private]. Check the token minimum and your wallet balance.",
+      ]);
+      expect(h.store.pending()).toEqual([]);
+      expect(h.readContract).not.toHaveBeenCalled();
+    },
+  );
+
   test("giveaways record players, visibility and the chat default token", async () => {
     useEvm();
     h.store.setToken("1", usdcAddress);

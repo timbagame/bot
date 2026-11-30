@@ -456,12 +456,7 @@ export function registerEvmBot(
           return;
         }
         const inferred = inferMaxPlayers(
-          [
-            command,
-            amountText ?? "",
-            ...(symbol ? [symbol] : []),
-            ...(playersText ? [playersText] : []),
-          ],
+          [command, amountText, ...(symbol ? [symbol] : []), ...(playersText ? [playersText] : [])],
           1,
           Boolean(symbol),
           settings.maxPlayers,
@@ -474,7 +469,7 @@ export function registerEvmBot(
           {
             type,
             tokenMint: token.address,
-            amount: amountText ?? formatTokenAmount(BigInt(token.minimumAmount), token.decimals),
+            amount: amountText,
             minPlayers: Math.min(settings.minPlayers, players),
             maxPlayers: players,
             timeoutMinutes: settings.timeout / 60,
