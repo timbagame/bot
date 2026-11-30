@@ -376,6 +376,22 @@ describe("EVM wallet commands", () => {
     expect(h.answers().at(-1)).toContain("Action unavailable");
   });
 
+  test("a busy wallet cannot propose a withdrawal", async () => {
+    useEvm();
+    const pending = { chat: 1, message: 1, kind: "join", body: "{}", phase: "new" } as const;
+    h.store.add({ ...pending, id: "other", user: "2", raw: null, hash: null });
+    await h.text(`/withdraw ${recipient} 1 ETH`);
+    expect(h.replies().at(-1)).toStartWith("Withdraw 1 ETH on Anvil");
+    const proposals = h.calls.filter((c) => c.method === "editMessageReplyMarkup").length;
+    h.store.add({ ...pending, id: "busy", user: "1", raw: null, hash: null });
+    await h.text(`/withdraw ${recipient} 2 ETH`);
+    expect(h.replies().at(-1)).toBe(
+      "Your Anvil wallet still has a transaction awaiting confirmation.",
+    );
+    expect(h.replies().filter((text) => text.startsWith("Withdraw 2 ETH"))).toStrictEqual([]);
+    expect(h.calls.filter((c) => c.method === "editMessageReplyMarkup")).toHaveLength(proposals);
+  });
+
   test("invalid withdrawals show usage", async () => {
     useEvm();
     for (const command of [

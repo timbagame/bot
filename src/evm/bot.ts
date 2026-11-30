@@ -579,6 +579,14 @@ export function registerEvmBot(
       const amount = parseTokenAmount(amountText, decimals);
       // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
       if (amount <= 0n) throw new Error("Invalid amount");
+      // The store refuses a new action while the wallet is busy. Refuse before the proposal
+      // is sent, so the user does not get a proposal without buttons.
+      if (store.pending().some((action) => action.user === user(ctx))) {
+        await ctx.reply(
+          `Your ${config.name} wallet still has a transaction awaiting confirmation.`,
+        );
+        return;
+      }
       const reply = await ctx.reply(
         `Withdraw ${amountText} ${native ? "ETH" : token!.symbol} on ${config.name} to ${recipient}? Network fees are paid from this wallet's ETH balance.`,
       );
