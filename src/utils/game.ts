@@ -8488,6 +8488,7 @@ export class GameManager {
             return gameAccount.creator instanceof PublicKey
               ? gameAccount.creator
               : new PublicKey(gameAccount.creator);
+            // Stryker disable next-line BlockStatement: undefined and null are both no creator key here.
           } catch (_) {
             return null;
           }
@@ -8498,10 +8499,8 @@ export class GameManager {
       }
 
       if (!creatorTelegramId && typeof this.gameDb.getCreatorInfo === "function") {
-        const info = this.gameDb.getCreatorInfo(address);
-        if (info?.telegramId) {
-          creatorTelegramId = info.telegramId;
-        }
+        // A missing or empty ID stays falsy, so the check below still stops the cancel.
+        creatorTelegramId = this.gameDb.getCreatorInfo(address)?.telegramId ?? null;
       }
 
       if (!creatorTelegramId) {
