@@ -67,6 +67,18 @@ describe("evaluateTradeAmount SOL balance boundaries", () => {
     ).toThrow("Not enough SOL to cover purchase and fees (keep ~100000000 lamports for fees)");
   });
 
+  test("names the SOL to keep when a SOL formatter is given", () => {
+    expect(() =>
+      evaluateTradeAmount({
+        ...sol,
+        amount: "max",
+        applySolFeeBuffer: true,
+        solFeeBufferLamports: sol.solBalance,
+        formatSol: (lamports) => String(lamports / 1_000_000_000),
+      }),
+    ).toThrow("Not enough SOL to cover purchase and fees (keep ~0.1 SOL for fees)");
+  });
+
   test("omits fee hints when the reserve is zero or the caller suppresses it", () => {
     expect(() =>
       evaluateTradeAmount({ ...sol, solBalance: 0, amount: "max", applySolFeeBuffer: true }),

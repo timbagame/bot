@@ -188,7 +188,11 @@ import { getContractCapitalLamports } from "./services/contract-capital";
 import { TransactionHistory } from "./utils/transaction-history";
 import { getConfirmedTransactionFeeLamports } from "./utils/transaction-fee";
 import { generateTransactionId } from "./utils/transaction-id";
-import { AmountInputError, type TradeTokenBalanceSnapshot } from "./utils/amount";
+import {
+  AmountInputError,
+  formatSolFeeBufferHint,
+  type TradeTokenBalanceSnapshot,
+} from "./utils/amount";
 import { refreshDynamicFeeBudgets } from "./utils/fee-budget-refresh";
 import { SlidingWindowRateLimiter } from "./utils/rate-limiter";
 import { sweepFees } from "./services/fee-sweeper";
@@ -1103,6 +1107,8 @@ type PrepareTokenTradeQuoteParams = {
   quoteErrorMessage?: string;
 };
 
+const SWAP_SOL_FEES_MESSAGE = "Not enough SOL to swap this amount and pay fees";
+
 const prepareTokenTradeQuote = async ({
   ctx,
   telegramId,
@@ -1221,12 +1227,16 @@ const prepareTokenTradeQuote = async ({
         applySolFeeBuffer: shouldApplySolFeeBuffer,
         ...(solFeeBufferLamports !== undefined ? { solFeeBufferLamports } : {}),
         userSolBufferLamports: USER_SOL_MAX_BUFFER_LAMPORTS,
-        ...(gaslessInsufficientMessage
-          ? {
-              insufficientSolForFeesMessage: gaslessInsufficientMessage,
-              omitSolFeeBufferHint: true,
-            }
-          : {}),
+        insufficientSolForFeesMessage: gaslessInsufficientMessage ?? SWAP_SOL_FEES_MESSAGE,
+        // An exact amount that fits the balance but not the fee buffer: name the SOL to keep.
+        insufficientSolBalanceMessage:
+          SWAP_SOL_FEES_MESSAGE +
+          (solFeeBufferLamports
+            ? formatSolFeeBufferHint(solFeeBufferLamports, (lamports) =>
+                wallet.formatSolBalance(lamports),
+              )
+            : ""),
+        ...(gaslessInsufficientMessage ? { omitSolFeeBufferHint: true } : {}),
       });
   } catch (error) {
     await onAmountError(error);

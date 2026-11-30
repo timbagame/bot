@@ -301,7 +301,9 @@ describe("send flow", () => {
     seedWallet({ solBalance: 1_000 });
     stub(wallet, "getBalance", async () => 1_000);
     await replyToPrompt("10%");
-    expect(lastText()).toStartWith("❌ Not enough SOL to send this amount and pay fees (keep ~");
+    expect(lastText()).toMatch(
+      /^❌ Not enough SOL to send this amount and pay fees \(keep ~[\d.]+ SOL for fees\)\n\n/,
+    );
     expect(lastText()).not.toContain("purchase");
   });
 

@@ -363,6 +363,40 @@ describe("refused custom swap amounts", () => {
   });
 });
 
+describe("custom SOL swap amounts inside the fee buffer", () => {
+  const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
+
+  test("an exact amount that leaves less than the fee buffer names the SOL to keep", async () => {
+    stub(wallet, "getBalance", async () => 0.03 * LAMPORTS);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    // 0.025 fits the balance, but not the 0.01 SOL fee buffer, and it is too small for gasless.
+    await replyToPrompt("0.025");
+
+    expect(lastText()).toBe(
+      `❌ Not enough SOL to swap this amount and pay fees (keep ~0.01 SOL for fees)\n\n${FORMAT}`,
+    );
+    expect(prepareSwap).not.toHaveBeenCalled();
+
+    await replyToPrompt("0.02");
+    expect(lastText()).toContain("Confirm this swap?");
+  });
+
+  test("a percentage when the fee buffer takes the whole balance uses swap wording", async () => {
+    // A large wrap rent makes the fee buffer as large as the 0.04 SOL balance.
+    botModule.__test_setSolWrapRentReserveLamports(0.05 * LAMPORTS);
+    stub(wallet, "getBalance", async () => 0.04 * LAMPORTS);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt("50%");
+
+    expect(lastText()).toBe(
+      `❌ Not enough SOL to swap this amount and pay fees (keep ~0.04 SOL for fees)\n\n${FORMAT}`,
+    );
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+});
+
 describe("custom swap amounts that end the prompt", () => {
   const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
 
