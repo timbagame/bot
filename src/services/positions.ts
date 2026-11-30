@@ -709,7 +709,8 @@ async function resolvePositionWork(
   const neededPrices = collectPositionPriceMints(fills, holdings);
 
   const pricesUsd = { ...(cacheFresh ? cached.pricesUsd : {}) };
-  const pricedMints = new Set(cacheFresh ? cached.pricedMints : []);
+  // A Set built from null is empty, like one built from an empty list.
+  const pricedMints = new Set(cacheFresh ? cached.pricedMints : null);
   const missingPrices = neededPrices.filter((mint) => !pricedMints.has(mint));
   if (missingPrices.length > 0) {
     mergePricedMints(

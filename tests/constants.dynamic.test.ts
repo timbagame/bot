@@ -199,6 +199,10 @@ describe("environment number parsers", () => {
       expect(warn.mock.calls[0]?.[0]).toBe(
         `[Config] ${key} must be >= 0. Received -1, clamping to 0.`,
       );
+      expect(parsePositiveInteger(key, 2.7)).toBe(2);
+      expect(warn.mock.calls[1]?.[0]).toBe(
+        `[Config] ${key} must be > 0. Received -1, clamping to 2.`,
+      );
     } finally {
       delete process.env[key];
       warn.mockRestore();
