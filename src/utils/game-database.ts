@@ -2830,21 +2830,18 @@ export class GameDatabase extends BaseDatabase {
       // Step 2: Get GLOBAL stats for these players (no chat_id filter on games). The queries
       // bind each member id 3 times, so they read the ids in parts that stay below SQLite's
       // default limit of 32,766 variables. A player's rows depend only on that player's id.
-      const aggregateRows: any[] = [];
-      const netAmountRows: any[] = [];
-      const parts = Array.from(
+      const partRows = Array.from(
         { length: Math.ceil(chatMemberIds.length / LEADERBOARD_MEMBER_ID_PART) },
         (_, index) =>
-          chatMemberIds.slice(
-            index * LEADERBOARD_MEMBER_ID_PART,
-            (index + 1) * LEADERBOARD_MEMBER_ID_PART,
+          this.getLeaderboardRowsForMembers(
+            chatMemberIds.slice(
+              index * LEADERBOARD_MEMBER_ID_PART,
+              (index + 1) * LEADERBOARD_MEMBER_ID_PART,
+            ),
           ),
       );
-      for (const part of parts) {
-        const rows = this.getLeaderboardRowsForMembers(part);
-        aggregateRows.push(...rows.aggregateRows);
-        netAmountRows.push(...rows.netAmountRows);
-      }
+      const aggregateRows = partRows.flatMap((rows) => rows.aggregateRows);
+      const netAmountRows = partRows.flatMap((rows) => rows.netAmountRows);
 
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
