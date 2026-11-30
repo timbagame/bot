@@ -338,6 +338,33 @@ describe("TransactionHistory error handling", () => {
 });
 
 describe("formatTransactionForDisplay icons and links", () => {
+  test("keeps an omitted status pending until confirmed failed, and only then permits expiry", () => {
+    const firstSeen = 1_800_000_000_000;
+    let now = firstSeen;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const db = TransactionHistory.getInstance();
+      const signature = "unsigned-tx-fixture";
+      db.addTransaction(createTransactionRecord("user-f", "SWAP", signature, "SOL", "TOK", "0.25"));
+      const pending = db.getUserHistory("user-f")[0];
+      expect(pending).toMatchObject({ signature, status: "PENDING", timestamp: firstSeen });
+      if (!pending) throw new Error("Pending transaction is missing");
+      expect(formatTransactionForDisplay(pending).split("\n")[0]).toBe("⏳🔀 0.25 SOL");
+
+      now += 91 * 86_400_000;
+      expect(db.cleanOldTransactions()).toBe(0);
+      db.updateTransactionStatus(signature, "FAILED", 0);
+      const failed = db.getUserHistory("user-f")[0];
+      expect(failed).toMatchObject({ signature, status: "FAILED", block_height: 0 });
+      if (!failed) throw new Error("Failed transaction is missing");
+      expect(formatTransactionForDisplay(failed).split("\n")[0]).toBe("❌🔀 0.25 SOL");
+      expect(db.cleanOldTransactions()).toBe(1);
+      expect(db.getUserHistory("user-f")).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test.each([
     ["FAILED", undefined, "TOK", "❌🟢 1 SOL"],
     ["PENDING", "7", "", "⏳🟢 1 SOL"],
