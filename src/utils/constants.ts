@@ -53,6 +53,11 @@ export const CONFIRMATION_TIMEOUT_MS = 45000; // 45 second confirmation window
 export const SIGNATURE_HISTORY_SEARCH_DELAY_MS = 8000; // After 8s leverage transaction history lookup
 export const BLOCK_HEIGHT_CHECK_INTERVAL_MS = 1000; // Check block height drift every 1s during confirmation
 export const BLOCK_HEIGHT_EXPIRATION_GRACE = 2; // Allow a couple of blocks past lastValidBlockHeight before treating as expired
+// A resend after the blockhash deadline pays twice if the old transaction landed. Only this
+// many empty history reads, this far apart, prove that it was dropped: one read can hit a
+// node that is behind or does not have the transaction.
+export const DROPPED_PROOF_READS = 3;
+export const DROPPED_PROOF_READ_SPACING_MS = 2000;
 export const TRANSACTION_RESUBMIT_ATTEMPTS = 2; // Number of times to rebuild and resend transactions on expiry/timeout
 export const SIGNATURE_POLL_INTERVAL_MS = 400; // About one slot, so a landed transaction is seen right away
 export const REBROADCAST_INTERVAL_MS = 2000; // Resend a pending transaction this often until it lands or expires

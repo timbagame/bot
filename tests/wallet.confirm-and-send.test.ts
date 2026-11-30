@@ -149,7 +149,8 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       await expect(wm.confirmTransaction("EXPIREME")).rejects.toThrow(
         /expired before confirmation/,
       );
-      expect(clock.elapsed()).toBe(1_200);
+      // The block height check at 1.2 s, then three empty history reads 2 s apart.
+      expect(clock.elapsed()).toBe(5_200);
     } finally {
       clock.restore();
     }
@@ -198,7 +199,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     }
   });
 
-  test("confirmTransaction does not repeat a history search that already came back empty", async () => {
+  test("after 8 s, a dropped transaction still needs three spaced history reads of its own", async () => {
     const lookups: unknown[] = [];
     let heightReads = 0;
     const conn = fake<Connection>({
@@ -225,12 +226,12 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     const error = spyOn(console, "error").mockImplementation(() => {});
     try {
       await expect(wm.confirmTransaction("DROPPED")).rejects.toThrow(/expired before confirmation/);
-      expect(clock.elapsed()).toBe(8_400);
-      // Twenty recent-cache polls, then two history polls. The second decides the expiry.
+      expect(clock.elapsed()).toBe(12_400);
+      // Twenty recent-cache polls and two history polls. The poll's own empty history read
+      // at 8.4 s does not count: three more reads, 2 s apart, decide the expiry.
       expect(lookups).toEqual([
         ...Array.from({ length: 20 }, () => undefined),
-        { searchTransactionHistory: true },
-        { searchTransactionHistory: true },
+        ...Array.from({ length: 5 }, () => ({ searchTransactionHistory: true })),
       ]);
     } finally {
       error.mockRestore();
@@ -239,7 +240,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     }
   });
 
-  test("the final check reports expiry after one history search", async () => {
+  test("the final check reports expiry only after three spaced history reads", async () => {
     const lookups: unknown[] = [];
     let lookupsAtFinalCheck: number | null = null;
     const conn = fake<Connection>({
@@ -271,10 +272,11 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       await expect(wm.confirmTransaction("DROPPEDLATE")).rejects.toThrow(
         "Transaction DROPPEDLATE expired before confirmation (last valid block height 100, current 105)",
       );
-      // The final status read already searched history, so the expiry check
-      // does not search it again.
+      // The final status read, then the three reads of the proof that it was dropped.
       expect(lookupsAtFinalCheck).not.toBeNull();
-      expect(lookups.slice(lookupsAtFinalCheck ?? 0)).toEqual([{ searchTransactionHistory: true }]);
+      expect(lookups.slice(lookupsAtFinalCheck ?? 0)).toEqual(
+        Array.from({ length: 4 }, () => ({ searchTransactionHistory: true })),
+      );
       expect(error.mock.calls).toContainEqual([
         "⛔ Transaction DROPPEDLATE expired before confirmation (last valid block height 100, current 105)",
       ]);

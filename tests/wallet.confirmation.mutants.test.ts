@@ -130,8 +130,8 @@ test("a game creation confirms from another RPC's history when the primary has n
   }
 });
 
-test("a processed status from another RPC does not skip the expiry check", async () => {
-  stubRecoveryFetch(() => witnessStatus("processed"));
+test("a processed status from another RPC blocks the proof that the transaction was dropped", async () => {
+  const requests = stubRecoveryFetch(() => witnessStatus("processed"));
   const wallet = gameCreationWallet({
     ...missingAfterTimeout,
     getSignatureStatuses: async () => statusesOf(null),
@@ -139,15 +139,21 @@ test("a processed status from another RPC does not skip the expiry check", async
   });
   const clock = useWalletConfirmationClock(wallet);
   const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
   const error = spyOn(console, "error").mockImplementation(() => {});
   try {
+    // The witness has it, so it may still confirm: the outcome is unknown, and nothing is resent.
     await expect(
       withinTestDeadline(wallet.confirmTransaction(signature), "processed witness status"),
-    ).rejects.toThrow(
-      `Transaction ${signature} expired before confirmation (last valid block height 100, current 103)`,
-    );
+    ).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+    expect(warn.mock.calls).toContainEqual([
+      `⚠️ Another RPC has ${signature}, but it is not confirmed yet`,
+    ]);
+    // The final read's fallback, then the first read of the proof, which stops it.
+    expect(requests).toHaveLength(2);
   } finally {
     error.mockRestore();
+    warn.mockRestore();
     log.mockRestore();
     clock.restore();
   }
@@ -203,10 +209,14 @@ test("checks the block height exactly one check interval after the start", async
     await expect(
       withinTestDeadline(wallet.confirmTransaction(signature), "block height interval"),
     ).rejects.toThrow(expired);
-    // Two recent-cache polls, then one history search before the expiry.
-    expect(statusReads).toEqual([undefined, undefined, { searchTransactionHistory: true }]);
+    // Two recent-cache polls, then three history reads, 2 s apart, before the expiry.
+    expect(statusReads).toEqual([
+      undefined,
+      undefined,
+      ...Array.from({ length: 3 }, () => ({ searchTransactionHistory: true })),
+    ]);
     expect(heightReads).toBe(1);
-    expect(clock.delays).toEqual([1_000]);
+    expect(clock.delays).toEqual([1_000, 2_000, 2_000]);
     expect(log.mock.calls[0]).toEqual([
       `🔍 Confirming transaction ${signature} (timeout: 45000ms, poll interval: 1000ms)`,
     ]);
@@ -506,7 +516,158 @@ test("the expiry search does not claim history without getSignatureStatuses", as
   );
 });
 
-// Review 3, finding 2: a failed status read does not prove that the transaction failed.
+// Review 3: one empty history read can come from a node that is behind or does not have
+// the transaction. A resend after the deadline pays twice if the old transaction landed.
+test("one empty history read before 8 s does not call a landed transaction expired", async () => {
+  const finalized = status({ confirmationStatus: "finalized" });
+  const { wallet, lookups } = landedPastDeadline([null, finalized]);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  // The first read at 1.2 s is empty. The second, 2 s later, finds it.
+  expect(lookups).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    historySearch,
+    historySearch,
+  ]);
+  expect(result.elapsed).toBe(3_200);
+  expect(result.errors).toEqual([]);
+});
+
+test("after 8 s, the poll's own empty history read does not call a landed transaction expired", async () => {
+  const finalized = status({ confirmationStatus: "finalized" });
+  let heightReads = 0;
+  // The poll reads history from 8 s. The deadline passes at the eighth height check (9.6 s),
+  // whose poll read is the fifth empty one. The next read is empty too, the one after finds it.
+  const { wallet } = landedPastDeadline([null, null, null, null, null, null, finalized], {
+    getBlockHeight: async () => (++heightReads < 8 ? 300n : 1_013n),
+  });
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  expect(heightReads).toBe(8);
+  expect(result.elapsed).toBe(11_600);
+});
+
+test("a dropped transaction is called expired after three empty history reads 2 s apart", async () => {
+  const { wallet, lookups } = landedPastDeadline([null]);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe(
+    `Transaction ${signature} expired before confirmation (last valid block height 321, current 1013)`,
+  );
+  expect(lookups).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    historySearch,
+    historySearch,
+    historySearch,
+  ]);
+  // 4 s later than one read at the first block height check (1.2 s).
+  expect(result.elapsed).toBe(5_200);
+});
+
+test("a failed read in the proof starts the proof again at the next block height check", async () => {
+  let historyReads = 0;
+  let heightReads = 0;
+  const { wallet } = landedPastDeadline([null], {
+    getSignatureStatuses: async (_signatures, options) => {
+      if (options !== undefined && ++historyReads === 2) throw new Error("429 Too Many Requests");
+      return statusesOf(null);
+    },
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return 1_013n;
+    },
+  });
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toContain("expired before confirmation");
+  expect(result.warnings).toEqual([
+    `⚠️ History search failed for ${signature}: 429 Too Many Requests`,
+  ]);
+  // Empty at 1.2 s, failed at 3.2 s, then three empty reads at 3.6 s, 5.6 s and 7.6 s.
+  expect(historyReads).toBe(5);
+  // A passed deadline stays passed, so the block height is read once.
+  expect(heightReads).toBe(1);
+  expect(result.elapsed).toBe(7_600);
+});
+
+/** A tracked transfer, not a game creation, with a primary and a second RPC. */
+function transferWithWitness(rpc: Partial<Connection>) {
+  const wallet = gameCreationWallet(rpc);
+  wallet["pendingSignatures"].set(signature, {
+    blockhash: "blockhash",
+    lastValidBlockHeight: 100,
+    recordedAt: Date.now(),
+  });
+  return wallet;
+}
+
+const emptyPrimary: Partial<Connection> = {
+  ...missingAfterTimeout,
+  getSignatureStatuses: async () => statusesOf(null),
+  getBlockHeight: async () => 103n,
+};
+
+test("another RPC's history confirms any transaction past its deadline", async () => {
+  const requests = stubRecoveryFetch(() => witnessStatus("finalized"));
+  const wallet = transferWithWitness(emptyPrimary);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  expect(requests).toEqual([
+    {
+      url: "http://witness.confirm.test",
+      method: "getSignatureStatuses",
+      params: [[signature], { searchTransactionHistory: true }],
+    },
+  ]);
+});
+
+test("empty answers from this RPC and another RPC prove the transaction was dropped", async () => {
+  const requests = stubRecoveryFetch(() => ({ context: { slot: 1 }, value: [null] }));
+  const wallet = transferWithWitness(emptyPrimary);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe(
+    `Transaction ${signature} expired before confirmation (last valid block height 100, current 103)`,
+  );
+  expect(requests).toHaveLength(3);
+  expect(result.elapsed).toBe(4_000);
+});
+
+test("when no other RPC answers, the drop is not proven and nothing is resent", async () => {
+  let requests = 0;
+  globalThis.fetch = Object.assign(
+    async () => {
+      requests += 1;
+      throw new TypeError("fetch failed");
+    },
+    { preconnect: originalFetch.preconnect },
+  );
+  const wallet = transferWithWitness(emptyPrimary);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe(
+    `Transaction confirmation timeout after 0ms. Transaction may still succeed - check signature ${signature}`,
+  );
+  expect(result.warnings).toContain(`⚠️ No other RPC answered the history search for ${signature}`);
+  expect(requests).toBe(1);
+});
+
 test("an RPC that rejects every history search ends as an unknown outcome, not a hard error", async () => {
   const unavailable = "Transaction history is not available from this node";
   const wallet = walletWith({
@@ -542,4 +703,28 @@ test("an RPC that rejects every history search ends as an unknown outcome, not a
     log.mockRestore();
     clock.restore();
   }
+});
+
+test("a reply from another RPC without a status list does not count as an empty answer", async () => {
+  stubRecoveryFetch(() => null);
+  const wallet = transferWithWitness(emptyPrimary);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe(
+    `Transaction confirmation timeout after 0ms. Transaction may still succeed - check signature ${signature}`,
+  );
+  expect(result.warnings).toContain(`⚠️ No other RPC answered the history search for ${signature}`);
+});
+
+test("a failed lookup of the other RPCs leaves the drop unproven", async () => {
+  const wallet = transferWithWitness(emptyPrimary);
+  wallet["rpcEndpointManager"] = fake<RpcEndpointManager>({
+    getAllEndpoints: () => ["not a url"],
+  });
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toContain("Transaction may still succeed");
+  expect(result.warnings).toEqual([`⚠️ History search failed for ${signature}: Invalid URL`]);
 });

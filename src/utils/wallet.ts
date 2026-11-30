@@ -71,6 +71,8 @@ import {
   SIGNATURE_HISTORY_SEARCH_DELAY_MS,
   BLOCK_HEIGHT_CHECK_INTERVAL_MS,
   BLOCK_HEIGHT_EXPIRATION_GRACE,
+  DROPPED_PROOF_READS,
+  DROPPED_PROOF_READ_SPACING_MS,
   TRANSACTION_RESUBMIT_ATTEMPTS,
   SIGNATURE_POLL_INTERVAL_MS,
   REBROADCAST_INTERVAL_MS,
@@ -2299,48 +2301,60 @@ export class WalletManager {
       );
     };
 
-    const fetchStatus = async (useHistory: boolean) => {
+    /** The status from this bot's RPC. */
+    const readStatus = async (useHistory: boolean) => {
       if (hasStatusesMethod) {
         const response = await boundGetSignatureStatuses(
           [signature],
           useHistory ? { searchTransactionHistory: true } : undefined,
         );
-        const status = response?.value?.[0] ?? null;
-        if (!status && useHistory && trackedSignature?.gameCreation) {
-          const endpoints = await this.gameRecoveryEndpointsWithFallback();
-          try {
-            return await Promise.any(
-              endpoints
-                .filter((endpoint) => endpoint !== this.connection.rpcEndpoint)
-                .map(async (endpoint) => {
-                  const result = await this.recoveryRpc(endpoint, AbortSignal.timeout(1_500))(
-                    "getSignatureStatuses",
-                    [[signature], { searchTransactionHistory: true }],
-                  );
-                  // Stryker disable next-line OptionalChaining: a TypeError rejects this endpoint like the throw below, and Promise.any drops both.
-                  const alternate = result?.value?.[0];
-                  if (
-                    !alternate ||
-                    (alternate.confirmationStatus !== "confirmed" &&
-                      alternate.confirmationStatus !== "finalized")
-                  )
-                    // Stryker disable next-line StringLiteral: the catch below drops the Promise.any rejection and its message.
-                    throw new Error("No confirmed fallback status");
-                  return alternate;
-                }),
-            );
-          } catch {
-            /* Unknown stays unknown; a failed read does not prove failure. */
-          }
-        }
-        return status;
+        return response?.value?.[0] ?? null;
       }
 
       const response = await this.connection.getSignatureStatus(signature);
       return response?.value ?? null;
     };
 
-    type FoundStatus = NonNullable<Awaited<ReturnType<typeof fetchStatus>>>;
+    type FoundStatus = NonNullable<Awaited<ReturnType<typeof readStatus>>>;
+
+    /** The other configured RPCs, which can see a transaction that this bot's RPC missed. */
+    const otherEndpoints = async () =>
+      (await this.gameRecoveryEndpointsWithFallback()).filter(
+        (endpoint) => endpoint !== this.connection.rpcEndpoint,
+      );
+
+    /** The status from the history of another RPC. */
+    const readOtherStatus = async (endpoint: string): Promise<FoundStatus | null> => {
+      const result = await this.recoveryRpc(endpoint, AbortSignal.timeout(1_500))(
+        "getSignatureStatuses",
+        [[signature], { searchTransactionHistory: true }],
+      );
+      // A reply without a status list throws here, so it never counts as an empty answer.
+      return result.value[0] ?? null;
+    };
+
+    const isLanded = (status: FoundStatus | null): status is FoundStatus =>
+      status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized";
+
+    const fetchStatus = async (useHistory: boolean) => {
+      const status = await readStatus(useHistory);
+      if (!status && useHistory && trackedSignature?.gameCreation) {
+        const endpoints = await otherEndpoints();
+        try {
+          return await Promise.any(
+            endpoints.map(async (endpoint) => {
+              const alternate = await readOtherStatus(endpoint);
+              // Stryker disable next-line StringLiteral: the catch below drops the Promise.any rejection and its message.
+              if (!isLanded(alternate)) throw new Error("No confirmed fallback status");
+              return alternate;
+            }),
+          );
+        } catch {
+          /* Unknown stays unknown; a failed read does not prove failure. */
+        }
+      }
+      return status;
+    };
 
     /**
      * Records a status the RPC returned. Throws when the transaction failed on chain.
@@ -2385,6 +2399,8 @@ export class WalletManager {
       return false;
     };
 
+    let knownExpiry: string | null = null;
+
     /** The expiry message once the blockhash deadline has passed, or null. */
     const checkForExpiration = async (now: number, force: boolean): Promise<string | null> => {
       // The blockhash deadline only rules out a transaction that has not landed.
@@ -2399,13 +2415,17 @@ export class WalletManager {
 
       lastBlockHeightCheck = now;
 
+      // The block height only grows, so a passed deadline stays passed.
+      if (knownExpiry) return knownExpiry;
+
       try {
         const currentBlockHeight = await this.connection.getBlockHeight();
         const expiryThreshold =
           trackedSignature.lastValidBlockHeight + BLOCK_HEIGHT_EXPIRATION_GRACE;
 
         if (currentBlockHeight > expiryThreshold) {
-          return `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
+          knownExpiry = `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
+          return knownExpiry;
         }
       } catch (blockHeightError: any) {
         const errorMessage =
@@ -2414,6 +2434,62 @@ export class WalletManager {
       }
 
       return null;
+    };
+
+    /**
+     * One read for the proof that an expired transaction was dropped: the history of this
+     * bot's RPC and of every other configured RPC. "empty" needs an answer from this bot's
+     * RPC and, when there are other RPCs, from at least one of them.
+     */
+    const readForDroppedProof = async (): Promise<FoundStatus | "empty" | "inconclusive"> => {
+      try {
+        const endpoints = await otherEndpoints();
+        const others = Promise.allSettled(endpoints.map(readOtherStatus));
+        const own = await readStatus(true);
+        if (own) return own;
+        const answers = (await others).flatMap((read) =>
+          read.status === "fulfilled" ? [read.value] : [],
+        );
+        const landed = answers.find(isLanded);
+        if (landed) return landed;
+        if (answers.some((answer) => answer !== null)) {
+          console.warn(`⚠️ Another RPC has ${signature}, but it is not confirmed yet`);
+          return "inconclusive";
+        }
+        if (endpoints.length > 0 && answers.length === 0) {
+          console.warn(`⚠️ No other RPC answered the history search for ${signature}`);
+          return "inconclusive";
+        }
+        return "empty";
+      } catch (error) {
+        // An unanswered search proves nothing. The next block height check searches again.
+        console.warn(
+          `⚠️ History search failed for ${signature}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return "inconclusive";
+      }
+    };
+
+    /**
+     * Past the blockhash deadline, a resend pays twice if the old transaction landed.
+     * "dropped" needs DROPPED_PROOF_READS empty reads in a row, DROPPED_PROOF_READ_SPACING_MS
+     * apart. A status that a read finds counts as seen, so the deadline stops applying.
+     */
+    const proveDropped = async (): Promise<"dropped" | "confirmed" | undefined> => {
+      for (let read = 1; read <= DROPPED_PROOF_READS; read += 1) {
+        if (read > 1) await this.sleep(DROPPED_PROOF_READ_SPACING_MS);
+        const result = await readForDroppedProof();
+        // Unproven: the caller checks again later, or reports an unknown outcome.
+        if (result === "inconclusive") return undefined;
+        if (result !== "empty") {
+          historySearchEnabled = true;
+          if (hasStatusesMethod) historyEnabledAt ??= Date.now() - startTime;
+          return settleStatus(result, Date.now() - startTime) ? "confirmed" : undefined;
+        }
+      }
+      return "dropped";
     };
 
     /** A status read that failed: the transaction was sent, so it may still land. */
@@ -2482,26 +2558,11 @@ export class WalletManager {
           const expired = await checkForExpiration(now, false);
           if (expired) {
             // A landed transaction leaves the recent status cache after about 150
-            // blocks. Only history can tell it apart from a dropped one, so search
-            // it once unless this poll already did.
-            let searchFailed = false;
-            const found = shouldUseHistory
-              ? null
-              : await fetchStatus(true).catch((error: unknown) => {
-                  // An unanswered search proves nothing. The next check searches again.
-                  console.warn(
-                    `⚠️ History search failed for ${signature}: ${
-                      error instanceof Error ? error.message : String(error)
-                    }`,
-                  );
-                  searchFailed = true;
-                  return null;
-                });
-            if (found) {
-              historySearchEnabled = true;
-              if (hasStatusesMethod) historyEnabledAt = now - startTime;
-              if (settleStatus(found, Date.now() - startTime)) return;
-            } else if (!searchFailed) {
+            // blocks, so only history can tell it apart from a dropped one. An
+            // unproven drop is checked again at the next block height check.
+            const proof = await proveDropped();
+            if (proof === "confirmed") return;
+            if (proof === "dropped") {
               console.error(`⛔ ${expired}`);
               throw new Error(expired);
             }
@@ -2561,8 +2622,12 @@ export class WalletManager {
       if (finalStatusAvailable) {
         const finalExpirationMessage = await checkForExpiration(finalNow, true);
         if (finalExpirationMessage) {
-          console.error(`⛔ ${finalExpirationMessage}`);
-          throw new Error(finalExpirationMessage);
+          const proof = await proveDropped();
+          if (proof === "confirmed") return;
+          if (proof === "dropped") {
+            console.error(`⛔ ${finalExpirationMessage}`);
+            throw new Error(finalExpirationMessage);
+          }
         }
       }
     } finally {
