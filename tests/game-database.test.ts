@@ -153,6 +153,31 @@ test("GameDatabase: CRUD for games, mappings, participants, and slot updates", (
   expect(db.getGameParticipants("gameA")).toEqual(["tg_creator"]);
 });
 
+test("an unjoin from the first ticket puts the moved player in that ticket", () => {
+  const db = GameDatabase.getInstance();
+  db.saveGame("swap-game", "tg_creator", 1000, "coinflip");
+  db.recordGameParticipantJoined("swap-game", "pub_a", 0, 1);
+  db.recordGameParticipantJoined("swap-game", "pub_b", 1, 2);
+  db.recordGameParticipantJoined("swap-game", "pub_c", 2, 3);
+
+  // The program moves the last ticket into the freed slot, so the order changes.
+  db.recordGameParticipantUnjoined("swap-game", "pub_a", 0, 2, "pub_c");
+
+  expect(db.getGameParticipantAddresses("swap-game")).toEqual(["pub_c", "pub_b"]);
+});
+
+test("completing a game again without a pot keeps the stored pot", () => {
+  const db = GameDatabase.getInstance();
+  const now = Date.now();
+  db.saveGame("repeat-finance", "creator", 100, "coinflip", "mint", "TOK");
+  db.completeGame("repeat-finance", "winner", now - 100, 2_000);
+  db.completeGame("repeat-finance", "winner", now - 50);
+
+  expect(db.getCompletedGameFinance(now - 1_000, now + 1)).toEqual([
+    expect.objectContaining({ games: 1, estimatedTotalAmountRaw: "2000" }),
+  ]);
+});
+
 test("getCompletedGameFinance groups completed pots and excludes cancellations", () => {
   const db = GameDatabase.getInstance();
   const now = Date.now();
@@ -1365,6 +1390,31 @@ test("cleanupOldGames keeps a game and its linked rows if deleting the game fail
   } finally {
     error.mockRestore();
     raw.exec("DROP TRIGGER IF EXISTS prevent_test_game_cleanup");
+  }
+});
+
+test.each([
+  ["game_participants", "deleting old game participants"],
+  ["game_challenges", "deleting old game challenges"],
+  ["games", "deleting old games"],
+] as const)("cleanupOldGames names the failed delete from %s in its error log", (table, step) => {
+  const db = GameDatabase.getInstance();
+  const raw = (db as unknown as { db: Database }).db;
+  const game = "old-logged-game";
+  db.saveGame(game, "creator", 100, "coinflip");
+  db.saveGameParticipant(game, "42", "player-wallet");
+  db.saveGameChallenge(game, [RIVAL]);
+  raw.prepare("UPDATE games SET created_at = ? WHERE game_address = ?").run(1_000, game);
+  raw.exec(`CREATE TEMP TRIGGER fail_test_cleanup BEFORE DELETE ON ${table}
+    BEGIN SELECT RAISE(ABORT, 'cleanup step failed'); END`);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    expect(() => db.cleanupOldGames()).toThrow("cleanup step failed");
+    expect(error.mock.calls.map((call) => call[0])).toEqual([`[Game DB] Error during ${step}:`]);
+  } finally {
+    error.mockRestore();
+    raw.exec("DROP TRIGGER IF EXISTS fail_test_cleanup");
   }
 });
 
