@@ -292,27 +292,47 @@ describe("background refresh targets", () => {
     expect(edit[3].caption).toContain("SOL=3");
   });
 
-  test("falls back to the pressed message when the send result has no message ids", async () => {
-    const { ctx, calls } = makeCtx({
-      callbackQuery: { id: "cb", message: { message_id: 33, chat: { id: 1 }, caption: "old" } },
-    });
-    ctx.replyWithVideo = async () => ({ ok: true });
+  test.each([
+    ["no IDs", { ok: true }],
+    ["an invalid message ID", { message_id: "700", chat: { id: 1 } }],
+    ["a missing chat", { message_id: 700 }],
+  ] as const)(
+    "falls back to the pressed message when the receipt has %s",
+    async (_label, receipt) => {
+      const { ctx, calls } = makeCtx({
+        callbackQuery: { id: "cb", message: { message_id: 33, chat: { id: 1 }, caption: "old" } },
+      });
+      ctx.replyWithVideo = async () => receipt;
 
-    await showWalletUI(ctx, cachedDeps(3e9));
-    await ctx.__walletBackgroundRefresh;
+      await showWalletUI(ctx, cachedDeps(3e9));
+      await ctx.__walletBackgroundRefresh;
 
-    const edit = calls.find(([kind]) => kind === "apiEditCaption")!;
-    expect(edit.slice(1, 3)).toEqual([1, 33]);
-  });
+      const edit = calls.find(([kind]) => kind === "apiEditCaption")!;
+      expect(edit.slice(1, 3)).toEqual([1, 33]);
+    },
+  );
 
-  test("does not refresh when there is no message to edit", async () => {
+  test.each([
+    ["no IDs", { ok: true }],
+    ["a missing chat", { message_id: 700 }],
+    ["a string message ID", { message_id: "700", chat: { id: 1 } }],
+    ["a string chat ID", { message_id: 700, chat: { id: "1" } }],
+  ] as const)("does not edit or add a message when the receipt has %s", async (_label, receipt) => {
     const { ctx, calls } = makeCtx();
-    ctx.replyWithVideo = async () => ({ ok: true });
+    const sendVideo = mock(async () => receipt);
+    ctx.replyWithVideo = sendVideo;
+    const captureMessageView = mock((_chatId: number, _messageId: number) => () => true);
+    const fixture = cachedDeps(3e9);
+    const fetchWallet = mock(fixture.getWalletPageData);
 
-    await showWalletUI(ctx, cachedDeps(3e9));
+    await showWalletUI(ctx, { ...fixture, captureMessageView, getWalletPageData: fetchWallet });
     await ctx.__walletBackgroundRefresh;
 
-    expect(calls.some(([kind]) => kind.startsWith("apiEdit"))).toBe(false);
+    expect(fetchWallet).toHaveBeenCalledTimes(1);
+    expect(sendVideo).toHaveBeenCalledTimes(1);
+    expect(captureMessageView).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 });
 
