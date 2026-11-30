@@ -83,9 +83,10 @@ export function selectSolanaPairs(
   pairs: Array<z.infer<typeof pairSchema>> | null | undefined,
   mint?: string,
 ): PairStats[] {
+  if (pairs == null) return [];
   const target = mint?.trim();
   const ranked: Array<{ pair: z.infer<typeof pairSchema>; base: boolean; quote: boolean }> = [];
-  for (const pair of pairs ?? []) {
+  for (const pair of pairs) {
     if (pair.chainId?.toLowerCase() !== "solana") continue;
     const base = !target || pair.baseToken?.address?.trim() === target;
     const quote = Boolean(target) && pair.quoteToken?.address?.trim() === target;
