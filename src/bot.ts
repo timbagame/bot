@@ -1119,9 +1119,9 @@ const prepareTokenTradeQuote = async ({
 
   const userKeypair = await wallet.getKeyPair(telegramId);
 
-  // Without a buffer (any other input, or an admin payer), the integrator fee helpers use the
-  // Jupiter minimum of SOL as the deficit.
-  let solFeeBufferLamports: number | undefined;
+  // Any other input must leave the Jupiter minimum of SOL. A SOL input with an admin payer
+  // has no buffer, so the admin fee helper uses its own default deficit.
+  let solFeeBufferLamports = inputIsSol ? undefined : JUPITER_MIN_SOL_BALANCE_LAMPORTS;
   let gaslessOverride: ReturnType<typeof presentSpendAmount> | null = null;
   let gaslessInsufficientMessage: string | undefined;
 
@@ -2011,7 +2011,6 @@ const enqueuePendingPlayerEvent = (
   pendingPlayerEvents.set(gameAddress, state);
 
   console.log(
-    // Stryker disable next-line StringLiteral: this only changes the log line
     `⌛ Queued ${payload.eventName} event for ${gameAddress} until message target is available`,
   );
 
@@ -2047,7 +2046,6 @@ const processPlayerEvent = async (
     eventTimestamp < lastSlotInfo.timestamp
   ) {
     console.log(
-      // Stryker disable next-line StringLiteral: this only changes the log line
       `⏭️ Skipping stale ${eventName} event for ${gameAddress} (event ${eventTimestamp}, recorded ${lastSlotInfo.timestamp})`,
     );
     return;
@@ -2089,7 +2087,6 @@ const processPlayerEvent = async (
             // Check rate limiting
             if (!canSendJoinNotification(target.chatId)) {
               console.debug(
-                // Stryker disable next-line StringLiteral: this only changes the log line
                 `Rate limited join notification for chat ${target.chatId} in game ${gameAddress}`,
               );
               return false;
