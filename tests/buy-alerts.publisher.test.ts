@@ -455,6 +455,23 @@ test("allows the exact lamport minimum but rejects missing and non-finite SOL si
   expect(posted).toHaveLength(1);
 });
 
+test("posts a non-finite SOL size when the chat has no minimum", async () => {
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-1, { enabled: true, min_sol_lamports: null });
+  const publisher = createBuyAlertPublisher({
+    chatDb,
+    tokenManager,
+    fetchPairStats: async () => null,
+    sendHtml: async () => undefined,
+  });
+  for (const [index, solAmount] of [NaN, Infinity, null].entries()) {
+    expect(await publisher.publish(event({ signature: `open-${index}`, solAmount }))).toEqual({
+      posted: 1,
+      skipped: [],
+    });
+  }
+});
+
 test.each([
   ["Raydium CLMM", "DEX: ⚡ Raydium AMM SOL"],
   [null, "DEX: 💊 Pump.fun SOL"],

@@ -33,8 +33,10 @@ describe("Lightning deposits", () => {
   test("formats sats without floating point rounding", () => {
     expect(satsToBtc("1")).toBe("0.00000001");
     expect(satsToBtc("10000")).toBe("0.00010000");
+    // Sixteen digits are accepted up to the 21 million BTC supply limit.
+    expect(satsToBtc("1000000000000000")).toBe("10000000.00000000");
     expect(satsToBtc("2100000000000000")).toBe("21000000.00000000");
-    for (const invalid of ["0", "-1", "1.2", "1e8", " 1", "2100000000000001"])
+    for (const invalid of ["0", "-1", "1.2", "1e8", " 1", "2100000000000001", "10000000000000000"])
       expect(() => satsToBtc(invalid)).toThrow();
   });
 
