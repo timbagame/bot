@@ -177,7 +177,8 @@ describe("/public command", () => {
     } as any);
 
     expect(stubGameManager.getActivePublicGamesPage).toHaveBeenCalledTimes(1);
-    expect(reply).toHaveBeenCalledWith("No active public games found.", expect.anything());
+    // The reply patch makes it answer the command, so no reply target is passed here.
+    expect(reply).toHaveBeenCalledWith("No active public games found.");
   });
 
   const publicCtx = (text: string, reply: any) =>

@@ -1584,9 +1584,7 @@ const replyWithActiveGamesMenu = async (
   },
 ): Promise<void> => {
   if (games.length === 0) {
-    await ctx.reply(options.emptyText, {
-      reply_to_message_id: ctx.message?.message_id,
-    });
+    await ctx.reply(options.emptyText);
     return;
   }
 
@@ -1606,7 +1604,6 @@ const replyWithActiveGamesMenu = async (
   await ctx.reply(`${options.title} (${totalGames})${pageInfo}`, {
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: inlineKeyboard },
-    reply_to_message_id: ctx.message?.message_id,
   });
 };
 
@@ -3111,7 +3108,6 @@ const replyToMessage = async (
 ): Promise<void> => {
   await ctx.reply(text, {
     parse_mode: parseMode,
-    reply_to_message_id: ctx.message?.message_id,
   });
 };
 
@@ -4089,7 +4085,6 @@ registerCaseInsensitiveCommand(
 
   await ctx.reply(helpSections.join("\n"), {
     parse_mode: "HTML",
-    reply_to_message_id: ctx.message?.message_id,
   });
 });
 
@@ -4145,7 +4140,6 @@ const handlePublicCommand = async (ctx: Context) => {
         filter
           ? `No active public games match ${describePublicFilter(filter)}.`
           : "No active public games found.",
-        { reply_to_message_id: ctx.message?.message_id },
       );
       return;
     }
@@ -4160,7 +4154,6 @@ const handlePublicCommand = async (ctx: Context) => {
           callbackSuffix: encodePublicFilterSuffix(filter),
         }),
       },
-      reply_to_message_id: ctx.message?.message_id,
     });
   } catch (error) {
     await handleCommandError(ctx, error, "public");
@@ -4191,9 +4184,7 @@ registerCaseInsensitiveCommand(
       result.won.games.length + result.lost.games.length + result.cancelled.games.length;
 
     if (totalGames === 0) {
-      await ctx.reply("You don't have any recent games.", {
-        reply_to_message_id: ctx.message?.message_id,
-      });
+      await ctx.reply("You don't have any recent games.");
       return;
     }
 
@@ -4208,7 +4199,6 @@ registerCaseInsensitiveCommand(
     await ctx.reply(messageText, {
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: keyboard },
-      reply_to_message_id: ctx.message?.message_id,
       link_preview_options: { is_disabled: true },
     });
   } catch (error) {
@@ -4527,20 +4517,12 @@ registerCaseInsensitiveCommand(
     // Fetch all players for accurate highlights calculation
     const allStats = gameDb.getLeaderboardStats(chatId, 1000);
 
-    if (allStats.length === 0) {
-      return ctx.reply(buildEmptyLeaderboardMessage(), {
-        parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
-      });
-    }
-
-    // Resolve all players for highlights
+    // Resolve all players for highlights. No stats give no players.
     const allPlayersUnfiltered = await resolveLeaderboardPlayers(ctx, allStats);
 
     if (allPlayersUnfiltered.length === 0) {
       return ctx.reply(buildEmptyLeaderboardMessage(), {
         parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
       });
     }
 
@@ -4584,6 +4566,7 @@ registerCaseInsensitiveCommand(
           // If we can't check membership (e.g., user never interacted with bot), exclude them
           console.warn(`Could not check membership for ${player.telegramId}:`, error);
           // Only cache definitive answers; rate limits and server errors are transient.
+          // Stryker disable next-line OptionalChaining: grammY throws a GrammyError or an HttpError, never null
           const errorCode = (error as { error_code?: unknown } | null)?.error_code;
           return { player, isMember: false, cacheable: errorCode === 400 };
         }
@@ -4616,7 +4599,6 @@ registerCaseInsensitiveCommand(
     if (allPlayers.length === 0) {
       return ctx.reply(buildEmptyLeaderboardMessage(), {
         parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
       });
     }
 
@@ -4624,6 +4606,7 @@ registerCaseInsensitiveCommand(
     const displayedPlayers = allPlayers.slice(0, LEADERBOARD_PLAYER_LIMIT);
 
     const leaderboardText = buildLeaderboardMessage({
+      // Stryker disable next-line OptionalChaining: only a group chat gets here
       chatTitle: ctx.chat?.title ?? null,
       players: displayedPlayers,
       allPlayers, // Pass all members for accurate highlights
@@ -4631,7 +4614,6 @@ registerCaseInsensitiveCommand(
 
     await ctx.reply(leaderboardText, {
       parse_mode: "HTML",
-      reply_to_message_id: ctx.message?.message_id,
     });
 
     console.log(
@@ -4654,20 +4636,12 @@ registerCaseInsensitiveCommand(
     // Fetch all players globally for accurate highlights calculation
     const allStats = gameDb.getGlobalLeaderboardStats(1000);
 
-    if (allStats.length === 0) {
-      return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {
-        parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
-      });
-    }
-
-    // Resolve all players for highlights
+    // Resolve all players for highlights. No stats give no players.
     const allPlayers = await resolveLeaderboardPlayers(ctx, allStats);
 
     if (allPlayers.length === 0) {
       return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {
         parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
       });
     }
 
@@ -4681,7 +4655,6 @@ registerCaseInsensitiveCommand(
 
     await ctx.reply(leaderboardText, {
       parse_mode: "HTML",
-      reply_to_message_id: ctx.message?.message_id,
     });
 
     console.log(
@@ -4843,7 +4816,6 @@ registerCaseInsensitiveCommand("oracle", "Fees and game limits", { showInMenu: f
 
       await ctx.reply(response, {
         parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
       });
     } catch (error) {
       await handleCommandError(ctx, error, "oracle");
