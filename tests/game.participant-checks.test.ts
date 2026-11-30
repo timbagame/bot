@@ -116,8 +116,16 @@ describe("reconcilePendingParticipants", () => {
     await gm["reconcilePendingParticipants"](GAME);
 
     expect(saveGameParticipant.mock.calls.map((call) => [call[1], call[2], call[3]])).toEqual([
-      ["2", P2, { status: "confirmed", joinSignature: "sig-2", lastVerifiedAt: expect.any(Number) }],
-      ["3", P3, { status: "confirmed", joinSignature: "sig-3", lastVerifiedAt: expect.any(Number) }],
+      [
+        "2",
+        P2,
+        { status: "confirmed", joinSignature: "sig-2", lastVerifiedAt: expect.any(Number) },
+      ],
+      [
+        "3",
+        P3,
+        { status: "confirmed", joinSignature: "sig-3", lastVerifiedAt: expect.any(Number) },
+      ],
     ]);
   });
 
@@ -220,16 +228,13 @@ describe("recoverParticipantsFromChain", () => {
     );
 
     expect(result.unmatchedParticipants).toEqual([P3]);
-    expect(warnSpy.mock.calls).toEqual([
-      [`⚠️ Unable to map 1 participant(s) for ${GAME_ADDRESS}`],
-    ]);
+    expect(warnSpy.mock.calls).toEqual([[`⚠️ Unable to map 1 participant(s) for ${GAME_ADDRESS}`]]);
   });
 
   test("says so when no key could be matched", () => {
-    const { result } = recover(
-      { getPlayerPublicKey: () => null, getAllPlayerMappings: () => [] },
-      [P2],
-    );
+    const { result } = recover({ getPlayerPublicKey: () => null, getAllPlayerMappings: () => [] }, [
+      P2,
+    ]);
 
     expect(result).toEqual({ recovered: [], unmatchedParticipants: [P2] });
     expect(warnSpy.mock.calls).toEqual([

@@ -79,18 +79,24 @@ describe("formatAndSendGameMessage", () => {
   test.each([
     ["skipped update", { skipUpdate: true }],
     ["unavailable state", { stateUnavailable: true }],
-  ])("a %s with blank text gets the unavailable card and a refresh button", async (_name, flags) => {
-    const { gm } = setup({ messageText: "  ", keyboard: [], ...flags });
-    const { ctx, reply } = makeCtx({ id: 9 });
+  ])(
+    "a %s with blank text gets the unavailable card and a refresh button",
+    async (_name, flags) => {
+      const { gm } = setup({ messageText: "  ", keyboard: [], ...flags });
+      const { ctx, reply } = makeCtx({ id: 9 });
 
-    await send(gm, ctx);
+      await send(gm, ctx);
 
-    expect(reply).toHaveBeenCalledWith(buildGameStateUnavailableMessage(GAME_ADDRESS, "lottery"), {
-      parse_mode: "HTML",
-      reply_markup: { inline_keyboard: REFRESH },
-    });
-    expect(gm["unavailableStateRecoveryTimers"].has(`${GAME_ADDRESS}:9`)).toBe(true);
-  });
+      expect(reply).toHaveBeenCalledWith(
+        buildGameStateUnavailableMessage(GAME_ADDRESS, "lottery"),
+        {
+          parse_mode: "HTML",
+          reply_markup: { inline_keyboard: REFRESH },
+        },
+      );
+      expect(gm["unavailableStateRecoveryTimers"].has(`${GAME_ADDRESS}:9`)).toBe(true);
+    },
+  );
 
   test("a context without a chat still sends the card", async () => {
     const { gm } = setup({ messageText: "Card", keyboard: BUTTONS });
