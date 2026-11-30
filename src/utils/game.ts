@@ -2750,8 +2750,7 @@ export class GameManager {
     providedGameAccount?: any,
   ) {
     const baseAmountLamports = coerceLamportValue(amountLamportsInput) ?? 0n;
-    const providedTotalPot =
-      providedTotalPotInput !== undefined ? coerceLamportValue(providedTotalPotInput) : null;
+    const providedTotalPot = coerceLamportValue(providedTotalPotInput);
 
     try {
       const gameAccount =
@@ -2778,18 +2777,15 @@ export class GameManager {
       // Calculate totalPot based on game type
       let totalPot = providedTotalPot ?? null;
       if (totalPot === null) {
-        const chainTotal = coerceLamportValue((gameAccount as any)?.totalAmount);
+        const chainTotal = coerceLamportValue((gameAccount as any).totalAmount);
         if (chainTotal !== null && chainTotal > 0n) {
           totalPot = chainTotal;
         } else {
-          const gameType = this.getGameType(gameAccount);
-          if (gameType === "giveaway") {
-            // For giveaways, totalPot is just the amount (prize from creator)
-            totalPot = baseAmountLamports;
-          } else {
-            // For coinflips, totalPot = amount * participants
-            totalPot = baseAmountLamports * BigInt(Math.max(currentTickets, 0));
-          }
+          // A giveaway pot is the creator's prize. A coinflip pot is the amount per participant.
+          totalPot =
+            this.getGameType(gameAccount) === "giveaway"
+              ? baseAmountLamports
+              : baseAmountLamports * BigInt(Math.max(currentTickets, 0));
         }
       }
 
@@ -2798,7 +2794,7 @@ export class GameManager {
       const expiresAt = createdAt + timeout;
       const expirationInfo = await formatExpirationTime(expiresAt, this.wallet, "\n⏰ ");
       const tokenMint = ((gameAccount as any)?.tokenMint as PublicKey | undefined)?.toBase58();
-      const participantAddresses = Array.isArray((gameAccount as any)?.participants)
+      const participantAddresses = Array.isArray((gameAccount as any).participants)
         ? (gameAccount as any).participants.flatMap((participant: unknown) => {
             try {
               return [new PublicKey(participant as any).toBase58()];
@@ -2843,8 +2839,7 @@ export class GameManager {
     providedTotalPotInput?: number | bigint,
   ) {
     const baseAmountLamports = coerceLamportValue(amountLamportsInput) ?? 0n;
-    const providedTotalPot =
-      providedTotalPotInput !== undefined ? coerceLamportValue(providedTotalPotInput) : null;
+    const providedTotalPot = coerceLamportValue(providedTotalPotInput);
 
     const gameAddress = gamePda.toBase58();
     const gameData = this.gameDb.getGame(gameAddress);
@@ -2853,18 +2848,14 @@ export class GameManager {
     const currentTickets = Math.max(participants.length, participantAddresses.length);
 
     const parsedMax = Number(gameData?.max_players);
-    const maxTickets =
-      Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : Math.max(currentTickets, 0);
+    // currentTickets is a length, so these fallbacks are finite and not negative.
+    const maxTickets = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : currentTickets;
 
     const parsedMin = Number(gameData?.min_players);
-    let minTickets =
+    const minTickets =
       Number.isFinite(parsedMin) && parsedMin > 0
         ? parsedMin
         : Math.min(currentTickets, maxTickets);
-
-    if (!Number.isFinite(minTickets) || minTickets <= 0) {
-      minTickets = Math.min(maxTickets, Math.max(currentTickets, 0));
-    }
 
     // Get game type from database to calculate totalPot correctly
     let totalPot = providedTotalPot ?? null;
@@ -2876,15 +2867,11 @@ export class GameManager {
       if (storedTotal !== null && storedTotal > 0n) {
         totalPot = storedTotal;
       } else {
-        const gameType = gameData?.game_type || "coinflip"; // default to coinflip if not found
-
-        if (gameType === "giveaway") {
-          // For giveaways, totalPot is just the amount (prize from creator)
-          totalPot = baseAmountLamports;
-        } else {
-          // For coinflips, totalPot = amount * participants
-          totalPot = baseAmountLamports * BigInt(Math.max(currentTickets, 0));
-        }
+        // Any game that is not a giveaway, including a missing type, uses the coinflip pot.
+        totalPot =
+          gameData?.game_type === "giveaway"
+            ? baseAmountLamports
+            : baseAmountLamports * BigInt(currentTickets);
       }
     }
 
@@ -3257,8 +3244,8 @@ export class GameManager {
     const statusSection = !isCompleted ? `\nStatus: ${statusText}${expirationInfo}` : "";
 
     const composeMessage = (names: ParticipantDisplay[], omittedCount: number): string => {
-      const participantsSection = names.length > 0 ? buildParticipantsList(names) : "";
-      let message = baseBeforeParticipants + participantsSection;
+      // An empty list renders as an empty string.
+      let message = baseBeforeParticipants + buildParticipantsList(names);
       // The prize line and the player list both end in a newline, and the
       // winner line brings its own spacing.
       if (isCompleted && message.endsWith("\n")) {
@@ -3277,7 +3264,7 @@ export class GameManager {
       Math.max(0, totalParticipants - participantDisplayNames.length),
     );
 
-    if (messageText.length > TELEGRAM_MESSAGE_CHAR_LIMIT && participantDisplayNames.length > 0) {
+    if (messageText.length > TELEGRAM_MESSAGE_CHAR_LIMIT) {
       for (const offset of participantDisplayNames.keys()) {
         const keep = participantDisplayNames.length - offset - 1;
         const omitted = Math.max(0, totalParticipants - keep);
