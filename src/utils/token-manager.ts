@@ -406,8 +406,10 @@ export class TokenManager {
             isSol = false; // An explicit token replaces the default's native SOL status.
 
             // Native SOL requires the ASCII ticker, not a wrapped mint or a Unicode case alias.
+            // Only a candidate that upper-cases to "SOL" is native here, and of those only the
+            // long s ("ſ") does not lower-case to ASCII.
             const requestedNativeSolByTicker =
-              resolvedToken.isNativeSol && /^[sS][oO][lL]$/.test(candidate);
+              resolvedToken.isNativeSol && candidate.toLowerCase() === "sol";
 
             if (requestedNativeSolByTicker) {
               requestedNativeSol = true;
@@ -566,8 +568,11 @@ export class TokenManager {
       }
 
       // Preserve the decimal quote and floor only when converting to whole token units.
-      const [coefficient = "", exponent = "0"] = price.toString().split("e");
-      const [integer = "", fraction = ""] = coefficient.split(".");
+      const priceParts = price.toString().split("e");
+      // Stryker disable next-line StringLiteral: split always returns the coefficient, and Number reads a missing exponent as 0 from "" or "0".
+      const [coefficient = "", exponent = "0"] = priceParts;
+      // split always returns the integer part, so it is never undefined here.
+      const [integer, fraction = ""] = coefficient.split(".");
       const priceDigits = BigInt(integer + fraction);
       const priceExponent = Number(exponent) - fraction.length;
       const priceNumerator = priceDigits * 10n ** BigInt(Math.max(0, priceExponent));
