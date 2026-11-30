@@ -419,9 +419,7 @@ export const showCustomAmountPrompt = async <State extends InputSessionState>({
   appendSection(lines, instructions);
 
   if (examples && examples.length > 0) {
-    if (lines.length > 0) {
-      lines.push("");
-    }
+    lines.push("");
     if (examplesHeading) {
       lines.push(examplesHeading);
     }

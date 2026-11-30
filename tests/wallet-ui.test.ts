@@ -363,6 +363,31 @@ test("showCustomAmountPrompt formats send custom amount flow", async () => {
   expect(session?.chatId).toBe(654);
 });
 
+test.each([
+  [
+    "with a heading",
+    "Amount",
+    "<b>Examples:</b>",
+    "Amount\n\n<b>Examples:</b>\n• <code>0.5</code>",
+  ],
+  ["without a title or heading", "", "", "\n\n• <code>0.5</code>"],
+] as const)("keeps exact example spacing %s", async (_case, title, examplesHeading, expected) => {
+  const edits: EditCall[] = [];
+  await showCustomAmountPrompt({
+    ctx: createMockContext(edits),
+    userId: "amount-user",
+    title,
+    instructions: [],
+    examplesHeading,
+    examples: [" ", 17 as unknown as string, "• <code>0.5</code>", ""],
+    footerLines: [],
+    cancelCallback: "send_select_SOL",
+    state: { type: "send_custom_amount", token: "SOL" },
+  });
+
+  expect(expectSingleEdit(edits).text).toBe(expected);
+});
+
 test("showCustomAmountPrompt formats sell custom amount flow", async () => {
   const edits: EditCall[] = [];
   const ctx = createMockContext(edits, {
