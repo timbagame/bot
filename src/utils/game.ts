@@ -1326,13 +1326,11 @@ export class GameManager {
         throw persistError;
       }
 
-      const existing = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-      existing.set(sentMessage.chat.id, {
+      this.trackGameMessage(gameAddress, {
         messageId: sentMessage.message_id,
         chatId: sentMessage.chat.id,
         usesVideo,
       });
-      this.activeGameMessages.set(gameAddress, existing);
 
       this.gameMessageReadyListener?.(gameAddress);
       return true;
@@ -3004,13 +3002,11 @@ export class GameManager {
     // Save the game message to database and activeGameMessages for future updates
     this.gameDb.saveGameMessage(gameAddress, message.message_id, message.chat.id);
 
-    const existing = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-    existing.set(message.chat.id, {
+    this.trackGameMessage(gameAddress, {
       messageId: message.message_id,
       chatId: message.chat.id,
       usesVideo,
     });
-    this.activeGameMessages.set(gameAddress, existing);
 
     this.gameMessageReadyListener?.(gameAddress);
     if (stateUnavailable) {
@@ -3536,13 +3532,11 @@ export class GameManager {
         this.gameDb.saveGameMessage(gameAddress, message.message_id, message.chat.id);
       }
 
-      const existing = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-      existing.set(message.chat.id, {
+      this.trackGameMessage(gameAddress, {
         messageId: message.message_id,
         chatId: message.chat.id,
         usesVideo,
       });
-      this.activeGameMessages.set(gameAddress, existing);
 
       this.gameMessageReadyListener?.(gameAddress);
       if (payload.stateUnavailable === true || payload.skipUpdate === true) {
@@ -3607,6 +3601,13 @@ export class GameManager {
         updateOptions,
       ),
     );
+  }
+
+  /** Records how a chat shows a game card. A game without tracked cards gets a new map. */
+  private trackGameMessage(gameAddress: string, message: GameMessage): void {
+    const tracked = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
+    tracked.set(message.chatId, message);
+    this.activeGameMessages.set(gameAddress, tracked);
   }
 
   private async updateGameMessageInternal(
@@ -3693,9 +3694,6 @@ export class GameManager {
       );
     };
 
-    let messageTextValue = "";
-    let inlineKeyboardValue: any;
-
     try {
       const priceHint = this.gamePriceCache.get(gameAddress) ?? null;
       const formatted = await this.formatGameMessage(
@@ -3731,11 +3729,9 @@ export class GameManager {
       if (formatted.skipUpdate) {
         return;
       }
-      messageTextValue = formatted.messageText;
 
       const inlineKeyboard =
         formatted.keyboard.length > 0 ? { inline_keyboard: formatted.keyboard } : undefined;
-      inlineKeyboardValue = inlineKeyboard;
       const lowerStatus = status.toLowerCase();
 
       // Edit every chat's copy in parallel (bounded) instead of one after another.
@@ -3798,6 +3794,33 @@ export class GameManager {
           return;
         }
         const winnerMedia = payload.media;
+        // Sends a new card for a deleted one. It returns false when the error is not a
+        // missing message, and true when it recreated the card or another update is doing so.
+        const recreateMissingMessage = async (err: unknown): Promise<boolean> => {
+          if (!formatted.messageText || !isMessageMissing(err)) {
+            return false;
+          }
+
+          // The key holds the chat, so the lock does not block updates to other chats.
+          const lockKey = `${gameAddress}:${gameMessage.chatId}`;
+          if (this.messageRecreationLocks.has(lockKey)) {
+            return true;
+          }
+
+          this.messageRecreationLocks.add(lockKey);
+          try {
+            await this.recreateMissingGameMessage(ctx, gameAddress, {
+              chatId: gameMessage.chatId,
+              messageText: formatted.messageText,
+              inlineKeyboard,
+              gameType,
+            });
+          } finally {
+            this.messageRecreationLocks.delete(lockKey);
+          }
+
+          return true;
+        };
         try {
           const supportsVideo = gameMessage.usesVideo !== false;
 
@@ -3808,6 +3831,14 @@ export class GameManager {
             });
 
           let fallbackUsesVideo = false;
+          const trackAsMedia = () =>
+            this.trackGameMessage(gameAddress, { ...gameMessage, usesVideo: true });
+          // A fallback keeps what another update stored for this chat, with the new media flag.
+          const trackFallback = () =>
+            this.trackGameMessage(gameAddress, {
+              ...(this.activeGameMessages.get(gameAddress)?.get(gameMessage.chatId) ?? gameMessage),
+              usesVideo: fallbackUsesVideo,
+            });
           const recoverMediaAsText = async (
             textError: unknown,
             tryCaption = false,
@@ -3876,31 +3907,6 @@ export class GameManager {
             return null;
           };
 
-          const recreateMissingMessage = async (err: unknown): Promise<boolean> => {
-            if (!messageTextValue || !isMessageMissing(err)) {
-              return false;
-            }
-
-            const lockKey = `${gameAddress}:${gameMessage.chatId}`;
-            if (this.messageRecreationLocks.has(lockKey)) {
-              return true;
-            }
-
-            this.messageRecreationLocks.add(lockKey);
-            try {
-              await this.recreateMissingGameMessage(ctx, gameAddress, {
-                chatId: gameMessage.chatId,
-                messageText: messageTextValue,
-                inlineKeyboard: inlineKeyboardValue,
-                gameType,
-              });
-            } finally {
-              this.messageRecreationLocks.delete(lockKey);
-            }
-
-            return true;
-          };
-
           if (winnerMedia && supportsVideo) {
             try {
               const isCompleted = lowerStatus === "completed";
@@ -3916,15 +3922,7 @@ export class GameManager {
                     }
                   },
                   logLabel: `game media update (${gameMessage.chatId})`,
-                  onFallback: () => {
-                    const current =
-                      this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                    current.set(gameMessage.chatId, {
-                      ...(current.get(gameMessage.chatId) ?? gameMessage),
-                      usesVideo: fallbackUsesVideo,
-                    });
-                    this.activeGameMessages.set(gameAddress, current);
-                  },
+                  onFallback: trackFallback,
                 });
 
               const queueKey = `${gameMessage.chatId}:${gameMessage.messageId}`;
@@ -3955,7 +3953,8 @@ export class GameManager {
                     skipped: false,
                   };
 
-              if (queuedEditResult.skipped || !queuedEditResult.result) {
+              // Only an edit that a newer queued edit replaced has no result.
+              if (!queuedEditResult.result) {
                 return;
               }
 
@@ -3966,13 +3965,7 @@ export class GameManager {
               }
 
               if (!usedFallback) {
-                const current =
-                  this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                current.set(gameMessage.chatId, {
-                  ...gameMessage,
-                  usesVideo: true,
-                });
-                this.activeGameMessages.set(gameAddress, current);
+                trackAsMedia();
               }
 
               return;
@@ -4008,15 +4001,7 @@ export class GameManager {
                   }
                 },
                 logLabel: `game caption update (${gameMessage.chatId})`,
-                onFallback: () => {
-                  const current =
-                    this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                  current.set(gameMessage.chatId, {
-                    ...(current.get(gameMessage.chatId) ?? gameMessage),
-                    usesVideo: fallbackUsesVideo,
-                  });
-                  this.activeGameMessages.set(gameAddress, current);
-                },
+                onFallback: trackFallback,
               });
 
               if (skipped) {
@@ -4024,13 +4009,7 @@ export class GameManager {
               }
 
               if (!usedFallback) {
-                const current =
-                  this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                current.set(gameMessage.chatId, {
-                  ...gameMessage,
-                  usesVideo: true,
-                });
-                this.activeGameMessages.set(gameAddress, current);
+                trackAsMedia();
               }
 
               return;
@@ -4047,7 +4026,8 @@ export class GameManager {
             }
           }
 
-          const { skipped, usedFallback: textUsedFallback } = await editMediaWithFallback({
+          // Nothing follows this edit, so a skipped edit or a caption fallback needs no check.
+          await editMediaWithFallback({
             edit: () => editAsText(),
             fallback: async () => {
               // Text edit failed - try caption as fallback (message might actually be media)
@@ -4067,46 +4047,11 @@ export class GameManager {
               }
             },
             logLabel: `game text update (${gameMessage.chatId})`,
-            onFallback: () => {
-              // Text failed but caption worked - message is actually media
-              const current =
-                this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-              current.set(gameMessage.chatId, {
-                ...gameMessage,
-                usesVideo: true,
-              });
-              this.activeGameMessages.set(gameAddress, current);
-            },
+            // Text failed but caption worked - message is actually media
+            onFallback: trackAsMedia,
           });
-
-          if (textUsedFallback) {
-            // Text failed but caption worked - already marked usesVideo: true
-            return;
-          }
-
-          if (skipped) {
-            return;
-          }
         } catch (error) {
-          if (messageTextValue && isMessageMissing(error)) {
-            // Only lock/recreate for this specific message instance
-            // We use a composite key for the lock to avoid blocking updates to other chats
-            const lockKey = `${gameAddress}:${gameMessage.chatId}`;
-            if (this.messageRecreationLocks.has(lockKey)) {
-              return;
-            }
-
-            this.messageRecreationLocks.add(lockKey);
-            try {
-              await this.recreateMissingGameMessage(ctx, gameAddress, {
-                chatId: gameMessage.chatId,
-                messageText: messageTextValue,
-                inlineKeyboard: inlineKeyboardValue,
-                gameType,
-              });
-            } finally {
-              this.messageRecreationLocks.delete(lockKey);
-            }
+          if (await recreateMissingMessage(error)) {
             return;
           }
           console.error(`Error in updateGameMessage for chat ${gameMessage.chatId}:`, error);
