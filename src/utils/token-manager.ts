@@ -39,13 +39,17 @@ export interface TokenRegistrationResult {
 type ResolvedTokenMetadata = {
   ticker: string;
   decimals: number;
-  isNativeSol?: boolean;
 };
 
 type MetadataFailure = { reason: "invalid_decimals"; mint: string };
+// Each lookup gets its own sink, so lookups that overlap never share a failure.
+type MetadataFailureSink = { value: MetadataFailure | null };
+// Stryker disable next-line ObjectLiteral: resolveMetadataForMint clears the sink when it starts, resolveSwapToken reads a missing value as null, and resolveGameTokenContext reads it as no failure with Boolean().
+const emptyMetadataFailureSink = (): MetadataFailureSink => ({ value: null });
 
 const MAX_SUPPORTED_TOKEN_DECIMALS = 18;
-const SUPPORTED_TOKEN_MINTS = new Set(TOKENS_LIST.map((token) => token.mint.trim()));
+// Registry mints and the trimmed DEFAULT_TOKEN_MINT have no surrounding whitespace.
+const SUPPORTED_TOKEN_MINTS = new Set(TOKENS_LIST.map((token) => token.mint));
 
 // ================================
 // MULTI-TOKEN MANAGER
@@ -72,7 +76,6 @@ export class TokenManager {
   private knownTokensCacheVersion: number | null = null;
   private readonly knownTokensCacheTtlMs = TOKEN_MANAGER_KNOWN_CACHE_TTL_MS;
   private readonly maxSupportedDecimals = MAX_SUPPORTED_TOKEN_DECIMALS;
-  private lastMetadataFailure: { reason: "invalid_decimals"; mint: string } | null = null;
 
   private constructor(wallet: WalletManager, defaultTokenMint: string, defaultTokenTicker: string) {
     this.chatDb = ChatDatabase.getInstance();
@@ -104,15 +107,17 @@ export class TokenManager {
   }
 
   private normalizeDecimals(value: number | null | undefined): number | null {
-    if (typeof value !== "number" || !Number.isFinite(value)) {
+    if (typeof value !== "number") {
       return null;
     }
 
+    // NaN fails this check, because NaN is not equal to itself.
     const integer = Math.trunc(value);
     if (integer !== value) {
       return null;
     }
 
+    // Infinity and -Infinity fail the range check.
     if (integer < 0 || integer > this.maxSupportedDecimals) {
       return null;
     }
@@ -130,17 +135,14 @@ export class TokenManager {
       return true;
     }
 
-    const normalizedMint = tokenMint?.trim();
+    const normalizedMint = tokenMint.trim();
     const normalizedDefaultMint = this.defaultTokenMint.trim();
     if (!normalizedMint) {
       return false;
     }
 
-    if (normalizedMint === WSOL_MINT || normalizedMint === normalizedDefaultMint) {
-      return true;
-    }
-
-    return SUPPORTED_TOKEN_MINTS.has(normalizedMint);
+    // SUPPORTED_TOKEN_MINTS always includes WSOL_MINT.
+    return normalizedMint === normalizedDefaultMint || SUPPORTED_TOKEN_MINTS.has(normalizedMint);
   }
 
   private snapshotKnownTokens(tokens: KnownToken[]): Array<{
@@ -197,34 +199,23 @@ export class TokenManager {
     }: {
       tickerHint?: string;
       metadataResolvers?: TokenMetadataResolver[];
-      metadataFailureSink?: { value: MetadataFailure | null };
+      metadataFailureSink?: MetadataFailureSink;
     } = {},
   ): Promise<ResolvedTokenMetadata | null> {
-    this.lastMetadataFailure = null;
+    // A sink holds only this call's failure. Lookups that overlap use separate sinks.
     if (metadataFailureSink) {
       metadataFailureSink.value = null;
     }
     const builtinMetadata = getBuiltinTokenMetadataByMint(mint);
-    const normalizedHint = tickerHint?.trim().toUpperCase();
-    let resolvedTicker = normalizedHint;
-    let resolvedTickerSource: "hint" | "builtin" | "metadata" | undefined = normalizedHint
-      ? "hint"
-      : undefined;
+    let resolvedTicker = tickerHint?.trim().toUpperCase();
+    // A hint is only a fallback, so the on-chain metadata is still read to confirm the ticker.
+    let tickerConfirmed = false;
     let decimals = builtinMetadata?.decimals;
-    const isNativeSol = builtinMetadata?.isNativeSol ?? false;
+    // Metadata never renames native SOL.
     const allowMetadataTickerOverride = !builtinMetadata?.isNativeSol;
 
-    const applyTicker = (
-      candidate: string | null | undefined,
-      {
-        source,
-        allowOverride = false,
-      }: {
-        source: "builtin" | "metadata";
-        allowOverride?: boolean;
-      },
-    ) => {
-      if (!candidate) {
+    const applyMetadataTicker = (candidate: string | null | undefined) => {
+      if (!allowMetadataTickerOverride || !candidate) {
         return;
       }
 
@@ -233,33 +224,25 @@ export class TokenManager {
         return;
       }
 
-      if (!resolvedTicker || allowOverride) {
-        resolvedTicker = trimmed.toUpperCase();
-        resolvedTickerSource = source;
-      }
+      resolvedTicker = trimmed.toUpperCase();
+      tickerConfirmed = true;
     };
 
-    const applyDecimals = (
-      value: number | null | undefined,
-      { allowOverride = false }: { allowOverride?: boolean } = {},
-    ) => {
-      const normalized = this.normalizeDecimals(value ?? undefined);
+    const applyDecimals = (value: number | null | undefined) => {
+      const normalized = this.normalizeDecimals(value);
       if (normalized === null) {
-        const failure: MetadataFailure = { reason: "invalid_decimals", mint };
-        this.lastMetadataFailure = failure;
         if (metadataFailureSink) {
-          metadataFailureSink.value = failure;
+          metadataFailureSink.value = { reason: "invalid_decimals", mint };
         }
         return;
       }
 
-      if (decimals === undefined || allowOverride) {
-        decimals = normalized;
-      }
+      decimals = normalized;
     };
 
-    if (!resolvedTicker && builtinMetadata?.ticker) {
-      applyTicker(builtinMetadata.ticker, { source: "builtin" });
+    if (!resolvedTicker && builtinMetadata) {
+      resolvedTicker = builtinMetadata.ticker;
+      tickerConfirmed = true;
     }
 
     const fetchFullMetadata = async () => {
@@ -272,24 +255,14 @@ export class TokenManager {
     };
 
     for (const resolver of metadataResolvers) {
-      if (!resolver) {
-        continue;
-      }
-
       try {
         const metadata = await resolver();
         if (!metadata) {
           continue;
         }
 
-        if (allowMetadataTickerOverride) {
-          applyTicker(metadata.symbol, {
-            source: "metadata",
-            allowOverride: true,
-          });
-        }
-
-        applyDecimals(metadata.decimals, { allowOverride: true });
+        applyMetadataTicker(metadata.symbol);
+        applyDecimals(metadata.decimals);
 
         if (resolvedTicker && decimals !== undefined) {
           break;
@@ -299,19 +272,10 @@ export class TokenManager {
       }
     }
 
-    if (
-      resolvedTickerSource === "hint" ||
-      resolvedTickerSource === undefined ||
-      decimals === undefined
-    ) {
+    if (!tickerConfirmed || decimals === undefined) {
       const metadata = await fetchFullMetadata();
       if (metadata) {
-        if (allowMetadataTickerOverride) {
-          applyTicker(metadata.symbol, {
-            source: "metadata",
-            allowOverride: true,
-          });
-        }
+        applyMetadataTicker(metadata.symbol);
 
         if (decimals === undefined) {
           applyDecimals(metadata.decimals);
@@ -321,8 +285,7 @@ export class TokenManager {
 
     if (decimals === undefined) {
       try {
-        const metadata = await this.wallet.getTokenMetadata(mint);
-        applyDecimals(metadata?.decimals);
+        applyDecimals((await this.wallet.getTokenMetadata(mint)).decimals);
       } catch (decimalsError) {
         console.error(`[TokenManager] Failed to fetch token metadata for ${mint}:`, decimalsError);
       }
@@ -332,18 +295,13 @@ export class TokenManager {
       return null;
     }
 
-    if (!resolvedTicker) {
-      resolvedTicker = `TOKEN_${mint.toUpperCase()}`;
-    }
-
-    this.lastMetadataFailure = null;
+    // A later source gave valid decimals, so an earlier invalid value is not a failure.
     if (metadataFailureSink) {
       metadataFailureSink.value = null;
     }
     return {
-      ticker: resolvedTicker,
+      ticker: resolvedTicker || `TOKEN_${mint.toUpperCase()}`,
       decimals,
-      isNativeSol,
     };
   }
 
@@ -370,7 +328,6 @@ export class TokenManager {
         unknownToken?: string;
       }
   > {
-    this.lastMetadataFailure = null;
     const base = await this.resolveTokenForChat(chatId);
     let resolvedTokenMint = base.tokenMint;
     let resolvedTokenTicker = base.tokenTicker;
@@ -384,9 +341,7 @@ export class TokenManager {
       const numericCandidate = /^[0-9]+(?:\.[0-9]+)?$/.test(candidate);
       if (!numericCandidate) {
         const candidateUpper = candidate.toUpperCase();
-        const metadataFailureSink: { value: MetadataFailure | null } = {
-          value: null,
-        };
+        const metadataFailureSink = emptyMetadataFailureSink();
 
         try {
           const resolvedToken = await this.resolveSwapToken(candidate, {
@@ -407,19 +362,15 @@ export class TokenManager {
             const requestedNativeSolByTicker =
               resolvedToken.isNativeSol && candidate.toLowerCase() === "sol";
 
+            // Only the builtin SOL entry is native, so its ticker is already "SOL". A tip sends
+            // native SOL, and the isSol result below sets the "SOL" mint, ticker and 9 decimals.
             if (requestedNativeSolByTicker) {
               requestedNativeSol = true;
               if (context === "tip") {
                 isSol = true;
-                resolvedTokenMint = "SOL";
-                resolvedTokenTicker = "SOL";
-                tokenDecimals = 9;
-              } else {
-                resolvedTokenTicker = "SOL";
               }
             }
           } else if (hadInvalidDecimals) {
-            this.lastMetadataFailure = metadataFailureSink.value;
             return {
               success: false,
               error: "unsupported_token",
@@ -470,13 +421,7 @@ export class TokenManager {
     chatId?: number,
     context: "game" | "tip" = "game",
   ): Promise<ParseAmountResult> {
-    this.lastMetadataFailure = null;
-
-    if (!args || args.length <= argIndex) {
-      return { success: false, error: "invalid_amount" };
-    }
-
-    const amountArg = args[argIndex];
+    const amountArg = args?.[argIndex];
     if (!amountArg) {
       return { success: false, error: "invalid_amount" };
     }
@@ -492,20 +437,17 @@ export class TokenManager {
       return { success: false, error: "invalid_amount" };
     }
 
-    const tokenCandidate = args[argIndex + 1]?.trim();
-    const candidateUpper = tokenCandidate?.toUpperCase() ?? "";
-    const isNumericCandidate = tokenCandidate
-      ? /^[0-9]+(?:\.[0-9]+)?$/.test(tokenCandidate)
-      : false;
-    const numericDigitCount = tokenCandidate ? tokenCandidate.replace(/\D/g, "").length : 0;
+    // A missing token argument becomes "", which resolveGameTokenContext treats as no token.
+    const tokenCandidate = args[argIndex + 1]?.trim() ?? "";
+    const candidateUpper = tokenCandidate.toUpperCase();
+    const isNumericCandidate = /^[0-9]+(?:\.[0-9]+)?$/.test(tokenCandidate);
+    const numericDigitCount = tokenCandidate.replace(/\D/g, "").length;
     if (isNumericCandidate && numericDigitCount > 18) {
       return { success: false, error: "invalid_amount" };
     }
 
     const isFiatHint =
-      !!tokenCandidate &&
-      !isNumericCandidate &&
-      (candidateUpper === "USD" || candidateUpper === "$" || candidateUpper === "US$");
+      candidateUpper === "USD" || candidateUpper === "$" || candidateUpper === "US$";
 
     const tokenResolution = await this.resolveGameTokenContext(
       chatId,
@@ -627,18 +569,9 @@ export class TokenManager {
     let formattedAmount: string;
 
     try {
-      if (isSol) {
-        amount = parseDecimalAmount(normalizedAmountArg, targetDecimals, {
-          returnType: "number",
-        });
-        formattedAmount = `${this.wallet.formatSolBalance(amount)} SOL`;
-      } else {
-        amount = parseDecimalAmount(normalizedAmountArg, targetDecimals, {
-          returnType: "number",
-        });
-        formattedAmount =
-          this.wallet.formatTokenBalance(amount, targetDecimals) + " " + tokenTicker;
-      }
+      amount = parseDecimalAmount(normalizedAmountArg, targetDecimals);
+      // For SOL the ticker is "SOL" and targetDecimals is 9, which is what formatSolBalance uses.
+      formattedAmount = this.wallet.formatTokenBalance(amount, targetDecimals) + " " + tokenTicker;
     } catch (error) {
       if (error instanceof Error && error.message.includes("too large")) {
         return { success: false, error: "amount_too_large" };
@@ -704,9 +637,8 @@ export class TokenManager {
       );
     }
 
-    const fallbackMetadata = await this.resolveMetadataForMint(this.defaultTokenMint, {
-      tickerHint: this.defaultTokenTicker,
-    });
+    // Only the decimals are used here, so no ticker hint is needed.
+    const fallbackMetadata = await this.resolveMetadataForMint(this.defaultTokenMint);
 
     return {
       tokenMint: this.defaultTokenMint,
@@ -757,10 +689,6 @@ export class TokenManager {
   }
 
   public async resolveMintForTicker(ticker: string): Promise<string | undefined> {
-    if (!ticker) {
-      return undefined;
-    }
-
     const trimmed = ticker.trim();
     const normalized = trimmed.toUpperCase();
     if (!trimmed) {
@@ -808,7 +736,7 @@ export class TokenManager {
     mint,
     tickerHint,
     source,
-    metadataResolvers = [],
+    metadataResolvers,
   }: RegisterTokenIfNeededOptions): Promise<TokenRegistrationResult> {
     const logPrefix = source ? `[${source}]` : "[TokenManager]";
     const existing = this.getKnownTokenByMint(mint);
@@ -833,10 +761,8 @@ export class TokenManager {
       };
     }
 
-    let resolvedTicker = metadata.ticker;
-    if (mint === WSOL_MINT && metadata.isNativeSol) {
-      resolvedTicker = "WSOL";
-    }
+    // The WSOL mint resolves to the native "SOL" ticker, but a registered token is wrapped SOL.
+    const resolvedTicker = mint === WSOL_MINT ? "WSOL" : metadata.ticker;
 
     const logTicker = sanitizeTokenSymbol(resolvedTicker, mint);
     console.log(`${logPrefix} Auto-registering token ${logTicker} (${mint})`);
@@ -981,13 +907,14 @@ export class TokenManager {
 
   public async autoDiscoverTokenInfo(
     tokenMint: string,
+    { metadataFailureSink }: { metadataFailureSink?: MetadataFailureSink } = {},
   ): Promise<{ ticker: string; decimals: number } | null> {
-    const metadata = await this.resolveMetadataForMint(tokenMint);
+    const metadata = await this.resolveMetadataForMint(tokenMint, { metadataFailureSink });
     if (!metadata) {
       return null;
     }
 
-    const ticker = tokenMint === WSOL_MINT && metadata.isNativeSol ? "WSOL" : metadata.ticker;
+    const ticker = tokenMint === WSOL_MINT ? "WSOL" : metadata.ticker;
 
     return {
       ticker,
@@ -1000,7 +927,7 @@ export class TokenManager {
     options: {
       allowAutoDiscover?: boolean;
       persistDiscovered?: boolean;
-      metadataFailureSink?: { value: MetadataFailure | null };
+      metadataFailureSink?: MetadataFailureSink;
     } = {},
   ): Promise<
     | (KnownToken & {
@@ -1036,19 +963,15 @@ export class TokenManager {
       return knownByTicker;
     }
 
-    let normalizedMint: string | null;
+    let normalizedMint: string | null = null;
     try {
       normalizedMint = new PublicKey(getTokenMintAlias(candidate) ?? candidate).toBase58();
     } catch {
-      normalizedMint = null;
+      // Not a mint address; only a stored mint can still match.
     }
 
     if (!normalizedMint) {
-      const knownByMint = this.tokenDb.getKnownTokenByMint(candidate);
-      if (knownByMint) {
-        return knownByMint;
-      }
-      return null;
+      return this.tokenDb.getKnownTokenByMint(candidate);
     }
 
     const knownMint = this.tokenDb.getKnownTokenByMint(normalizedMint);
@@ -1065,11 +988,12 @@ export class TokenManager {
       }) ?? getTokenByMint(normalizedMint);
 
     if (registryMint) {
+      const registryFailure = emptyMetadataFailureSink();
       const metadata = await this.resolveMetadataForMint(registryMint.mint, {
         tickerHint: registryMint.ticker,
-        metadataFailureSink,
+        metadataFailureSink: registryFailure,
       });
-      metadataFailure = metadataFailureSink?.value ?? this.lastMetadataFailure ?? metadataFailure;
+      metadataFailure = registryFailure.value ?? metadataFailure;
       if (metadataFailureSink) {
         metadataFailureSink.value = metadataFailure;
       }
@@ -1100,21 +1024,20 @@ export class TokenManager {
     }
 
     if (!allowAutoDiscover) {
-      const failure = metadataFailureSink?.value ?? metadataFailure;
-      this.lastMetadataFailure = failure;
-      if (metadataFailureSink) {
-        metadataFailureSink.value = failure;
-      }
+      // The sink already holds metadataFailure: it starts with it, and the registry lookup updates both.
       return null;
     }
 
-    const discovered = await this.autoDiscoverTokenInfo(normalizedMint);
-    metadataFailure = metadataFailureSink?.value ?? this.lastMetadataFailure ?? metadataFailure;
+    const discoveryFailure = emptyMetadataFailureSink();
+    const discovered = await this.autoDiscoverTokenInfo(normalizedMint, {
+      metadataFailureSink: discoveryFailure,
+    });
+    // An earlier failure stays: the registry lookup and auto-discovery read the same mint.
+    metadataFailure = metadataFailure ?? discoveryFailure.value;
     if (metadataFailureSink) {
       metadataFailureSink.value = metadataFailure;
     }
     if (!discovered) {
-      this.lastMetadataFailure = metadataFailure;
       return null;
     }
 
@@ -1135,6 +1058,7 @@ export class TokenManager {
 }
 
 export function formatParseAmountError(result: ParseAmountResult, fallbackMessage: string): string {
+  // Stryker disable next-line BlockStatement: a success result has no error, so the switch below returns fallbackMessage from its default case too.
   if (result.success) {
     return fallbackMessage;
   }
