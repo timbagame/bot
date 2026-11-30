@@ -12,10 +12,10 @@ A fresh Stryker run on `main` (`851c7f0`) scored the whole file: 2,429 mutants, 
 | Removed by a behavior-keeping rewrite | 67 |
 | Excluded with a `Stryker disable next-line` and a reason | 9 |
 | Left, equivalent and listed (see **Changed-code mutants**) | 1 |
-| Bug fixes | 0 |
+| Bug fixes (no mutant row was a bug; the bugs below came from the user-like check and the review) | 0 |
 | **Total** | **463** |
 
-The PR edits only `src/utils/wallet.ts`, adds 12 new test files named `tests/wallet.*.mutants.test.ts`, and adds one row to `tests/wallet.blockhash-cache.test.ts`. It does not change `scripts/stryker-ignorers.mjs`, `stryker.conf.mjs`, `package.json`, `bun.lock` or `.npmrc`.
+The mutant work edits only `src/utils/wallet.ts`, adds 12 new test files named `tests/wallet.*.mutants.test.ts`, and adds one row to `tests/wallet.blockhash-cache.test.ts`. The bug fixes under **Bugs fixed** and **Review** also change `src/bot.ts`, `src/bot/flows/sol-conversion.ts`, `src/handlers/wallet-transactions.ts`, `src/utils/errors/` (`formatter.ts`, `parser.ts`, new `transaction-outcome.ts`), `src/utils/swap-manager.ts` and `src/utils/transaction-runner.ts`, with their tests. In total the PR changes 34 files. It does not change `scripts/stryker-ignorers.mjs`, `stryker.conf.mjs`, `package.json`, `bun.lock` or `.npmrc`.
 
 ## Changes
 
@@ -45,7 +45,7 @@ Behavior-keeping rewrites in `src/utils/wallet.ts`:
 19. `walletThrottleKey` uses `address.toString()`. `PublicKey.toString()` returns the base58 address, and a string returns itself.
 20. `getUserCacheKey` returns `String(telegramId)`. It gives the same text as `toString()` for a bigint.
 21. `resolveTokenProgram` takes only a `PublicKey`. No caller passes a string.
-22. `isAtaAlreadyExistsError` returns `false` first for a value that is neither an `Error` nor a string. Before, it checked an empty string, with the same result.
+22. `isAtaAlreadyExistsError` returned `false` first for a value that is neither an `Error` nor a string. Review finding 3 later removed the matcher and the wrap retry that used it (`b55f7d5`, see **Review**).
 23. Discovery adds its accounts to the scanned mints without the `ran` check. Discovery returns no accounts when it did not run.
 24. The held-mint check and `processParsedTokenAccount` use `(parseLamports(...) ?? 0n) > 0n`. A null amount was skipped before and is skipped now.
 25. `getWalletTokenBalancePage` reads `parsed.info` and `tokenAmount` without optional chaining. A missing field throws inside the existing `try`, and the `catch` skips the account. On `main` the same account was skipped too. Tests check each missing field.
@@ -66,23 +66,100 @@ Behavior-keeping rewrites in `src/utils/wallet.ts`:
 
 ## Bugs fixed
 
-None. No test found a behavior on `main` that this PR had to change.
+The user-like check (below) found bugs 1 to 5 on a real local chain. Review finding 2 found bug 6. All 6 are on `main` too. Each test below fails on `95d3eb1` (the head before the fixes) and passes on this head.
+
+1. **A withdraw that timed out but landed was paid twice.** When the send RPC hangs for longer than about 150 blocks, the landed transaction leaves the recent status cache. `checkForExpiration` called it expired, and `sendAndConfirmWithResubmits` sent a second copy.
+   a. Fix `cc24c1d`: before it calls a transaction expired, the bot searches history once. Fix `ca23484` (review finding 1): a status that this search finds counts as seen, so later empty reads cannot expire it. Test `28226ff`: the final check does not search twice.
+   b. Tests that fail on main: "confirmTransaction searches history before it calls a landed transaction expired" (`tests/wallet.confirm-and-send.test.ts`), and "a landed transaction that the expiry search finds confirms even if later history reads are empty", "a processed status from the expiry search rules out expiry while later reads are empty" and "a game creation that another RPC's history finds confirms even if that RPC then answers without it" (`tests/wallet.confirmation.mutants.test.ts`).
+   c. On chain (step 33, `hold`): alice paid 100,010,000 lamports on main and the outside address got 0.1 SOL for one 0.05 SOL withdraw. With the fix she paid 50,005,000 lamports (`final2` on the final head `71e5add`: one send, and the history search confirmed it at 1,216 ms).
+2. **"Unwrapping 0 WSOL" while Unwrap All ran.** The progress text used an empty amount.
+   a. Fix `f2ce649`: the text says "Unwrapping all WSOL to SOL".
+   b. Test: "unwrapping reports success, empty accounts and failures" (`tests/wallet-transactions.flows.test.ts`).
+   c. On chain (steps 21 and 31): main showed "Unwrapping 0 WSOL to SOL..." for 0.25 and 0.02 WSOL. The fix shows "Unwrapping all WSOL to SOL...".
+3. **The Confirm Wrap toast said "✅ Wrap 0.03 SOL submitted" when the wrap failed.** The handler checked only that a result existed.
+   a. Fix `1ec5a15`: the toast follows the status. `de44d0e` then moved it to the shared toast function (bug 6).
+   b. Test: "wrap failures and invalid amounts show an error" (`tests/wallet-transactions.flows.test.ts`).
+   c. On chain (step 32): main showed "❌ Something went wrong" with the toast "✅ Wrap 0.03 SOL submitted".
+4. **A transaction that failed on chain showed "❌ Something went wrong".** The Kit RPC client returns instruction indexes as BigInt, and `JSON.stringify` threw "cannot serialize BigInt" while it built the error text.
+   a. Fix `84f82b6`: a shared `transactionErrorText` writes BigInt as a number. wallet.ts, transaction-runner.ts and swap-manager.ts use it.
+   b. Test: "a final-check failure with a BigInt instruction index keeps its error text" (`tests/wallet.transactions.test.ts`).
+   c. On chain (step 32): the `IllegalOwner` failure reached the user as "❌ Something went wrong". With bug 5 fixed, this step no longer fails on chain, so the unit test is the measurement.
+5. **Two wraps at the same time charged a fee for nothing.** `findOrCreateAssociatedTokenAccount` used the plain ATA Create. If the other transaction created the account first, the ATA program failed with `IllegalOwner`.
+   a. Fix `9d2950d`: use `CreateIdempotent`. The plain Create stays only in the partial unwrap plan, which closes the account earlier in the same transaction. `d49872d` and `433f180` cover that plain Create for classic SPL and Token-2022.
+   b. Test: "findOrCreateAssociatedTokenAccount creates idempotently after %s" (`tests/wallet.find-ata.catch.test.ts`).
+   c. On chain (step 32): on main the 0.03 wrap landed as failed and alice paid 5,000 lamports for it. With the fix both wraps land, and alice ends the step with 0.04 WSOL.
+6. **A wrap or unwrap whose result was unknown said it failed** (review finding 2). A confirmation timeout or a send with an unknown result gives `TransactionOutcomeUnknownError`, and the flow returned "error". The toasts said "❌ Wrap failed" or "❌ Unwrap failed". A send with an unknown result also showed the card "❌ Something went wrong. That didn't go through." The transaction may still land.
+   a. Fix `de44d0e`: the flow returns "unknown". One `solConversionToast` function gives the toasts for **Confirm Wrap**, **Unwrap All** and the SOL/WSOL swap (review finding 4b). The unknown toasts are "⏳ Wrap still confirming. It may still go through." and "⏳ Unwrap still confirming. It may still go through.". The card shows "⏳ Still confirming" with the signature for every `TransactionOutcomeUnknownError`.
+   b. Tests: "wrap and unwrap say %s may still go through" (`tests/wallet-transactions.flows.test.ts`, 2 cases), "an unknown %s outcome says it may still go through" (`tests/sol-wsol-swap.test.ts`, 2 cases), "a wrap whose confirmation timed out reports unknown, not error" and "an unwrap whose send result is unknown reports unknown, not error" (`tests/sol-conversion.flows.test.ts`), and "an unknown outcome (%s) may still go through" (`tests/errors.test.ts`, 2 cases).
+   c. Not on chain: the check has no step where a wrap times out. The card text was measured with a script on `433f180`: a `TransactionOutcomeUnknownError("SIG", "Transaction submission outcome is unknown for SIG")` gave "❌ Something went wrong".
+   d. Visible change: the **Confirm Wrap** and **Unwrap All** success toasts now match the swap ("✅ Wrapped SOL to WSOL", "✅ Unwrapped WSOL to SOL"). Before, they were "✅ Wrap 0.02 SOL submitted" and "✅ WSOL unwrapped".
+
+## Areas that need a careful look
+
+1. **Bug 1, the expiry check** (`confirmTransaction` in `src/utils/wallet.ts`). Before it calls a transaction expired, the bot now does one history search (`getSignatureStatuses` with `searchTransactionHistory: true`).
+   a. A status that the search finds counts as seen: confirmed or finalized returns at once, an error fails the transaction with its error text, and processed rules out expiry for the later checks.
+   b. If the search itself fails (a network error), the bot logs a warning and searches again at the next block height check, about 1 s later. It does not call the transaction expired on a failed search.
+   c. A dropped transaction is called expired 0 s later than before, at the same block height check. In "confirmTransaction throws when blockhash expires" it expires at 1.2 s, the same as on `main`. The only cost is one extra RPC call. When history is already on (after 8 s), the search is not repeated: in "confirmTransaction does not repeat a history search that already came back empty" the drop is reported at 8.4 s with no third history call.
+   d. The final check after the 45 s timeout also searches once and does not search twice (`28226ff`).
+2. **Bug 5, `CreateIdempotent`** changes the instruction that creates every associated token account that `findOrCreateAssociatedTokenAccount` builds: wrap, token transfers, swap setup and the fee sweeper (through `ensureAssociatedTokenAccount`), and the token balance check. Instruction data is `[1]` in place of `[0]`, and the accounts are the same. It succeeds when the account already exists, and fails as before when the account exists with another owner.
+3. **Bug 6, the "unknown" status** is new in `WrapFlowResult` and `UnwrapFlowResult`. `handleSolWsolSwap` returns it, and its only caller ignores the value.
 
 ## Changed-code mutants
 
-The **Mutants / Changed code** job passes on the final commit `95d3eb1`, and it posted no `<!-- mutants -->` comment. A local run of `bun run scripts/mutants.ts diff origin/main` on the final commit gives the same result: 183 mutants on the changed lines, 174 killed, 9 ignored (8 log-text strings and the disable on the genesis check handler), 0 survived, 0 without coverage, 0 timeouts. "76 of 76 changes caught by a test."
+A local run of `bun run scripts/mutants.ts diff origin/main` on the final head `71e5add` mutated the changed regions of 9 source files: 396 mutants, 377 killed, 13 ignored (log-text strings and the disables in the **Disable audit**), 6 survived, 0 without coverage, 0 timeouts. On the changed lines, 211 of 214 are caught by a test. The 3 survivors on changed lines are equivalent:
 
-The full-file run has one survivor left. It is on a line that this PR does not change, and it is equivalent:
+1. `src/bot/flows/sol-conversion.ts:218`, `{ status: "error" }` → `{ status: "" }` and `{}` (2 mutants). `executeSolConversionFlow` is internal: `createSolConversionUtilities` returns only `executeWrapFlow`, `executeUnwrapFlow` and `validatePendingTransaction`. Both wrappers map every status they do not name to `{ status: "error" }`, so the user sees the same result.
+2. `src/bot/flows/sol-conversion.ts:267`, `result.status === "insufficient" || result.status === "unknown"` → `true`. The other statuses that reach this line are "error", which the next line also returns as `{ status: "error" }`, and "empty", which a wrap never gives: its `ensureProceed` never returns "empty", `perform` always gives an amount, `treatZeroAmountAsEmpty` is false and `handleEmptyError` is not set.
+
+The other 3 survivors are on `src/bot.ts:5116`, a line that this PR does not change: `transaction.fromToken === "SOL" && transaction.toToken === "WSOL"` → `true` (2 mutants) and `||`. They are equivalent: the only caller (`confirm_swap_`, `src/bot.ts:5256`) calls `handleSolWsolSwap` only for SOL to WSOL or WSOL to SOL, so either half of the check decides the direction.
+
+`71e5add` removed 5 survivors that an earlier run found: the 3 `kind: "unwrap"` → `""` mutants (`solConversionToast` now uses a switch with no default), `{ found: null }` → `{}` in the expiry search (now a `searchFailed` flag), and the final-check `console.error` (now asserted).
+
+The mutant work's own result is unchanged: the **Mutants / Changed code** job passed on `95d3eb1`, and the full-file run has one survivor left. It is on a line that this PR does not change, and it is equivalent:
 
 1. `proveGameCreationAbsent`, `if (!primary) return false;` → `if (false)`. With no endpoints, `endpoints.find(...)` on the next line returns `undefined`, and `if (!witness) return false` gives the same result. `noUncheckedIndexedAccess` needs the guard for the type of `primary`. A disable comment would also hide `if (true)`, which a test kills, so the survivor stays listed here instead.
 
 ## Review
 
-1. Agent review: not done in this session.
-2. Self-check of the diff: the PR adds 0 `as any`, 0 `@ts-ignore`, 0 `eslint-disable` and 0 non-null `!`. It removes two non-null `!` in `sendTransaction`. The new tests use `WalletManager.createForTest`, `fake<T>()`, typed bracket access to private members (`wallet["throttle"]`), `stubInstantTimers`, `withinTestDeadline` and `useWalletConfirmationClock`, as in PR #458.
-3. A disable at `proveGameCreationAbsent` was removed after the final full run. It hid `if (!primary)` → `true`, which a test kills on `main`. That mutant is scored again and killed.
-4. Each rewrite was checked against its callers and data sources. The two that depend on other files: `src/utils/token-kit.ts` decodes the WSOL rent reserve from an unsigned u64 (item 38), and `src/utils/token-metadata.ts` caches the first decimals result (item 29).
-5. Two mutants that were first planned as exclusions were not equivalent: `body.error ||` in the recovery RPC and `retryAttempts && MAX_RETRIES` in `sendVersionedTransactionWithRetry`. Tests kill both.
+An agent reviewed the 6 bug fix commits in parallel and reported 6 findings. Each is fixed with a test that fails before the fix, or rejected with a reason.
+
+| # | Finding | Severity | Outcome | Commit |
+|---|---|---|---|---|
+| 1 | The history search in the expiry check found the landed transaction, but the code dropped the status. Empty history reads for about 1.2 s then led to "expired" and a resend. | Blocker | Fixed. A status that the expiry search finds counts as seen and is handled at once. 6 tests, 3 of them for the bug (the reviewer's flap test, processed, and the game-creation fallback path). | `ca23484` |
+| 2 | An unknown outcome toasted "❌ Wrap failed" (Confirm Wrap, `handleSolWsolSwap`, and the unwrap toasts). | Should fix | Fixed. An "unknown" status and toasts that say it may still go through. The error card had the same bug for a send with an unknown result and is fixed too (bug 6). 8 tests. | `de44d0e` |
+| 3 | The `isAtaAlreadyExistsError` retry in `wrapSolWithKeypair` is dead after `CreateIdempotent`. | Nit | Fixed. The retry and the matcher are removed; nothing else used the matcher. A failed wrap send is rethrown after one send. | `b55f7d5` |
+| 4a | `transactionErrorText` duplicates the BigInt replacer in `src/evm/store.ts`. | Nit | Rejected: the outputs differ, see below. | none |
+| 4b | The Confirm Wrap handler repeats the wrap and unwrap toast logic of `handleSolWsolSwap`. | Nit | Fixed. One `solConversionToast` function in `src/bot/flows/sol-conversion.ts`, used by both modules. | `de44d0e` |
+| 5 | A test comment said "350 s" for the hold. | Nit | Fixed. The comment says about 310 s, and the test uses `Date.now() - 310_000`. The commit body of `cc24c1d` stays as is. | `ca23484` |
+| 6 | `historyEnabledAt` was set without `getSignatureStatuses`, so the log claimed history it did not use. | Nit | Fixed. It is set only when `hasStatusesMethod`. Test: "the expiry search does not claim history without getSignatureStatuses". | `ca23484` |
+
+Finding 4a reason, measured with both functions on the same input:
+
+1. `{ InstructionError: [0n, { Custom: 1n }] }`: `transactionErrorText` gives `{"InstructionError":[0,{"Custom":1}]}`, the same text as the web3.js client. `json` in `src/evm/store.ts` gives `{"InstructionError":["0",{"Custom":"1"}]}`.
+2. `{ value: 2n ** 60n }`: `transactionErrorText` gives `1152921504606847000`, and `json` gives `"1152921504606846976"`.
+3. The EVM store keeps wei amounts above 2^53 exact as strings, so it cannot use numbers. The Solana error text must match the web3.js text that users and the error parser see, so it cannot use strings. One helper would need a mode flag for the only line they share.
+
+Checks that found nothing:
+
+1. A network error in the history search: the bot warns and searches again at the next block height check. It does not expire the transaction. Test: "a failed expiry search warns and searches again at the next block height check".
+2. A history result with `err`: the transaction fails with its error text and is not resent. Test: "a failed status from the expiry search fails the transaction instead of expiring it".
+3. A processed-only status from the expiry search rules out expiry while later reads are empty.
+4. The final check after the timeout searches history once and reports expiry after that (`28226ff`).
+5. The other callers of `confirmTransaction` and `sendAndConfirmWithResubmits`: token transfer, withdraw-all, the fee sweeper, swap setup, `src/utils/transaction-runner.ts` and `src/utils/game.ts`. They see the same errors as before, and a landed transaction now confirms in place of a resend.
+6. A dropped transaction: 1 extra RPC call. It expires at the same check as before (1.2 s in "confirmTransaction throws when blockhash expires", the same as on `main`), and at 8.4 s in "confirmTransaction does not repeat a history search that already came back empty".
+7. `CreateIdempotent` for classic SPL and Token-2022: the instruction data is `[1]` and the program is right for both.
+8. The partial unwrap plan keeps the plain Create (`[0]`) after it closes the account in the same transaction. `tests/token-kit.instructions.test.ts` covers it for both token programs.
+9. `transactionErrorText` output without BigInt is the same as `JSON.stringify`.
+10. The "all" text shows only for **Unwrap All**. A partial unwrap still shows its amount.
+11. The wrap toasts for success, not enough SOL and failure follow the flow status.
+12. All new bug tests fail on `95d3eb1` and pass on this head: the 5 bug tests under **Bugs fixed**, the 6 finding 1 tests, the 8 finding 2 tests and the 2 finding 3 tests. Measured by running the head's test files on a `95d3eb1` worktree.
+
+Other review notes:
+
+1. Self-check of the diff: the PR adds 0 `as any`, 0 `@ts-ignore`, 0 `eslint-disable` and 0 non-null `!`. It removes two non-null `!` in `sendTransaction`. The new tests use `WalletManager.createForTest`, `fake<T>()`, typed bracket access to private members (`wallet["throttle"]`), `stubInstantTimers`, `withinTestDeadline` and `useWalletConfirmationClock`, as in PR #458.
+2. A disable at `proveGameCreationAbsent` was removed after the final full run. It hid `if (!primary)` → `true`, which a test kills on `main`. That mutant is scored again and killed.
+3. Each rewrite was checked against its callers and data sources. The two that depend on other files: `src/utils/token-kit.ts` decodes the WSOL rent reserve from an unsigned u64 (item 38), and `src/utils/token-metadata.ts` caches the first decimals result (item 29).
+4. Two mutants that were first planned as exclusions were not equivalent: `body.error ||` in the recovery RPC and `retryAttempts && MAX_RETRIES` in `sendVersionedTransactionWithRetry`. Tests kill both.
 
 ### Disable audit
 
@@ -105,16 +182,167 @@ The disable at `wallet.ts:2523` (ObjectLiteral) is on `main` and unchanged. The 
 ## Evidence
 
 1. `main` (`851c7f0`), full Stryker on `src/utils/wallet.ts`: 2,429 mutants, 1,898 killed, 68 ignored, 432 survived, 18 without coverage, 13 timeouts.
-2. Final commit `95d3eb1`, full Stryker on the same file: 2,350 mutants, 2,271 killed, 78 ignored, 1 survived (listed above), 0 without coverage, 0 timeouts. Score 99.96%. There are 79 fewer mutants because the rewrites removed code.
-3. Each of the 463 open rows on `main` was matched to the final report by mutator, column, replacement and line text. This gives the counts under **Scope**.
-4. Local checks on the final code: `bun run format:check`, `bun run lint` and `bun run typecheck` pass. Tests with coverage pass for contract v0.3.0 (6,548 pass) and v0.2.0 (6,547 pass, 1 contract-specific skip, as on `main`). `scripts/check-coverage.ts` reports 100% with no missing lines.
-5. `git diff --stat origin/main -- package.json bun.lock .npmrc` prints nothing.
-6. CI on the final commit `95d3eb1`: **Validate**, **Static checks**, **Mutants / Changed code**, **CodeQL**, **CI / Required** and **Verify tested source tree** pass.
+2. Mutant-work commit `95d3eb1`, full Stryker on the same file: 2,350 mutants, 2,271 killed, 78 ignored, 1 survived (listed above), 0 without coverage, 0 timeouts. Score 99.96%. There are 79 fewer mutants because the rewrites removed code.
+3. Each of the 463 open rows on `main` was matched to the `95d3eb1` report by mutator, column, replacement and line text. This gives the counts under **Scope**.
+4. Local checks on the final head `71e5add`: `bun run format:check`, `bun run lint` and `bun run typecheck` pass. Tests with coverage pass for contract v0.3.0 (6,946 pass, 0 fail) and v0.2.0 (6,945 pass, 1 contract-specific skip as on `main`, 0 fail). `scripts/check-coverage.ts` reports 100% with no missing lines.
+5. `git diff --stat origin/main HEAD` shows 34 files, all part of this PR, and `git diff --stat origin/main -- package.json bun.lock .npmrc` prints nothing. The branch contains `main` at `8f795b6`.
+6. Changed-code mutants on `71e5add`: see **Changed-code mutants**.
+7. User-like check on `71e5add`: see **User-like check**. Bug 1's step pays once (50,005,000 lamports).
+8. CI on `71e5add`: **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code**, **CodeQL** and the 3 **Analyze** jobs pass. The publish and weekly-mutant jobs are skipped, as on every PR.
 
 ## Done when
 
 - [x] Each mutant in `src/utils/wallet.ts` is killed, rewritten, a listed bug fix, or excluded with an exact reason (one equivalent survivor is listed).
-- [x] Format, lint, typecheck, both contract versions and the 100% line coverage gate pass, and CI passes on the final commit.
-- [x] The **Mutants / Changed code** job leaves no survivor in changed lines without a reason.
+- [x] The 5 bugs from the user-like check and bug 6 from the review are fixed, each with a test that fails on `95d3eb1`.
+- [x] Each review finding is fixed with a test that fails before the fix, or rejected with a reason under **Review**.
+- [x] Format, lint, typecheck, both contract versions and the 100% line coverage gate pass on the final head.
+- [x] The changed-code mutants run against `origin/main` leaves no survivor in changed lines without a reason.
+- [x] The realchain run on the final head matches the fix run, and bug 1's step pays once.
 - [ ] Agent review.
 - [ ] User-like check.
+
+## User-like check
+
+**Result:** before the fixes, main (`851c7f0`) and the mutant-work head (`95d3eb1`) gave the same result in every step on a real local Solana chain. Replies, `sendTransaction` counts, landed statuses and every lamport and token balance matched, after masking signatures, blockhashes and times. So the mutant work causes no regression in these flows. The check found 5 bugs that are on main too. Their fixes are now on this branch (see **Bugs fixed**). The run on the final head (`final2`, `71e5add`) matches the fix run (`fix4`) in every balance, and bug 1's step pays once.
+
+### Setup
+
+1. Chain: `solana-test-validator` from Agave v4.4.1 (each run records `solana cluster-version`: 4.4.1). The bot's RPC goes through a proxy on the same validator, and its WebSocket goes straight to the validator PubSub port.
+2. Fakes: Telegram, the oracle, Jupiter, the price feeds and the other HTTPS hosts stay fake, as in `harness/`.
+3. Isolation: the validator, the fakes and the bot run in one Podman container with `--network none` and `docker.io/oven/bun:1.4.5`. Each run checks that a public DNS lookup fails (`ISOLATION OK: EAI_AGAIN`).
+4. Wallets: airdrops to the wallets the bot derives for alice (5 SOL), bob (2 SOL) and carol (1 SOL). The outside address is a throwaway key with nothing on it.
+5. Tokens:
+   a. `RCS` is a classic SPL mint with 6 decimals. `RCT` is a Token-2022 mint with 9 decimals.
+   b. Alice gets 1000 RCS, 500 RCT and 0.25 WSOL.
+   c. Carol, bob and the outside address have no token accounts at the start.
+6. RPC proxy: it forwards every call and records each `sendTransaction`. A step can arm it for its next send:
+   a. `hold` forwards the transaction but holds the reply until the bot gives up.
+   b. `drop` loses the first send and answers with its signature.
+   c. `drop-all` loses every send of the step, rebroadcasts too.
+   d. `pair` holds the first send until a second send arrives, then forwards both.
+7. Measurement: after each step, the runner records the bot's texts, the sends, the landed status of each signature, and the exact balances. It reads the balances straight from the validator, not through the proxy.
+8. Runs: `main4` (`851c7f0`) and `head4` (`95d3eb1`) ran at the same time on the same machine. `fix3` ran with the fix series before it was on the branch. After the merge of `8f795b6`, `main5` (`851c7f0`) and `fix4` (`28226ff`, the fix series) were run again as references, and `final2` ran on the final head. Scripts: `realchain/` on `claude/user-check-harness`.
+
+### Results before the fixes (main4 and head4)
+
+Balances are lamports, with raw token units in brackets. "same" means head's replies equal main's. The balances column is one value because main and head had equal balances after every step.
+
+| # | Step | main | head | sendTransaction (main/head) | Landed (main/head) | Balances after the step (lamports; token raw units), main = head |
+|---|---|---|---|---|---|---|
+| 1 | alice: /start | Solana address 🔎 <alice> (Tap to copy) SOL: 5 SOL ($750) WSOL: 0.25 ($37.5) RCS: 1000 ($500) RCT: 500 ($1,000) | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 2 | bob: /start | Solana address 🔎 <bob> (Tap to copy) SOL: 2 SOL ($300) | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 3 | carol: /start | Solana address 🔎 <carol> (Tap to copy) SOL: 1 SOL ($150) | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 4 | bob@group: hi from bob | (no reply) | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 5 | carol@group: hi from carol | (no reply) | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 6 | alice: /wallet | Solana address 🔎 <alice> (Tap to copy) SOL: 5 SOL ($750) WSOL: 0.25 ($37.5) RCS: 1000 ($500) 0% RCT: 500 ($... | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 7 | alice raw callback "wallet_page_1" | Solana address 🔎 <alice> (Tap to copy) SOL: 5 SOL ($750) WSOL: 0.25 ($37.5) RCS: 1000 ($500) 0% RCT: 500 ($... | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 8 | alice: /balance | Solana address 🔎 <alice> (Tap to copy) SOL: 5 SOL ($750) WSOL: 0.25 ($37.5) RCS: 1000 ($500) 0% RCT: 500 ($... | same | 0/0 | none / none | alice 5000000000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2000000000; carol 1000000000; outside 0 |
+| 9 | alice@group reply "/tip 0.01 SOL" to bob's message | ⏳ Tip of 0.01 SOL ($1.5) to @bob… / ✅ Tip of 0.01 SOL ($1.5) to @bob sent / 💸 @alice sent you 0.01 SOL ($1.5). | same | 1/1 | confirmed / confirmed | alice 4989995000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000; outside 0 |
+| 10 | carol@group reply "/tip 1 <RCS>" to bob's message | ❌ Not enough RCS. Deposit more with /deposit or lower the amount. | same | 0/0 | none / none | alice 4989995000 (RCS 1000000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000; outside 0 |
+| 11 | alice@group reply "/tip 5 RCS" to carol's message | ⏳ Tip of 5 RCS ($2.5) to @carol… / ✅ Tip of 5 RCS ($2.5) to @carol sent / 💸 @alice sent you 5 RCS ($2.5). | same | 1/1 | confirmed / confirmed | alice 4987950720 (RCS 995000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 5000000); outside 0 |
+| 12 | alice@group reply "/tip 5 <RCS>" to carol's message | ⏳ Tip of 5 RCS ($2.5) to @carol… / ✅ Tip of 5 RCS ($2.5) to @carol sent / 💸 @alice sent you 5 RCS ($2.5). | same | 1/1 | confirmed / confirmed | alice 4987945720 (RCS 990000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 0 |
+| 13 | alice: /withdraw <outside> 0.1 SOL | ⏳ Withdrawal of 0.1 SOL… / ✅ Withdrawal of 0.1 SOL sent 🔗 View transaction | same | 1/1 | confirmed / confirmed | alice 4887940720 (RCS 990000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 |
+| 14 | alice: /withdraw <outside> 10 RCS | ⏳ Withdrawal of 10 RCS… / ✅ Withdrawal of 10 RCS sent 🔗 View transaction | same | 1/1 | confirmed / confirmed | alice 4885896440 (RCS 980000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 10000000) |
+| 15 | alice: /withdraw <outside> 10 <RCS> | ⏳ Withdrawal of 10 RCS… / ✅ Withdrawal of 10 RCS sent 🔗 View transaction | same | 1/1 | confirmed / confirmed | alice 4885891440 (RCS 970000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000) |
+| 16 | alice: /withdraw <outside> 7 RCT | ❌ Unknown token RCT | same | 0/0 | none / none | alice 4885891440 (RCS 970000000, RCT 500000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000) |
+| 17 | alice: /withdraw <outside> 7 <RCT> | ⏳ Withdrawal of 7 RCT… / ✅ Withdrawal of 7 RCT sent 🔗 View transaction | same | 1/1 | confirmed / confirmed | alice 4883812360 (RCS 970000000, RCT 493000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 18 | alice: /wallet | Solana address 🔎 <alice> (Tap to copy) SOL: 4.88381236 SOL ($732.57) WSOL: 0.25 ($37.5) RCS: 970 ($485) 0% ... | same | 0/0 | none / none | alice 4883812360 (RCS 970000000, RCT 493000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 19 | alice press /Settings/ | ⚙️ Settings Choose an option: / toast: ⚙️ Settings | same | 0/0 | none / none | alice 4883812360 (RCS 970000000, RCT 493000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 20 | alice press /Unwrap WSOL/ | 🧼 Unwrap WSOL Native SOL: 4.88381236 WSOL: 0.25 Unwrap converts WSOL back to native SOL and closes the WSOL... / toast: 🧼 Ready to unwrap WSOL | same | 0/0 | none / none | alice 4883812360 (RCS 970000000, RCT 493000000000, WSOL 250000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 21 | alice press /Unwrap All/ | ⏳ Unwrapping… Unwrapping 0 WSOL to SOL... This usually takes a few seconds. / ✅ Unwrap Completed Unwrapped 0.25 WSOL to SOL 🔗 View transaction / toast: ✅ WSOL unwrapped | same | 1/1 | confirmed / confirmed | alice 5135846640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 22 | alice: /wallet | Solana address 🔎 <alice> (Tap to copy) SOL: 5.13584664 SOL ($770.38) RCS: 970 ($485) 0% RCT: 493 ($986) 0% | same | 0/0 | none / none | alice 5135846640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 23 | alice press /Settings/ | ⚙️ Settings Choose an option: / toast: ⚙️ Settings | same | 0/0 | none / none | alice 5135846640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 24 | alice press /Wrap SOL/ | 🔧 Wrap SOL Native SOL: 5.13584664 WSOL: 0 Convert native SOL to WSOL tokens for DeFi operations. Quick Wrap... / toast: 🔧 Select wrap amount | same | 0/0 | none / none | alice 5135846640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 25 | alice press /Custom/ on /Wrap SOL/ | ✏️ Custom Wrap Amount Reply to this message with the amount of SOL you want to wrap. Examples: • 0.5 • 1.25... / toast: Send the amount as a message | same | 0/0 | none / none | alice 5135846640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 26 | alice reply "0.02" to /Reply to this message/Please type/Enter/Send the/address/i | ✅ Wrap Confirmation Amount: 0.02 SOL → WSOL Available SOL: 5.13584664 Current WSOL: 0 ⚠️ Please confirm thi... | same | 0/0 | none / none | alice 5135846640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 27 | alice double-tap /Confirm Wrap/ | ⏳ Wrapping… Wrapping 0.02 SOL to WSOL... This usually takes a few seconds. / ⏳ Wrapping… Wrapping 0.02 SOL to WSOL... This usually takes a few seconds. / ✅ Wrap Completed Wrapped 0.02 SOL to WSOL 🔗 View transaction / toast: ✅ Wrap 0.02 SOL submitted / ✅ Wrap Completed Wrapped 0.02 SOL to WSOL 🔗 View transaction / toast: ✅ Wrap 0.02 SOL submitted | same | 2/2 | confirmed / confirmed | alice 5113802360 (RCS 970000000, RCT 493000000000, WSOL 20000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 28 | alice: /wallet | Solana address 🔎 <alice> (Tap to copy) SOL: 5.11380236 SOL ($767.07) WSOL: 0.02 ($3) RCS: 970 ($485) 0% RCT... | same | 0/0 | none / none | alice 5113802360 (RCS 970000000, RCT 493000000000, WSOL 20000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 29 | alice press /Settings/ | ⚙️ Settings Choose an option: / toast: ⚙️ Settings | same | 0/0 | none / none | alice 5113802360 (RCS 970000000, RCT 493000000000, WSOL 20000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 30 | alice press /Unwrap WSOL/ | 🧼 Unwrap WSOL Native SOL: 5.11380236 WSOL: 0.02 Unwrap converts WSOL back to native SOL and closes the WSOL... / toast: 🧼 Ready to unwrap WSOL | same | 0/0 | none / none | alice 5113802360 (RCS 970000000, RCT 493000000000, WSOL 20000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 31 | alice press /Unwrap All/ | ⏳ Unwrapping… Unwrapping 0 WSOL to SOL... This usually takes a few seconds. / ✅ Unwrap Completed Unwrapped 0.02 WSOL to SOL 🔗 View transaction / toast: ✅ WSOL unwrapped | same | 1/1 | confirmed / confirmed | alice 5135836640 (RCS 970000000, RCT 493000000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 32 | alice taps "confirm_wrap_10000000" and "confirm_wrap_30000000" at once | ⏳ Wrapping… Wrapping 0.01 SOL to WSOL... This usually takes a few seconds. / ⏳ Wrapping… Wrapping 0.03 SOL to WSOL... This usually takes a few seconds. / ❌ Something went wrong That didn't go through. Try again in a moment, or ask an admin if it keeps happening. / ✅ Wrap Completed Wrapped 0.01 SOL to WSOL 🔗 View transaction / toast: ✅ Wrap 0.03 SOL submitted / toast: ✅ Wrap 0.01 SOL submitted | same | 2/2 | confirmed, confirmed with {"InstructionError": [0, "IllegalOwner"]} / confirmed, confirmed with {"InstructionError": [0, "IllegalOwner"]} | alice 5123787360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 100000000 (RCS 20000000, RCT 7000000000) |
+| 33 | alice: /withdraw <outside> 0.05 SOL | ⏳ Withdrawal of 0.05 SOL… / ✅ Withdrawal of 0.05 SOL sent 🔗 View transaction | same | 2/2 | finalized, confirmed / finalized, confirmed | alice 5023777360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 200000000 (RCS 20000000, RCT 7000000000) |
+| 34 | alice: /withdraw <outside> 0.04 SOL | ⏳ Withdrawal of 0.04 SOL… / ✅ Withdrawal of 0.04 SOL sent 🔗 View transaction | same | 2/2 | confirmed / confirmed | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 35 | alice: /withdraw <outside> 0.03 SOL | ⏳ Withdrawal of 0.03 SOL… / ⏳ Still confirming The network is slow, so this may still go through. Signature: <sig> Check it on Solscan ... | same | 23/23 | not found / not found | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 36 | bob: /wallet | Solana address 🔎 <bob> (Tap to copy) SOL: 2.01 SOL ($301.5) | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 37 | bob press /Withdraw/ | 💸 Withdraw From: <bob> Select token to withdraw: / toast: 💸 Select Token to Withdraw | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 38 | bob press /SOL/ | 📤 Send From: <bob> Balance: 2.01 SOL Quick Send Amounts: / toast: Token selected | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 39 | bob press /^MAX$/ | 📤 Send MAX (~2.00997 SOL) Step 2: Enter destination address Reply to this message with the Solana wallet ad... | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 40 | bob reply "<outside>" to /Reply to this message/Please type/Enter/Send the/address/i | ✅ Send Confirmation Amount: MAX (~2.00997 SOL) To: <outside> ⚠️ Please confirm this transaction This action... | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 2010000000; carol 1000000000 (RCS 10000000); outside 240000000 (RCS 20000000, RCT 7000000000) |
+| 41 | bob press /Confirm/ | ⏳ Sending… Sending MAX (~2.00997 SOL)... This usually takes a few seconds. / ✅ Transaction Completed Sent 2.009995 SOL To: <outside> 🔗 View transaction / toast: ✅ Transaction submitted | same | 1/1 | confirmed / confirmed | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 0; carol 1000000000 (RCS 10000000); outside 2249995000 (RCS 20000000, RCT 7000000000) |
+| 42 | alice: /wallet | Solana address 🔎 <alice> (Tap to copy) SOL: 4.98377236 SOL ($747.57) WSOL: 0.01 ($1.5) RCS: 970 ($485) 0% R... | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 0; carol 1000000000 (RCS 10000000); outside 2249995000 (RCS 20000000, RCT 7000000000) |
+| 43 | alice raw callback "wallet_page_1" | Solana address 🔎 <alice> (Tap to copy) SOL: 4.98377236 SOL ($747.57) WSOL: 0.01 ($1.5) RCS: 970 ($485) 0% R... | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 0; carol 1000000000 (RCS 10000000); outside 2249995000 (RCS 20000000, RCT 7000000000) |
+| 44 | carol: /wallet | Solana address 🔎 <carol> (Tap to copy) SOL: 1 SOL ($150) RCS: 10 ($5) | same | 0/0 | none / none | alice 4983772360 (RCS 970000000, RCT 493000000000, WSOL 10000000); bob 0; carol 1000000000 (RCS 10000000); outside 2249995000 (RCS 20000000, RCT 7000000000) |
+
+### Paths reached
+
+Each path below ran on both main and head. The evidence comes from `bot.log`, the proxy log and the balances.
+
+1. `sendTransaction` and `confirmTransaction`: 18 "📤 Transaction sent" and 24 "🔍 Confirming transaction" lines on each side.
+2. Tips (steps 9 to 12):
+   a. Alice tips bob 0.01 SOL.
+   b. Alice tips carol 5 RCS. Carol has no token account, so the bot creates one: alice pays 2,039,280 lamports of rent plus the 5,000 fee.
+   c. Carol, who has no RCS account, tips 1 RCS. She gets "❌ Not enough RCS" from the missing-account path (`isMissingTokenAccountError`), and nothing is sent.
+3. Withdraws (steps 13 to 17 and 36 to 41):
+   a. 0.1 SOL.
+   b. 10 RCS to the outside address, which has no token account. The bot creates it.
+   c. 7 RCT through Token-2022. The bot creates a Token-2022 account (2,074,080 lamports of rent), and "🔍 Token … is Token-2022" shows `resolveTokenProgram`.
+   d. Bob's MAX withdraw through `withdrawAllSol` ("[Withdraw SOL] Sent withdraw-all transaction"). It sent 2.009995 SOL and left bob at exactly 0.
+4. Unwrap (steps 18 to 21 and 28 to 31): **Unwrap All** through `buildUnwrapWsolPlan` and `unwrapSolWithKeypair`. It unwrapped 0.25 WSOL and later 0.02 WSOL and closed the WSOL account.
+5. Wallet menu and balance pages (steps 6 to 8, 18, 42 to 44): `/wallet`, `/balance` and `wallet_page_1`. They show SOL, WSOL, RCS and RCT with exact values. The proxy saw 28 `getTokenAccountsByOwner` calls on each side, from `getAllWalletTokenBalances`, `getWalletTokenBalancePage` and `discoverAdditionalTokenAccounts`.
+6. Timeout, landed (step 33, `hold`): the proxy held the reply for 310.6 s (main) and 311.3 s (head) until Bun's fetch gave up. Both sides then searched the recent status cache, found nothing, and said "expired" (block height 987 against a limit of 417). Both resent the 0.05 SOL withdraw, and both copies landed. The bot reported "✅ Withdrawal of 0.05 SOL sent" once, but alice paid 100,010,000 lamports and the outside address got 0.1 SOL. This is bug 1 below. It is the same on main and head.
+7. Timeout, not landed:
+   a. Step 34 (`drop`): the first send was lost. The bot rebroadcast the same bytes, they landed once, and it reported "sent". Main and head are the same.
+   b. Step 35 (`drop-all`): every send was lost (23 sends on each side). After 45 s, both sides ran `probeTransactionAfterTimeout` (`postTimeoutProbe=missing`). Both replied "⏳ Still confirming … Check it on Solscan before you retry". No balance changed.
+
+### Bugs found (also on main)
+
+All 5 bugs happen on main, so the mutant work does not cause them. **Bugs fixed** lists each fix commit, the test that fails on main, and the measurement. Before the fixes were on the branch, the patch was kept as `bugfix-465.patch` on the body branch.
+
+1. A withdraw that timed out but landed was paid twice (step 33).
+2. "Unwrapping 0 WSOL" while Unwrap All ran (steps 21 and 31).
+3. The Confirm Wrap toast said "✅ Wrap 0.03 SOL submitted" when the wrap failed (step 32).
+4. A transaction that failed on chain showed "❌ Something went wrong" (step 32).
+5. Two wraps at the same time charged a fee for nothing (step 32).
+
+### Final head run (final2)
+
+`final2` ran the same steps on the final head. Compared with `fix4` (`python3 realchain/compare.py`):
+
+1. Every balance after every step is equal, and every landed status is equal.
+2. Steps 21, 27, 31 and 32: the success toasts are the new shared texts, "✅ Unwrapped WSOL to SOL" and "✅ Wrapped SOL to WSOL", in place of "✅ WSOL unwrapped" and "✅ Wrap 0.02 SOL submitted". This is the intended change of bug 6 and review finding 4b.
+3. Step 32: the two wraps reached the proxy in the other order (`pair`, then `forward`), so "Wrap Completed" for 0.03 came before 0.01. Both wraps landed in both runs, with equal balances. This is timing.
+4. Step 35 (`drop-all`): the bot sent 23 times in `final2` and 22 times in `fix4` and `main5`. `main4` and `head4` sent 23 times. How many rebroadcasts fit in the 45 s window depends on timing. No send landed, and the reply is the same "⏳ Still confirming".
+5. An earlier run on `b55f7d5` (`final1`, before the last refactor) gave the same result.
+
+Compared with `main5`, `final2` differs in the places the fixes act, the same as `fix4` did:
+
+| Step | main5 | final2 |
+|---|---|---|
+| 21, 31 Unwrap All | "Unwrapping 0 WSOL to SOL...", toast "✅ WSOL unwrapped" | "Unwrapping all WSOL to SOL...", toast "✅ Unwrapped WSOL to SOL" |
+| 27 double-tap Confirm Wrap | toast "✅ Wrap 0.02 SOL submitted" twice | toast "✅ Wrapped SOL to WSOL" twice |
+| 32 two wraps at once | 0.01 lands. 0.03 lands with `IllegalOwner` and shows "❌ Something went wrong", but its toast says "✅ Wrap 0.03 SOL submitted". | Both land: "✅ Wrap Completed" for 0.01 and 0.03, toast "✅ Wrapped SOL to WSOL" twice. |
+| 33 hold | 2 sends (`hold`, then a resend), both land. Alice pays 100,010,000. The outside address gets 0.1 SOL. | 1 send (`hold`). After the expiry check at about 1.2 s, the history search finds it, and the bot reports "✅ Withdrawal of 0.05 SOL sent". Alice pays 50,005,000. The outside address gets 0.05 SOL. |
+| End | alice 4,983,772,360, outside 2,249,995,000 | alice 5,003,777,360, outside 2,199,995,000 |
+
+The end difference is exact: the extra withdraw (50,005,000) plus the failed wrap's fee (5,000), minus the 0.03 wrap that now succeeds (30,005,000), gives 20,005,000 lamports.
+
+Checks on the fixes: see **Evidence** and **Changed-code mutants**.
+
+### Differences between main and head (before the fixes)
+
+There are none in `main4` and `head4`. An earlier pair (`main3` and `head3`) differed at steps 32 and 33. That was timing noise, not a regression:
+
+1. In `main3`, the 0.03 wrap was sent after the 0.01 wrap had landed. Preflight rejected it ("Provided owner is not allowed"), and the bot retried it.
+2. The last retry arrived after step 33 had started, so it took the proxy's `hold` mark. Then the 0.05 withdraw went through without a hold.
+3. In `head3`, the 0.03 wrap was sent before the 0.01 wrap landed. It passed preflight and failed on chain with `IllegalOwner`.
+
+The `pair` arm now sends both wraps to the validator together, and the step waits for both toasts. With that, `main4` and `head4` match.
+
+### Not reached
+
+1. `estimatePriorityFee` (wallet.ts): only game transactions use it (`priorityFee: true` in game.ts). The Timba game program is not deployed on the local validator. The proxy saw no `getPriorityFeeEstimate` call on either side.
+2. `isAtaAlreadyExistsError` matching: on a real chain, a plain Create of an existing ATA fails with `IllegalOwner`, which this check did not match (bug 5). With the idempotent fix, the error no longer happens, and review finding 3 removed the matcher.
+3. A wrap or unwrap whose outcome is unknown (bug 6): no step makes a wrap time out. Unit tests cover it.
+4. A ticker (`RCS`, `RCT`) is "Unknown token" until someone uses its mint address once (step 16, then 17). This is the same on main and head. It comes from the token list, not from wallet.ts.
+5. The hold lasted about 310 s, because Bun 1.4.5's fetch gives up then. The bot sets no shorter timeout on `sendTransaction`. A real RPC that answers faster with an error takes the same path. A reply that never comes was not tried.
