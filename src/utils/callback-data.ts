@@ -54,6 +54,7 @@ const encodeSigned = (value: number): string | null => {
 
 const decodeUnsigned = (value: string | undefined): number | null => {
   const parsed = decodeSigned(value);
+  // Stryker disable next-line ConditionalExpression: null < 0 is false, so null is returned on both paths. TypeScript needs the null check.
   return parsed === null || parsed < 0 ? null : parsed;
 };
 
@@ -83,6 +84,7 @@ const encodeAmount = (amount: string): string | null => {
 };
 
 const decodeAmount = (encoded: string | undefined): string | null => {
+  // Stryker disable next-line StringLiteral: parseCallbackParts checks the part count, so every part is defined.
   const raw = encoded ?? "";
   const separator = raw.indexOf(AMOUNT_SEPARATOR);
   if (separator < 1) return null;
@@ -105,7 +107,9 @@ const encodeCreatorId = (creatorId?: string): string | null => {
 };
 
 const decodeCreatorId = (encoded: string | undefined): string | null => {
+  // Stryker disable next-line OptionalChaining: parseCallbackParts checks the part count, so every part is defined.
   const mode = encoded?.charAt(0);
+  // Stryker disable next-line OptionalChaining,StringLiteral: parseCallbackParts checks the part count, so every part is defined.
   const value = encoded?.slice(1) ?? "";
 
   if (mode === "n") {

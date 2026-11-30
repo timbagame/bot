@@ -207,3 +207,48 @@ test("keeps decimal amounts exact through callback encoding", () => {
     { seed: 451 },
   );
 });
+
+test.each(["+5", " 5", "5+", "5!", ""])(
+  "refuses the signed delta %p, which is not plain base 36",
+  (delta) => {
+    expect(callback.decodeTimeoutChangePayload(`ct|c|0:5|3|${delta}|n1`)).toBeNull();
+  },
+);
+
+test("decodes a negative base 36 delta", () => {
+  expect(callback.decodeTimeoutChangePayload("ct|c|0:5|3|-z|n1")).toEqual({
+    gameType: "coinflip",
+    amount: "5",
+    players: 3,
+    deltaMinutes: -35,
+    creatorId: "1",
+  });
+});
+
+test.each([
+  ["15", "an amount without a scale separator"],
+  ["74:1", "a scale above the mint decimal limit"],
+  ["!:1", "a scale that is not base 36"],
+])("refuses the encoded amount %p (%s)", (amount) => {
+  expect(callback.decodeTimeoutChangePayload(`ct|c|${amount}|3|1|n1`)).toBeNull();
+});
+
+test("accepts the highest scale", () => {
+  expect(callback.decodeTimeoutChangePayload("ct|c|73:1|3|1|n1")?.amount).toBe(
+    "0." + "0".repeat(254) + "1",
+  );
+});
+
+test("drops every trailing zero before it encodes an amount", () => {
+  const payload = { gameType: "coinflip" as const, players: 3, deltaMinutes: 1, creatorId: "1" };
+  expect(callback.encodeTimeoutChangePayload({ ...payload, amount: "1.500" })).toBe(
+    "ct|c|1:f|3|1|n1",
+  );
+});
+
+test("refuses callback data over the Telegram limit even when the fields are valid", () => {
+  const data = `ct|c|0:5|3|1|n${"1".repeat(60)}`;
+  expect(data.length).toBeGreaterThan(callback.CALLBACK_DATA_LIMIT);
+  expect(callback.decodeTimeoutChangePayload(data)).toBeNull();
+  expect(callback.decodeTimeoutChangePayload(data.slice(0, 64))).not.toBeNull();
+});
