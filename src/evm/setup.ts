@@ -149,6 +149,7 @@ export function registerEvmSetup(
         await ctx.answerCallbackQuery();
         return;
       }
+      // Stryker disable next-line StringLiteral: The catch sends the same setup error for every exception.
       if (!action) throw new Error("Invalid selection");
       // A click on the new generation proves that Telegram received its menu.
       delete s.pendingPreviousGeneration;
@@ -225,12 +226,14 @@ export function registerEvmSetup(
     try {
       if (s.input === "amount") {
         const raw = parseTokenAmount(ctx.message.text, s.token.decimals);
+        // Stryker disable next-line StringLiteral: The catch sends the same invalid-value reply.
         if (raw < BigInt(s.token.minimumAmount)) throw new Error("minimum");
         s.amount = formatTokenAmount(raw, s.token.decimals);
         s.screen = "players";
       } else {
         const value = parseDecimalInteger(ctx.message.text);
         if (value === null || value < (s.type === "coinflip" ? 2 : 1) || value > 100)
+          // Stryker disable next-line StringLiteral: The catch sends the same invalid-value reply.
           throw new Error("players");
         s.players = value;
         s.minPlayers = Math.min(s.minPlayers, value);
@@ -270,6 +273,7 @@ export function registerEvmSetup(
       timeoutSeconds: defaults.timeout,
       isPrivate: defaults.isPrivate,
       screen: "amount",
+      // Stryker disable next-line ArrayDeclaration: Render rebuilds the actions before saving the setup.
       actions: [],
       generation: 0,
     };
