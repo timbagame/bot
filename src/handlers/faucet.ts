@@ -180,6 +180,8 @@ const tellClaimant = async (ctx: Context, text: string): Promise<void> => {
 
 export const createFaucetModule = (deps: FaucetModuleDeps) => {
   const now = deps.now ?? Date.now;
+  const claimOperationKey = (faucetId: number, telegramId: bigint | string): string =>
+    `${faucetId}:${telegramId}`;
   const activeClaimOperations = new Set<string>();
   let reconciliationPromise: Promise<number> | undefined;
   const answer =
@@ -249,6 +251,9 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
 
   const deliverPendingClaimNotifications = async (): Promise<void> => {
     for (const claim of deps.database.getPendingNotifications(now())) {
+      // A live claim can already be awaiting the same Telegram send.
+      if (activeClaimOperations.has(claimOperationKey(claim.faucet_id, claim.telegram_id)))
+        continue;
       await deliverClaimNotification(claim.faucet_id, BigInt(claim.telegram_id));
     }
   };
@@ -263,7 +268,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
     );
     const affected = new Set<number>();
     for (const claim of deps.database.getSubmittedClaims()) {
-      const claimKey = `${claim.faucet_id}:${claim.telegram_id}`;
+      const claimKey = claimOperationKey(claim.faucet_id, claim.telegram_id);
       if (activeClaimOperations.has(claimKey)) continue;
       const signature = claim.transaction_signature!;
       let outcome: "confirmed" | "failed" | "unknown";
@@ -463,7 +468,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
     }
 
     const faucet = reserved.faucet;
-    const claimKey = `${faucetId}:${claimantId}`;
+    const claimKey = claimOperationKey(faucetId, claimantId);
     activeClaimOperations.add(claimKey);
     try {
       await answer(ctx);

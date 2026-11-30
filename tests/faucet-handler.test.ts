@@ -5,6 +5,7 @@ import { FaucetDatabase } from "../src/utils/faucet-database";
 import { inferMaxPlayers } from "../src/utils/arg-parsing";
 import { resetTestDatabase } from "./helpers/database";
 import { telegramRefusal } from "./helpers/telegram-errors";
+import { withinTestDeadline } from "./helpers/timers";
 
 let db: FaucetDatabase;
 // In the group, a refused /faucet reaches only its creator (id 10).
@@ -300,6 +301,38 @@ describe("faucet handler", () => {
     ]);
     expect(db.getClaim(1, 20n)?.notification_status).toBe("sent");
     expect(harness.events.slice(-2)).toEqual(["edit", "dm"]);
+  });
+
+  test("does not send a second notification while a paid claim is finishing", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let notifications = 0;
+    const harness = createHarness({
+      notify: async () => {
+        notifications++;
+        if (notifications === 1) {
+          started.resolve();
+          await release.promise;
+        }
+      },
+    });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+    const claim = harness.module.handleClaim(harness.callbackContext(20), 1);
+    try {
+      await withinTestDeadline(started.promise, "first payout notification");
+      expect(db.getClaim(1, 20n)).toMatchObject({ status: "paid", notification_status: "pending" });
+
+      await harness.module.reconcile();
+
+      expect(notifications).toBe(1);
+      expect(db.getClaim(1, 20n)?.notification_status).toBe("pending");
+    } finally {
+      release.resolve();
+      await claim;
+    }
+    expect(harness.privateMessages).toHaveLength(1);
+    expect(harness.transferSenders).toEqual([10n]);
+    expect(db.getClaim(1, 20n)?.notification_status).toBe("sent");
   });
 
   test("rejects creator claims and copied faucet buttons", async () => {
