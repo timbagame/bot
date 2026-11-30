@@ -537,6 +537,13 @@ describe("spending nearly all SOL", () => {
     expect(priceSpy.mock.calls[0]?.[0]).toEqual({ tokenMint: WSOL_MINT });
   });
 
+  test("a custom max that goes gasless shows the formatted SOL it spends", async () => {
+    await at("swap_amount_SOL_USDC_CUSTOM");
+    await replyToPrompt("max");
+
+    expect(lastText()).toContain("<b>You Pay:</b> 4.9995 SOL");
+  });
+
   test("a small trade keeps the fee buffer instead of going gasless", async () => {
     stub(wallet, "getBalance", async () => 0.03 * LAMPORTS);
 

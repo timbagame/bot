@@ -2165,7 +2165,7 @@ describe("/default command", () => {
   const run = async (args: string[], options: { chatType?: string; admin?: boolean } = {}) => {
     const replies: string[] = [];
     const senderOnly: string[] = [];
-    const tokenManager = baseTokenManager();
+    const tokenManager = { ...baseTokenManager(), getSupportedGameTokens: () => [] };
     const module = createChatDefaultsModule({
       bot: createMockBot() as any,
       chatDb: ChatDatabase.getInstance(),
@@ -2229,8 +2229,18 @@ describe("/default command", () => {
   });
 
   test("sets a known token", async () => {
-    const { replies, tokenManager } = await run(["/default", "aaa"]);
+    const { replies, senderOnly, tokenManager } = await run(["/default", "aaa"]);
     expect(tokenManager.getChatDefaultToken(77)).toMatchObject({ token_ticker: "AAA" });
     expect(replies[0]).toContain("AAA");
+    // toEqual would accept [undefined], so check the length.
+    expect(senderOnly).toHaveLength(0);
+  });
+
+  test("refuses an unknown token only to the sender", async () => {
+    const { replies, senderOnly, tokenManager } = await run(["/default", "NOPE"]);
+    expect(senderOnly).toHaveLength(1);
+    expect(senderOnly[0]).toContain('❌ Token "NOPE" not found.');
+    expect(replies).toEqual(senderOnly);
+    expect(tokenManager.getChatDefaultToken(77)).toBeNull();
   });
 });

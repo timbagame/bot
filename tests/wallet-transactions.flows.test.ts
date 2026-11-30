@@ -290,6 +290,18 @@ describe("send flow", () => {
     expect(lastText()).toContain("Enter destination address");
   });
 
+  test.each([
+    ["SOL", "SOL", "4.99996"],
+    [TOKEN_MINT, "USDT", "2.5"],
+  ])(
+    "a custom max of %s shows the formatted balance it sends",
+    async (selection, ticker, expected) => {
+      await press(`send_amount_${selection}_CUSTOM`, { userId: USER });
+      await replyToPrompt("max");
+      expect(lastText()).toContain(`Send MAX (~${expected} ${ticker})`);
+    },
+  );
+
   test("prompts are locked to the user who opened them", async () => {
     await press("send_amount_SOL_25%", { userId: USER });
     await replyToPrompt(recipient, OTHER_USER);
