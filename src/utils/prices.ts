@@ -88,6 +88,7 @@ async function fetchJupiterEntries(
 ): Promise<ReturnType<typeof getPriceEntries> | null> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let entries: ReturnType<typeof getPriceEntries> | null = null;
   try {
     const url = new URL(JUPITER_PRICE_URL);
     url.searchParams.set("ids", ids);
@@ -108,13 +109,13 @@ async function fetchJupiterEntries(
       return response.ok ? getPriceEntries(await response.json()) : null;
     };
     // Use one deadline for both headers and body, even when a transport ignores abort.
-    return await Promise.race([deadline, request()]);
-    // Stryker disable next-line BlockStatement: both callers treat undefined like null.
+    entries = await Promise.race([deadline, request()]);
   } catch {
-    return null;
+    // A failed request gives no entries.
   } finally {
     clearTimeout(timer);
   }
+  return entries;
 }
 
 async function fetchBatchFromJupiter(

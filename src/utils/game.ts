@@ -8497,14 +8497,16 @@ export class GameManager {
       const creatorPubkey =
         playerKeyInfo.creator?.pubkey ??
         (() => {
+          let creatorKey: PublicKey | null = null;
           try {
-            return gameAccount.creator instanceof PublicKey
-              ? gameAccount.creator
-              : new PublicKey(gameAccount.creator);
-            // Stryker disable next-line BlockStatement: undefined and null are both no creator key here.
-          } catch (_) {
-            return null;
+            creatorKey =
+              gameAccount.creator instanceof PublicKey
+                ? gameAccount.creator
+                : new PublicKey(gameAccount.creator);
+          } catch {
+            // Not a valid key: no creator key.
           }
+          return creatorKey;
         })();
 
       if (!creatorTelegramId && creatorPubkey) {
@@ -8546,7 +8548,7 @@ export class GameManager {
     const dbParticipants = this.getGamePlayers(gameAddress);
     const participantTelegramIds = new Set(dbParticipants);
     const onChainTickets = Number(gameAccount.ticketsCount ?? 0);
-    let creatorPubkey: PublicKey | null;
+    let creatorPubkey: PublicKey | null = null;
     let creatorTelegramId: string | null = null;
 
     try {
@@ -8554,9 +8556,8 @@ export class GameManager {
         gameAccount.creator instanceof PublicKey
           ? gameAccount.creator
           : new PublicKey(gameAccount.creator);
-      // Stryker disable next-line BlockStatement: an unset key and null are both read as no creator key.
-    } catch (_) {
-      creatorPubkey = null;
+    } catch {
+      // Not a valid key: no creator key.
     }
 
     if (creatorPubkey) {
@@ -8787,12 +8788,13 @@ export class GameManager {
         return null;
       }
 
+      let keyPair: Keypair | null = null;
       try {
-        return await this.wallet.getKeyPair(BigInt(telegramId));
-        // Stryker disable next-line BlockStatement: an empty catch returns undefined, which every caller treats as no key.
-      } catch (_) {
-        return null;
+        keyPair = await this.wallet.getKeyPair(BigInt(telegramId));
+      } catch {
+        // No readable key for this player.
       }
+      return keyPair;
     };
 
     const creatorAuthority = await tryGetKeyPair(creatorTelegramId);

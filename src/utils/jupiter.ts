@@ -881,12 +881,13 @@ export interface JupiterTokenMetadata {
 }
 
 const isCanonicalMintQuery = (query: string): boolean => {
+  let canonical = false;
   try {
-    return new PublicKey(query).toBase58() === query;
-    // Stryker disable next-line BlockStatement: the caller treats undefined like false.
+    canonical = new PublicKey(query).toBase58() === query;
   } catch {
-    return false;
+    // Not a public key: not a canonical mint.
   }
+  return canonical;
 };
 
 export async function fetchJupiterTokenMetadata(
