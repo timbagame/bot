@@ -110,7 +110,7 @@ export async function proveExpiredCreationAbsent(
       if (
         !Array.isArray(slots) ||
         !slots.length ||
-        !slots.every(isFinalizedSlot) ||
+        slots.some((value: unknown) => !isFinalizedSlot(value)) ||
         slots.some((value: number) => value > slot) ||
         // Each slot must be above the one before it.
         slots.slice(1).some((value: number, index: number) => value <= slots[index])
