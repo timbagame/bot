@@ -4,22 +4,6 @@
 /** Names of trace helpers that print only when debug logging is turned on. */
 export const DEBUG_TRACE_FUNCTIONS = new Set(["debugLog"]);
 
-/** @type {import("@stryker-mutator/api/ignore").Ignorer} */
-export const debugTraceIgnorer = {
-  shouldIgnore(path) {
-    /** @type {any} */
-    const node = /** @type {any} */ (path).node;
-    if (
-      node?.type === "CallExpression" &&
-      node.callee?.type === "Identifier" &&
-      DEBUG_TRACE_FUNCTIONS.has(node.callee.name)
-    ) {
-      return "Debug trace text. It prints only with TIMBA_DEBUG=true and its arguments have no side effects.";
-    }
-    return undefined;
-  },
-};
-
 /** Console methods whose text goes only to the operator log. */
 export const CONSOLE_LOG_METHODS = new Set(["log", "info", "warn", "error", "debug"]);
 
@@ -69,7 +53,50 @@ const isConsoleLogCall = (node) =>
   CONSOLE_LOG_METHODS.has(node.callee.property.name);
 
 /**
- * Ignores only text literals in console arguments. Other mutants in the same call,
+ * True for a debug trace call: `debugLog(...)`.
+ * @param {any} node
+ * @returns {boolean}
+ */
+const isDebugTraceCall = (node) =>
+  node?.type === "CallExpression" &&
+  node.callee?.type === "Identifier" &&
+  DEBUG_TRACE_FUNCTIONS.has(node.callee.name);
+
+/**
+ * True for an argument that is only text: a string, a number, a plain value, a
+ * template literal of plain values, or a `+` join of these.
+ * @param {any} node
+ * @returns {boolean}
+ */
+const isPlainText = (node) =>
+  node?.type === "StringLiteral" ||
+  node?.type === "NumericLiteral" ||
+  (node?.type === "TemplateLiteral" && node.expressions.every(isPlainValue)) ||
+  (node?.type === "BinaryExpression" &&
+    node.operator === "+" &&
+    isPlainText(node.left) &&
+    isPlainText(node.right)) ||
+  isPlainValue(node);
+
+/**
+ * Ignores a whole debug trace call only when every argument is text or a plain
+ * value, so the call has no side effects. Text in other trace calls is still
+ * ignored by the log text ignorer, and their other mutants are tested.
+ * @type {import("@stryker-mutator/api/ignore").Ignorer}
+ */
+export const debugTraceIgnorer = {
+  shouldIgnore(path) {
+    /** @type {any} */
+    const node = /** @type {any} */ (path).node;
+    if (isDebugTraceCall(node) && node.arguments.every(isPlainText)) {
+      return "Debug trace text. It prints only with TIMBA_DEBUG=true, and every argument is text or a plain value.";
+    }
+    return undefined;
+  },
+};
+
+/**
+ * Ignores only text literals in console and debug trace arguments. Other mutants in the same call,
  * such as a changed condition or a missing optional read, are still tested.
  * @type {import("@stryker-mutator/api/ignore").Ignorer}
  */
@@ -92,8 +119,9 @@ export const consoleTextIgnorer = {
     ) {
       current = current.parentPath;
     }
-    if (current.listKey === "arguments" && isConsoleLogCall(current.parentPath?.node)) {
-      return "Operator log text. Console output does not change what the bot does or shows to players.";
+    const call = current.parentPath?.node;
+    if (current.listKey === "arguments" && (isConsoleLogCall(call) || isDebugTraceCall(call))) {
+      return "Operator log text. Log output does not change what the bot does or shows to players.";
     }
     return undefined;
   },
