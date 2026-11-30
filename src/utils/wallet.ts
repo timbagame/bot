@@ -2381,7 +2381,8 @@ export class WalletManager {
 
     const checkForExpiration = async (
       now: number,
-      force: boolean = false,
+      force: boolean,
+      searchedHistory: boolean,
     ): Promise<string | null> => {
       // The blockhash deadline only rules out a transaction that has not landed.
       // A processed status can still confirm even when a later RPC read is empty.
@@ -2401,6 +2402,14 @@ export class WalletManager {
           trackedSignature.lastValidBlockHeight + BLOCK_HEIGHT_EXPIRATION_GRACE;
 
         if (currentBlockHeight > expiryThreshold) {
+          // A landed transaction leaves the recent status cache after about
+          // 150 blocks. Only history can tell it apart from a dropped one.
+          if (!searchedHistory && (await fetchStatus(true))) {
+            // The next poll reads history and settles the status.
+            historySearchEnabled = true;
+            historyEnabledAt = now - startTime;
+            return null;
+          }
           const message = `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
           console.error(`⛔ ${message}`);
           return message;
@@ -2501,7 +2510,7 @@ export class WalletManager {
             lastStatusLabel = "no-result";
           }
 
-          const expirationMessage = await checkForExpiration(now);
+          const expirationMessage = await checkForExpiration(now, false, shouldUseHistory);
           if (expirationMessage) {
             throw new Error(expirationMessage);
           }
@@ -2558,7 +2567,7 @@ export class WalletManager {
 
       // A failed RPC request is not an empty status. Verify from history first.
       if (finalStatusAvailable) {
-        const finalExpirationMessage = await checkForExpiration(finalNow, true);
+        const finalExpirationMessage = await checkForExpiration(finalNow, true, true);
         if (finalExpirationMessage) {
           throw new Error(finalExpirationMessage);
         }

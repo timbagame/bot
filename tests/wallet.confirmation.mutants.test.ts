@@ -177,11 +177,11 @@ test("a null single-status response counts as no status, not as a lookup failure
 });
 
 test("checks the block height exactly one check interval after the start", async () => {
-  let statusReads = 0;
+  const statusReads: unknown[] = [];
   let heightReads = 0;
   const wallet = walletWith({
-    getSignatureStatuses: async () => {
-      statusReads++;
+    getSignatureStatuses: async (_signatures: string[], options?: unknown) => {
+      statusReads.push(options);
       return statusesOf(null);
     },
     getBlockHeight: async () => {
@@ -203,7 +203,8 @@ test("checks the block height exactly one check interval after the start", async
     await expect(
       withinTestDeadline(wallet.confirmTransaction(signature), "block height interval"),
     ).rejects.toThrow(expired);
-    expect(statusReads).toBe(2);
+    // Two recent-cache polls, then one history search before the expiry.
+    expect(statusReads).toEqual([undefined, undefined, { searchTransactionHistory: true }]);
     expect(heightReads).toBe(1);
     expect(clock.delays).toEqual([1_000]);
     expect(log.mock.calls[0]).toEqual([
