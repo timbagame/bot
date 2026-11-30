@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Connection, Keypair, PublicKey } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { WalletManager } from "../src/utils/wallet";
@@ -92,7 +92,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     "retries '%s' once after two slots",
     async (message) => {
       let calls = 0;
-      const conn: any = {
+      const conn = {
         getSignatureStatuses: async () => {
           calls += 1;
           if (calls === 1) throw new Error(message);
@@ -102,16 +102,25 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
         getBlockHeight: async () => 1,
       };
       const wm = WalletManager.createForTest(MNEMONIC, {
-        connection: conn,
-        fetch: globalThis.fetch as any,
-        timeNow: () => Date.now(),
+        connection: conn as unknown as Connection,
       });
       const clock = useWalletConfirmationClock(wm);
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      const log = spyOn(console, "log").mockImplementation(() => {});
       try {
         await wm.confirmTransaction("FAKESIG");
         expect(calls).toBe(2);
         expect(clock.delays).toEqual([800]);
+        expect(clock.elapsed()).toBe(800);
+        expect(warn.mock.calls).toEqual([
+          ["⚠️ Network issue checking FAKESIG (poll 1, 0ms), retrying with longer delay"],
+        ]);
+        expect(log.mock.calls.at(-1)).toEqual([
+          "✅ Transaction FAKESIG confirmed in 800ms (2 polls, history=not-used, firstStatus=800ms, networkRetries=1)",
+        ]);
       } finally {
+        warn.mockRestore();
+        log.mockRestore();
         clock.restore();
       }
     },
