@@ -427,6 +427,13 @@ describe("resolveAppliedFeeBps", () => {
     },
   );
 
+  test("does not use a fee rate that JSON gives as text", () => {
+    expect(resolveAppliedFeeBps(JSON.parse('{"feeBps":"50"}'))).toBeNull();
+    expect(
+      resolveAppliedFeeBps(JSON.parse('{"platformFee":{"feeBps":"50","amount":"1"}}')),
+    ).toBeNull();
+  });
+
   test("does not mistake gasless recoup in total feeBps for the referral fee", async () => {
     const request = {
       inputMint: "So11111111111111111111111111111111111111112",

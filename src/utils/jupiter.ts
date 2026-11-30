@@ -231,9 +231,9 @@ const extractJupiterErrorMessage = (errorText: string): string => {
 export const resolveAppliedFeeBps = (
   data: Pick<JupiterOrderResponse, "feeBps" | "platformFee">,
 ): number | null => {
-  const feeBps = data.platformFee?.feeBps ?? data.feeBps;
-  // Stryker disable next-line ConditionalExpression: Number.isSafeInteger is false for non-numbers. TypeScript needs typeof before the comparison.
-  return typeof feeBps === "number" && Number.isSafeInteger(feeBps) && feeBps >= 0 ? feeBps : null;
+  const feeBps: unknown = data.platformFee?.feeBps ?? data.feeBps;
+  // Number.isSafeInteger is true only for a number, so Number(feeBps) is the value itself.
+  return Number.isSafeInteger(feeBps) && Number(feeBps) >= 0 ? Number(feeBps) : null;
 };
 
 export interface JupiterExecuteResponse {
