@@ -4592,7 +4592,7 @@ registerCaseInsensitiveCommand(
     console.log(`🏆 Generating leaderboard for chat ${chatId}`);
 
     // Fetch all players for accurate highlights calculation
-    const allStats = gameDb.getLeaderboardStats(chatId, 1000);
+    const allStats = gameDb.getLeaderboardStats(chatId);
 
     if (allStats.length === 0) {
       return ctx.reply(buildEmptyLeaderboardMessage(), {
@@ -4719,7 +4719,7 @@ registerCaseInsensitiveCommand(
     console.log("🌐 Generating global leaderboard");
 
     // Fetch all players globally for accurate highlights calculation
-    const allStats = gameDb.getGlobalLeaderboardStats(1000);
+    const allStats = gameDb.getGlobalLeaderboardStats();
 
     if (allStats.length === 0) {
       return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {

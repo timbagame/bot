@@ -2565,8 +2565,11 @@ export class GameDatabase extends BaseDatabase {
   /**
    * Get leaderboard statistics for players who have played in a specific chat,
    * but aggregate their stats GLOBALLY across all chats.
+   *
+   * Returns every such player with a completed game. The caller ranks them by net USD value,
+   * which needs token prices, so the SQL cannot cut the list to the top players.
    */
-  public getLeaderboardStats(chatId: number, limit: number = 10): LeaderboardStatsRecord[] {
+  public getLeaderboardStats(chatId: number): LeaderboardStatsRecord[] {
     try {
       // Step 1: Find all telegram_ids that have participated in games in this chat
       const chatMembersRows = this.all<any>(
@@ -2595,7 +2598,7 @@ export class GameDatabase extends BaseDatabase {
           -- Winners of games in this chat (via player_mappings)
           SELECT pm.telegram_id
           FROM games g
-          JOIN player_mappings pm ON pm.public_key = g.winner_address
+          JOIN player_mappings pm ON pm.public_key = g.winner_address AND pm.public_key <> ''
           WHERE g.chat_id = ? AND pm.telegram_id IS NOT NULL
         )
       `,
@@ -2664,6 +2667,7 @@ export class GameDatabase extends BaseDatabase {
           FROM all_games ag
           JOIN player_mappings pm
             ON pm.public_key = ag.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
             AND pm.telegram_id IN (${memberPlaceholders})
         ),
@@ -2703,9 +2707,8 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY pgs.telegram_id
         HAVING COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
-        LIMIT ?
       `,
-        [...chatMemberIds, ...chatMemberIds, ...chatMemberIds, limit * 3],
+        [...chatMemberIds, ...chatMemberIds, ...chatMemberIds],
         "getting leaderboard aggregate stats (global for chat members)",
       );
 
@@ -2777,6 +2780,7 @@ export class GameDatabase extends BaseDatabase {
           LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
           JOIN player_mappings pm
             ON pm.public_key = ag.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
         ),
         player_game_summary AS (
@@ -2842,12 +2846,15 @@ export class GameDatabase extends BaseDatabase {
   }
 
   /**
-   * Get global leaderboard statistics for all players across all chats
+   * Get global leaderboard statistics for all players across all chats.
+   *
+   * Returns every player with a completed game. The caller ranks them by net USD value,
+   * which needs token prices, so the SQL cannot cut the list to the top players.
    */
-  public getGlobalLeaderboardStats(limit: number = 10): LeaderboardStatsRecord[] {
+  public getGlobalLeaderboardStats(): LeaderboardStatsRecord[] {
     try {
       // First query: get aggregate stats per player (no chat_id filter)
-      const aggregateRows = this.all<any>(
+      const aggregateRows = this.allWithoutValues<any>(
         `
         WITH relevant_games AS (
           SELECT *
@@ -2898,6 +2905,7 @@ export class GameDatabase extends BaseDatabase {
           FROM relevant_games rg
           JOIN player_mappings pm
             ON pm.public_key = rg.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
         ),
         player_game_summary AS (
@@ -2936,9 +2944,7 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY pgs.telegram_id
         HAVING COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
-        LIMIT ?
       `,
-        [limit * 3], // Fetch extra to ensure we have enough after USD conversion and re-sorting
         "getting global leaderboard aggregate stats",
       );
 
@@ -3010,6 +3016,7 @@ export class GameDatabase extends BaseDatabase {
           LEFT JOIN game_participant_counts gpc ON gpc.game_address = rg.game_address
           JOIN player_mappings pm
             ON pm.public_key = rg.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
         ),
         player_game_summary AS (
@@ -3056,8 +3063,9 @@ export class GameDatabase extends BaseDatabase {
 
       return aggregateRows
         .map((row: any) => {
-          // The lookup uses the trimmed id, so a padded stored id finds only the amounts of the same
-          // id stored without padding. On main the net amount query got trimmed ids, with the same result.
+          // The lookup uses the trimmed id, so a padded stored id finds the amounts of the same id
+          // stored without padding, or none. No writer stores a padded id: ids come from
+          // number.toString(), and savePlayerMapping trims them.
           const telegramId = String(row.telegram_id).trim();
           if (!telegramId) {
             return null;

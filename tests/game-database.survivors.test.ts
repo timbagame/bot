@@ -39,6 +39,40 @@ describe("GameDatabase stored values and lookups", () => {
     db.completeGame(address, winnerKey, NOW);
   }
 
+  /**
+   * A blank stored wallet key for one player, and a completed game in CHAT between players 5 and 6
+   * with a blank winner.
+   */
+  function blankKeyAndBlankWinner(blankKeyOwner: string): void {
+    sqlite().run("INSERT INTO player_mappings (public_key, telegram_id) VALUES (?, ?)", [
+      "",
+      blankKeyOwner,
+    ]);
+    playedGame("G_NO_WINNER", "5", "6", "");
+  }
+
+  /** Both players lost their stake, and nobody else is on the board. */
+  function expectNoWinForBlankKey(stats: Array<{ telegramId: string }>): void {
+    expect(stats.map((entry) => entry.telegramId).sort()).toEqual(["5", "6"]);
+    for (const entry of stats) {
+      expect(entry).toMatchObject({
+        totalGames: 1,
+        gamesWon: 0,
+        winRate: 0,
+        netAmountByToken: { MINT_A: -100 },
+      });
+    }
+  }
+
+  /**
+   * 31 players who each create a game and lose it to player 999. The SQL groups ids in text
+   * order, so 999 comes after the 31 others.
+   */
+  function topPlayerAfterManyOthers(): void {
+    db.savePlayerMapping("PK999", "999");
+    for (let id = 100; id <= 130; id++) playedGame(`G_RANK_${id}`, String(id), "999", "PK999");
+  }
+
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "game-db-survivors-"));
     originalDir = process.env["BOT_DB_DIR"];
@@ -336,6 +370,29 @@ describe("GameDatabase stored values and lookups", () => {
   });
 
   describe("chat leaderboard", () => {
+    // Player 7 has no game in the chat, so only the blank key could make 7 a member.
+    test.each([["5"], ["7"]])(
+      "a blank stored wallet key of player %s gives no win and no membership for a blank winner",
+      (blankKeyOwner) => {
+        blankKeyAndBlankWinner(blankKeyOwner);
+
+        expectNoWinForBlankKey(db.getLeaderboardStats(CHAT));
+      },
+    );
+
+    test("returns every player in the chat, so the top player is not cut", () => {
+      topPlayerAfterManyOthers();
+
+      const stats = db.getLeaderboardStats(CHAT);
+
+      expect(stats).toHaveLength(32);
+      expect(stats.find((entry) => entry.telegramId === "999")).toMatchObject({
+        totalGames: 31,
+        gamesWon: 31,
+        netAmountByToken: { MINT_A: 3100 },
+      });
+    });
+
     test("gives no rows for a chat with only an active game", () => {
       db.saveGame("G_ACTIVE", "1", 10, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
 
@@ -452,6 +509,28 @@ describe("GameDatabase stored values and lookups", () => {
   });
 
   describe("global leaderboard", () => {
+    test.each([["5"], ["7"]])(
+      "a blank stored wallet key of player %s gives no win for a blank winner",
+      (blankKeyOwner) => {
+        blankKeyAndBlankWinner(blankKeyOwner);
+
+        expectNoWinForBlankKey(db.getGlobalLeaderboardStats());
+      },
+    );
+
+    test("returns every player, so the top player is not cut", () => {
+      topPlayerAfterManyOthers();
+
+      const stats = db.getGlobalLeaderboardStats();
+
+      expect(stats).toHaveLength(32);
+      expect(stats.find((entry) => entry.telegramId === "999")).toMatchObject({
+        totalGames: 31,
+        gamesWon: 31,
+        netAmountByToken: { MINT_A: 3100 },
+      });
+    });
+
     test("counts created and played games, the win rate and net amounts for each token", () => {
       db.savePlayerMapping("PK1", "1");
       db.savePlayerMapping("PK2", "2");
