@@ -183,6 +183,38 @@ describe("hydrateGameDataFromChain fallbacks", () => {
     });
     expect(await gm.ensureGameDataFromChain(GAME)).toBeNull();
   });
+
+  test("stores the chain timing when the account has a start time and a timeout", async () => {
+    const timings: unknown[][] = [];
+    const { gm, now } = makeManager({
+      db: {
+        saveGame: () => {},
+        setGameChainTiming: (...args: unknown[]) => timings.push(args),
+      },
+    });
+
+    await gm.ensureGameDataFromChain(GAME);
+
+    expect(timings).toEqual([[GAME, now * 1000, (now + 3600) * 1000]]);
+  });
+
+  test.each([
+    ["no start time", { createdAt: 0, timeout: 3600 }],
+    ["no timeout", { createdAt: 1_700_000_000, timeout: 0 }],
+  ])("does not store chain timing for an account with %s", async (_label, timing) => {
+    const timings: unknown[][] = [];
+    const { gm } = makeManager({
+      account: { tokenMint: MINT, creator: CREATOR, ticketAmount: 250, ...timing },
+      db: {
+        saveGame: () => {},
+        setGameChainTiming: (...args: unknown[]) => timings.push(args),
+      },
+    });
+
+    await gm.ensureGameDataFromChain(GAME);
+
+    expect(timings).toEqual([]);
+  });
 });
 
 describe("getPendingGameCreationMessages", () => {

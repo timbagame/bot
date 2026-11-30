@@ -603,6 +603,16 @@ export class GameManager {
     private feeBudget: FeeBudgetProvider,
   ) {}
 
+  /** Test doubles can leave out database methods, so optional calls look them up first. */
+  private get optionalGameDb(): Partial<GameDatabase> {
+    return this.gameDb;
+  }
+
+  /** Test doubles can leave out wallet methods, so optional calls look them up first. */
+  private get optionalWallet(): Partial<WalletManager> {
+    return this.wallet;
+  }
+
   private getInFlightCreations(telegramId: string): number {
     return this.inFlightGameCreations.get(telegramId) ?? 0;
   }
@@ -854,13 +864,13 @@ export class GameManager {
       return;
     }
 
-    const recordGameCompletionFinance = (this.gameDb as any).recordGameCompletionFinance;
+    const recordGameCompletionFinance = this.optionalGameDb.recordGameCompletionFinance;
     if (typeof recordGameCompletionFinance !== "function") {
       return;
     }
 
     try {
-      const currentGame = (this.gameDb as any).getGame?.(gameAddress);
+      const currentGame = this.optionalGameDb.getGame?.(gameAddress);
       if (
         currentGame?.completion_signature &&
         currentGame.completion_signature !== winnerSignature
@@ -990,7 +1000,7 @@ export class GameManager {
     const timer = setTimeout(async () => {
       this.unavailableStateRecoveryTimers.delete(recoveryKey);
 
-      const getGame = (this.gameDb as any).getGame;
+      const getGame = this.optionalGameDb.getGame;
       if (typeof getGame !== "function") {
         return;
       }
@@ -2779,7 +2789,7 @@ export class GameManager {
       // Calculate totalPot based on game type
       let totalPot = providedTotalPot ?? null;
       if (totalPot === null) {
-        const chainTotal = coerceLamportValue((gameAccount as any).totalAmount);
+        const chainTotal = coerceLamportValue(gameAccount.totalAmount);
         if (chainTotal !== null && chainTotal > 0n) {
           totalPot = chainTotal;
         } else {
@@ -2796,8 +2806,8 @@ export class GameManager {
       const expiresAt = createdAt + timeout;
       const expirationInfo = await formatExpirationTime(expiresAt, this.wallet, "\n⏰ ");
       const tokenMint = ((gameAccount as any)?.tokenMint as PublicKey | undefined)?.toBase58();
-      const participantAddresses = Array.isArray((gameAccount as any).participants)
-        ? (gameAccount as any).participants.flatMap((participant: unknown) => {
+      const participantAddresses = Array.isArray(gameAccount.participants)
+        ? gameAccount.participants.flatMap((participant: unknown) => {
             try {
               return [new PublicKey(participant as any).toBase58()];
             } catch {
@@ -5094,23 +5104,19 @@ export class GameManager {
         createdAtSeconds > 0 &&
         Number.isFinite(timeoutSeconds) &&
         timeoutSeconds > 0;
-      const authoritativeCreatedAtMs = hasAuthoritativeTiming
-        ? createdAtSeconds * 1_000
+      const authoritativeTiming = hasAuthoritativeTiming
+        ? {
+            createdAtMs: createdAtSeconds * 1_000,
+            expiresAtMs: (createdAtSeconds + timeoutSeconds) * 1_000,
+          }
         : undefined;
-      const authoritativeExpiresAtMs = hasAuthoritativeTiming
-        ? (createdAtSeconds + timeoutSeconds) * 1_000
-        : undefined;
-      const setPendingChainTiming = (this.gameDb as any).setPendingGameCreationChainTiming;
-      if (
-        hasAuthoritativeTiming &&
-        typeof setPendingChainTiming === "function" &&
-        pendingCreation
-      ) {
+      const setPendingChainTiming = this.optionalGameDb.setPendingGameCreationChainTiming;
+      if (authoritativeTiming && typeof setPendingChainTiming === "function" && pendingCreation) {
         setPendingChainTiming.call(
           this.gameDb,
           pendingCreation.gameAddress,
-          authoritativeCreatedAtMs,
-          authoritativeExpiresAtMs,
+          authoritativeTiming.createdAtMs,
+          authoritativeTiming.expiresAtMs,
           Date.now(),
         );
       }
@@ -5127,8 +5133,8 @@ export class GameManager {
         minTickets,
         chatId,
         timeout,
-        authoritativeExpiresAtMs,
-        authoritativeCreatedAtMs,
+        authoritativeTiming?.expiresAtMs,
+        authoritativeTiming?.createdAtMs,
       );
 
       // Auto-join logic based on game type
@@ -7078,7 +7084,7 @@ export class GameManager {
     options: { allowExpired?: boolean } = {},
   ): Promise<GameData | null> {
     const allowExpired = options.allowExpired === true;
-    const getGame = (this.gameDb as any).getGame;
+    const getGame = this.optionalGameDb.getGame;
     if (!allowExpired && typeof getGame === "function") {
       const existing = getGame.call(this.gameDb, gameAddress);
       if (existing) return existing;
@@ -7105,7 +7111,7 @@ export class GameManager {
     if (!tokenMint) return null;
 
     let tokenTicker = DEFAULT_TOKEN_TICKER;
-    const getTokenMetadata = (this.wallet as any).getTokenMetadata;
+    const getTokenMetadata = this.optionalWallet.getTokenMetadata;
     if (typeof getTokenMetadata === "function") {
       try {
         const metadata = await getTokenMetadata.call(this.wallet, tokenMint);
@@ -7119,7 +7125,7 @@ export class GameManager {
       typeof gameAccount.creator?.toBase58 === "function"
         ? gameAccount.creator.toBase58()
         : String(gameAccount.creator ?? "");
-    const getPlayerTelegramId = (this.gameDb as any).getPlayerTelegramId;
+    const getPlayerTelegramId = this.optionalGameDb.getPlayerTelegramId;
     const creatorTelegramId =
       (creatorPubkey && typeof getPlayerTelegramId === "function"
         ? getPlayerTelegramId.call(this.gameDb, creatorPubkey)
@@ -7127,7 +7133,7 @@ export class GameManager {
 
     if (creatorPubkey && creatorTelegramId) {
       try {
-        const savePlayerMapping = (this.gameDb as any).savePlayerMapping;
+        const savePlayerMapping = this.optionalGameDb.savePlayerMapping;
         if (typeof savePlayerMapping === "function") {
           savePlayerMapping.call(this.gameDb, creatorPubkey, creatorTelegramId);
         }
@@ -7158,7 +7164,7 @@ export class GameManager {
     };
 
     try {
-      const saveGame = (this.gameDb as any).saveGame;
+      const saveGame = this.optionalGameDb.saveGame;
       if (typeof saveGame === "function") {
         saveGame.call(
           this.gameDb,
@@ -7177,8 +7183,8 @@ export class GameManager {
         );
       }
 
-      if (hasTiming) {
-        const setGameChainTiming = (this.gameDb as any).setGameChainTiming;
+      if (expiresAtMs !== undefined) {
+        const setGameChainTiming = this.optionalGameDb.setGameChainTiming;
         if (typeof setGameChainTiming === "function") {
           setGameChainTiming.call(this.gameDb, gameAddress, createdAtMs, expiresAtMs);
         }
