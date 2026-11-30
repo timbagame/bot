@@ -303,19 +303,27 @@ describe("faucet handler", () => {
     expect(harness.events.slice(-2)).toEqual(["edit", "dm"]);
   });
 
-  test("does not send a second notification while a paid claim is finishing", async () => {
+  const holdFirstPayoutNotice = () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    let notifications = 0;
-    const harness = createHarness({
-      notify: async () => {
-        notifications++;
-        if (notifications === 1) {
+    const attempts: number[] = [];
+    return {
+      started,
+      release,
+      attempts,
+      notify: async (chatId: number) => {
+        attempts.push(chatId);
+        if (attempts.length === 1) {
           started.resolve();
           await release.promise;
         }
       },
-    });
+    };
+  };
+
+  test("does not send a second notification while a paid claim is finishing", async () => {
+    const { started, release, attempts, notify } = holdFirstPayoutNotice();
+    const harness = createHarness({ notify });
     await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
     const claim = harness.module.handleClaim(harness.callbackContext(20), 1);
     try {
@@ -324,7 +332,7 @@ describe("faucet handler", () => {
 
       await harness.module.reconcile();
 
-      expect(notifications).toBe(1);
+      expect(attempts).toEqual([20]);
       expect(db.getClaim(1, 20n)?.notification_status).toBe("pending");
     } finally {
       release.resolve();
@@ -333,6 +341,30 @@ describe("faucet handler", () => {
     expect(harness.privateMessages).toHaveLength(1);
     expect(harness.transferSenders).toEqual([10n]);
     expect(db.getClaim(1, 20n)?.notification_status).toBe("sent");
+  });
+
+  test("reconciliation still sends a different claimant's pending notification", async () => {
+    const { started, release, attempts, notify } = holdFirstPayoutNotice();
+    const harness = createHarness({ notify });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 2"));
+    const claim = harness.module.handleClaim(harness.callbackContext(20), 1);
+    try {
+      await withinTestDeadline(started.promise, "first claimant's payout notice");
+      db.reserveClaim(1, 21n, 1_000);
+      db.recordClaimSignature(1, 21n, "other-transaction", 1_000);
+      db.completeClaim(1, 21n, "other-transaction", 1_000);
+
+      await harness.module.reconcile();
+
+      expect(attempts).toEqual([20, 21]);
+      expect(db.getClaim(1, 20n)?.notification_status).toBe("pending");
+      expect(db.getClaim(1, 21n)?.notification_status).toBe("sent");
+    } finally {
+      release.resolve();
+      await claim;
+    }
+    expect(harness.privateMessages.map(({ chatId }) => chatId)).toEqual([21, 20]);
+    expect(harness.transferSenders).toEqual([10n]);
   });
 
   test("rejects creator claims and copied faucet buttons", async () => {
