@@ -13,6 +13,7 @@ import {
   WSOL_MINT,
 } from "../src/utils/constants";
 import { contractCapabilities } from "../src/utils/contract-idl";
+import { withOtherContractVersion } from "./helpers/contract-version";
 import { useInstantRecoveryBackoff } from "./helpers/timers";
 
 useInstantRecoveryBackoff();
@@ -1188,7 +1189,7 @@ describe("createGame confirmation", () => {
 });
 
 describe("createGame funding inputs", () => {
-  test("the oracle token policy is checked only when the contract has it", async () => {
+  const checksTokenPolicy = async () => {
     const requireTokenPolicy = vi.fn(async (_mint: string, _amount: bigint) => ({}));
     const { gm } = await setup();
     gm.oracleClient.requireTokenPolicy = requireTokenPolicy;
@@ -1198,7 +1199,12 @@ describe("createGame funding inputs", () => {
         ? [[PublicKey.default.toBase58(), BigInt(AMOUNT)]]
         : [],
     );
-  });
+  };
+
+  test("the oracle token policy is checked only when the contract has it", checksTokenPolicy);
+
+  test("the token policy check follows the other contract version too", () =>
+    withOtherContractVersion(checksTokenPolicy));
 
   test("a native SOL request wraps SOL for the creation", async () => {
     const ensureWrappedSolBalance = vi.fn(async () => ({
