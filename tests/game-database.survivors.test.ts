@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GameDatabase } from "../src/utils/game-database";
+import { GameDatabase, type LeaderboardStatsRecord } from "../src/utils/game-database";
 
 const CHAT = 77;
 const NOW = 1_700_000_000_000;
@@ -71,6 +71,54 @@ describe("GameDatabase stored values and lookups", () => {
   function topPlayerAfterManyOthers(): void {
     db.savePlayerMapping("PK999", "999");
     for (let id = 100; id <= 130; id++) playedGame(`G_RANK_${id}`, String(id), "999", "PK999");
+  }
+
+  /**
+   * Completed games in the chat, written in one transaction. Each pair is
+   * [creator id, joiner ids]. The creator wins with key `PK<creator>`, which maps to the creator.
+   */
+  function manyPlayerGames(prefix: string, games: Array<[string, string[]]>, amount = 100): void {
+    const insertGame = sqlite().prepare(
+      `INSERT INTO games (game_address, creator_telegram_id, amount, created_at, status, winner_address, completed_at, chat_id, game_type, token_mint)
+       VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, 'coinflip', 'MINT_A')`,
+    );
+    const insertPlayer = sqlite().prepare(
+      `INSERT INTO game_participants (game_address, telegram_id, public_key, joined_at, status)
+       VALUES (?, ?, ?, ?, 'confirmed')`,
+    );
+    const insertMapping = sqlite().prepare(
+      "INSERT OR IGNORE INTO player_mappings (public_key, telegram_id) VALUES (?, ?)",
+    );
+    sqlite().transaction(() => {
+      games.forEach(([creatorId, joinerIds], index) => {
+        const address = `${prefix}_${index}`;
+        insertGame.run(address, creatorId, amount, NOW, `PK${creatorId}`, NOW, CHAT);
+        insertMapping.run(`PK${creatorId}`, creatorId);
+        for (const id of [creatorId, ...joinerIds]) insertPlayer.run(address, id, `PK${id}`, NOW);
+      });
+    })();
+  }
+
+  /** One game of player "1" against `count - 1` other players, which "1" wins. */
+  function oneGameWithPlayers(count: number): void {
+    manyPlayerGames("G_ONE_BIG", [
+      ["1", Array.from({ length: count - 1 }, (_, index) => String(index + 2))],
+    ]);
+  }
+
+  /** Expects the stats of oneGameWithPlayers(count). */
+  function expectOneGameWithPlayers(stats: LeaderboardStatsRecord[], count: number): void {
+    expect(stats).toHaveLength(count);
+    expect(stats.find((entry) => entry.telegramId === "1")).toMatchObject({
+      totalGames: 1,
+      gamesWon: 1,
+      netAmountByToken: { MINT_A: 100 * (count - 1) },
+    });
+    expect(stats.find((entry) => entry.telegramId === String(count))).toMatchObject({
+      totalGames: 1,
+      gamesWon: 0,
+      netAmountByToken: { MINT_A: -100 },
+    });
   }
 
   beforeEach(() => {
@@ -393,6 +441,32 @@ describe("GameDatabase stored values and lookups", () => {
       });
     });
 
+    // The query bound the member ids 3 times, so 83,334 players needed 250,002 SQL variables,
+    // above the 250,000 that Bun's SQLite allows. This also failed on main.
+    test("works for more chat players than one query can bind", () => {
+      oneGameWithPlayers(83_334);
+
+      expectOneGameWithPlayers(db.getLeaderboardStats(CHAT), 83_334);
+    }, 60_000);
+
+    // Every game is in the chat, so the chat stats are the global stats, in the same order,
+    // also when the member ids are read in more than one part.
+    test("gives the global rows in the global order for more players than one part", () => {
+      manyPlayerGames(
+        "G_PAIR",
+        Array.from({ length: 10_050 }, (_, index) => [
+          String(index * 7 + 1),
+          [String(index * 7 + 2)],
+        ]),
+      );
+      manyPlayerGames("G_THREE", [["3", ["4", "1"]]], 30);
+
+      const chat = db.getLeaderboardStats(CHAT);
+
+      expect(chat).toHaveLength(20_102);
+      expect(chat).toEqual(db.getGlobalLeaderboardStats());
+    }, 60_000);
+
     test("gives no rows for a chat with only an active game", () => {
       db.saveGame("G_ACTIVE", "1", 10, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
 
@@ -530,6 +604,14 @@ describe("GameDatabase stored values and lookups", () => {
         netAmountByToken: { MINT_A: 3100 },
       });
     });
+
+    // The net amount query bound one SQL variable per player, and Bun's SQLite allows 250,000.
+    // On main the 3,000-row cut hid this.
+    test("works for more players than one query can bind", () => {
+      oneGameWithPlayers(250_001);
+
+      expectOneGameWithPlayers(db.getGlobalLeaderboardStats(), 250_001);
+    }, 120_000);
 
     test("counts created and played games, the win rate and net amounts for each token", () => {
       db.savePlayerMapping("PK1", "1");
