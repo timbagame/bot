@@ -1,5 +1,5 @@
 import { useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
-import { describe, test, expect, vi } from "bun:test";
+import { afterEach, describe, test, expect, vi } from "bun:test";
 import {
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
@@ -17,10 +17,11 @@ import {
   WSOL_MINT,
 } from "../src/utils/constants";
 import { contractCapabilities, contractVersion } from "../src/utils/contract-idl";
-import { withOtherContractVersion } from "./helpers/contract-version";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import type { ChallengedPlayer } from "../src/utils/game-database";
 
+afterEach(restoreContractVersion);
 useInstantRecoveryBackoff();
 
 const TEST_ORACLE = await Keypair.generate();

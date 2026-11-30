@@ -1,12 +1,13 @@
-import { test, expect } from "bun:test";
+import { afterEach, test, expect } from "bun:test";
 import { GameManager } from "../src/utils/game";
 import { PublicKey, Keypair } from "#solana";
 import { WalletManager } from "../src/utils/wallet";
 import { TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "#token";
 import { contractCapabilities } from "../src/utils/contract-idl";
-import { withOtherContractVersion } from "./helpers/contract-version";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import { useInstantRecoveryBackoff } from "./helpers/timers";
 
+afterEach(restoreContractVersion);
 useInstantRecoveryBackoff();
 
 function resetGM() {

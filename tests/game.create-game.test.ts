@@ -13,7 +13,7 @@ import {
   WSOL_MINT,
 } from "../src/utils/constants";
 import { contractCapabilities } from "../src/utils/contract-idl";
-import { withOtherContractVersion } from "./helpers/contract-version";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import { useInstantRecoveryBackoff } from "./helpers/timers";
 
 useInstantRecoveryBackoff();
@@ -125,6 +125,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreContractVersion();
   (PDAManager as any).getGamePDA = originalGetGamePda;
   errorSpy.mockRestore();
   warnSpy.mockRestore();

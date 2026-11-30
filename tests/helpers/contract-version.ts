@@ -1,12 +1,29 @@
-import { mock } from "bun:test";
+import { expect, mock } from "bun:test";
 import { getContractCapabilities } from "@timbagame/protocol/contracts";
 import * as contractIdl from "../../src/utils/contract-idl";
 
 const CONTRACT_IDL_PATH = Bun.resolveSync("../../src/utils/contract-idl", import.meta.dir);
 
+let restore: (() => void) | undefined;
+
 /**
- * Runs `body` with the other contract version and its capabilities. One test run (and so one
- * Stryker run) uses one version, so a test that checks both branches calls its body twice.
+ * Puts the real `contract-idl` module back. Each test file that uses
+ * `withOtherContractVersion` runs it in `afterEach`. Bun does not run the `finally` block of
+ * a test body that times out, so only the hook makes sure that the next test gets the real
+ * version.
+ */
+export const restoreContractVersion = (): void => {
+  restore?.();
+  restore = undefined;
+};
+
+/**
+ * Runs `body` with the other contract version. One test run (and so one Stryker run) uses one
+ * version, so a test that checks both branches calls its body twice.
+ *
+ * Only the `contractVersion` and `contractCapabilities` exports change. Code that reads the
+ * version when its module loads keeps the real version. For example, `src/utils/pda.ts` makes
+ * its `client` at load time.
  */
 export const withOtherContractVersion = async (body: () => Promise<void>): Promise<void> => {
   const real = { ...contractIdl };
@@ -16,9 +33,13 @@ export const withOtherContractVersion = async (body: () => Promise<void>): Promi
     contractVersion: other,
     contractCapabilities: getContractCapabilities(other),
   }));
+  restore = () => mock.module(CONTRACT_IDL_PATH, () => real);
   try {
+    // If mock.module stopped patching loaded modules, the body would run the real version twice.
+    expect(contractIdl.contractVersion).toBe(other);
+    expect(contractIdl.contractCapabilities).toEqual(getContractCapabilities(other));
     await body();
   } finally {
-    mock.module(CONTRACT_IDL_PATH, () => real);
+    restoreContractVersion();
   }
 };
