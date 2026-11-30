@@ -6112,6 +6112,7 @@ bot.on("message:text", async (ctx, next) => {
       });
     }
   } finally {
+    // Stryker disable next-line CallExpression: every try and catch path above already ran clearInputSession(sessionKey, lockerId), which deletes the session while this locker owns it, and setInputSession strips the lock fields, so no session locked by lockerId is left here.
     clearInputSessionProcessing(sessionKey, lockerId);
   }
 });
@@ -6201,6 +6202,7 @@ const handleMediaForChatDefaults = async (
       parse_mode: "HTML",
     });
   } finally {
+    // Stryker disable next-line CallExpression: every try and catch path above already ran clearInputSession(sessionKey, lockerId), which deletes the session while this locker owns it, and setInputSession strips the lock fields, so no session locked by lockerId is left here.
     clearInputSessionProcessing(sessionKey, lockerId);
   }
 };
