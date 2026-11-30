@@ -73,3 +73,21 @@ test("selects the last matching prompt on a clock tie without inspecting other n
     clock.mockRestore();
   }
 });
+
+test("a prompt that is set again is newer than one set between the two writes", () => {
+  const clock = spyOn(Date, "now").mockReturnValue(20_000);
+  try {
+    setInputSession("first", { type: "send", messageId: 1 });
+    clock.mockReturnValue(20_010);
+    setInputSession("second", { type: "send", messageId: 2 });
+    clock.mockReturnValue(20_020);
+    setInputSession("first", { type: "send", messageId: 3 });
+
+    expect(findInputSession((_key, session) => session.type === "send")).toEqual({
+      key: "first",
+      session: { type: "send", messageId: 3 },
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});

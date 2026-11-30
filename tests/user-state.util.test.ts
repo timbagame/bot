@@ -198,3 +198,10 @@ test("an old reply cannot release the lock on a replacement prompt", () => {
     clearInputSession(key);
   }
 });
+
+test("a late reply may try to clear a prompt that is already gone", () => {
+  const key = "finished-prompt";
+  expect(getInputSession(key)).toBeUndefined();
+  expect(() => clearInputSession(key, "late-reply")).not.toThrow();
+  expect(getInputSession(key)).toBeUndefined();
+});
