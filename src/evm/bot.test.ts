@@ -229,6 +229,13 @@ describe("network and token settings", () => {
     expect(h.store.network("-100")).toBe("evm");
     expect(h.replies().at(-1)).toContain("Default token on Anvil: USDC");
   });
+
+  test("a deployment without tokens shows none as the default token", async () => {
+    h.metadata.mockResolvedValue({ ...metadataValue, tokens: [] } as never);
+    await h.click("game_network_token");
+    expect(h.answers()).toStrictEqual([undefined]);
+    expect(h.replies()).toEqual(["Default token on Anvil: none\nChoose a token for new games."]);
+  });
 });
 
 describe("EVM wallet commands", () => {

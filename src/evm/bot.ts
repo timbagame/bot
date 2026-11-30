@@ -267,7 +267,7 @@ export function registerEvmBot(
         keyboard.text(token.symbol, `game_token:${token.address}`).row();
       await ctx.answerCallbackQuery();
       await ctx.reply(
-        `Default token on ${config.name}: ${metadata.tokens.find((token) => token.address === store.token(String(ctx.chat!.id)))?.symbol ?? metadata.tokens[0]?.symbol}\nChoose a token for new games.`,
+        `Default token on ${config.name}: ${metadata.tokens.find((token) => token.address === store.token(String(ctx.chat!.id)))?.symbol ?? metadata.tokens[0]?.symbol ?? "none"}\nChoose a token for new games.`,
         { reply_markup: keyboard },
       );
     } catch {
