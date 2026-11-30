@@ -6,12 +6,7 @@ import {
   invoiceMatchesSats,
   type FixedFloatOrder,
 } from "./fixedfloat";
-import {
-  DEPOSIT_POLL_INTERVAL_MS,
-  DEPOSIT_QUOTE_TTL_MS,
-  DepositStore,
-  type Deposit,
-} from "./store";
+import { DEPOSIT_POLL_INTERVAL_MS, DepositStore, type Deposit } from "./store";
 
 export class LightningDeposits {
   private polling = false;
@@ -52,8 +47,9 @@ export class LightningDeposits {
     const deposit = this.store.get(id);
     if (!deposit || deposit.owner !== owner) throw new Error("Deposit not found.");
     if (!this.store.admit(id, owner)) {
-      if (deposit.state === "quoted" && deposit.created < Date.now() - DEPOSIT_QUOTE_TTL_MS)
-        this.store.cancelQuote(id, owner);
+      // admit refuses a quoted row only after it expires, and cancelQuote changes only a
+      // quoted row, so a deposit in any other state stays as it is.
+      this.store.cancelQuote(id, owner);
       return this.store.get(id)!;
     }
     try {
@@ -142,7 +138,8 @@ export function hasSettlementTransfer(tx: unknown, destination: string, expected
   ];
   let received = 0n;
   for (const raw of instructions) {
-    if (typeof raw !== "object" || raw === null) continue;
+    // Any other primitive has none of the fields below, so the next check skips it.
+    if (!raw) continue;
     const ix = raw as {
       program?: string;
       programId?: { toString(): string };

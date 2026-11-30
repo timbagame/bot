@@ -388,7 +388,21 @@ test("only counts parsed native transfers with positive whole lamports", () => {
   expect(hasSettlementTransfer(null, destination, 7n)).toBe(false);
   expect(hasSettlementTransfer(inner([valid]), destination, 0n)).toBe(false);
   expect(hasSettlementTransfer(inner([valid]), destination, 7n)).toBe(true);
-  expect(hasSettlementTransfer(inner([null, {}, valid]), destination, 7n)).toBe(true);
+  expect(
+    hasSettlementTransfer(
+      inner([null, undefined, 0, "", 7, "7", true, {}, valid]),
+      destination,
+      7n,
+    ),
+  ).toBe(true);
+  // A number above the safe integer limit is not exact, so it never counts.
+  expect(
+    hasSettlementTransfer(
+      inner([{ ...valid, parsed: { type: "transfer", info: { destination, lamports: 2 ** 60 } } }]),
+      destination,
+      1n,
+    ),
+  ).toBe(false);
   expect(
     hasSettlementTransfer(
       inner([

@@ -91,6 +91,25 @@ describe("LightningDeposits.create", () => {
     expect(db.get(deposit.id)?.state).toBe("expired");
   });
 
+  test.each(["creating", "unknown", "active", "failed", "expired"] as const)(
+    "a %s deposit is not changed or sent to the provider again",
+    async (state) => {
+      const db = store();
+      let created = 0;
+      const service = serviceWith(db, {
+        create: async () => {
+          created++;
+          return order();
+        },
+      });
+      const deposit = await service.quote("1", destination, "10000");
+      db.update(deposit.id, state);
+
+      expect((await service.create(deposit.id, "1")).state).toBe(state);
+      expect(created).toBe(0);
+    },
+  );
+
   test("an invoice for the wrong amount is kept for recovery but never activated", async () => {
     const db = store();
     const service = serviceWith(db, {
