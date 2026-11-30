@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedRanges, instrumentRanges, inScope, lived, partRanges, readGit } from "./mutants";
+import {
+  changedRanges,
+  instrumentRanges,
+  inScope,
+  lived,
+  partRanges,
+  readGit,
+  writeMutationOutputs,
+} from "./mutants";
 
 const scope = {
   roots: ["src"],
@@ -11,6 +19,33 @@ const scope = {
 };
 
 describe("mutants", () => {
+  test("keeps each complete report beside its own tally when a second scope is run", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mutants-outputs-"));
+    try {
+      const changed = join(dir, "build", "mutants");
+      const trial = join(dir, "build", "mutants-part");
+      const changedReport = '{"files":{"src/changed.ts":{"mutants":[]}}}\n';
+      const trialReport = '{"files":{"src/trial.ts":{"mutants":[]}}}\n';
+
+      writeMutationOutputs(changed, ["changed fixture"], "3 of 4", changedReport);
+      writeMutationOutputs(trial, ["trial fixture"], "1 of 2", trialReport);
+
+      expect(readFileSync(join(changed, "mutation.json"), "utf8")).toBe(changedReport);
+      expect(readFileSync(join(changed, "lived.txt"), "utf8")).toBe("changed fixture\n");
+      expect(readFileSync(join(changed, "tally.txt"), "utf8")).toBe("3 of 4\n");
+      expect(readFileSync(join(trial, "mutation.json"), "utf8")).toBe(trialReport);
+      expect(readFileSync(join(trial, "lived.txt"), "utf8")).toBe("trial fixture\n");
+      expect(readFileSync(join(trial, "tally.txt"), "utf8")).toBe("1 of 2\n");
+
+      writeMutationOutputs(changed, [], "0 of 0", undefined);
+      expect(existsSync(join(changed, "mutation.json"))).toBe(false);
+      expect(readFileSync(join(changed, "tally.txt"), "utf8")).toBe("0 of 0\n");
+      expect(readFileSync(join(trial, "mutation.json"), "utf8")).toBe(trialReport);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("only source the coverage gate counts is mutated", () => {
     expect(inScope("src/bot.ts", scope)).toBe(true);
     expect(inScope("src/utils/amount.ts", scope)).toBe(true);
