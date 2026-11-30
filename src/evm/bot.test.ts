@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
 import { registerEvmBot, gameCallback } from "./bot";
+import type { EvmAction } from "./store";
 
 const address = `0x${"11".repeat(20)}` as Address;
 const tokenAddress = `0x${"22".repeat(20)}` as Address;
@@ -907,7 +908,7 @@ describe("EVM refresh loop", () => {
     expect((step.mock.calls[0] as any[])[0].id).toBe("timer");
   });
 
-  const addAction = (overrides: Record<string, unknown>) =>
+  const addAction = (overrides: Partial<EvmAction>) =>
     h.store.add({
       id: crypto.randomUUID(),
       user: "1",
@@ -919,7 +920,7 @@ describe("EVM refresh loop", () => {
       raw: null,
       hash: null,
       ...overrides,
-    } as any);
+    });
 
   test("stale unsigned actions fail and every outcome is announced once", async () => {
     const step = spyOn(h.runtime.service, "step").mockRejectedValue(new Error("rpc"));
@@ -928,19 +929,73 @@ describe("EVM refresh loop", () => {
     addAction({ id: "create", user: "3", kind: "create", phase: "failed" });
     addAction({ id: "withdraw-done", user: "4", kind: "withdraw", phase: "done", hash: "0xab" });
     addAction({ id: "withdraw-failed", user: "5", kind: "withdraw", phase: "failed" });
+    addAction({ id: "join-done", user: "6", kind: "join", phase: "done" });
+    addAction({ id: "create-done", user: "7", kind: "create", phase: "done" });
 
     await h.runtime.refresh();
 
     expect(h.store.action("old")!.phase).toBe("failed");
     expect(h.store.action("fresh")!.phase).toBe("new");
     const edits = h.calls.filter((c) => c.method === "editMessageText").map((c) => c.payload.text);
-    expect(edits).toContain("Game creation failed. Check your Anvil wallet balance.");
-    expect(edits).toContain("Withdrawal confirmed on Anvil. Transaction: 0xab");
-    expect(edits).toContain("Withdrawal failed. Check your token and ETH balances.");
-    expect(h.replies()).toContain(
+    expect(edits.sort()).toEqual([
+      "Game creation failed. Check your Anvil wallet balance.",
+      "Withdrawal confirmed on Anvil. Transaction: 0xab",
+      "Withdrawal failed. Check your token and ETH balances.",
+    ]);
+    expect(h.replies()).toEqual([
       "Your Anvil join could not complete. Use /balance to check your wallet and try the game button again.",
-    );
+    ]);
     expect(h.store.unnotified()).toHaveLength(0);
+    const telegramCalls = h.calls.length;
+    await h.runtime.refresh();
+    expect(h.calls).toHaveLength(telegramCalls);
+    step.mockRestore();
+  });
+
+  test("failed unsigned actions expire only after two minutes and signed actions stay pending", async () => {
+    const now = 1_700_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    const step = spyOn(h.runtime.service, "step").mockRejectedValue(new Error("RPC offline"));
+    try {
+      addAction({ id: "known-boundary", body: JSON.stringify({ createdAt: now - 120_000 }) });
+      addAction({ id: "expired", user: "2", body: JSON.stringify({ createdAt: now - 120_001 }) });
+      addAction({
+        id: "signed",
+        user: "3",
+        body: JSON.stringify({ createdAt: now - 120_001 }),
+        phase: "transaction",
+        raw: "0x12",
+        hash: "0x34",
+      });
+
+      await h.runtime.refresh();
+
+      expect(h.store.action("known-boundary")).toMatchObject({ phase: "new" });
+      expect(h.store.action("expired")).toMatchObject({ phase: "failed" });
+      expect(h.store.action("signed")).toMatchObject({
+        phase: "transaction",
+        raw: "0x12",
+        hash: "0x34",
+      });
+    } finally {
+      step.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  test("does not run another refresh while one is in flight or after stop", async () => {
+    addAction({ id: "in-flight" });
+    const rpc = Promise.withResolvers<void>();
+    const step = spyOn(h.runtime.service, "step").mockReturnValue(rpc.promise);
+    const first = h.runtime.refresh();
+    const duplicate = h.runtime.refresh();
+    rpc.resolve();
+    await Promise.all([first, duplicate]);
+
+    expect(step).toHaveBeenCalledTimes(1);
+    h.runtime.stop();
+    await h.runtime.refresh();
+    expect(step).toHaveBeenCalledTimes(1);
     step.mockRestore();
   });
 
@@ -958,10 +1013,24 @@ describe("EVM refresh loop", () => {
     expect(h.store.unnotified()).toHaveLength(0);
 
     addAction({ id: "transient", user: "2", phase: "failed" });
+    h.failApi(
+      new GrammyError(
+        "Rate limited",
+        { ok: false, error_code: 429, description: "Too Many Requests" },
+        "sendMessage",
+        {},
+      ),
+    );
+    await h.runtime.refresh();
+    expect(h.store.unnotified().map((row) => row.id)).toEqual(["transient"]);
     h.failApi(new Error("network"));
     await h.runtime.refresh();
     expect(h.store.unnotified().map((row) => row.id)).toEqual(["transient"]);
     h.failApi(undefined);
+    const retryCount = h.replies().length;
+    await h.runtime.refresh();
+    expect(h.replies()).toHaveLength(retryCount + 1);
+    expect(h.store.unnotified()).toHaveLength(0);
   });
 
   test("game messages are rendered, deferred when unchanged and show winners", async () => {
