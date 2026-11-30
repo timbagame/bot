@@ -217,12 +217,14 @@ const NON_GAME_CALLBACK_PREFIXES = [
   "games_tab:",
   "games_refresh:",
   "buy_alert_",
-  // EVM network, token, chain choice and wallet buttons (src/evm/bot.ts). The EVM handlers
-  // are registered after this handler, so it must pass these on.
+  // EVM network, token, chain choice, wallet, withdrawal and game buttons (src/evm/bot.ts).
+  // The EVM handlers are registered after this handler, so it must pass these on. EVM game
+  // ids are base64url, which can contain "_".
   "game_network",
   "game_token:",
   "game_choice:",
   "evm_wallet_",
+  "evm:",
 ] as const;
 
 const shouldSkipGenericGameCallback = (callbackData: string): boolean => {
