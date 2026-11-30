@@ -219,6 +219,25 @@ test.each([
   expect(await manager.getSingleTransactionLamports()).toBe(expected);
 });
 
+test.each([
+  [0n, 79],
+  [100n, 205],
+  [9_007_199_254_740_993n, 79],
+] as const)(
+  "scales the fallback base fee, not the RPC fee, when the RPC returns %p",
+  async (fee, expected) => {
+    // A multiplier and an extra fee make the scaled fallback (37 * 2 + 5) differ from the
+    // plain fallback that an unusable budget gets.
+    const { connection } = connectionFor(fee);
+    const manager = FeeBudgetManager.createForTest(connection, {
+      fallbackSingleTxLamports: 37,
+      singleTxMultiplier: 2,
+      singleTxExtraLamports: 5,
+    });
+    expect(await manager.getSingleTransactionLamports()).toBe(expected);
+  },
+);
+
 test("falls back if a valid base fee overflows when the safety multiplier is applied", async () => {
   const { connection } = connectionFor(9_007_199_254_740_991n);
   const manager = FeeBudgetManager.createForTest(connection, {
