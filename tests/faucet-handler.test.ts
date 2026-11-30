@@ -601,6 +601,7 @@ describe("faucet handler", () => {
       expect(harness.transferSenders).toEqual([]);
       expect(db.getFaucet(1)?.status).toBe("active");
       expect(db.getClaim(1, 20n)?.status).toBe("failed");
+      expect(db.getClaim(1, 20n)?.last_error).toBe("Wallet returned an invalid raw balance");
       expect(harness.replies.at(-1)?.text).toContain("Could not verify the faucet balance");
     },
   );
