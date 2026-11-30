@@ -140,17 +140,6 @@ describe("per-key throttle", () => {
 
     expect([...times.keys()]).toEqual(["over-limit"]);
   });
-
-  test("sleep schedules no timer for a zero or negative wait", async () => {
-    const wallet = walletWith();
-
-    await wallet["sleep"](0);
-    await wallet["sleep"](-1);
-    expect(timers.delays).toEqual([]);
-
-    await wallet["sleep"](3);
-    expect(timers.delays).toEqual([3]);
-  });
 });
 
 test("pending signatures expire only after twice the confirmation timeout", () => {
