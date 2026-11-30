@@ -7,7 +7,7 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from "#solana";
-import { WalletManager } from "../src/utils/wallet";
+import { TransactionOutcomeUnknownError, WalletManager } from "../src/utils/wallet";
 import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
@@ -137,6 +137,54 @@ test("keeps the first status at zero milliseconds when a later poll confirms", a
     clock.restore();
   }
 });
+
+test.each(["finalized", null] as const)(
+  "distinguishes the final status %p from an absent status throughout confirmation",
+  async (finalStatus) => {
+    const context = { slot: 1n };
+    const historyLookups: Array<boolean | undefined> = [];
+    const wallet = walletWith({
+      getSignatureStatuses: async (_signatures, config) => {
+        historyLookups.push(config?.searchTransactionHistory);
+        if (historyLookups.length > 2) throw new Error("Unexpected third status lookup");
+        const status =
+          historyLookups.length === 2 && finalStatus
+            ? { slot: 1n, confirmations: null, err: null, confirmationStatus: finalStatus }
+            : null;
+        return { context, value: [status] };
+      },
+      getTransaction: async () => null,
+      getSignatureStatus: async () => ({ context, value: null }),
+    });
+    Object.defineProperty(wallet, "confirmationTimeoutMs", { value: 400 });
+    const clock = useWalletConfirmationClock(wallet);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = withinTestDeadline(
+        wallet.confirmTransaction(signature),
+        "final wallet status",
+      );
+      if (finalStatus) {
+        await expect(result).resolves.toBeUndefined();
+        expect(log.mock.calls.at(-1)).toEqual([
+          `✅ Transaction ${signature} confirmed on final check (polls=1, history=not-used, firstStatus=400ms, networkRetries=0)`,
+        ]);
+      } else {
+        await expect(result).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+        expect(error.mock.calls).toContainEqual([
+          `⏰ Transaction confirmation timeout for ${signature} after 400ms (1 polls, history=not-used, firstStatus=none, networkRetries=0, postTimeoutProbe=missing)`,
+        ]);
+      }
+      expect(historyLookups).toEqual([undefined, true]);
+      expect(clock.delays).toEqual([400]);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+      clock.restore();
+    }
+  },
+);
 
 test("missing status responses remain unknown until the history lookup confirms", async () => {
   const context = { slot: 1n };
