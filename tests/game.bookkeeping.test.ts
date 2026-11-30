@@ -27,6 +27,15 @@ describe("game module helpers", () => {
     expect(coerceLamportValue(value)).toBe(9n);
   });
 
+  test("toNumber must give a finite number", () => {
+    const read = (result: unknown) =>
+      coerceLamportValue(Object.assign(Object.create(null) as object, { toNumber: () => result }));
+    // Math.trunc would turn this text into 5, but text is not a number.
+    expect(read("5")).toBeNull();
+    expect(read(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(read(Number.NaN)).toBeNull();
+  });
+
   test("only error messages, strings, causes and logs mark a definitive creation failure", () => {
     expect(isDefinitiveGameCreationFailure(new Error("Simulation failed"))).toBe(true);
     // A plain object is not an Error, so its message is not read.

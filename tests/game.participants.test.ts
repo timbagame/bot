@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
 import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
@@ -376,7 +376,11 @@ describe("GameManager recoverParticipantsFromChain", () => {
 
   test("returns nothing when every on-chain participant is already known", async () => {
     const known = await freshKey();
-    const gm = makeManager(undefined, { getPlayerPublicKey: () => known.toBase58() });
+    const getAllPlayerMappings = mock(() => []);
+    const gm = makeManager(undefined, {
+      getPlayerPublicKey: () => known.toBase58(),
+      getAllPlayerMappings,
+    });
 
     const result = gm.recoverParticipantsFromChain(
       GAME_PDA,
@@ -385,6 +389,9 @@ describe("GameManager recoverParticipantsFromChain", () => {
     );
 
     expect(result).toEqual({ recovered: [], unmatchedParticipants: [] });
+    // With nothing left to match, no mapping is loaded and no match warning is printed.
+    expect(getAllPlayerMappings).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("ignores known ids without a stored key or with a corrupt key", async () => {

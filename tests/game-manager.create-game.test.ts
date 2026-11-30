@@ -1,5 +1,5 @@
 import { useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
-import { describe, test, expect, vi } from "bun:test";
+import { describe, test, expect, mock, vi } from "bun:test";
 import {
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
@@ -16,7 +16,9 @@ import {
   MAX_GAMES_PER_CREATOR_WINDOW,
   WSOL_MINT,
 } from "../src/utils/constants";
+import * as contractIdl from "../src/utils/contract-idl";
 import { contractCapabilities } from "../src/utils/contract-idl";
+import { getContractCapabilities } from "@timbagame/protocol/contracts";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import type { ChallengedPlayer } from "../src/utils/game-database";
 
@@ -830,7 +832,7 @@ describe("GameManager.createGame", () => {
     expect(wsolBalance).toBeGreaterThanOrEqual(800_000);
   });
 
-  test("happy path saves game and auto-joins creator", async () => {
+  const runHappyPath = async () => {
     resetGM();
     let signingCalls = 0;
     let sendCalls = 0;
@@ -991,6 +993,26 @@ describe("GameManager.createGame", () => {
 
     // restore
     (PDAManager as any).getGamePDA = original;
+  };
+
+  test("happy path saves game and auto-joins creator", runHappyPath);
+
+  test("happy path on the other contract version", async () => {
+    // One Stryker run uses one contract version, so this test also runs the other one.
+    const real = { ...contractIdl };
+    const other = real.contractVersion === "0.3.0" ? "0.2.0" : "0.3.0";
+    mock.module("../src/utils/contract-idl", () => ({
+      ...real,
+      contractVersion: other,
+      contractCapabilities: getContractCapabilities(other),
+    }));
+    try {
+      expect(contractCapabilities).toEqual(getContractCapabilities(other));
+      await runHappyPath();
+    } finally {
+      mock.module("../src/utils/contract-idl", () => real);
+    }
+    expect(contractCapabilities).toEqual(real.contractCapabilities);
   });
 
   test.each(["RPC timeout", "Account does not exist", "unavailable", "mismatch"])(

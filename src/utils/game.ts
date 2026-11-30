@@ -389,11 +389,9 @@ const coerceLamportValue = (value: unknown): bigint | null => {
       }
     }
 
-    // Stryker disable next-line ConditionalExpression: a missing toNumber throws in the try below, and the catch returns the same null.
     if (typeof candidate.toNumber === "function") {
       try {
         const asNumber = candidate.toNumber();
-        // Stryker disable next-line ConditionalExpression: BigInt throws for a value that is not finite, and the catch returns the same null.
         if (Number.isFinite(asNumber)) {
           return BigInt(Math.trunc(asNumber));
         }
@@ -828,9 +826,15 @@ export class GameManager {
     // signature) when a newer refresh request was already registered. Preserve
     // missing fields without allowing the older request to overwrite newer data.
     const enriched = { ...currentCompletion };
-    enriched.winnerAddress ??= request.winnerAddress;
-    enriched.totalPot ??= request.totalPot;
-    enriched.winnerSignature ??= request.winnerSignature;
+    if (enriched.winnerAddress === undefined && request.winnerAddress !== undefined) {
+      enriched.winnerAddress = request.winnerAddress;
+    }
+    if (enriched.totalPot === undefined && request.totalPot !== undefined) {
+      enriched.totalPot = request.totalPot;
+    }
+    if (enriched.winnerSignature === undefined && request.winnerSignature !== undefined) {
+      enriched.winnerSignature = request.winnerSignature;
+    }
     this.gameMessageCompletionMetadata.set(gameAddress, enriched);
   }
 
@@ -1712,7 +1716,6 @@ export class GameManager {
       if (!playerKeyStr) {
         playerKeyStr = this.gameDb.getPlayerPublicKey?.(telegramId) ?? null;
       }
-      // Stryker disable next-line ConditionalExpression,BlockStatement: new PublicKey(null) throws, and the catch below skips the participant the same way.
       if (!playerKeyStr) {
         continue;
       }
@@ -1776,7 +1779,6 @@ export class GameManager {
 
     for (const telegramId of knownTelegramIds) {
       const publicKey = this.gameDb.getPlayerPublicKey(telegramId);
-      // Stryker disable next-line ConditionalExpression,BlockStatement: new PublicKey(null) throws, and the catch below skips the mapping the same way.
       if (!publicKey) {
         continue;
       }
@@ -1789,7 +1791,6 @@ export class GameManager {
     }
 
     const initialUnmatched = unmatchedParticipants.size;
-    // Stryker disable next-line ConditionalExpression,BlockStatement: with nothing unmatched the loop below stops at once and the same empty result comes back; this return only skips loading every mapping.
     if (initialUnmatched === 0) {
       return { recovered: [], unmatchedParticipants: [] };
     }
@@ -4825,8 +4826,7 @@ export class GameManager {
         .instruction();
 
       const vaultSetupInstructions = contractCapabilities.gameTokenAccount
-        ? // Stryker disable next-line ArrayDeclaration: Stryker runs only contract 0.3.0, which takes the other branch. The 0.2.0 test run builds and sends this empty setup.
-          []
+        ? []
         : [
             createAssociatedTokenAccountIdempotentInstruction(
               playerKp.publicKey,

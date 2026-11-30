@@ -97,6 +97,42 @@ describe("GameManager message update bookkeeping", () => {
     });
   });
 
+  test("an older completion keeps a null field of a newer completion", () => {
+    const gm = makeManager();
+    // updateGameMessageFromData passes a null winner for a completed game without one.
+    gm.rememberGameMessageUpdateRequest(GAME, 5, {
+      status: "Completed",
+      winnerAddress: null,
+      totalPot: null,
+      winnerSignature: null,
+    });
+    gm.rememberGameMessageUpdateRequest(GAME, 2, {
+      status: "Completed",
+      winnerAddress: "winner-old",
+      totalPot: 7,
+      winnerSignature: "sig-old",
+    });
+
+    expect(gm.gameMessageCompletionMetadata.get(GAME)).toEqual({
+      status: "Completed",
+      generation: 5,
+      winnerAddress: null,
+      totalPot: null,
+      winnerSignature: null,
+    });
+  });
+
+  test("an older completion without fields adds no empty fields", () => {
+    const gm = makeManager();
+    gm.rememberGameMessageUpdateRequest(GAME, 5, { status: "Completed" });
+    gm.rememberGameMessageUpdateRequest(GAME, 2, { status: "Completed" });
+
+    expect(gm.gameMessageCompletionMetadata.get(GAME)).toStrictEqual({
+      status: "Completed",
+      generation: 5,
+    });
+  });
+
   test("isSupersededActiveGameMessageUpdate without a generation is never superseded", () => {
     const gm = makeManager();
     expect(gm.isSupersededActiveGameMessageUpdate(GAME, { status: "Active" })).toBe(false);
