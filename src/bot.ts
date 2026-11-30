@@ -1057,7 +1057,6 @@ type ResolvedTradeAsset = {
   mint: string;
   decimals: number;
   tokenBalance?: TradeTokenBalanceSnapshot;
-  applySolFeeBuffer?: boolean;
   metadata?: Record<string, unknown>;
 };
 
@@ -1092,10 +1091,6 @@ type PrepareTokenTradeQuoteParams = {
     context: PreparedTradeQuoteContext,
   ) => InlineKeyboard;
   onError: (error: unknown) => Promise<void> | void;
-  summaryExtras?: (
-    context: PreparedTradeQuoteContext,
-  ) => Partial<Omit<TradeConfirmationParams, "quote">>;
-  quoteErrorMessage?: string;
 };
 
 const prepareTokenTradeQuote = async ({
@@ -1108,8 +1103,6 @@ const prepareTokenTradeQuote = async ({
   cacheQuote,
   buildConfirmationKeyboard,
   onError,
-  summaryExtras,
-  quoteErrorMessage,
 }: PrepareTokenTradeQuoteParams) => {
   const snapshot = await getCachedWalletData(telegramId);
   const factoryContext: TradeAssetFactoryContext = { telegramId, ...snapshot };
@@ -1119,40 +1112,34 @@ const prepareTokenTradeQuote = async ({
     Promise.resolve(outputFactory(factoryContext)),
   ]);
 
+  const inputIsSol = inputAsset.ticker === "SOL";
   const outputIsSol = outputAsset.ticker === "SOL";
 
   const referralConfig = getReferralConfig();
 
-  let shouldApplySolFeeBuffer = inputAsset.applySolFeeBuffer ?? inputAsset.ticker === "SOL";
-
-  // If SOL referral and we know an admin payer will cover gas (either registry says so or user picked MAX which we will force to admin payer), drop the buffer.
-  if (shouldApplySolFeeBuffer && inputAsset.ticker === "SOL") {
-    if (shouldSkipSolFeeBuffer(inputAsset, outputAsset.ticker, amountInput, referralConfig)) {
-      shouldApplySolFeeBuffer = false;
-    }
-  }
+  // Only a SOL input keeps a fee buffer. If an admin payer will cover gas (either registry says so or user picked MAX which we will force to admin payer), drop the buffer.
+  let shouldApplySolFeeBuffer =
+    inputIsSol &&
+    !shouldSkipSolFeeBuffer(inputAsset, outputAsset.ticker, amountInput, referralConfig);
 
   const userKeypair = await wallet.getKeyPair(telegramId);
 
-  // Only SOL inputs ever request the fee buffer (see the input factories).
+  // A SOL input reserves its own fee buffer. Any other input must leave the Jupiter minimum of SOL.
   let solFeeBufferLamports: number | undefined;
   if (shouldApplySolFeeBuffer) {
     solFeeBufferLamports = await resolveSolInputFeeBufferLamports(
       userKeypair.publicKey,
       snapshot.solBalance,
     );
-  }
-
-  if (solFeeBufferLamports === undefined && referralConfig && inputAsset.ticker !== "SOL") {
+  } else if (!inputIsSol) {
     solFeeBufferLamports = JUPITER_MIN_SOL_BALANCE_LAMPORTS;
   }
-
-  const shouldProbeGasless = shouldApplySolFeeBuffer && inputAsset.ticker === "SOL";
 
   let gaslessOverride: ReturnType<typeof presentSpendAmount> | null = null;
   let gaslessInsufficientMessage: string | undefined;
 
-  if (shouldProbeGasless) {
+  // Only a SOL input with a fee buffer can go gasless.
+  if (shouldApplySolFeeBuffer) {
     const probe = presentSpendAmount({
       amount: amountInput,
       assetTicker: inputAsset.ticker,
@@ -1171,11 +1158,7 @@ const prepareTokenTradeQuote = async ({
     if (wouldLeaveBelowMinimum) {
       let solPriceUsd = 0;
       try {
-        const priceMint =
-          inputAsset.mint === "SOL" || inputAsset.ticker === "SOL" ? WSOL_MINT : inputAsset.mint;
-        const priceLookup = await getUsdPrice({
-          tokenMint: priceMint,
-        });
+        const priceLookup = await getUsdPrice({ tokenMint: WSOL_MINT });
         solPriceUsd = priceLookup?.price ?? 0;
       } catch (priceError) {
         console.warn("Failed to fetch SOL price for gasless eligibility check:", priceError);
@@ -1232,7 +1215,7 @@ const prepareTokenTradeQuote = async ({
     solFeeBufferLamports,
   });
 
-  if (referralConfig && outputIsSol) {
+  if (outputIsSol) {
     integratorConfig = await resolveAdminIntegratorConfig({
       integratorConfig,
       referralConfig,
@@ -1267,7 +1250,6 @@ const prepareTokenTradeQuote = async ({
       payDecimals: inputAsset.decimals,
       receiveToken: outputAsset.ticker,
       receiveDecimals: outputAsset.decimals,
-      ...(summaryExtras?.(preparedContext) ?? {}),
     },
     quoteFetcher: async () => {
       const integratorForQuote = prepareIntegratorForQuote(
@@ -1291,9 +1273,7 @@ const prepareTokenTradeQuote = async ({
         integratorForQuote,
       );
       if (!quote) {
-        throw new Error(
-          quoteErrorMessage ?? `Cannot get quote for ${inputAsset.ticker} → ${outputAsset.ticker}`,
-        );
+        throw new Error(`Cannot get quote for ${inputAsset.ticker} → ${outputAsset.ticker}`);
       }
       return quote;
     },
@@ -5936,7 +5916,6 @@ const showSwapQuoteAndConfirmation = async (
           mint: inputMint,
           decimals,
           tokenBalance: balanceEntry ? { balance: balanceEntry.balance } : undefined,
-          applySolFeeBuffer: fromToken === "SOL",
         };
       },
       outputFactory: async () => {
@@ -5978,7 +5957,6 @@ const showSwapQuoteAndConfirmation = async (
       onError: async (error) => {
         await respondWithMenu(ctx, await renderSwapQuoteError(error));
       },
-      quoteErrorMessage: `Cannot get quote for ${fromToken} → ${toToken}`,
     });
   } catch (error) {
     console.error("Error getting swap quote:", error);
