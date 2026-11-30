@@ -576,6 +576,157 @@ describe("unjoinPlayers edge paths", () => {
     expect(warned("Creator fallback lacks SOL for unjoin: creator broke")).toBe(true);
   });
 
+  const warnings = () => warnSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+
+  test("passes the token decimals to the fee check only when they are a number", async () => {
+    const decimals: unknown[] = [];
+    for (const value of [6, "6", undefined]) {
+      const { gm, prepareCalls } = setup({
+        wallet: { getTokenMetadata: async () => ({ decimals: value }) },
+      });
+      await gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("1", PLAYER)]);
+      decimals.push(prepareCalls[0].tokenDecimals);
+    }
+    expect(decimals).toEqual([6, 0, 0]);
+  });
+
+  test("skips the fee check and still unjoins when the game has no token mint", async () => {
+    for (const account of [{}, undefined]) {
+      const creatorKey = await Keypair.generate();
+      const { gm, prepareCalls, unjoinCalls } = setup({
+        wallet: {
+          getKeyPair: async (id: bigint) => {
+            if (id === 1n) return creatorKey;
+            throw new Error("no key");
+          },
+        },
+      });
+      const count = await gm.unjoinPlayers(pda, account, [player("2", PLAYER)], "1");
+      expect(count).toBe(1);
+      expect(prepareCalls).toEqual([]);
+      expect(unjoinCalls.map((call) => call[1])).toEqual([creatorKey]);
+    }
+  });
+
+  test("a blank Telegram ID has no signing key", async () => {
+    const requested: bigint[] = [];
+    const { gm, unjoinCalls } = setup({
+      wallet: {
+        getKeyPair: async (id: bigint) => {
+          requested.push(id);
+          return Keypair.generate();
+        },
+      },
+    });
+    const count = await gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("", PLAYER)], "");
+    expect(count).toBe(0);
+    expect(requested).toEqual([]);
+    expect(unjoinCalls).toEqual([]);
+  });
+
+  test("a successful player unjoin uses the player key once, with the database check skipped", async () => {
+    const creatorKey = await Keypair.generate();
+    const playerKey = await Keypair.generate();
+    const { gm, unjoinCalls } = setup({
+      wallet: { getKeyPair: async (id: bigint) => (id === 1n ? creatorKey : playerKey) },
+    });
+    const count = await gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("2", PLAYER)], "1");
+    expect(count).toBe(1);
+    expect(unjoinCalls).toEqual([
+      [pda, playerKey, new PublicKey(PLAYER), "2", { skipDbCheck: true }],
+    ]);
+    expect(warnings()).toEqual([]);
+  });
+
+  test("a player without fee balance is unjoined by the creator instead", async () => {
+    const creatorKey = await Keypair.generate();
+    const playerKey = await Keypair.generate();
+    const { gm, unjoinCalls, prepareCalls } = setup({
+      wallet: { getKeyPair: async (id: bigint) => (id === 1n ? creatorKey : playerKey) },
+      prepare: async (args) =>
+        args.telegramId === "2" ? { success: false, reason: "no sol." } : { success: true },
+    });
+    const count = await gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("2", PLAYER)], "1");
+    expect(count).toBe(1);
+    expect(prepareCalls.map((call) => call.telegramId)).toEqual(["2", "1"]);
+    expect(unjoinCalls).toEqual([
+      [pda, creatorKey, new PublicKey(PLAYER), "2", { skipDbCheck: true }],
+    ]);
+    expect(warnings()).toEqual([
+      `⚠️ Player ${PLAYER} lacks SOL for unjoin: no sol. Falling back to creator authority.`,
+    ]);
+  });
+
+  test("a creator without fee balance still tries with its own key", async () => {
+    const creatorKey = await Keypair.generate();
+    const { gm, unjoinCalls } = setup({
+      wallet: { getKeyPair: async () => creatorKey },
+      prepare: async () => ({ success: false, reason: "no sol." }),
+    });
+    const count = await gm.unjoinPlayers(
+      pda,
+      { tokenMint: WSOL_MINT },
+      [player("1", CREATOR, true)],
+      "1",
+    );
+    expect(count).toBe(1);
+    expect(unjoinCalls.map((call) => call[1])).toEqual([creatorKey]);
+    expect(warnings()).toEqual([
+      `⚠️ Player ${CREATOR} lacks SOL for unjoin: no sol. Attempting with remaining balance.`,
+    ]);
+  });
+
+  test("a creator whose own unjoin fails is not retried with the same authority", async () => {
+    const creatorKey = await Keypair.generate();
+    const { gm, unjoinCalls } = setup({
+      wallet: { getKeyPair: async () => creatorKey },
+      unjoin: async () => {
+        throw new Error("rpc rejected");
+      },
+    });
+    const count = await gm.unjoinPlayers(
+      pda,
+      { tokenMint: WSOL_MINT },
+      [player("1", CREATOR, true)],
+      "1",
+    );
+    expect(count).toBe(0);
+    expect(unjoinCalls).toHaveLength(1);
+  });
+
+  test("the creator fallback warns about its fee balance only when the check fails", async () => {
+    const creatorKey = await Keypair.generate();
+    const { gm, unjoinCalls } = setup({
+      wallet: {
+        getKeyPair: async (id: bigint) => {
+          if (id === 1n) return creatorKey;
+          throw new Error("no key");
+        },
+      },
+    });
+    const count = await gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("2", PLAYER)], "1");
+    expect(count).toBe(1);
+    expect(unjoinCalls).toEqual([
+      [pda, creatorKey, new PublicKey(PLAYER), "2", { skipDbCheck: true }],
+    ]);
+    expect(warnings()).toEqual([]);
+
+    const failing = setup({
+      wallet: {
+        getKeyPair: async (id: bigint) => {
+          if (id === 1n) return creatorKey;
+          throw new Error("no key");
+        },
+      },
+      prepare: async () => ({ success: false, reason: "empty." }),
+    });
+    warnSpy.mockClear();
+    await failing.gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("2", PLAYER)], "1");
+    expect(warnings()).toEqual([
+      "⚠️ Creator fallback lacks SOL for unjoin: empty. Attempting with current balance.",
+    ]);
+  });
+
   test("does not count a player when both the player and creator unjoin fail", async () => {
     const { gm, unjoinCalls } = setup({
       unjoin: async () => {
