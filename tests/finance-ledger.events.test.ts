@@ -142,6 +142,7 @@ const serviceFor = (
     referralReader?: any;
     resolveGameMint?: (game: string) => string | null;
     batchSize?: number;
+    sleep?: (milliseconds: number) => Promise<void>;
     gameTokens?: unknown[] | (() => Promise<unknown[]>);
   } = {},
 ) =>
@@ -164,6 +165,7 @@ const serviceFor = (
     {
       batchSize: options.batchSize ?? 5,
       requestDelayMs: 0,
+      sleep: options.sleep,
       now: () => 999_000,
       resolveGameMint: options.resolveGameMint,
     },
@@ -542,30 +544,65 @@ describe("backfill source handling", () => {
     expect(history.errors).toEqual(["Error: 429"]);
   });
 
-  test("a source with no more signatures is completed", async () => {
-    const history = createHistory({ ...programSource, beforeSignature: "cursor" });
+  test.each([
+    [0, 0, false],
+    [3, 2, false],
+    [3, 3, true],
+  ] as const)(
+    "an empty page keeps the cursor and reports progress with %i sources and %i complete",
+    async (total, completed, complete) => {
+      const history = createHistory(
+        { ...programSource, beforeSignature: "cursor" },
+        {
+          total,
+          completed,
+        },
+      );
+      const result = await serviceFor(history, {
+        getSignaturesForAddress: async () => [],
+        getTransaction: async () => {
+          throw new Error("An empty page has no transaction to load");
+        },
+      }).backfillNextBatch(0);
 
-    const result = await serviceFor(history, {
-      getSignaturesForAddress: async () => [],
-    }).backfillNextBatch(0);
-
-    expect(result.processedTransactions).toBe(0);
-    expect(history.advances).toEqual([[programSource.sourceKey, "cursor", true, 0]]);
-  });
+      expect(result).toEqual({
+        complete,
+        processedTransactions: 0,
+        progress: {
+          totalSources: total,
+          completedSources: completed,
+          processedTransactions: 0,
+          lastError: null,
+        },
+      });
+      expect(history.advances).toEqual([[programSource.sourceKey, "cursor", true, 0]]);
+    },
+  );
 
   test("stops at signatures older than the backfill start", async () => {
     const history = createHistory({ ...programSource, startTimeMs: 100_000 });
+    const loadedSignatures: string[] = [];
+    const delays: number[] = [];
     const connection = {
       getSignaturesForAddress: async () => [
         { signature: "new", blockTime: 150, slot: 2 },
         { signature: "old", blockTime: 50, slot: 1 },
       ],
-      getTransaction: async () => programTransaction([]),
+      getTransaction: async (signature: string) => {
+        loadedSignatures.push(signature);
+        return programTransaction([]);
+      },
     };
 
-    const result = await serviceFor(history, connection).backfillNextBatch(0);
+    const result = await serviceFor(history, connection, {
+      sleep: async (milliseconds) => {
+        delays.push(milliseconds);
+      },
+    }).backfillNextBatch(0);
 
     expect(result.processedTransactions).toBe(1);
+    expect(loadedSignatures).toEqual(["new"]);
+    expect(delays).toEqual([]);
     expect(history.advances).toEqual([
       [programSource.sourceKey, "new", false, 1],
       [programSource.sourceKey, "new", true, 0],
