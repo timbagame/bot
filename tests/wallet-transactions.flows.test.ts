@@ -265,7 +265,7 @@ describe("send flow", () => {
     for (const invalid of ["short", "0".repeat(44)]) {
       await replyToPrompt(invalid);
       expect(lastText()).toBe(
-        "❌ Invalid wallet address\n\nReply to the prompt with a Solana wallet address.",
+        "❌ Invalid wallet address format\n\nReply to the prompt with a Solana wallet address.",
       );
     }
 

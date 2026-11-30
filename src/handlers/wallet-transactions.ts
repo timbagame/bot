@@ -503,7 +503,7 @@ export const createWalletTransactionsModule = (
       userState.amountDisplay ?? (amount === "max" ? `MAX ${token}` : `${amount} ${token}`);
 
     const invalidAddress = new PromptInputError(
-      "❌ Invalid wallet address\n\nReply to the prompt with a Solana wallet address.",
+      "❌ Invalid wallet address format\n\nReply to the prompt with a Solana wallet address.",
     );
     if (address.length < 30 || address.length > 50) {
       throw invalidAddress;

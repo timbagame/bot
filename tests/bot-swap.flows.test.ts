@@ -337,7 +337,7 @@ describe("refused custom swap amounts", () => {
   ])("a %s amount the swap refuses keeps the prompt open for the next reply", async (from, to) => {
     await at(`swap_amount_${from}_${to}_CUSTOM`);
     const prompt = lastText();
-    const refusals: string[] = [];
+    const refusals: (string | undefined)[] = [];
     for (const invalid of ["abc", "150%", "1e2", "999999"]) {
       await replyToPrompt(invalid);
       refusals.push(lastText());
