@@ -440,7 +440,6 @@ export class GameDatabase extends BaseDatabase {
       "getting game participant addresses",
     );
 
-    // Stryker disable next-line ConditionalExpression,BlockStatement: JSON.parse of a missing list throws or gives null, and the code below returns [] for both.
     if (!game?.participant_addresses) {
       return [];
     }
@@ -677,7 +676,6 @@ export class GameDatabase extends BaseDatabase {
       "getting expiring games",
     );
 
-    // Stryker disable next-line EqualityOperator: at exactly the limit, the fallback asks for LIMIT 0 and adds nothing.
     if (expiring.length >= limit) {
       return expiring;
     }
@@ -1048,7 +1046,6 @@ export class GameDatabase extends BaseDatabase {
     const current = this.getPendingGameCreation(gameAddress);
     if (
       !current ||
-      // Stryker disable next-line ConditionalExpression: the UPDATE WHERE checks the signature again, so a mismatch still changes 0 rows and returns false.
       current.transaction_signature !== expectedSignature ||
       replacement.signature === expectedSignature
     )
@@ -1274,8 +1271,7 @@ export class GameDatabase extends BaseDatabase {
       expectedSignature?: string;
     } = {},
   ): boolean {
-    // Stryker disable next-line ConditionalExpression: SQLite treats an empty IN () as false, so the statement changes 0 rows and returns false anyway.
-    if (expectedStates.length === 0) return false;
+    // With no states, SQLite reads the empty IN () as false, so nothing changes and this returns false.
     const now = options.now ?? Date.now();
     const placeholders = expectedStates.map(() => "?").join(", ");
     const clearLease = options.clearSubmissionLease === true;
@@ -1315,8 +1311,7 @@ export class GameDatabase extends BaseDatabase {
     gameAddress: string,
     expectedStates: PendingGameCreationState[],
   ): boolean {
-    // Stryker disable next-line ConditionalExpression: SQLite treats an empty IN () as false, so the statement changes 0 rows and returns false anyway.
-    if (expectedStates.length === 0) return false;
+    // With no states, SQLite reads the empty IN () as false, so nothing changes and this returns false.
     const placeholders = expectedStates.map(() => "?").join(", ");
     const changes = this.run(
       `DELETE FROM pending_game_creations
@@ -1345,9 +1340,8 @@ export class GameDatabase extends BaseDatabase {
 
     const current = this.getPendingGameCreation(gameAddress);
     if (!current) return false;
-    // The state and lease checks fail fast. The UPDATE WHERE below makes the same
-    // checks on the same row, or stricter ones, so it refuses the same rows.
-    // Stryker disable ConditionalExpression,LogicalOperator,BlockStatement: the UPDATE WHERE repeats these state and lease checks.
+    // Decide from the row as read. The UPDATE WHERE below checks the state and lease
+    // again, so a row that changed after the read is refused too.
     if (current.state !== expectedState) return false;
     const currentLeaseExpiresAt =
       current.submission_lease_expires_at == null
@@ -1359,7 +1353,6 @@ export class GameDatabase extends BaseDatabase {
     ) {
       return false;
     }
-    // Stryker restore ConditionalExpression,LogicalOperator,BlockStatement
     // A confirmed row with reusable transaction/account timing evidence is a
     // normal recovery case, not an ambiguous legacy intent. Keep it on the
     // automatic path; only evidence-poor legacy-confirmed rows are eligible
@@ -1593,14 +1586,13 @@ export class GameDatabase extends BaseDatabase {
   ): void {
     const normalized =
       typeof normalizedUsername === "string" ? normalizedUsername.trim().toLowerCase() : "";
-    // Stryker disable next-line StringLiteral: any fallback that is not all digits fails the id check below the same way.
-    const trimmedId = typeof telegramId === "string" ? telegramId.trim() : "";
     const trimmedDisplay =
       typeof displayName === "string" && displayName.trim().length > 0 ? displayName.trim() : null;
 
-    if (!normalized || !/^\d+$/.test(trimmedId)) {
+    if (!normalized || typeof telegramId !== "string" || !/^\d+$/.test(telegramId.trim())) {
       return;
     }
+    const trimmedId = telegramId.trim();
 
     const save = this.db.transaction(() => {
       this.run(
@@ -1697,8 +1689,8 @@ export class GameDatabase extends BaseDatabase {
       [telegramId],
       "getting player display name",
     );
-    // Stryker disable next-line OptionalChaining: the query returns only rows with a display name.
-    const name = result?.display_name?.trim();
+    // The query returns only rows with a display name.
+    const name = result?.display_name.trim();
     return name || null;
   }
 
@@ -2235,8 +2227,7 @@ export class GameDatabase extends BaseDatabase {
       );
 
       const didUpdate = result.changes > 0;
-      // Stryker disable next-line ConditionalExpression,StringLiteral: this check only decides whether to print a debug log line.
-      if (didUpdate && (process.env["TIMBA_DEBUG"] ?? "").toLowerCase() === "true") {
+      if (didUpdate && process.env["TIMBA_DEBUG"]?.toLowerCase() === "true") {
         console.log(
           `🕐 Updated lastSlot for game ${gameAddress} to ${lastSlot} (timestamp: ${timestamp})`,
         );
@@ -2617,12 +2608,7 @@ export class GameDatabase extends BaseDatabase {
         .map((row: any) => String(row.telegram_id).trim())
         .filter((id: string) => id.length > 0);
 
-      // Without member ids, both queries below use IN () and return no rows.
-      // Stryker disable next-line ConditionalExpression,BlockStatement: the result is [] either way.
-      if (chatMemberIds.length === 0) {
-        return [];
-      }
-
+      // Without member ids, each query below reads an empty IN () as false and returns no rows.
       // Step 2: Get GLOBAL stats for these players (no chat_id filter on games)
       const memberPlaceholders = chatMemberIds.map(() => "?").join(",");
       const aggregateRows = this.all<any>(
@@ -2723,12 +2709,7 @@ export class GameDatabase extends BaseDatabase {
         "getting leaderboard aggregate stats (global for chat members)",
       );
 
-      // Without rows, the net amount query uses IN () and the result is [].
-      // Stryker disable next-line ConditionalExpression,BlockStatement: the result is [] either way.
-      if (aggregateRows.length === 0) {
-        return [];
-      }
-
+      // Without rows, the net amount query reads an empty IN () as false, and the result is [].
       // The aggregate query keeps only the member ids above, which are trimmed and not empty.
       const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
 
@@ -2961,14 +2942,8 @@ export class GameDatabase extends BaseDatabase {
         "getting global leaderboard aggregate stats",
       );
 
-      // Without rows, the net amount query uses IN () and the result is [].
-      // Stryker disable next-line ConditionalExpression,BlockStatement: the result is [] either way.
-      if (aggregateRows.length === 0) {
-        return [];
-      }
-
-      // Each branch of the query skips a NULL id. The final map trims each id and drops a blank one,
-      // so a padded or blank id finds no net amounts, as before.
+      // Without rows, the net amount query reads an empty IN () as false, and the result is [].
+      // Each branch of the query skips a NULL id. The ids go to the next query as stored.
       const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
 
       // Second query: get per-token net amounts for each player (no chat_id filter)
@@ -3069,7 +3044,7 @@ export class GameDatabase extends BaseDatabase {
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
-        // The net amount query keeps only the ids above, which are already trimmed.
+        // The net amount query keeps only the ids above, so each key is an id as stored.
         const telegramId = String(row.telegram_id);
         const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
@@ -3081,6 +3056,8 @@ export class GameDatabase extends BaseDatabase {
 
       return aggregateRows
         .map((row: any) => {
+          // The lookup uses the trimmed id, so a padded stored id finds only the amounts of the same
+          // id stored without padding. On main the net amount query got trimmed ids, with the same result.
           const telegramId = String(row.telegram_id).trim();
           if (!telegramId) {
             return null;

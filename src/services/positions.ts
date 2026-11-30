@@ -328,26 +328,25 @@ function reduceLot(lot: TokenLot, tokenAmount: number): LotCost {
 }
 
 function addCashCost(lot: TokenLot, quoteMint: string, quoteAmount: number): void {
-  // Stryker disable next-line EqualityOperator: a zero amount adds zero cost, so `< 0` acts the same.
-  if (quoteAmount <= 0) {
-    return;
-  }
+  // A negative amount adds no cost.
+  const amount = Math.max(quoteAmount, 0);
   if (quoteMint === WSOL_MINT) {
-    lot.costSol += quoteAmount;
+    lot.costSol += amount;
     return;
   }
   if (quoteMint === USDC_MINT) {
-    lot.costUsdc += quoteAmount;
+    lot.costUsdc += amount;
     return;
   }
   if (quoteMint === USDT_MINT) {
-    lot.costUsdt += quoteAmount;
+    lot.costUsdt += amount;
   }
 }
 
 export function applyFillsToLots(fills: PositionFill[]): Map<string, TokenLot> {
   const lots = new Map<string, TokenLot>();
-  const rotatedCost = new Map<string, LotCost>();
+  // A rotate buy reads this map only by a non-empty group id.
+  const rotatedCost = new Map<string | undefined, LotCost>();
 
   for (const fill of [...fills].sort(compareFills)) {
     const lot = getOrCreateLot(lots, fill.mint, fill.ticker);
@@ -356,10 +355,7 @@ export function applyFillsToLots(fills: PositionFill[]): Map<string, TokenLot> {
 
     if (rotate && fill.side === "sell") {
       const moved = reduceLot(lot, fill.tokenAmount);
-      // Stryker disable next-line ConditionalExpression: a rotate buy reads the map only by a non-empty group id, so an entry without one is never read.
-      if (fill.groupId) {
-        rotatedCost.set(fill.groupId, moved);
-      }
+      rotatedCost.set(fill.groupId, moved);
       lot.sellCount += 1;
       continue;
     }
@@ -671,7 +667,8 @@ async function resolvePositionWork(
 ): Promise<PositionWorkCache> {
   const swapFingerprint = fingerprintSwaps(swaps);
   // Stryker disable next-line ArrayDeclaration: a text entry has no mint, so it adds no decimals and no known mint.
-  const knownTokens: KnownToken[] = [...(args.knownTokens ?? []), ...holdings];
+  const extraTokens: KnownToken[] = args.knownTokens ?? [];
+  const knownTokens: KnownToken[] = [...extraTokens, ...holdings];
   const fillKnownMints = new Set(
     // Stryker disable next-line ArrayDeclaration: a filler mint matches no swap. It can only force one more rebuild from the same swaps.
     knownTokens.flatMap((token) => (token.mint ?? token.token_mint) || []),

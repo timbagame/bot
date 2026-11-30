@@ -298,7 +298,94 @@ describe("GameDatabase pending game creation edge cases", () => {
     });
   });
 
+  describe("replaceExpiredGameCreation", () => {
+    const replacement = {
+      signature: "SIG_TWO",
+      blockhash: "FAKE_HASH",
+      lastValidBlockHeight: 10,
+      wire: "d2lyZQ==",
+    };
+
+    test("refuses when the row as read has another signature, even if the row now matches", () => {
+      db.savePendingGameCreation(pendingInput({ state: "submitted" }));
+      serveStaleSnapshotOnce({ ...stored(), transaction_signature: "SIG_OLD" });
+
+      expect(db.replaceExpiredGameCreation(GAME, "SIG_ONE", replacement, NOW)).toBe(false);
+      expect(stored()).toMatchObject({
+        transaction_signature: "SIG_ONE",
+        replacement_count: 0,
+      });
+    });
+  });
+
   describe("resolvePendingGameCreation", () => {
+    test("refuses when the row as read has another state, even if the row now matches", () => {
+      db.savePendingGameCreation(pendingInput({ state: "submitted" }));
+      serveStaleSnapshotOnce({ ...stored(), state: "prepared" });
+
+      expect(db.resolvePendingGameCreation(GAME, "submitted", "checked", "admin", NOW + 1)).toBe(
+        false,
+      );
+      expect(stored()).toMatchObject({ state: "submitted", resolved_by: null });
+    });
+
+    test.each([
+      ["a lease that is still active", NOW + 2],
+      ["a lease without an expiry time", null],
+    ])(
+      "refuses when the row as read has %s, even if the row now has no lease",
+      (_label, expiresAt) => {
+        db.savePendingGameCreation(pendingInput({ state: "submitted" }));
+        serveStaleSnapshotOnce({
+          ...stored(),
+          submission_lease_id: "lease-b",
+          submission_lease_expires_at: expiresAt,
+        });
+
+        expect(db.resolvePendingGameCreation(GAME, "submitted", "checked", "admin", NOW + 1)).toBe(
+          false,
+        );
+        expect(stored()).toMatchObject({ state: "submitted", resolved_by: null });
+      },
+    );
+
+    test("refuses a record whose lease is still active", () => {
+      db.savePendingGameCreation(pendingInput({ state: "submitted" }));
+      expect(db.claimPendingGameCreationSubmission(GAME, "lease-b", NOW + 5, NOW)).toEqual({
+        acquired: true,
+      });
+
+      expect(db.resolvePendingGameCreation(GAME, "submitted", "checked", "admin", NOW + 4)).toBe(
+        false,
+      );
+      expect(stored()).toMatchObject({ state: "submitted", submission_lease_id: "lease-b" });
+    });
+
+    test("resolves a record whose lease expires exactly now", () => {
+      db.savePendingGameCreation(pendingInput({ state: "submitted" }));
+      expect(db.claimPendingGameCreationSubmission(GAME, "lease-b", NOW + 5, NOW)).toEqual({
+        acquired: true,
+      });
+
+      expect(db.resolvePendingGameCreation(GAME, "submitted", "checked", "admin", NOW + 5)).toBe(
+        true,
+      );
+      expect(stored()).toMatchObject({
+        state: "failed",
+        submission_lease_id: null,
+        resolved_by: "admin",
+      });
+    });
+
+    test("refuses a record in another state", () => {
+      db.savePendingGameCreation(pendingInput({ state: "prepared" }));
+
+      expect(db.resolvePendingGameCreation(GAME, "submitted", "checked", "admin", NOW + 1)).toBe(
+        false,
+      );
+      expect(stored()).toMatchObject({ state: "prepared", resolved_by: null });
+    });
+
     test("resolves a submitted record that carries transaction evidence", () => {
       db.savePendingGameCreation(
         pendingInput({

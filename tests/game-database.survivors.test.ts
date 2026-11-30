@@ -288,6 +288,13 @@ describe("GameDatabase stored values and lookups", () => {
       expect(db.getPlayerTelegramId("")).toBeNull();
     });
 
+    test("an unknown player has no display name", () => {
+      db.savePlayerMapping("PK_NAMED", "47", "Fictional Named");
+
+      expect(db.getPlayerDisplayName("47")).toBe("Fictional Named");
+      expect(db.getPlayerDisplayName("48")).toBeNull();
+    });
+
     test("an unknown public key gives null", () => {
       db.savePlayerMapping("PK_KNOWN", "46");
 
@@ -406,6 +413,41 @@ describe("GameDatabase stored values and lookups", () => {
         lostAmountByToken: { MINT_A: 100 },
         netAmountByToken: { MINT_A: -100 },
       });
+    });
+  });
+
+  describe("last slot tracking", () => {
+    test("does not log an accepted update while debugging is off", () => {
+      const originalDebug = process.env["TIMBA_DEBUG"];
+      db.saveGame("G_SLOT", "1", 100, "coinflip");
+      try {
+        for (const debug of [undefined, "false"]) {
+          if (debug === undefined) delete process.env["TIMBA_DEBUG"];
+          else process.env["TIMBA_DEBUG"] = debug;
+          logSpy.mockClear();
+
+          expect(db.updateGameLastSlotWithTimestamp("G_SLOT", `slot-${debug}`, NOW)).toBe(true);
+          expect(logSpy).not.toHaveBeenCalled();
+        }
+      } finally {
+        if (originalDebug === undefined) delete process.env["TIMBA_DEBUG"];
+        else process.env["TIMBA_DEBUG"] = originalDebug;
+      }
+    });
+  });
+
+  describe("expiring games", () => {
+    test("adds games without an expiry time when fewer games than the limit expire", () => {
+      db.saveGame("G_EXPIRES", "1", 100, "coinflip", "MINT_A", "TKN", 2, 2, CHAT, 60, NOW - 1);
+      db.saveGame("G_NO_EXPIRY", "1", 100, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
+
+      expect(db.getGamesExpiringBefore(NOW, 2).map((game) => game.game_address)).toEqual([
+        "G_EXPIRES",
+        "G_NO_EXPIRY",
+      ]);
+      expect(db.getGamesExpiringBefore(NOW, 1).map((game) => game.game_address)).toEqual([
+        "G_EXPIRES",
+      ]);
     });
   });
 

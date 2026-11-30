@@ -195,8 +195,11 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     (fetchPairStats
       ? async (mint: string) => {
           const pair = await fetchPairStats(mint);
-          // Stryker disable next-line ArrayDeclaration: discovery skips a text entry, which has no pool address, just as it skips an empty list.
-          return pair ? [pair] : [];
+          if (!pair) {
+            // Stryker disable next-line ArrayDeclaration: discovery skips a text entry, which has no pool address, just as it skips an empty list.
+            return [];
+          }
+          return [pair];
         }
       : fetchDexScreenerPoolStats);
   const fetchTrades = options.fetchTrades ?? fetchGeckoTrades;
