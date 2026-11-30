@@ -436,10 +436,10 @@ describe("EvmBotService.step for new actions", () => {
   });
 
   test.each([
-    { amount: "1", recipient: token },
-    { recipient: token, native: true },
-    { amount: "1", native: true },
-  ])("refuses a withdrawal missing a required field: %p", async (body) => {
+    ["asset", { amount: "1", recipient: token }],
+    ["amount", { recipient: token, native: true }],
+    ["recipient", { amount: "1", native: true }],
+  ] as const)("refuses a withdrawal without its %s", async (_field, body) => {
     const invalid = addAction({ kind: "withdraw", body: json(body) });
     await expect(service.step(invalid)).rejects.toThrow("Invalid withdrawal");
     expect(stored(invalid.id)).toMatchObject({ phase: "new", raw: null, hash: null });
