@@ -442,13 +442,21 @@ describe("games list callbacks", () => {
 
   test("the tab handler rejects malformed data", async () => {
     const answer = mock(async () => true);
-    await botModule.__test_handleGamesTabCallback(
-      fake<Context>({
-        callbackQuery: { id: "cb", data: "games_tab:bogus" },
-        api: { answerCallbackQuery: answer },
-      }),
-    );
-    expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid request.");
+    // Another callback handler takes data with a prefix first, so only a direct call reaches the check.
+    for (const data of ["games_tab:bogus", `xgames_tab:won:0:${USER}`]) {
+      await botModule.__test_handleGamesTabCallback(
+        fake<Context>({
+          from: { id: USER, is_bot: false, first_name: "U" },
+          callbackQuery: { id: "cb", data },
+          api: { answerCallbackQuery: answer },
+        }),
+      );
+    }
+    expect(answer.mock.calls.map((call) => JSON.stringify(call))).toEqual([
+      expect.stringContaining("Invalid request."),
+      expect.stringContaining("Invalid request."),
+    ]);
+    expect(manager.getUserGamesHistory).not.toHaveBeenCalled();
   });
 
   test("refreshing reloads the first page of the 'all' tab", async () => {
@@ -569,6 +577,14 @@ describe("active and public page callbacks", () => {
         api: { answerCallbackQuery: answer },
       }),
     );
+    // Another callback handler takes data with a prefix first, so only a direct call reaches the check.
+    await botModule.__test_handleActivePageCallback(
+      fake<Context>({
+        callbackQuery: { id: "cb4", data: "xactive_page:0" },
+        chat: { id: GROUP, type: "supergroup" },
+        api: { answerCallbackQuery: answer },
+      }),
+    );
 
     expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid page request.");
     expect(JSON.stringify(answer.mock.calls[1])).toContain(
@@ -577,6 +593,7 @@ describe("active and public page callbacks", () => {
     expect(JSON.stringify(answer.mock.calls[2])).toContain(
       "Unable to determine the active-game scope.",
     );
+    expect(JSON.stringify(answer.mock.calls[3])).toContain("Invalid page request.");
   });
 
   test("public pages keep their filter and show the page", async () => {
