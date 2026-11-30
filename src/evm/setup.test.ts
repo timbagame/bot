@@ -373,6 +373,49 @@ async function toConfirm(f: ReturnType<typeof fixture>, players: string) {
   expect(f.labels()[0]).toBe("✅ Create Game");
 }
 
+function storedSetup(f: ReturnType<typeof fixture>): Setup {
+  const row = f.store.db
+    .query<{ body: string }, [string]>("SELECT body FROM setups WHERE id=?")
+    .get("1");
+  if (!row) throw new Error("Expected a saved setup");
+  return JSON.parse(row.body) as Setup;
+}
+
+test.each([
+  ["cancel_game_setup_1", "cancelled"],
+  ["back_to_players_coinflip_1", "players"],
+  ["custom_players_coinflip_1_1", "prompted"],
+  ["", "rejected"],
+] as const)("restores a saved setup with action %p", async (action, outcome) => {
+  const f = fixture();
+  await toConfirm(f, "2");
+  const original = storedSetup(f);
+  const callback = f.buttonAt(CONFIRM.create);
+  const updated = { ...original, actions: [action, ...original.actions.slice(1)] };
+  f.store.db.query("UPDATE setups SET body=? WHERE id=?").run(JSON.stringify(updated), updated.id);
+  f.restart();
+
+  await f.click(callback);
+
+  expect(f.submitted).toEqual([]);
+  if (outcome === "cancelled") {
+    expect(f.visible().text).toBe("Game setup cancelled.");
+    await f.click(callback);
+    expect(f.answers.at(-1)).toBe("This setup is unavailable.");
+  } else if (outcome === "players") {
+    expect(f.labels()).toContain("📊 Custom Players");
+    expect(storedSetup(f).screen).toBe("players");
+  } else if (outcome === "prompted") {
+    expect(f.sent.at(-1)).toBe("Reply with the maximum number of players (up to 100).");
+    expect(storedSetup(f).input).toBe("players");
+  } else {
+    expect(f.answers.at(-1)).toBe(
+      "Unable to continue. Check the amount, players and wallet balance.",
+    );
+    expect(storedSetup(f)).toEqual(updated);
+  }
+});
+
 test("cancel closes the setup and retires its buttons", async () => {
   const f = fixture();
   await f.open();
@@ -427,11 +470,7 @@ test("a saved coinflip decrement cannot lower the minimum below two players", as
   const decrease = f.buttonAt(CONFIRM.minMinus50);
 
   // Model a durable setup restored with an older menu for the same generation.
-  const row = f.store.db
-    .query<{ body: string }, [string]>("SELECT body FROM setups WHERE id=?")
-    .get("1");
-  if (!row) throw new Error("Expected a saved setup");
-  const setup = JSON.parse(row.body) as Setup;
+  const setup = storedSetup(f);
   f.store.db
     .query("UPDATE setups SET body=? WHERE id=?")
     .run(JSON.stringify({ ...setup, minPlayers: 2 }), "1");
@@ -468,6 +507,8 @@ test("custom player counts are validated and applied", async () => {
 
   await f.reply("7");
   expect(f.visible().text).toContain("Network: Anvil");
+  expect(storedSetup(f)).toMatchObject({ screen: "confirm", players: 7 });
+  f.restart();
   await f.click(f.buttonAt(CONFIRM.create));
   expect(f.submitted[0]).toMatchObject({ players: 7, minPlayers: 2 });
 });
