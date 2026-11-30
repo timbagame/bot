@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import BN from "bn.js";
 import { ChatDatabase } from "../src/utils/chat-database";
+import { fake } from "./helpers/fakes";
 import { stubInstantTimers } from "./helpers/timers";
 
 process.env.TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN ?? "TEST_TELEGRAM_TOKEN";
@@ -109,6 +110,40 @@ describe("Pending player events", async () => {
       );
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  test("a game without a legacy record still notifies the live message", async () => {
+    enableJoinAnnouncementsForTest();
+    const gameAddress = baseGameKey.toBase58();
+    let lookups = 0;
+    botModule.__test_setGameDatabase(
+      fake<ReturnType<typeof botModule.__test_getGameDatabase>>({
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+        getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+        // The target lookup runs first and finds no legacy record. The announcement reads the
+        // game again later.
+        getGame: () => (++lookups === 1 ? null : { game_type: "coinflip", chat_id: 77 }),
+        getGameMessages: () => [],
+      }),
+    );
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
+        event: makePlayerEvent(new PublicKey("So11111111111111111111111111111111111111112"), 3, 12),
+        eventName: "PlayerJoined",
+        receivedAt: Date.now(),
+      });
+      await botModule.__test_flushPendingPlayerEvents(gameAddress, "notify");
+      expect(warn.mock.calls).toEqual([]);
+      expect(log).toHaveBeenCalledWith(`📬 Flushing 1 pending player event(s) for ${gameAddress}`);
+      expect(sendCalls).toHaveLength(1);
+      expect(sendCalls[0]?.chatId).toBe(77);
+      expect(sendCalls[0]?.options?.reply_to_message_id).toBe(301);
+    } finally {
+      warn.mockRestore();
+      log.mockRestore();
     }
   });
 
