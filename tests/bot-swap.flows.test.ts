@@ -22,6 +22,7 @@ import {
 import * as priceService from "../src/utils/price-service";
 import * as pricesModule from "../src/utils/prices";
 import * as holderModule from "../src/services/buy-alerts/holder";
+import * as integratorFees from "../src/utils/integrator-fees";
 import {
   DEFAULT_TOKEN_MINT,
   INPUT_TIMEOUT_HINT,
@@ -609,6 +610,79 @@ describe("admin gas payer for swaps into SOL", () => {
     const [request, integrator] = prepareSwap.mock.calls[0] as any[];
     expect(Number(request.amount)).toBeGreaterThan(4.99 * LAMPORTS);
     expect(integrator.payerKind).toBe("admin");
+  });
+
+  test("a wallet with exactly the fee minimum pays its own gas", async () => {
+    stub(wallet, "getBalance", async () => 0.01 * LAMPORTS);
+
+    await at("swap_amount_USDC_SOL_50%");
+
+    expect((prepareSwap.mock.calls[0] as any[])[1]?.payerKind).not.toBe("admin");
+  });
+
+  test.each(["swap_amount_USDC_SOL_max", "swap_amount_SOL_SOL_50%"])(
+    "%s with enough SOL pays its own gas",
+    async (data) => {
+      await at(data);
+
+      expect((prepareSwap.mock.calls[0] as any[])[1]?.payerKind).not.toBe("admin");
+    },
+  );
+
+  describe("with a given integrator setup", () => {
+    const admin = {
+      referralAccount: "REF",
+      referralFee: 150,
+      payer: "ADMIN",
+      closeAuthority: "ADMIN",
+      payerKind: "admin" as const,
+    };
+    let integratorSpy: ReturnType<typeof spyOn>;
+    const given = (config: Record<string, unknown> | null) =>
+      integratorSpy.mockResolvedValue(config as any);
+    const integrator = () => (prepareSwap.mock.calls[0] as any[])[1];
+
+    beforeEach(() => {
+      integratorSpy = spyOn(integratorFees, "resolveIntegratorSwapParams");
+      stub(wallet, "getBalance", async () => 0.005 * LAMPORTS);
+    });
+    afterEach(() => integratorSpy.mockRestore());
+
+    test("without a setup, the admin pays with the base fee and the gas surcharge", async () => {
+      given(null);
+
+      await at("swap_amount_USDC_SOL_50%");
+
+      expect(integrator()).toMatchObject({ payerKind: "admin", referralFee: 110 });
+    });
+
+    test("without a setup, a SOL to SOL max swap still gets the admin payer", async () => {
+      given(null);
+      stub(wallet, "getBalance", async () => 5 * LAMPORTS);
+
+      await at("swap_amount_SOL_SOL_max");
+
+      expect(integrator()?.payerKind).toBe("admin");
+    });
+
+    test("a user setup adds the surcharge to its own fee", async () => {
+      given({ ...admin, payerKind: "user", payer: "USER", closeAuthority: "USER" });
+
+      await at("swap_amount_USDC_SOL_50%");
+
+      expect(integrator()).toMatchObject({ payerKind: "admin", referralFee: 160 });
+    });
+
+    test.each(["swap_amount_USDC_SOL_50%", "swap_amount_SOL_SOL_max"])(
+      "%s keeps an admin setup as it is",
+      async (data) => {
+        given(admin);
+
+        await at(data);
+
+        expect(integrator()).toEqual(admin);
+      },
+    );
   });
 });
 

@@ -800,11 +800,7 @@ describe("buildAdminIntegratorConfig funding and pricing", () => {
     }
   });
 
-  test.each([
-    ["wrapped SOL mint", WSOL_MINT, "UNKNOWN", WSOL_MINT, 100, 200, 95],
-    ["trimmed SOL ticker", "token-input", " sOl ", WSOL_MINT, 100, 200, 95],
-    ["another token", "token-input", "TOKEN", "token-input", 20, 100, 135],
-  ] as const)(
+  test.each([["another token", "token-input", "TOKEN", "token-input", 20, 100, 135]] as const)(
     "prices the %s with the correct mint and surcharge",
     async (
       _label,
@@ -917,5 +913,107 @@ describe("shouldSkipSolFeeBuffer", () => {
     const solAsset = { ticker: "SOL" } as any;
     const referral = { adminPayer: "ADMIN", adminCloseAuthority: "ADMIN" };
     expect(shouldSkipSolFeeBuffer(solAsset, "SOL", "max", referral)).toBe(true);
+  });
+});
+
+describe("buildAdminIntegratorConfig", () => {
+  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const OTHER = "So11111111111111111111111111111111111111113";
+  // 10_000_000 minimum + 2 x 2_039_280 rent + 2_000_000 priority buffer.
+  const REQUIRED = 16_078_560;
+  const prices: Record<string, number> = { [USDC]: 1, [WSOL_MINT]: 150 };
+  let restore: Array<() => void> = [];
+  let priceSpy: ReturnType<typeof vi.spyOn>;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+  let savedRent: number;
+
+  const build = (overrides: Partial<Parameters<typeof buildAdminIntegratorConfig>[0]> = {}) =>
+    buildAdminIntegratorConfig({
+      referralConfig: { referralAccount: "REF" },
+      baseFeeBps: 100,
+      tradeAmountRaw: 10_000_000_000,
+      tradeMint: USDC,
+      tradeTicker: "USDC",
+      tradeDecimals: 6,
+      solFeeBufferLamports: 20_000_000,
+      ...overrides,
+    });
+
+  beforeEach(async () => {
+    savedRent = __test_getSolWrapRentReserveLamports();
+    __test_setSolWrapRentReserveLamports(2_039_280);
+    restore = [await stubOperatorKeypair(), stubWalletConnection(REQUIRED)];
+    priceSpy = vi
+      .spyOn(priceService, "getUsdPrice")
+      .mockImplementation(async ({ tokenMint = "" }) =>
+        tokenMint in prices ? ({ price: prices[tokenMint] } as any) : null,
+      );
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    restore.forEach((undo) => undo());
+    priceSpy.mockRestore();
+    warnSpy.mockRestore();
+    __test_setSolWrapRentReserveLamports(savedRent);
+  });
+
+  test("an admin with exactly the required SOL pays, and the fee covers the gas", async () => {
+    const config = await build();
+
+    const admin = (await wallet.getOperatorKeypair()).publicKey.toBase58();
+    // $3 of gas (0.02 SOL at $150) on a $10,000 trade adds 3 bps.
+    expect(config).toEqual({
+      referralAccount: "REF",
+      referralFee: 103,
+      payer: admin,
+      closeAuthority: admin,
+      payerKind: "admin",
+      adminBalanceLamports: REQUIRED,
+      adminRequiredLamports: REQUIRED,
+    });
+    expect(priceSpy.mock.calls).toEqual([[{ tokenMint: USDC }], [{ tokenMint: WSOL_MINT }]]);
+  });
+
+  test("an admin one lamport short refuses to pay", async () => {
+    restore.push(stubWalletConnection(REQUIRED - 1));
+
+    await expect(build()).rejects.toThrow(
+      "Integrator gas payer is low on SOL. Need at least 0.01607856 to cover rent and priority fees.",
+    );
+  });
+
+  test("without a buffer, the gas is the larger SOL minimum", async () => {
+    // 0.01 SOL at $150 on a $10,000 trade adds 2 bps (rounded up from 1.5).
+    expect((await build({ solFeeBufferLamports: undefined })).referralFee).toBe(102);
+  });
+
+  test.each([
+    ["wrapped SOL", WSOL_MINT, "WSOL"],
+    ["a token named SOL", OTHER, " sol "],
+  ])("%s is priced once, at the SOL price", async (_name, tradeMint, tradeTicker) => {
+    // 100 SOL at $150 is $15,000, so $3 of gas adds 2 bps.
+    const config = await build({
+      tradeMint,
+      tradeTicker,
+      tradeAmountRaw: 100_000_000_000,
+      tradeDecimals: 9,
+    });
+
+    expect(config.referralFee).toBe(102);
+    expect(priceSpy.mock.calls).toEqual([[{ tokenMint: WSOL_MINT }]]);
+  });
+
+  test.each([
+    ["the token", OTHER, "OTHER"],
+    ["SOL", USDC, "USDC"],
+  ])("without a price for %s, the fee is the base fee", async (missing, tradeMint, tradeTicker) => {
+    if (missing === "SOL") delete prices[WSOL_MINT];
+    try {
+      expect((await build({ tradeMint, tradeTicker })).referralFee).toBe(100);
+    } finally {
+      prices[WSOL_MINT] = 150;
+    }
+    // A missing price is not a failure.
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });

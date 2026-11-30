@@ -5387,19 +5387,13 @@ const buildAdminIntegratorConfig = async ({
   let referralFeeBps = baseFeeBps;
   try {
     const tradeIsSol = tradeMint === WSOL_MINT || tradeTicker.trim().toUpperCase() === "SOL";
-    const tradePriceMint = tradeIsSol ? WSOL_MINT : tradeMint;
+    // A SOL trade needs only the SOL price.
     const [tradePriceLookup, solPriceLookup] = await Promise.all([
-      getUsdPrice({
-        tokenMint: tradePriceMint,
-      }),
+      tradeIsSol ? null : getUsdPrice({ tokenMint: tradeMint }),
       getUsdPrice({ tokenMint: WSOL_MINT }),
     ]);
-    const tradePriceUsd = tradeIsSol
-      ? (tradePriceLookup?.price ?? 0)
-      : (tradePriceLookup?.price ?? 0);
-    const solPrice = tradeIsSol
-      ? (tradePriceLookup?.price ?? solPriceLookup?.price ?? 0)
-      : (solPriceLookup?.price ?? 0);
+    const solPrice = solPriceLookup?.price ?? 0;
+    const tradePriceUsd = tradeIsSol ? solPrice : (tradePriceLookup?.price ?? 0);
     const deficitLamports =
       solFeeBufferLamports ??
       Math.max(JUPITER_MIN_SOL_BALANCE_LAMPORTS, USER_SOL_MAX_BUFFER_LAMPORTS);
