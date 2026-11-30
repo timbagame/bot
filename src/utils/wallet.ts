@@ -2962,7 +2962,6 @@ export class WalletManager {
   ): Promise<boolean> {
     const endpoints = await this.gameRecoveryEndpointsWithFallback();
     const primary = endpoints[0];
-    // Stryker disable next-line ConditionalExpression: with no endpoints, the witness search below also returns false.
     if (!primary) return false;
     // Never assume two URLs on one provider are independent witnesses.
     const witness = endpoints.find(
