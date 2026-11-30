@@ -98,13 +98,15 @@ async function join(options: Options = {}) {
     (async () => fake<JoinAccounts>({ accounts: {}, setupInstructions: [SETUP_IX] }));
   const steps = [...(options.confirm ?? [async () => "CONFIRMED"])];
   let confirmFailed = false;
+  const confirms: string[][] = [];
   gm["confirmTransactionWithRecovery"] = async (
-    _sig: string,
-    _pda: PublicKey,
-    _label: string,
-    _player: PublicKey,
+    sig: string,
+    pda: PublicKey,
+    label: string,
+    joiner: PublicKey,
     resend: () => Promise<string>,
   ) => {
+    confirms.push([sig, pda.toBase58(), label, joiner.toBase58()]);
     const step = steps.shift();
     if (!step) throw new Error("unexpected confirm");
     try {
@@ -135,7 +137,18 @@ async function join(options: Options = {}) {
     player.publicKey.toBase58(),
     { status: "pending", joinSignature: signature, lastVerifiedAt: null },
   ];
-  return { result, player, sends, resends, saved, verified, completions, reads, pending };
+  return {
+    result,
+    player,
+    sends,
+    resends,
+    saved,
+    verified,
+    completions,
+    reads,
+    pending,
+    confirms,
+  };
 }
 
 const timeout = () => async () => {
@@ -149,6 +162,10 @@ describe("join attempts", () => {
     expect(run.sends).toEqual([[[SETUP_IX, JOIN_IX], [run.player], { priorityFee: true }]]);
     expect(run.saved).toEqual([run.pending("SIG1")]);
     expect(run.verified).toEqual([{ joinSignature: "CONFIRMED" }]);
+    // "Player join" makes the recovery check that the player is recorded in the game.
+    expect(run.confirms).toEqual([
+      ["SIG1", ADDRESS, "Player join", run.player.publicKey.toBase58()],
+    ]);
   });
 
   test("a resend during confirmation saves and confirms the new signature", async () => {

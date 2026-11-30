@@ -198,6 +198,17 @@ describe("hydrateGameDataFromChain fallbacks", () => {
     expect(timings).toEqual([[GAME, now * 1000, (now + 3600) * 1000]]);
   });
 
+  test("skips the chain timing quietly when the database cannot store it", async () => {
+    const saved: unknown[][] = [];
+    const { gm } = makeManager({ db: { saveGame: (...args: unknown[]) => saved.push(args) } });
+
+    const result = await gm.ensureGameDataFromChain(GAME);
+
+    expect(result?.game_address).toBe(GAME);
+    expect(saved).toHaveLength(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
   test.each([
     ["no start time", { createdAt: 0, timeout: 3600 }],
     ["no timeout", { createdAt: 1_700_000_000, timeout: 0 }],
