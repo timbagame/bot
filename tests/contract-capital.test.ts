@@ -162,6 +162,33 @@ describe("contract capital verification failures", () => {
     );
   });
 
+  test("rejects an RPC response with fewer accounts than requested", async () => {
+    const { programId, programDataBytes } = await setup();
+    const getAccountInfo = mock<Connection["getAccountInfo"]>(async () => ({
+      owner: LOADER,
+      data: programDataBytes,
+      lamports: 1n,
+      executable: true,
+      rentEpoch: 0n,
+      space: 36n,
+    }));
+    // The answer leaves out the last target, the required oracle account.
+    const getMultipleAccountsInfo = mock<Connection["getMultipleAccountsInfo"]>(async (addresses) =>
+      addresses.slice(0, -1).map(() => ({
+        owner: LOADER,
+        data: programDataBytes,
+        lamports: 1n,
+        executable: true,
+        rentEpoch: 0n,
+        space: 36n,
+      })),
+    );
+
+    await expect(
+      getContractCapitalLamports({ getAccountInfo, getMultipleAccountsInfo }, { programId }, []),
+    ).rejects.toThrow("Unable to verify contract accounts: asked for 3, got 2");
+  });
+
   test("rejects a required account that does not exist", async () => {
     const { programId, programDataBytes } = await setup();
     const tokenMint = (await Keypair.generate()).publicKey;
@@ -239,7 +266,7 @@ describe("contract capital verification failures", () => {
     };
 
     await expect(getContractCapitalLamports(connection as any, { programId }, [])).rejects.toThrow(
-      "Unable to verify contract account 3",
+      "Unable to verify contract accounts: asked for 3, got 4",
     );
   });
 });

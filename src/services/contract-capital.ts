@@ -75,11 +75,16 @@ export async function getContractCapitalLamports(
     VERIFICATION_COMMITMENT,
   );
 
-  return accounts.reduce((total, account, index) => {
-    const expected = targets[index];
-    if (!expected) {
-      throw new Error(`Unable to verify contract account ${index}`);
-    }
+  // A short or long answer cannot verify every target, and a missing required one
+  // would make the total too low.
+  if (accounts.length !== targets.length) {
+    throw new Error(
+      `Unable to verify contract accounts: asked for ${targets.length}, got ${accounts.length}`,
+    );
+  }
+
+  return targets.reduce((total, expected, index) => {
+    const account = accounts[index];
     if (!account && !expected.required) {
       return total;
     }
