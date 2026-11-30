@@ -89,13 +89,66 @@ test.each(["confirmed", "finalized"] as const)(
       },
     });
 
-    await expect(
-      withinTestDeadline(wallet.confirmTransaction(signature), "confirmed wallet status"),
-    ).resolves.toBeUndefined();
-    expect(reads).toBe(1);
-    expect(timers.delays).toEqual([]);
+    const clock = useWalletConfirmationClock(wallet);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await expect(
+        withinTestDeadline(wallet.confirmTransaction(signature), "confirmed wallet status"),
+      ).resolves.toBeUndefined();
+      expect(reads).toBe(1);
+      expect(clock.delays).toEqual([]);
+      expect(timers.delays).toEqual([]);
+      expect(log.mock.calls.at(-1)).toEqual([
+        `✅ Transaction ${signature} confirmed in 0ms (1 polls, history=not-used, firstStatus=0ms, networkRetries=0)`,
+      ]);
+    } finally {
+      log.mockRestore();
+      clock.restore();
+    }
   },
 );
+
+test("missing status responses remain unknown until the history lookup confirms", async () => {
+  const context = { slot: 1n };
+  const responses = [
+    undefined,
+    { context },
+    { context, value: [{ slot: 1n, confirmations: 0n, err: null, confirmationStatus: null }] },
+    {
+      context,
+      value: [{ slot: 1n, confirmations: 1n, err: null, confirmationStatus: "confirmed" }],
+    },
+  ];
+  const history: Array<boolean | undefined> = [];
+  type ReadStatus = Connection["getSignatureStatuses"];
+  const wallet = walletWith({
+    getSignatureStatuses: async (_signatures, config) => {
+      if (responses.length === 0) throw new Error("Unexpected fifth status lookup");
+      history.push(config?.searchTransactionHistory);
+      // Include the incomplete values that a broken provider adapter can return.
+      return responses.shift() as Awaited<ReturnType<ReadStatus>>;
+    },
+  });
+  Object.defineProperty(wallet, "signaturePollIntervalMs", { value: 4_000 });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "wallet history confirmation"),
+    ).resolves.toBeUndefined();
+    expect(history).toEqual([undefined, undefined, true, true]);
+    expect(clock.delays).toEqual([4_000, 4_000, 4_000]);
+    expect(log.mock.calls).toContainEqual([
+      `📊 Transaction ${signature} status update (poll 3, 8000ms): unknown (0 confirmations)`,
+    ]);
+    expect(log.mock.calls.at(-1)).toEqual([
+      `✅ Transaction ${signature} confirmed in 12000ms (4 polls, history=enabled@8000ms, firstStatus=8000ms, networkRetries=0)`,
+    ]);
+  } finally {
+    log.mockRestore();
+    clock.restore();
+  }
+});
 
 test("waits once before using a confirmed post-timeout history result", async () => {
   let reads = 0;
