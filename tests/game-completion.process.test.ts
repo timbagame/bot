@@ -362,6 +362,11 @@ describe("one completion job per game", () => {
     const now = spyOn(Date, "now").mockReturnValue(1_000_000);
 
     const stuck = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
+    // A job is stale only after more than two minutes.
+    now.mockReturnValue(1_000_000 + STALE_MS);
+    expect(
+      await botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1),
+    ).toBe(false);
     now.mockReturnValue(1_000_000 + STALE_MS - 30_000);
     expect(
       await botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1),

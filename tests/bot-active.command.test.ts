@@ -119,6 +119,7 @@ describe("/active command in group chats", () => {
 
     const [text, options] = reply.mock.calls[0]!;
     expect(text).toContain("Active games (2)");
+    expect(options?.parse_mode).toBe("HTML");
     expect(text).not.toContain("#1 First Game");
     expect(text).not.toContain("#2 Second Game");
 
@@ -450,10 +451,12 @@ describe("/active command pagination", () => {
       callbackPrefix: "active_page:",
     });
 
-    const lastRow = keyboard[keyboard.length - 1]!;
-    expect(lastRow.some((btn) => btn.text === "2/3")).toBe(true);
-    expect(lastRow.some((btn) => btn.text === "Next →")).toBe(true);
-    expect(lastRow.some((btn) => btn.text === "← Prev")).toBe(true);
+    // Without a suffix, each page button holds only the prefix and the page.
+    expect(keyboard.at(-1)).toEqual([
+      { text: "← Prev", callback_data: "active_page:0" },
+      { text: "2/3", callback_data: "active_list:noop" },
+      { text: "Next →", callback_data: "active_page:2" },
+    ]);
   });
 
   test("buildActiveGamesKeyboard hides next button on last page", () => {

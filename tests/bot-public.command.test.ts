@@ -138,7 +138,8 @@ describe("/public command", () => {
     expect(reply).toHaveBeenCalledTimes(1);
 
     const [text, options] = reply.mock.calls[0]!;
-    expect(text).toContain("Active Public Games (2)");
+    // One page and no filter add nothing after the title.
+    expect(text.split("\n")[0]).toBe("🌐 Active Public Games (2)");
 
     const inlineKeyboard = options?.reply_markup?.inline_keyboard as
       InlineKeyboardButton[][] | undefined;
@@ -213,6 +214,8 @@ describe("/public command", () => {
     expect(parse(["a", "b", "c"])).toBeNull();
     expect(parse(["<b>"])).toBeNull();
     expect(parse(["X".repeat(17)])).toBeNull();
+    // Only a leading "$" is dropped, so a "$" inside the ticker makes it invalid.
+    expect(parse(["BO$NK"])).toBeNull();
   });
 
   test("encodes the filter into page callbacks within the 64-byte limit", () => {

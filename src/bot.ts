@@ -3271,18 +3271,6 @@ const replyUsageError = async (ctx: Context, message: string): Promise<void> => 
   return replyErrorToMessage(ctx, message);
 };
 
-const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string): string => {
-  const safeTicker = escapeHtml(tokenTicker);
-  const safeMint = escapeHtml(tokenMint);
-  return (
-    `✅ Default token set to ${safeTicker}\n` +
-    `🏷️ Token mint: <code>${safeMint}</code>\n\n` +
-    `All games and transactions will now use ${safeTicker} by default unless specified otherwise.`
-  );
-};
-
-export const __test_formatDefaultTokenSetMessage = formatDefaultTokenSetMessage;
-
 // ================================
 // PROGRAM SETUP
 // ================================

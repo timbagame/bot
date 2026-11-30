@@ -507,6 +507,24 @@ describe("swap menu", () => {
     expect(lastText()).toContain("💱 <b>Swap USDC</b>");
   });
 
+  test("shows the wallet address, and SOL only when the wallet holds SOL", async () => {
+    await at("cmd_swap");
+
+    expect(lastText()).toMatch(
+      /^💱 <b>Swap Tokens<\/b>\n\n<b>From Wallet:<\/b> <code>[1-9A-HJ-NP-Za-km-z]{32,44}<\/code>\n\n<b>Select token to swap FROM:<\/b>$/,
+    );
+    expect(buttons(lastMessage())[0]).toEqual({ text: "SOL (5)", data: "swap_from_SOL" });
+
+    // A new user, so the cached balance of the first one is not used.
+    stub(wallet, "getBalance", async () => 0);
+    await press("cmd_swap", { userId: USER + 100_000 });
+
+    expect(buttons(lastMessage()).map((button) => button.text)).toEqual([
+      "USDC (20)",
+      "← Back to Wallet",
+    ]);
+  });
+
   test("an empty wallet has nothing to swap", async () => {
     stub(wallet, "getBalance", async () => 0);
     stub(wallet, "getAllWalletTokenBalances", async () => []);

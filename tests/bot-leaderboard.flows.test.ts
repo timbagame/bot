@@ -107,6 +107,21 @@ describe("/leaderboard", () => {
 
     fakeDb.getLeaderboardStats.mockImplementation(() => [row("1", { totalGames: 0 })]);
     expectBoardReply(await lb(), buildEmptyLeaderboardMessage());
+    // Without players, no membership is read.
+    expect(fakeDb.getCachedMemberships).not.toHaveBeenCalled();
+  });
+
+  test("shows only the top 5 members", async () => {
+    const ids = ["1", "2", "3", "4", "5", "6"];
+    fakeDb.getLeaderboardStats.mockImplementation(() =>
+      ids.map((id, index) => row(id, { netAmountByToken: { SOL: (10 - index) * 1_000_000_000 } })),
+    );
+    fakeDb.getCachedMemberships.mockImplementation(() => new Map(ids.map((id) => [id, true])));
+
+    await lb();
+
+    expect(plain()).toContain("5. <b>@user5</b>");
+    expect(plain()).not.toContain("<b>@user6</b>");
   });
 
   test("ranks group members by net USD and caches only definitive membership answers", async () => {
@@ -226,6 +241,34 @@ describe("/globalboard", () => {
 
     fakeDb.getGlobalLeaderboardStats.mockImplementation(() => [row("1", { totalGames: 0 })]);
     expectBoardReply(await gb(), buildEmptyGlobalLeaderboardMessage());
+  });
+
+  test("values each token at its price and decimals, and shows wins, losses and win rate", async () => {
+    const NO_DECIMALS = "NoDecimals111111111111111111111111111111111";
+    const NO_METADATA = "NoMetadata111111111111111111111111111111111";
+    const ENDLESS = "EndlessPrice1111111111111111111111111111111";
+    const NEGATIVE = "NegativePrice111111111111111111111111111111";
+    const prices: Record<string, number> = { [ENDLESS]: Infinity, [NEGATIVE]: -1 };
+    priceSpy.mockImplementation(async ({ tokenMint }: { tokenMint: string }) => ({
+      price: prices[tokenMint] ?? (tokenMint === WSOL_MINT ? 100 : 0.5),
+    }));
+    stub(wallet, "getTokenMetadata", async (mint: string) =>
+      mint === NO_METADATA ? undefined : { decimals: mint === NO_DECIMALS ? null : 2 },
+    );
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(() => [
+      row("1", { netAmountByToken: { [WSOL_MINT]: 2_000_000_000 } }),
+      row("2", { netAmountByToken: { [NO_DECIMALS]: 5_000_000_000 } }),
+      row("3", { netAmountByToken: { [NO_METADATA]: 3_000_000_000 } }),
+      row("4", { netAmountByToken: { [ENDLESS]: 100, [NEGATIVE]: 100 } }),
+    ]);
+
+    await gb();
+
+    const text = plain();
+    expect(text).toContain("<b>@user1</b>\n+$200.00 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("<b>@user2</b>\n+$2.50 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("<b>@user3</b>\n+$1.50 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("<b>@user4</b>\n$0 • 3 wins • 1 loss • 75% WR");
   });
 
   test("shows only the top 5 players", async () => {

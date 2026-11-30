@@ -462,6 +462,9 @@ describe("confirming a stored swap", () => {
     ["SOL", "WSOL", "0"],
     ["WSOL", "SOL", "1.5"],
     ["SOL", "WSOL", "abc"],
+    // Only the two SOL and WSOL pairs wrap or unwrap.
+    ["WSOL", "USDC", "1500000000"],
+    ["SOL", "USDC", "1500000000"],
   ])("a %s to %s swap of %s lamports goes through the swap provider", async (from, to, raw) => {
     const wraps: unknown[] = [];
     stub(wallet, "wrapSol", async (...args: unknown[]) => {

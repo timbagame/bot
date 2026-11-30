@@ -45,7 +45,7 @@ import type { TokenManager } from "../utils/token-manager";
 import type { GameManager } from "../utils/game";
 import type { WrapCallbackHandler } from "../utils/callback-registry";
 
-const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string) => {
+export const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string) => {
   const safeTicker = escapeHtml(tokenTicker);
   const safeMint = escapeHtml(tokenMint);
   return (

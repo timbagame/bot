@@ -275,6 +275,8 @@ describe("active game list labels", () => {
     expect(joinRow("Coinflip • 10   ($1) BONK")?.[0]?.text).toBe("🎮 Join • 10 ($1)");
     expect(joinRow("Coinflip • ($150)")?.[0]?.text).toBe("🎮 Join • ($150)");
     expect(joinRow("Coinflip")?.[0]?.text).toBe("🎮 Join");
+    // Only the first ticker goes, and the space it leaves at the start is trimmed.
+    expect(joinRow("Coinflip • WIF 5 WIF")?.[0]?.text).toBe("🎮 Join • 5 WIF");
   });
 
   test("a bracket left after the tags are removed is removed too", () => {
