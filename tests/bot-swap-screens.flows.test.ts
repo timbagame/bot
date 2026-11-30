@@ -1,0 +1,272 @@
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  answers,
+  botModule,
+  buttons,
+  lastMessage,
+  lastText,
+  messageCalls,
+  press,
+  resetCalls,
+  restoreStubs,
+  stub,
+  texts,
+  useBotHarness,
+  wallet,
+} from "./helpers/bot-harness";
+import { fake } from "./helpers/fakes";
+import * as priceService from "../src/utils/price-service";
+import { WSOL_MINT } from "../src/utils/constants";
+import { clearAllInputSessions } from "../src/utils/user-state";
+import type { SwapQuote } from "../src/utils/swap/types";
+import type { SwapService } from "../src/utils/swap/service";
+import type { SwapManager } from "../src/utils/swap-manager";
+import type { TokenManager } from "../src/utils/token-manager";
+
+useBotHarness();
+
+const LAMPORTS = 1_000_000_000;
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+let USER = 451_300;
+
+let saved: ReturnType<typeof botModule.__test_getSwapManagers>;
+let savedTokens: ReturnType<typeof botModule.__test_getTokenManager>;
+let savedRent: number;
+let prepareSwap: ReturnType<typeof mock>;
+let execute: ReturnType<typeof mock>;
+let spies: Array<ReturnType<typeof spyOn>>;
+
+const quote = (overrides: Partial<SwapQuote> = {}): SwapQuote => ({
+  provider: "jupiter",
+  inputMint: WSOL_MINT,
+  outputMint: USDC,
+  inputAmount: "500000000",
+  inputAmountRaw: "500000000",
+  outputAmount: "75000000",
+  estimatedRate: 150,
+  slippage: 1,
+  inputDecimals: 9,
+  outputDecimals: 6,
+  inputTicker: "SOL",
+  ...overrides,
+});
+
+beforeEach(() => {
+  USER += 1;
+  resetCalls();
+  clearAllInputSessions();
+  spies = [
+    spyOn(console, "log").mockImplementation(() => {}),
+    spyOn(console, "warn").mockImplementation(() => {}),
+    spyOn(console, "error").mockImplementation(() => {}),
+    spyOn(priceService, "getUsdPrice").mockResolvedValue({
+      price: 150,
+      identifier: WSOL_MINT,
+      resolvedAt: 0,
+    }),
+  ];
+  saved = botModule.__test_getSwapManagers();
+  savedTokens = botModule.__test_getTokenManager();
+  savedRent = botModule.__test_getSolWrapRentReserveLamports();
+  botModule.__test_setSolWrapRentReserveLamports(2_039_280);
+  botModule.__test_resetPrepareTokenTradeQuote();
+  botModule.__test_swapQuoteRetryStore.clear();
+  prepareSwap = mock(async (): Promise<SwapQuote | null> => quote());
+  execute = mock(async (): Promise<string> => "swap-signature");
+  botModule.__test_setSwapManagers({
+    swapManager: fake<SwapManager>(),
+    swapService: fake<SwapService>({ prepareSwap, execute }),
+  });
+  botModule.__test_setTokenManager(
+    fake<TokenManager>({
+      resolveMintForTicker: async (ticker: string) =>
+        ({ SOL: WSOL_MINT, USDC, BONK })[ticker.toUpperCase()] ?? null,
+      getAllKnownTokensWithMetadata: () => [],
+      resolveSwapToken: async () => null,
+    }),
+  );
+  stub(wallet, "getBalance", async () => 5 * LAMPORTS);
+  stub(wallet, "getAllWalletTokenBalances", async () => [
+    { mint: USDC, ticker: "USDC", balance: 20_000_000, decimals: 6, rawBalance: "20000000" },
+  ]);
+  stub(wallet, "getTokenMetadata", async (mint: string) => ({ decimals: mint === USDC ? 6 : 5 }));
+});
+
+afterEach(() => {
+  botModule.__test_setTokenManager(savedTokens);
+  botModule.__test_setSwapManagers(saved);
+  botModule.__test_setSolWrapRentReserveLamports(savedRent);
+  for (const spy of spies) spy.mockRestore();
+  restoreStubs();
+  clearAllInputSessions();
+});
+
+const at = (data: string) => press(data, { userId: USER });
+
+const confirmCallback = () => {
+  const confirm = buttons(lastMessage()).find((button) => button.data.startsWith("confirm_swap_"));
+  if (!confirm) throw new Error("No confirm button on the last message");
+  return confirm.data;
+};
+
+describe("swap screens", () => {
+  test("choosing a source token shows the wallet and every target", async () => {
+    stub(wallet, "getKeyPair", async () => ({
+      publicKey: { toBase58: () => "Wallet<1>" },
+    }));
+
+    await at("swap_from_USDC");
+
+    expect(lastText()).toBe(
+      [
+        "💱 <b>Swap USDC</b>",
+        "",
+        "<b>From:</b> <code>Wallet&lt;1&gt;</code>",
+        "",
+        "<b>Select token to swap TO:</b>",
+      ].join("\n"),
+    );
+    expect(lastMessage()?.payload.parse_mode).toBe("HTML");
+    expect(buttons(lastMessage())).toEqual([
+      { text: "SOL", data: "swap_to_USDC_SOL" },
+      { text: "WSOL", data: "swap_to_USDC_WSOL" },
+      { text: "TIMBA", data: "swap_to_USDC_TIMBA" },
+      { text: "🔍 Other Token", data: "swap_to_USDC_OTHER" },
+      { text: "← Back to Swap", data: "cmd_swap" },
+    ]);
+    expect(answers()).toEqual(["Select token to receive"]);
+  });
+
+  test("a popular source token is not offered as its own target", async () => {
+    await at("swap_from_TIMBA");
+
+    expect(buttons(lastMessage()).map((button) => button.text)).toEqual([
+      "SOL",
+      "USDC",
+      "WSOL",
+      "🔍 Other Token",
+      "← Back to Swap",
+    ]);
+  });
+
+  test("the amount screen shows the source balance and the quick amounts", async () => {
+    await at("swap_to_USDC_SOL");
+
+    expect(lastText()).toBe(
+      [
+        "💱 <b>Swap Amount</b>",
+        "",
+        "<b>From:</b> USDC (20)",
+        "<b>To:</b> SOL",
+        "",
+        "<b>Select amount to swap:</b>",
+      ].join("\n"),
+    );
+    expect(buttons(lastMessage()).map((button) => button.data)).toEqual([
+      "swap_amount_USDC_SOL_25%",
+      "swap_amount_USDC_SOL_50%",
+      "swap_amount_USDC_SOL_75%",
+      "swap_amount_USDC_SOL_MAX",
+      "swap_amount_USDC_SOL_CUSTOM",
+      "swap_from_USDC",
+    ]);
+    expect(answers()).toEqual(["USDC → SOL"]);
+  });
+
+  test("a target typed in lower case is shown and quoted in upper case", async () => {
+    await at("swap_to_SOL_usdc");
+
+    expect(lastText()).toContain("<b>To:</b> USDC");
+    expect(answers()).toEqual(["SOL → USDC"]);
+  });
+
+  test("a token without a balance offers no amounts", async () => {
+    await at("swap_to_BONK_SOL");
+
+    expect(lastText()).toContain("<b>From:</b> BONK (0)");
+    expect(buttons(lastMessage()).map((button) => button.text)).toContain(
+      "❌ Insufficient balance",
+    );
+  });
+
+  test("the confirmation lists amounts, rate, provider, slippage and fee", async () => {
+    prepareSwap.mockImplementation(async () =>
+      quote({
+        slippage: 0.05,
+        integrator: null,
+        providerQuote: {
+          inputMint: WSOL_MINT,
+          inAmount: "2495000000",
+          outputMint: USDC,
+          outAmount: "75000000",
+          otherAmountThreshold: "0",
+          swapMode: "ExactIn",
+          slippageBps: 5,
+          priceImpactPct: "0",
+          routePlan: [],
+          feeBps: 25,
+        },
+      }),
+    );
+
+    await at("swap_amount_SOL_USDC_50%");
+
+    expect(texts()).toEqual([
+      "⏳ <b>Getting a quote…</b>\n\n2.495 SOL → USDC\n\n<i>This usually takes a few seconds.</i>",
+      [
+        "🔄 <b>Swap Confirmation</b>",
+        "",
+        "<b>You Pay:</b> 2.495 SOL",
+        "<b>You Receive:</b> ~75 USDC",
+        "",
+        "<b>Rate:</b> 30.0601 USDC/SOL",
+        "<b>Provider:</b> Jupiter",
+        "<b>Slippage:</b> 0.05%",
+        "<b>Fee:</b> 0.25%",
+        "",
+        "⚠️ <b>Confirm this swap?</b>",
+      ].join("\n"),
+    ]);
+    expect(messageCalls().map((call) => call.payload.parse_mode)).toEqual(["HTML", "HTML"]);
+    expect(buttons(lastMessage())).toEqual([
+      { text: "✅ Confirm Swap", data: confirmCallback() },
+      { text: "❌ Cancel", data: "swap_to_SOL_USDC" },
+    ]);
+    expect(prepareSwap.mock.calls[0]?.[0]).toMatchObject({
+      inputMint: WSOL_MINT,
+      outputMint: USDC,
+      amount: String(2_495_000_000),
+      inputDecimals: 9,
+      outputDecimals: 6,
+      inputTicker: "SOL",
+      outputTicker: "USDC",
+    });
+  });
+
+  test("a completed swap reports what was swapped and links the transaction", async () => {
+    const savedRpc = process.env["RPC_URL"];
+    process.env["RPC_URL"] = "https://api.devnet.solana.com";
+    try {
+      await at("swap_amount_SOL_USDC_50%");
+      await at(confirmCallback());
+    } finally {
+      if (savedRpc === undefined) delete process.env["RPC_URL"];
+      else process.env["RPC_URL"] = savedRpc;
+    }
+
+    expect(texts().slice(-2)).toEqual([
+      "⏳ <b>Swapping…</b>\n\n2.495 SOL → USDC\n\n<i>This usually takes a few seconds.</i>",
+      [
+        "✅ <b>Swap Completed</b>",
+        "",
+        "Swapped 2.495 SOL",
+        "Received ~75 USDC",
+        "",
+        'Jupiter: <a href="https://solscan.io/tx/swap-signature?cluster=devnet">🔗 View transaction</a>',
+      ].join("\n"),
+    ]);
+    expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
+    expect(answers().at(-1)).toBe("✅ Swap submitted");
+  });
+});
