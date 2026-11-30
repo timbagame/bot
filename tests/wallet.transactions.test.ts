@@ -571,7 +571,7 @@ describe("confirmTransaction polling", () => {
     [new Error("boom"), "boom"],
     ["plain failure", "plain failure"],
   ] as const)(
-    "logs and rethrows a non-network status error %p without polling again",
+    "logs a non-network status error %p and ends as an unknown outcome without polling again",
     async (thrown, message) => {
       const calls: string[][] = [];
       const wallet = walletWith({
@@ -584,7 +584,10 @@ describe("confirmTransaction polling", () => {
       });
       const clock = useWalletConfirmationClock(wallet);
       try {
-        await expect(wallet.confirmTransaction("SIG_ERR")).rejects.toBe(thrown);
+        const failure = await wallet.confirmTransaction("SIG_ERR").catch((e: unknown) => e);
+        // The transaction was sent, so a failed status read does not prove that it failed.
+        expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+        expect(failure).toMatchObject({ message, cause: thrown, signature: "SIG_ERR" });
         expect(calls).toEqual([["SIG_ERR"]]);
         expect(clock.delays).toEqual([]);
         const logged = messages(errorSpy).filter((line) =>
@@ -848,7 +851,7 @@ describe("confirmTransaction polling", () => {
       },
     );
 
-    test("preserves a non-transient error from the final provider read", async () => {
+    test("a non-transient error from the final provider read ends as an unknown outcome", async () => {
       const error = new TypeError("invalid provider result");
       let elapsed = () => 0;
       const { wallet, clock } = lateStatus(null, {
@@ -859,7 +862,11 @@ describe("confirmTransaction polling", () => {
       });
       elapsed = clock.elapsed;
       try {
-        await expect(wallet.confirmTransaction("SIG_INVALID_PROVIDER")).rejects.toBe(error);
+        const failure = await wallet
+          .confirmTransaction("SIG_INVALID_PROVIDER")
+          .catch((thrown: unknown) => thrown);
+        expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+        expect(failure).toMatchObject({ message: error.message, cause: error });
       } finally {
         clock.restore();
       }

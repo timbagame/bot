@@ -505,3 +505,41 @@ test("the expiry search does not claim history without getSignatureStatuses", as
     `✅ Transaction ${signature} confirmed in 1200ms (4 polls, history=not-used, firstStatus=1200ms, networkRetries=0)`,
   );
 });
+
+// Review 3, finding 2: a failed status read does not prove that the transaction failed.
+test("an RPC that rejects every history search ends as an unknown outcome, not a hard error", async () => {
+  const unavailable = "Transaction history is not available from this node";
+  const wallet = walletWith({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async (_signatures, options) => {
+      if (options !== undefined) throw new Error(unavailable);
+      return statusesOf(null);
+    },
+    getBlockHeight: async () => 1_013n,
+  });
+  wallet["pendingSignatures"].set(signature, {
+    blockhash: "blockhash",
+    lastValidBlockHeight: 321,
+    recordedAt: Date.now(),
+  });
+  wallet["confirmationTimeoutMs"] = 30_000;
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const failure = await withinTestDeadline(
+      wallet.confirmTransaction(signature),
+      "history rejected",
+    ).catch((thrown: unknown) => thrown);
+    // The proof fails at every block height check, and the poll's own read fails at 8 s.
+    expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+    expect(failure).toMatchObject({ message: unavailable, signature });
+    expect(clock.elapsed()).toBe(8_000);
+  } finally {
+    error.mockRestore();
+    warn.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});

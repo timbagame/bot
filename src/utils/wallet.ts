@@ -2416,6 +2416,14 @@ export class WalletManager {
       return null;
     };
 
+    /** A status read that failed: the transaction was sent, so it may still land. */
+    const outcomeUnknown = (error: unknown) =>
+      new TransactionOutcomeUnknownError(
+        signature,
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
+      );
+
     console.log(
       `🔍 Confirming transaction ${signature} (timeout: ${timeout}ms, poll interval: ${pollInterval}ms)`,
     );
@@ -2455,7 +2463,7 @@ export class WalletManager {
             `❌ Error checking transaction status for ${signature} (poll ${pollCount}, ${elapsed}ms):`,
             error instanceof Error ? error.message : error,
           );
-          throw error;
+          throw outcomeUnknown(error);
         }
         const now = Date.now();
         const elapsedAfterFetch = now - startTime;
@@ -2508,7 +2516,7 @@ export class WalletManager {
       const { status: finalStatus, available: finalStatusAvailable } = await fetchStatus(true).then(
         (status) => ({ status, available: true }),
         (error: unknown) => {
-          if (!isTransientStatusLookupError(error)) throw error;
+          if (!isTransientStatusLookupError(error)) throw outcomeUnknown(error);
           networkRetryCount += 1;
           console.warn(
             `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
