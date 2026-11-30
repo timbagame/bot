@@ -19,5 +19,6 @@ export const evmBotConfigSchema = z.strictObject({
 });
 export type EvmBotConfig = z.output<typeof evmBotConfigSchema>;
 export function loadEvmBotConfig(file: string) {
+  // Stryker disable next-line StringLiteral: An empty encoding returns a buffer that JSON.parse also decodes as UTF-8.
   return evmBotConfigSchema.parse(JSON.parse(readFileSync(file, "utf8")));
 }
