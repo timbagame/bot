@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
+import type { GameDatabase } from "../src/utils/game-database";
+import type { TimbaProgram } from "../src/utils/timba-program";
+import { makeTestGameManager, type FakeMembers } from "./helpers/fakes";
+
+// No public call returns these stats: formatGameMessage only shows them as message text.
+// Typed bracket access calls the private builders, so a changed signature breaks the build.
 
 const GAME = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const KEY_A = new PublicKey("BPFLoader2111111111111111111111111111111111").toBase58();
@@ -32,12 +38,12 @@ function completedManager(
   players: string[],
   addresses?: string[],
 ) {
-  const db: Record<string, unknown> = {
+  const db: FakeMembers<GameDatabase> = {
     getGame: () => game,
     getGameParticipants: () => players,
   };
-  if (addresses) db["getGameParticipantAddresses"] = () => addresses;
-  return GameManager.getInstance({} as any, {} as any, db as any);
+  if (addresses) db.getGameParticipantAddresses = () => addresses;
+  return makeTestGameManager({ db });
 }
 
 describe("completed game stats", () => {
@@ -177,7 +183,7 @@ describe("completed game stats", () => {
   for (const { name, game, players = [], addresses, pot, expected } of cases) {
     test(name, async () => {
       const gm = completedManager(game, players, addresses);
-      const stats = await (gm as any).getCompletedGameStats(GAME, 10n, pot);
+      const stats = await gm["getCompletedGameStats"](GAME, 10n, pot);
       expect(stats).toEqual({
         currentTickets: stats.currentTickets,
         maxTickets: stats.maxTickets,
@@ -206,12 +212,12 @@ describe("active game stats", () => {
     ...extra,
   });
 
-  function activeManager(program: any = {}, saved: any[][] = []) {
-    return GameManager.getInstance(
+  function activeManager(program: FakeMembers<TimbaProgram> = {}, saved: unknown[][] = []) {
+    return makeTestGameManager({
       program,
-      { getBlockchainTime: async () => 1_000 } as any,
-      { saveGameParticipantAddresses: (...args: any[]) => saved.push(args) } as any,
-    );
+      wallet: { getBlockchainTime: async () => 1_000 },
+      db: { saveGameParticipantAddresses: (...args: unknown[]) => saved.push(args) },
+    });
   }
 
   const pots: Array<[string, Record<string, unknown>, number | bigint | undefined, bigint]> = [
@@ -226,16 +232,16 @@ describe("active game stats", () => {
   for (const [name, extra, pot, expected] of pots) {
     test(`pot: ${name}`, async () => {
       const gm = activeManager();
-      const stats = await (gm as any).getActiveGameStats(GAME, 10n, pot, account(extra));
+      const stats = await gm["getActiveGameStats"](GAME, 10n, pot, account(extra));
       expect(stats.totalPot).toBe(expected);
       expect(warn).not.toHaveBeenCalled();
     });
   }
 
   test("only the participants inside the ticket count are saved", async () => {
-    const saved: any[][] = [];
+    const saved: unknown[][] = [];
     const gm = activeManager({}, saved);
-    const stats = await (gm as any).getActiveGameStats(
+    const stats = await gm["getActiveGameStats"](
       GAME,
       10n,
       undefined,
@@ -246,16 +252,16 @@ describe("active game stats", () => {
   });
 
   test("an account without a participant list has no participants", async () => {
-    const saved: any[][] = [];
+    const saved: unknown[][] = [];
     const gm = activeManager({}, saved);
-    const stats = await (gm as any).getActiveGameStats(GAME, 10n, undefined, account());
+    const stats = await gm["getActiveGameStats"](GAME, 10n, undefined, account());
     expect(stats.participantAddresses).toEqual([]);
     expect(saved).toEqual([[GAME.toBase58(), []]]);
   });
 
   test("a closed account is unavailable without a lookup warning", async () => {
     const gm = activeManager({ account: { game: { fetchNullable: async () => null } } });
-    const stats = await (gm as any).getActiveGameStats(GAME, 10n);
+    const stats = await gm["getActiveGameStats"](GAME, 10n);
     expect(stats).toEqual(unavailable(10n));
     expect(warn).not.toHaveBeenCalled();
   });
@@ -271,7 +277,7 @@ describe("active game stats", () => {
         },
       },
     });
-    const stats = await (gm as any).getActiveGameStats(GAME, 10n);
+    const stats = await gm["getActiveGameStats"](GAME, 10n);
     expect(stats).toEqual(unavailable(10n));
     expect(warn).toHaveBeenCalledWith(
       `Warning: Could not fetch game account for ${GAME.toBase58()}:`,

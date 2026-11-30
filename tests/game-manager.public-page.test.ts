@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import type { Context } from "grammy";
 import { GameManager } from "../src/utils/game";
+import { fake } from "./helpers/fakes";
 
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -347,7 +348,7 @@ describe("GameManager active list batching", () => {
     stubFormatting(manager);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
 
-    const games = await manager.getUserActiveGames({} as any, 7n);
+    const games = await manager.getUserActiveGames(fake<Context>({}), 7n);
     expect(fetchNullable).toHaveBeenCalledTimes(1);
     expect(games).toHaveLength(1);
     expect(warn.mock.calls).toEqual([
@@ -376,7 +377,7 @@ describe("GameManager active list batching", () => {
     stubFormatting(manager);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
 
-    const games = await manager.getUserActiveGames({} as any, 7n);
+    const games = await manager.getUserActiveGames(fake<Context>({}), 7n);
     expect(fetchNullable.mock.calls.map(([key]) => key.toBase58())).toEqual([omittedAddress]);
     expect(games.map((row) => row.gameAddress)).toEqual([omittedAddress]);
     expect(warn.mock.calls).toEqual([

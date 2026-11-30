@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
+import type { OracleClient } from "../src/utils/oracle";
+import { fake, makeTestGameManager } from "./helpers/fakes";
 
 const GAME = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const ADDRESS = GAME.toBase58();
@@ -20,10 +22,12 @@ afterEach(() => {
   GameManager.resetForTest();
 });
 
+type JoinAccounts = Awaited<ReturnType<GameManager["buildJoinAccounts"]>>;
+
 type Options = {
   // Each confirm call runs the next step. A step may call the resend callback.
   confirm?: Array<(resend: () => Promise<string>) => Promise<string>>;
-  build?: () => Promise<{ accounts: object; setupInstructions?: unknown[] }>;
+  build?: () => Promise<JoinAccounts>;
   alreadyJoined?: () => Promise<boolean>;
 };
 
@@ -47,16 +51,24 @@ async function joinPrivate(options: Options = {}) {
       friendly.push(failure);
       return "friendly";
     },
+    // The resend path.
+    sendAndConfirmWithResubmits: async (...args: unknown[]) => {
+      resends.push(args);
+      return "RESENT";
+    },
   };
   const db = { getGame: () => ({ token_mint: "MINT" }) };
-  const gm = GameManager.getInstance(program as any, wallet as any, db as any) as any;
-  gm.oracleClient = {
+  // The tests stub private join steps to reach each retry branch. GameManager has no
+  // public way to inject them, so typed bracket access sets them.
+  const gm = makeTestGameManager({ program, wallet, db });
+  gm["oracleClient"] = fake<OracleClient>({
     authorizePlayer: async () => ({ authorized: true, operatorKeypair: admin }),
-  };
-  gm.buildJoinAccounts =
-    options.build ?? (async () => ({ accounts: {}, setupInstructions: [SETUP_IX] }));
+  });
+  gm["buildJoinAccounts"] =
+    options.build ??
+    (async () => fake<JoinAccounts>({ accounts: {}, setupInstructions: [SETUP_IX] }));
   const steps = [...(options.confirm ?? [async () => "CONFIRMED"])];
-  gm.confirmTransactionWithRecovery = async (
+  gm["confirmTransactionWithRecovery"] = async (
     _sig: string,
     _pda: PublicKey,
     label: string,
@@ -68,11 +80,7 @@ async function joinPrivate(options: Options = {}) {
     if (!step) throw new Error("unexpected confirm");
     return step(resend);
   };
-  gm.sendInstructionsWithFallback = async (...args: unknown[]) => {
-    resends.push(args);
-    return "RESENT";
-  };
-  gm.isPlayerInGame = options.alreadyJoined ?? (async () => false);
+  gm["isPlayerInGame"] = options.alreadyJoined ?? (async () => false);
   const result = await gm.joinPrivateGame(GAME, player, 99, 7n);
   return { result, player, admin, sends, resends, labels, friendly };
 }
@@ -99,7 +107,15 @@ describe("private join attempts", () => {
     const run = await joinPrivate({ confirm: [async (resend) => resend()] });
     expect(run.result).toEqual({ success: true, tx: "RESENT" });
     expect(run.resends).toEqual([
-      [[SETUP_IX, JOIN_IX], [run.player, run.admin], "Player join transaction"],
+      [
+        [SETUP_IX, JOIN_IX],
+        [run.player, run.admin],
+        {
+          operationLabel: "Player join transaction",
+          skipConfirmation: undefined,
+          priorityFee: true,
+        },
+      ],
     ]);
   });
 

@@ -8,6 +8,7 @@ import {
 } from "../src/services/buy-alerts/pool-trades";
 import { WSOL_MINT } from "../src/utils/constants";
 import type { BuyEvent } from "../src/services/buy-alerts/types";
+import { itemAt } from "./helpers/fakes";
 
 const mint = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 
@@ -657,9 +658,9 @@ describe("pool trade poller defaults", () => {
     expect(calls[0]!.url).toBe(
       "https://api.geckoterminal.com/api/v2/networks/solana/pools/pair%2Fwith%20space/trades",
     );
-    expect(calls[0]!.init.headers).toEqual({ accept: "application/json" });
-    expect(calls[0]!.init.signal).toBe(deadline.signal);
-    expect(calls[0]!.init.method).toBe("GET");
+    expect(itemAt(calls, 0).init.headers).toEqual({ accept: "application/json" });
+    expect(itemAt(calls, 0).init.signal).toBe(deadline.signal);
+    expect(itemAt(calls, 0).init.method).toBe("GET");
     expect(timeout).toHaveBeenCalledWith(5000);
     // The first snapshot only primes the pool.
     expect(received).toEqual([]);

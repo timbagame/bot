@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Address, Hex } from "viem";
 import { registerEvmBot, gameCallback } from "./bot";
 import type { EvmAction } from "./store";
+import { itemAt } from "../../tests/helpers/fakes";
 
 const address = `0x${"11".repeat(20)}` as Address;
 const tokenAddress = `0x${"22".repeat(20)}` as Address;
@@ -336,7 +337,7 @@ describe("EVM token choice between networks", () => {
     const { keyboard } = await askChoice();
     await h.click(keyboard[1].callback_data);
     expect(h.store.pending()).toHaveLength(1);
-    expect(JSON.parse(h.store.pending()[0]!.body).token).toBe(usdcAddress);
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body).token).toBe(usdcAddress);
 
     await h.click(keyboard[0].callback_data);
     expect(h.solanaDispatched).toEqual([]);
@@ -688,7 +689,10 @@ describe("EVM game commands", () => {
         from: { id: 5150, is_bot: false, first_name: "Ana" },
       },
     });
-    expect(JSON.parse(h.store.pending()[0]!.body)).toMatchObject({ gameType: 1, maxPlayers: 5 });
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({
+      gameType: 1,
+      maxPlayers: 5,
+    });
   });
 
   test("a wallet with a pending transaction cannot start another game", async () => {
@@ -747,7 +751,7 @@ describe("EVM game commands", () => {
     h.balances.set(account, 1n);
     await h.click(create);
     expect(h.store.pending()).toHaveLength(1);
-    expect(JSON.parse(h.store.pending()[0]!.body)).toMatchObject({
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({
       token: tokenAddress,
       amount: "1",
       maxPlayers: 2,
@@ -828,7 +832,7 @@ describe("EVM game commands", () => {
     useEvm();
     h.store.setToken("1", usdcAddress);
     await h.text("/ga 2 5 public");
-    const body = JSON.parse(h.store.pending()[0]!.body);
+    const body = JSON.parse(itemAt(h.store.pending(), 0).body);
     expect(body).toMatchObject({
       token: usdcAddress,
       amount: "2000000",
@@ -907,7 +911,7 @@ describe("EVM game buttons", () => {
 
     h.store.invite(gameId, "1", JSON.stringify({ deadline: "1300", signature: "0x12" }));
     await h.click(gameCallback("j", gameId));
-    expect(JSON.parse(h.store.pending()[0]!.body).invitation).toEqual({
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body).invitation).toEqual({
       deadline: "1300",
       signature: "0x12",
     });
@@ -948,7 +952,7 @@ describe("EVM game buttons", () => {
     expect(h.answers()).toEqual([undefined]);
     expect(h.store.pending()).toHaveLength(1);
     expect(h.store.pending()[0]).toMatchObject({ kind: "refund", chat: -100, message: 91 });
-    expect(JSON.parse(h.store.pending()[0]!.body)).toMatchObject({ game: gameId });
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({ game: gameId });
     game.mockRestore();
   });
 

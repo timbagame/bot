@@ -337,7 +337,7 @@ describe("deposit access", () => {
         }
         expect(getInputSession("999_42")).toEqual(otherDeposit);
         expect(getInputSession("321_43")).toEqual(wrap);
-        expect(h.store!.active(ownerId)).toBeNull();
+        expect(h.store?.active(ownerId)).toBeNull();
       });
     },
   );

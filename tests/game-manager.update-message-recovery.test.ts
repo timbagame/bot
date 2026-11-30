@@ -104,7 +104,9 @@ function managerFor(
   const card: any = { chatId: CHAT, messageId: ORIGINAL };
   if (options.usesVideo !== undefined) card.usesVideo = options.usesVideo;
   messages.set(CHAT, card);
-  (gm as any).activeGameMessages.set(address, messages);
+  // The database restore always sets `usesVideo` to true, and a public send adds extra
+  // Telegram calls to each script. Typed bracket access seeds the exact card instead.
+  gm["activeGameMessages"].set(address, messages);
   const update = (ctx: any) =>
     withinTestDeadline(
       gm.updateGameMessage(
@@ -119,7 +121,8 @@ function managerFor(
       ),
       "updateGameMessage",
     );
-  return { gm, saved, update, card: () => gm.getActiveGameMessages(address)?.get(CHAT) };
+  const cards = () => gm.getActiveGameMessages(address);
+  return { gm, saved, update, cards, card: () => cards()?.get(CHAT) };
 }
 
 let address = 0;
@@ -335,9 +338,9 @@ describe("game card recreation after the card is deleted", () => {
     const telegram = scriptedCtx({ media: [fail(editGone), fail(editGone)] });
     await game.update(telegram.ctx);
     // The recreated card is tracked; put the deleted one back to delete it again.
-    (game.gm as any).activeGameMessages
-      .get([...(game.gm as any).activeGameMessages.keys()][0])
-      .set(CHAT, { chatId: CHAT, messageId: ORIGINAL, usesVideo: true });
+    const cards = game.cards();
+    if (!cards) throw new Error("The recreated card is not tracked");
+    cards.set(CHAT, { chatId: CHAT, messageId: ORIGINAL, usesVideo: true });
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["media", "video", "media", "video"]);

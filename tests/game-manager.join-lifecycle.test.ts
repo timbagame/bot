@@ -362,7 +362,7 @@ describe("GameManager join lifecycle", () => {
       } as any;
       const gm = GameManager.getInstance({ account: { game } } as any, {} as any, gameDb);
       let reads = 0;
-      (gm as any).isPlayerInGame = async () => {
+      gm["isPlayerInGame"] = async () => {
         reads += 1;
         if (reads > 1) throw new Error("Unexpected second membership check");
         return false;

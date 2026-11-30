@@ -13,6 +13,7 @@ import { creationTypedData, gameIdFor, timbaAbi } from "@timbagame/protocol/evm/
 import { EvmBotService } from "./service";
 import { EvmBotStore, json, type EvmAction } from "./store";
 import { evmBotConfigSchema } from "./config";
+import { itemAt } from "../../tests/helpers/fakes";
 
 const mnemonic = "test test test test test test test test test test test junk";
 const operator = mnemonicToAccount(mnemonic, { path: "m/44'/60'/0'/0/7" });
@@ -71,9 +72,14 @@ const addAction = (overrides: Partial<EvmAction> = {}) => {
 
 const stored = (id: string) => store.action(id)!;
 const lastSentCall = () => {
-  const raw = sent.at(-1)!;
+  const raw = itemAt(sent, -1);
   const tx = parseTransaction(raw);
   return { raw, tx };
+};
+const lastSentData = () => {
+  const { data } = lastSentCall().tx;
+  if (!data) throw new Error("The last sent transaction has no call data");
+  return data;
 };
 
 beforeEach(() => {
@@ -171,7 +177,7 @@ describe("EvmBotService oracle and metadata", () => {
       ["POST", "Bearer api-token"],
     ]);
     expect(oracleCalls[1]!.body).toEqual({ value: "1" });
-    expect(oracleCalls[0]!.body).toBeUndefined();
+    expect(itemAt(oracleCalls, 0).body).toBeUndefined();
 
     oracleHandler = () => ({ status: 500, body: {} });
     await expect(service.oracle("/evm/config")).rejects.toThrow("EVM oracle request failed");
@@ -358,7 +364,7 @@ describe("EvmBotService.step for new actions", () => {
 
       reads.allowance = () => 10n;
       await service.step(row);
-      const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! });
+      const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentData() });
       expect(decoded.functionName).toBe("createGame");
       expect(decoded.args?.[2]).toBe(false);
       expect(oracleCalls).toHaveLength(1);
@@ -460,7 +466,7 @@ describe("EvmBotService.step for new actions", () => {
     const row = stored(joined.id);
     expect(row.phase).toBe("transaction");
     expect(JSON.parse(row.body).token).toBe(token);
-    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! });
+    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentData() });
     expect(decoded.functionName).toBe("joinGame");
     expect(decoded.args).toEqual([gameId, 1300n, "0xabcd"]);
   });
@@ -473,7 +479,7 @@ describe("EvmBotService.step for new actions", () => {
     const row = stored(joined.id);
     expect(row.phase).toBe("approval");
     expect(JSON.parse(row.body).approvalAmount).toBe("0");
-    expect(decodeFunctionData({ abi: erc20Abi, data: lastSentCall().tx.data! }).args).toEqual([
+    expect(decodeFunctionData({ abi: erc20Abi, data: lastSentData() }).args).toEqual([
       config.address,
       0n,
     ]);
@@ -489,7 +495,7 @@ describe("EvmBotService.step for new actions", () => {
   test("refund and close build the matching game transactions", async () => {
     const refund = addAction({ kind: "refund", body: json({ game: gameId }) });
     await service.step(refund);
-    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! }).functionName).toBe(
+    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentData() }).functionName).toBe(
       "refundPlayer",
     );
 
@@ -501,7 +507,7 @@ describe("EvmBotService.step for new actions", () => {
       body: json({ game: gameId }),
     });
     await service.step(closeWithPlayer);
-    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! });
+    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentData() });
     expect(decoded.functionName).toBe("refundPlayer");
     expect(decoded.args?.[1]).toBe(player);
     expect(JSON.parse(stored(closeWithPlayer.id).body).refundingPlayer).toBe(true);
@@ -509,7 +515,7 @@ describe("EvmBotService.step for new actions", () => {
     reads.getGame = () => ({ status: 0, gameType: 1, participants: [player] });
     const close = addAction({ user: "103", kind: "close", body: json({ game: gameId }) });
     await service.step(close);
-    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! }).functionName).toBe(
+    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentData() }).functionName).toBe(
       "closeGame",
     );
   });

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
+import type { OracleClient } from "../src/utils/oracle";
+import type { SwapManager } from "../src/utils/swap-manager";
+import { fake, makeTestGameManager, type FakeMembers } from "./helpers/fakes";
 
 const GAME = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const ADDRESS = GAME.toBase58();
@@ -24,12 +27,14 @@ afterEach(() => {
 type Options = {
   // Each confirm call runs the next step. A step may call the resend callback.
   confirm?: Array<(resend: () => Promise<string>) => Promise<string>>;
-  build?: () => Promise<{ accounts: object; setupInstructions: unknown[] }>;
+  build?: () => Promise<JoinAccounts>;
   alreadyJoined?: () => Promise<boolean>;
   resend?: () => Promise<string | undefined>;
   after?: Record<string, unknown> | (() => Promise<unknown>);
-  oracle?: Record<string, unknown>;
+  oracle?: FakeMembers<OracleClient>;
 };
+
+type JoinAccounts = Awaited<ReturnType<GameManager["buildJoinAccounts"]>>;
 
 async function join(options: Options = {}) {
   const player = await Keypair.generate();
@@ -68,6 +73,11 @@ async function join(options: Options = {}) {
       sends.push(args);
       return `SIG${sends.length}`;
     },
+    // The resend path. A wallet that answers without a signature is a real case.
+    sendAndConfirmWithResubmits: async (...args: unknown[]) => {
+      resends.push(args);
+      return options.resend ? options.resend() : "RESENT";
+    },
   };
   const db = {
     getGame: () => ({ status: "active", token_mint: MINT, token_ticker: "TOK" }),
@@ -77,13 +87,18 @@ async function join(options: Options = {}) {
     getGameParticipants: () => [],
     getPlayerTelegramId: () => null,
   };
-  const gm = GameManager.getInstance(program as any, wallet as any, db as any) as any;
-  gm.swapManager = { performJustInTimeSolSwap: async () => ({ swapped: false }) };
-  gm.buildJoinAccounts =
-    options.build ?? (async () => ({ accounts: {}, setupInstructions: [SETUP_IX] }));
+  // The tests stub private join steps to reach each retry branch. GameManager has no
+  // public way to inject them, so typed bracket access sets them.
+  const gm = makeTestGameManager({ program, wallet, db });
+  gm["swapManager"] = fake<SwapManager>({
+    performJustInTimeSolSwap: async () => ({ swapped: false }),
+  });
+  gm["buildJoinAccounts"] =
+    options.build ??
+    (async () => fake<JoinAccounts>({ accounts: {}, setupInstructions: [SETUP_IX] }));
   const steps = [...(options.confirm ?? [async () => "CONFIRMED"])];
   let confirmFailed = false;
-  gm.confirmTransactionWithRecovery = async (
+  gm["confirmTransactionWithRecovery"] = async (
     _sig: string,
     _pda: PublicKey,
     _label: string,
@@ -99,22 +114,20 @@ async function join(options: Options = {}) {
       throw failure;
     }
   };
-  gm.sendInstructionsWithFallback = async (...args: unknown[]) => {
-    resends.push(args);
-    return options.resend ? options.resend() : "RESENT";
-  };
   // The checks before the join always see a new player.
-  gm.isPlayerInGame = async () =>
+  gm["isPlayerInGame"] = async () =>
     confirmFailed && options.alreadyJoined ? options.alreadyJoined() : false;
   const verified: unknown[] = [];
-  gm.verifyParticipantJoin = async (...args: unknown[]) => {
+  gm["verifyParticipantJoin"] = async (...args: unknown[]) => {
     verified.push(args[3]);
     return true;
   };
   const completions: string[] = [];
-  gm.oracleClient = options.oracle ?? {
-    requestGameCompletion: async (address: string) => completions.push(address),
-  };
+  gm["oracleClient"] = fake<OracleClient>(
+    options.oracle ?? {
+      requestGameCompletion: async (address: string) => completions.push(address),
+    },
+  );
   const result = await gm.joinGame(ADDRESS, 7n);
   const pending = (signature: unknown) => [
     ADDRESS,
@@ -140,7 +153,17 @@ describe("join attempts", () => {
 
   test("a resend during confirmation saves and confirms the new signature", async () => {
     const run = await join({ confirm: [async (resend) => resend()] });
-    expect(run.resends).toEqual([[[SETUP_IX, JOIN_IX], [run.player], "Player join transaction"]]);
+    expect(run.resends).toEqual([
+      [
+        [SETUP_IX, JOIN_IX],
+        [run.player],
+        {
+          operationLabel: "Player join transaction",
+          skipConfirmation: undefined,
+          priorityFee: true,
+        },
+      ],
+    ]);
     expect(run.saved).toEqual([run.pending("SIG1"), run.pending("RESENT")]);
     expect(run.verified).toEqual([{ joinSignature: "RESENT" }]);
   });
@@ -245,7 +268,7 @@ describe("join attempts", () => {
 });
 
 describe("join completion request", () => {
-  test.each([
+  test.each<[string, { ticketsCount?: number; maxTickets?: number }, string[]]>([
     ["the last seat", { ticketsCount: 2, maxTickets: 2 }, [ADDRESS]],
     ["more tickets than seats", { ticketsCount: 3, maxTickets: 2 }, [ADDRESS]],
     ["an open seat", { ticketsCount: 1, maxTickets: 2 }, []],
@@ -257,8 +280,8 @@ describe("join completion request", () => {
     expect(run.result).toEqual({
       success: true,
       gameAccount: after,
-      ticketsCount: Number((after as any).ticketsCount ?? 0),
-      maxTickets: Number((after as any).maxTickets ?? 0),
+      ticketsCount: after.ticketsCount ?? 0,
+      maxTickets: after.maxTickets ?? 0,
     });
   });
 

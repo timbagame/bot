@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
+import type { GameDatabase } from "../src/utils/game-database";
+import { fake, makeTestGameManager, type FakeMembers } from "./helpers/fakes";
 
 const GAME = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const ADDRESS = GAME.toBase58();
@@ -22,22 +24,25 @@ type Setup = {
   keys?: Record<string, string | null>;
   creatorId?: () => string | null;
   unmatched?: string[];
-  db?: Record<string, unknown>;
+  db?: FakeMembers<GameDatabase>;
 };
 
+// These tests stub private steps of the key check and the cleanup to reach each branch.
+// GameManager has no public way to inject those steps, so typed bracket access sets them.
+
 function analyze(account: Record<string, unknown>, options: Setup = {}) {
-  const db: Record<string, unknown> = {
+  const db: FakeMembers<GameDatabase> = {
     getPlayerTelegramId: options.creatorId ?? (() => null),
     getPlayerPublicKey: (id: string) => options.keys?.[id] ?? null,
     ...options.db,
   };
-  const gm = GameManager.getInstance({ account: { game: {} } } as any, {} as any, db as any) as any;
-  gm.getGamePlayers = () => options.players ?? [];
-  gm.recoverParticipantsFromChain = () => ({
+  const gm = makeTestGameManager({ program: { account: { game: {} } }, db });
+  gm["getGamePlayers"] = () => options.players ?? [];
+  gm["recoverParticipantsFromChain"] = () => ({
     recovered: [],
     unmatchedParticipants: options.unmatched ?? [],
   });
-  const info = gm.analyzePlayerKeys(GAME, account, ADDRESS);
+  const info = gm["analyzePlayerKeys"](GAME, account, ADDRESS);
   return { info, warnings: warn.mock.calls.map((call: unknown[]) => call) };
 }
 
@@ -163,24 +168,23 @@ describe("player key analysis", () => {
 
 describe("complete cleanup", () => {
   const cleanup = async (unjoined: number) => {
-    const gm = GameManager.getInstance(
-      { account: { game: {} } } as any,
-      {} as any,
-      {} as any,
-    ) as any;
+    const gm = makeTestGameManager({ program: { account: { game: {} } } });
     const unjoinCalls: unknown[][] = [];
     const cancels: unknown[][] = [];
-    gm.unjoinPlayers = async (...args: unknown[]) => {
+    gm["unjoinPlayers"] = async (...args: unknown[]) => {
       unjoinCalls.push(args);
       return unjoined;
     };
-    gm.cancelGameWithCreator = async (...args: unknown[]) => {
+    gm["cancelGameWithCreator"] = async (...args: unknown[]) => {
       cancels.push(args);
       return true;
     };
     const account = { creator: CREATOR };
-    const info = { available: ["p1", "p2"], creator: { telegramId: "777" } };
-    const ok = await gm.executeCompleteCleanup(GAME, account, info, ADDRESS);
+    const info = fake<ReturnType<GameManager["analyzePlayerKeys"]>>({
+      available: ["p1", "p2"],
+      creator: { telegramId: "777" },
+    });
+    const ok = await gm["executeCompleteCleanup"](GAME, account, info, ADDRESS);
     return { ok, unjoinCalls, cancels, account };
   };
 

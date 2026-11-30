@@ -8,6 +8,7 @@ import {
   parseProgramEventLogs,
   parseProgramEventsFromTransaction,
 } from "../src/utils/program-event-parser";
+import { itemAt } from "./helpers/fakes";
 
 const GAME = new PublicKey("11111111111111111111111111111112");
 const PLAYER = new PublicKey("So11111111111111111111111111111111111111112");
@@ -249,8 +250,8 @@ describe("parseProgramEventLogs", () => {
 
     expect(events).toHaveLength(1);
     expect(events[0]!.name).toBe("PlayerRefunded");
-    expect(events[0]!.data["movedParticipant"]).toBeNull();
-    expect(events[0]!.data["totalAmount"]).toBe(42n);
+    expect(itemAt(events, 0).data["movedParticipant"]).toBeNull();
+    expect(itemAt(events, 0).data["totalAmount"]).toBe(42n);
   });
 
   test("still surfaces fee events when a prior log would have thrown under the current IDL", () => {
@@ -289,8 +290,8 @@ describe("parseProgramEventLogs", () => {
     ]);
 
     expect(events.map((e) => e.name)).toEqual(["GameCompleted"]);
-    expect(events[0]!.data["feeAmount"]).toBe(3n);
-    expect(events[0]!.data["winner"]).toEqual(PLAYER);
-    expect(events[0]!.data).not.toHaveProperty("gameType");
+    expect(itemAt(events, 0).data["feeAmount"]).toBe(3n);
+    expect(itemAt(events, 0).data["winner"]).toEqual(PLAYER);
+    expect(itemAt(events, 0).data).not.toHaveProperty("gameType");
   });
 });

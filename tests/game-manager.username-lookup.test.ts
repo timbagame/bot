@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Context } from "grammy";
 import { GameManager } from "../src/utils/game";
+import { fake } from "./helpers/fakes";
 import { makeDbStub, makeProgramStub, makeWalletStub } from "./helpers/game-manager";
 
 let warn: ReturnType<typeof spyOn>;
@@ -28,17 +30,18 @@ function setup(member: Member = {}, db: Record<string, unknown> = {}) {
         ...db,
       },
     }),
-  ) as any;
-  const ctxFor = (chatId: unknown) => ({
-    chat: chatId === undefined ? undefined : { id: chatId },
-    api: {
-      getChatMember: async (...args: unknown[]) => {
-        lookups.push(args);
-        if (typeof member === "function") member();
-        return { user: member };
+  );
+  const ctxFor = (chatId: unknown) =>
+    fake<Context>({
+      chat: chatId === undefined ? undefined : { id: chatId },
+      api: {
+        getChatMember: async (...args: unknown[]) => {
+          lookups.push(args);
+          if (typeof member === "function") member();
+          return { user: member };
+        },
       },
-    },
-  });
+    });
   return { gm, ctx: ctxFor(1), ctxFor, lookups, deleted, mapped };
 }
 

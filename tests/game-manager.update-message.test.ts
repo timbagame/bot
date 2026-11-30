@@ -122,7 +122,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 42, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "coinflip",
       1_000_000_000,
@@ -161,7 +161,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
     await withinTestDeadline(
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -202,7 +202,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 44, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "giveaway",
       1_000_000_000,
@@ -238,7 +238,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 45, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "coinflip",
       1_000_000_000,
@@ -288,7 +288,7 @@ describe("GameManager.updateGameMessage routing", () => {
       (gm as any).activeGameMessages.set(addr, msgMap);
 
       await gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -334,7 +334,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
     await withinTestDeadline(
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -382,7 +382,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
     await withinTestDeadline(
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -434,7 +434,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
     await withinTestDeadline(
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -487,7 +487,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
     await withinTestDeadline(
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -567,7 +567,7 @@ describe("GameManager.updateGameMessage routing", () => {
       msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
       (gm as any).activeGameMessages.set(addr, msgMap);
       await gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -634,7 +634,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
 
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "coinflip",
       1_000_000_000,
@@ -692,7 +692,7 @@ describe("GameManager.updateGameMessage routing", () => {
 
     await Promise.all([
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -701,7 +701,7 @@ describe("GameManager.updateGameMessage routing", () => {
         "TOK",
       ),
       gm.updateGameMessage(
-        ctx as any,
+        ctx,
         addr,
         "coinflip",
         1_000_000_000,
@@ -765,7 +765,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
 
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "coinflip",
       1_000_000_000,
@@ -836,7 +836,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
 
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "coinflip",
       1_000_000_000,
@@ -903,7 +903,7 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
 
     await gm.updateGameMessage(
-      ctx as any,
+      ctx,
       addr,
       "giveaway",
       1_000_000_000,

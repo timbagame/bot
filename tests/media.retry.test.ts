@@ -304,8 +304,8 @@ describe("media retry helpers", () => {
       globalThis.setTimeout = ((callback: () => void, ms?: number) => {
         delays.push(ms ?? 0);
         callback();
-        return 0 as any;
-      }) as any;
+        return 0;
+      }) as unknown as typeof setTimeout;
       let attempts = 0;
       try {
         await expect(

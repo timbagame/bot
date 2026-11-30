@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Context } from "grammy";
 import { GameManager } from "../src/utils/game";
+import type { GameDatabase } from "../src/utils/game-database";
+import type { TimbaProgram } from "../src/utils/timba-program";
+import { fake, itemAt, makeTestGameManager, type FakeMembers } from "./helpers/fakes";
+
+type UpdateRequest = Parameters<GameManager["isSupersededActiveGameMessageUpdate"]>[1];
 import { TELEGRAM_USERNAME_CACHE_TTL_MS } from "../src/utils/constants";
 
 const GAME = "BPFLoader1111111111111111111111111111111111";
 
-const makeManager = (gameDb: any = {}, program: any = { account: { game: {} } }) =>
-  GameManager.getInstance(program, {} as any, gameDb) as any;
+// These tests check private ordering and cache rules one case at a time. Typed bracket
+// access reaches them, so a renamed member or a changed signature breaks the build.
+const makeManager = (
+  db: FakeMembers<GameDatabase> = {},
+  program: FakeMembers<TimbaProgram> = { account: { game: {} } },
+) => makeTestGameManager({ program, db });
 
 let warn: ReturnType<typeof spyOn>;
 beforeEach(() => {
@@ -36,7 +46,7 @@ describe("completion signature save", () => {
 
   test.each([[undefined], [""]])("a missing signature (%p) reads and saves nothing", (sig) => {
     const { db, recorded, reads } = recorder();
-    makeManager(db).persistCompletionSignature(GAME, 1, {
+    makeManager(db)["persistCompletionSignature"](GAME, 1, {
       status: "Completed",
       winnerSignature: sig,
     });
@@ -57,9 +67,9 @@ describe("completion signature save", () => {
       const { db, recorded } = recorder();
       const gm = makeManager(db);
       const entry = { status: "Completed", generation, winnerSignature };
-      if (source === "latest request") gm.latestGameMessageUpdateRequests.set(GAME, entry);
-      else gm.gameMessageCompletionMetadata.set(GAME, entry);
-      gm.persistCompletionSignature(GAME, 1, { status: "Completed", winnerSignature: "sig" });
+      if (source === "latest request") gm["latestGameMessageUpdateRequests"].set(GAME, entry);
+      else gm["gameMessageCompletionMetadata"].set(GAME, entry);
+      gm["persistCompletionSignature"](GAME, 1, { status: "Completed", winnerSignature: "sig" });
       expect(recorded).toEqual(saved ? [[true, GAME, { signature: "sig" }]] : []);
     });
   }
@@ -67,14 +77,14 @@ describe("completion signature save", () => {
   test("a database without the finance writer is skipped without a read or warning", () => {
     const reads: string[] = [];
     const gm = makeManager({ getGame: (address: string) => reads.push(address) });
-    gm.persistCompletionSignature(GAME, 1, { status: "Completed", winnerSignature: "sig" });
+    gm["persistCompletionSignature"](GAME, 1, { status: "Completed", winnerSignature: "sig" });
     expect(reads).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
   });
 
   test("a database without a game reader still saves the signature", () => {
     const { db, recorded } = recorder({ getGame: undefined });
-    makeManager(db).persistCompletionSignature(GAME, 1, {
+    makeManager(db)["persistCompletionSignature"](GAME, 1, {
       status: "Completed",
       winnerSignature: "sig",
     });
@@ -84,7 +94,7 @@ describe("completion signature save", () => {
 
   test("an empty stored signature does not block the save", () => {
     const { db, recorded } = recorder({ getGame: () => ({ completion_signature: "" }) });
-    makeManager(db).persistCompletionSignature(GAME, 1, {
+    makeManager(db)["persistCompletionSignature"](GAME, 1, {
       status: "Completed",
       winnerSignature: "sig",
     });
@@ -94,15 +104,15 @@ describe("completion signature save", () => {
 
 describe("older completion update check", () => {
   // Generation 1 is the older update. Generation 2 is the newest generation.
-  const supersededBy = (latest: Record<string, unknown>, request: Record<string, unknown>) => {
+  const supersededBy = (latest: UpdateRequest, request: Partial<UpdateRequest>) => {
     const gm = makeManager();
-    gm.nextGameMessageUpdateGeneration(GAME);
-    gm.nextGameMessageUpdateGeneration(GAME);
-    gm.latestGameMessageUpdateRequests.set(GAME, { generation: 2, ...latest });
-    return gm.isSupersededActiveGameMessageUpdate(GAME, { status: "Completed", ...request }, 1);
+    gm["nextGameMessageUpdateGeneration"](GAME);
+    gm["nextGameMessageUpdateGeneration"](GAME);
+    gm["latestGameMessageUpdateRequests"].set(GAME, { generation: 2, ...latest });
+    return gm["isSupersededActiveGameMessageUpdate"](GAME, { status: "Completed", ...request }, 1);
   };
 
-  const cases: Array<[string, Record<string, unknown>, Record<string, unknown>, boolean]> = [
+  const cases: Array<[string, Partial<UpdateRequest>, Partial<UpdateRequest>, boolean]> = [
     ["a different winner", { winnerAddress: "w2" }, { winnerAddress: "w1" }, true],
     ["the same winner", { winnerAddress: "w2" }, { winnerAddress: "w2" }, false],
     ["no newer winner", {}, { winnerAddress: "w1" }, false],
@@ -126,27 +136,29 @@ describe("older completion update check", () => {
 
   test("a remembered request of the same generation does not supersede the update", () => {
     const gm = makeManager();
-    gm.nextGameMessageUpdateGeneration(GAME);
-    gm.nextGameMessageUpdateGeneration(GAME);
-    gm.latestGameMessageUpdateRequests.set(GAME, {
+    gm["nextGameMessageUpdateGeneration"](GAME);
+    gm["nextGameMessageUpdateGeneration"](GAME);
+    gm["latestGameMessageUpdateRequests"].set(GAME, {
       generation: 1,
       status: "Completed",
       winnerAddress: "w2",
     });
     expect(
-      gm.isSupersededActiveGameMessageUpdate(GAME, { status: "Completed", winnerAddress: "w1" }, 1),
+      gm["isSupersededActiveGameMessageUpdate"](GAME, { status: "Completed", winnerAddress: "w1" }, 1),
     ).toBe(false);
   });
 });
 
 describe("persisted terminal state", () => {
-  const terminal = (game: unknown, requested = "Active", metadata?: Record<string, unknown>) => {
+  const terminal = (game: unknown, requested = "Active", metadata?: Partial<UpdateRequest>) => {
     const gm = makeManager({ getGame: () => game });
-    if (metadata) gm.gameMessageCompletionMetadata.set(GAME, { generation: 1, ...metadata });
-    return gm.getPersistedTerminalUpdate(GAME, requested, "arg-w", 9, "arg-s");
+    if (metadata) {
+      gm["gameMessageCompletionMetadata"].set(GAME, { generation: 1, status: "Completed", ...metadata });
+    }
+    return gm["getPersistedTerminalUpdate"](GAME, requested, "arg-w", 9, "arg-s");
   };
   const fromArgs = {
-    status: "Completed",
+    status: "Completed" as const,
     winnerAddress: "arg-w",
     totalPot: 9,
     winnerSignature: "arg-s",
@@ -218,7 +230,7 @@ describe("recovery account read", () => {
     ["a missing account", undefined, null],
   ])("a nullable read of %s", async (_name, account, expected) => {
     const gm = makeManager({}, { account: { game: { fetchNullable: async () => account } } });
-    expect(await gm.fetchGameAccountForRecovery(GAME)).toEqual(expected);
+    expect(await gm["fetchGameAccountForRecovery"](GAME)).toEqual(expected);
   });
 });
 
@@ -241,7 +253,7 @@ describe("unavailable state recovery schedule", () => {
     globalThis.setTimeout = original;
   });
 
-  const ctx = { chat: { id: 77 } };
+  const ctx = fake<Context>({ chat: { id: 77 } });
 
   test.each([
     ["a chat without an ID", {}, 0],
@@ -249,9 +261,9 @@ describe("unavailable state recovery schedule", () => {
     ["the last attempt", ctx, 3],
   ])("%s is not scheduled", (_name, context, attempt) => {
     const gm = makeManager({ getGame: () => ({}) });
-    gm.scheduleUnavailableStateRecovery(context, GAME, "coinflip", attempt);
+    gm["scheduleUnavailableStateRecovery"](fake<Context>(context), GAME, "coinflip", attempt);
     expect(scheduled).toEqual([]);
-    expect(gm.unavailableStateRecoveryTimers.size).toBe(0);
+    expect(gm["unavailableStateRecoveryTimers"].size).toBe(0);
   });
 
   test("each attempt uses its delay, is keyed by game and chat, and does not hold the process", () => {
@@ -259,9 +271,9 @@ describe("unavailable state recovery schedule", () => {
     for (const attempt of [0, 1, 2]) {
       GameManager.resetForTest();
       const gm = makeManager({ getGame: () => ({}) });
-      gm.scheduleUnavailableStateRecovery(ctx, GAME, "coinflip", attempt);
-      expect([...gm.unavailableStateRecoveryTimers.keys()]).toEqual([`${GAME}:77`]);
-      delays.push(scheduled.at(-1)!.delay);
+      gm["scheduleUnavailableStateRecovery"](ctx, GAME, "coinflip", attempt);
+      expect([...gm["unavailableStateRecoveryTimers"].keys()]).toEqual([`${GAME}:77`]);
+      delays.push(itemAt(scheduled, -1).delay);
     }
     expect(delays).toEqual([1_000, 5_000, 15_000]);
     expect(scheduled.map((entry) => entry.unrefs)).toEqual([1, 1, 1]);
@@ -270,9 +282,9 @@ describe("unavailable state recovery schedule", () => {
   test("a timer without unref is still scheduled", () => {
     withUnref = false;
     const gm = makeManager({ getGame: () => ({}) });
-    gm.scheduleUnavailableStateRecovery(ctx, GAME, "coinflip");
+    gm["scheduleUnavailableStateRecovery"](ctx, GAME, "coinflip");
     expect(scheduled).toHaveLength(1);
-    expect(gm.unavailableStateRecoveryTimers.size).toBe(1);
+    expect(gm["unavailableStateRecoveryTimers"].size).toBe(1);
   });
 
   const afterRefresh = async (stored: unknown, refreshFails = false) => {
@@ -284,8 +296,8 @@ describe("unavailable state recovery schedule", () => {
     spyOn(gm, "updateGameMessageFromData").mockImplementation(async () => {
       if (refreshFails) throw new Error("synthetic refresh failure");
     });
-    gm.scheduleUnavailableStateRecovery(ctx, GAME, "coinflip");
-    await scheduled[0]!.callback();
+    gm["scheduleUnavailableStateRecovery"](ctx, GAME, "coinflip");
+    await itemAt(scheduled, 0).callback();
     return scheduled.slice(1).map((entry) => entry.delay);
   };
 
@@ -315,22 +327,22 @@ describe("username cache keys", () => {
     ["the sender ID without a chat", { from: { id: 6 } }, "6:t"],
     ["the global scope without a chat or sender", {}, "global:t"],
   ])("a key uses %s", (_name, ctx, key) => {
-    expect(makeManager().buildUsernameCacheKey(ctx, "t")).toBe(key);
+    expect(makeManager()["buildUsernameCacheKey"](fake<Context>(ctx), "t")).toBe(key);
   });
 
   test("a tracked name key moves to the end without a copy", () => {
     const gm = makeManager();
-    for (const key of ["a", "b", "a"]) gm.setCachedUsername(key, "@n");
-    expect(gm.usernameCacheKeys).toEqual(["b", "a"]);
-    for (const key of ["x", "y", "x"]) gm.setCachedTelegramIdForUsername(key, "1");
-    expect(gm.usernameToIdCacheKeys).toEqual(["y", "x"]);
+    for (const key of ["a", "b", "a"]) gm["setCachedUsername"](key, "@n");
+    expect(gm["usernameCacheKeys"]).toEqual(["b", "a"]);
+    for (const key of ["x", "y", "x"]) gm["setCachedTelegramIdForUsername"](key, "1");
+    expect(gm["usernameToIdCacheKeys"]).toEqual(["y", "x"]);
   });
 
   test("a failed name lookup is kept for at most 30 seconds", () => {
     const gm = makeManager();
-    const ttl = spyOn(gm.usernameCache, "setWithTTL");
-    gm.setCachedUsername("a", null);
-    gm.setCachedUsername("b", "@n");
+    const ttl = spyOn(gm["usernameCache"], "setWithTTL");
+    gm["setCachedUsername"]("a", null);
+    gm["setCachedUsername"]("b", "@n");
     expect(ttl.mock.calls).toEqual([
       ["a", null, Math.min(TELEGRAM_USERNAME_CACHE_TTL_MS, 30_000)],
       ["b", "@n", TELEGRAM_USERNAME_CACHE_TTL_MS],

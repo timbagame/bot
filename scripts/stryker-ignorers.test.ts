@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Ignorer } from "@stryker-mutator/api/ignore";
+import { fake, type FakeMembers } from "../tests/helpers/fakes";
 import { consoleTextIgnorer, debugTraceIgnorer, strykerPlugins } from "./stryker-ignorers.mjs";
+
+// The Babel NodePath that an ignorer gets. The tests build only the fields the ignorer reads.
+type IgnorerPath = Parameters<Ignorer["shouldIgnore"]>[0];
 
 // The smallest Babel NodePath shapes the ignorer reads.
 const identifier = (name: string) => ({ type: "Identifier", name });
@@ -21,7 +26,7 @@ const paths = {
   "notifyPlayer(`joined`)": call(identifier("notifyPlayer")),
   debugLog: { node: identifier("debugLog") },
 };
-const callPath = (source: keyof typeof paths) => paths[source];
+const callPath = (source: keyof typeof paths) => fake<IgnorerPath>(paths[source]);
 
 // Small Babel node builders. A node marked with `target` is the one the ignorer sees.
 type Node = { type: string; target?: boolean; [key: string]: unknown };
@@ -57,7 +62,11 @@ const consoleCall = (method: string, args: Node[]) => callOf(member(id("console"
 
 // Builds the NodePath of the target node, with parentPath and listKey like Babel.
 function pathOf(root: Node) {
-  const visit = (node: Node, parentPath: unknown, listKey?: string): unknown => {
+  const visit = (
+    node: Node,
+    parentPath: unknown,
+    listKey?: string,
+  ): FakeMembers<IgnorerPath> | undefined => {
     const path = { node, parentPath, listKey };
     if (node.target) return path;
     for (const [key, value] of Object.entries(node)) {
@@ -73,12 +82,12 @@ function pathOf(root: Node) {
   };
   const found = visit(root, undefined);
   if (!found) throw new Error("no target node");
-  return found as any;
+  return fake<IgnorerPath>(found);
 }
 
 describe("Stryker debug trace ignorer", () => {
   test("ignores a call to the debug trace helper with a reason", () => {
-    const reason = debugTraceIgnorer.shouldIgnore(callPath("debugLog(`joined ${name}`, 1)") as any);
+    const reason = debugTraceIgnorer.shouldIgnore(callPath("debugLog(`joined ${name}`, 1)"));
     expect(reason).toContain("TIMBA_DEBUG=true");
   });
 
@@ -88,12 +97,12 @@ describe("Stryker debug trace ignorer", () => {
     ["another function", "notifyPlayer(`joined`)"],
     ["a reference that is not a call", "debugLog"],
   ] as const)("keeps mutants in %s", (_label, source) => {
-    expect(debugTraceIgnorer.shouldIgnore(callPath(source) as any)).toBeUndefined();
+    expect(debugTraceIgnorer.shouldIgnore(callPath(source))).toBeUndefined();
   });
 
   // The whole call is ignored only when every argument is text, so no argument can
   // change state.
-  const debugCall = (args: Node[]) => ({ node: callOf(id("debugLog"), args) });
+  const debugCall = (args: Node[]) => fake<IgnorerPath>({ node: callOf(id("debugLog"), args) });
   test.each([
     ["no arguments", []],
     ["a string and a number", [str("joined"), { type: "NumericLiteral", value: 1 }]],
@@ -101,7 +110,7 @@ describe("Stryker debug trace ignorer", () => {
     ["a joined string", [plus(plus(str("a"), id("x")), callOf(member(id("pda"), "toBase58")))]],
     ["a plain value", [member({ type: "ThisExpression" }, "name")]],
   ])("ignores a debug trace with %s", (_name, args) => {
-    expect(debugTraceIgnorer.shouldIgnore(debugCall(args as Node[]) as any)).toBe(
+    expect(debugTraceIgnorer.shouldIgnore(debugCall(args as Node[]))).toBe(
       "Debug trace text. It prints only with TIMBA_DEBUG=true, and every argument is text or a plain value.",
     );
   });
@@ -117,7 +126,7 @@ describe("Stryker debug trace ignorer", () => {
       [{ type: "ConditionalExpression", test: id("a"), consequent: str("b"), alternate: str("c") }],
     ],
   ])("keeps mutants in a debug trace with %s", (_name, args) => {
-    expect(debugTraceIgnorer.shouldIgnore(debugCall(args as Node[]) as any)).toBeUndefined();
+    expect(debugTraceIgnorer.shouldIgnore(debugCall(args as Node[]))).toBeUndefined();
   });
 
   test("a change to the ignorers runs the mutation job and the setup trial", () => {
@@ -133,10 +142,10 @@ describe("Stryker debug trace ignorer", () => {
   });
 
   test("registers the ignorer under the name used in the Stryker config", async () => {
-    const config = (await import("../stryker.conf.mjs")).default as any;
+    const config = (await import("../stryker.conf.mjs")).default;
     expect(config.ignorers).toEqual(["debug-trace", "console-text"]);
     expect(config.appendPlugins).toContain("./scripts/stryker-ignorers.mjs");
-    expect(strykerPlugins.map((plugin: any) => [plugin.kind, plugin.name, plugin.value])).toEqual([
+    expect(strykerPlugins.map((plugin) => [plugin.kind, plugin.name, plugin.value])).toEqual([
       ["Ignore", "debug-trace", debugTraceIgnorer],
       ["Ignore", "console-text", consoleTextIgnorer],
     ]);

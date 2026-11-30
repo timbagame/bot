@@ -633,7 +633,7 @@ describe("confirmTransaction polling", () => {
     const signature = "SIG_GRACE";
     const clock = useWalletConfirmationClock(wallet);
     elapsed = clock.elapsed;
-    (wallet as any).pendingSignatures.set(signature, {
+    wallet["pendingSignatures"].set(signature, {
       blockhash: "BH",
       lastValidBlockHeight: 100,
       recordedAt: Date.now(),
@@ -643,7 +643,7 @@ describe("confirmTransaction polling", () => {
         "expired before confirmation (last valid block height 100, current 103)",
       );
       expect(heights).toEqual([1_200, 2_400]);
-      expect((wallet as any).pendingSignatures.has(signature)).toBe(false);
+      expect(wallet["pendingSignatures"].has(signature)).toBe(false);
     } finally {
       clock.restore();
     }
@@ -660,7 +660,7 @@ describe("confirmTransaction polling", () => {
     });
     fastProbe(wallet);
     (wallet as any).postTimeoutProbeBackoffMs = 5;
-    (wallet as any).pendingSignatures.set("SIG_HEIGHT", {
+    wallet["pendingSignatures"].set("SIG_HEIGHT", {
       blockhash: "BH",
       lastValidBlockHeight: 10,
       recordedAt: Date.now(),
@@ -676,7 +676,7 @@ describe("confirmTransaction polling", () => {
         ),
       ).toBe(true);
       expect(instantTimers.delays).toContain(5); // the post-timeout backoff
-      expect((wallet as any).pendingSignatures.has("SIG_HEIGHT")).toBe(false);
+      expect(wallet["pendingSignatures"].has("SIG_HEIGHT")).toBe(false);
     } finally {
       clock.restore();
     }
@@ -751,7 +751,7 @@ describe("confirmTransaction polling", () => {
           getTransaction: readConfirmed,
         });
         elapsed = clock.elapsed;
-        (wallet as any).pendingSignatures.set(signature, {
+        wallet["pendingSignatures"].set(signature, {
           blockhash: "BH",
           lastValidBlockHeight: 100,
           recordedAt: Date.now(),
@@ -774,7 +774,7 @@ describe("confirmTransaction polling", () => {
         getBlockHeight: async () => (elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
       });
       elapsed = clock.elapsed;
-      (wallet as any).pendingSignatures.set("SIG_LATE_EXPIRED", {
+      wallet["pendingSignatures"].set("SIG_LATE_EXPIRED", {
         blockhash: "BH",
         lastValidBlockHeight: 100,
         recordedAt: Date.now(),
@@ -806,7 +806,7 @@ describe("confirmTransaction polling", () => {
           getTransaction: history,
         });
         elapsed = clock.elapsed;
-        (wallet as any).pendingSignatures.set(signature, {
+        wallet["pendingSignatures"].set(signature, {
           blockhash: "BH",
           lastValidBlockHeight: 100,
           recordedAt: Date.now(),
@@ -1157,7 +1157,7 @@ describe("game transaction submission", () => {
     await expect(wallet.sendFullySignedGameTransaction(tx, blockhash)).rejects.toThrow(
       `RPC returned an unexpected game transaction signature: expected ${signature}, received SomeOtherSignature`,
     );
-    expect((wallet as any).pendingSignatures.has(signature)).toBe(false);
+    expect(wallet["pendingSignatures"].has(signature)).toBe(false);
   });
 });
 

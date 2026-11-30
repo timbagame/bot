@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { GameManager } from "../src/utils/game";
+import { makeTestGameManager } from "./helpers/fakes";
 
 beforeEach(() => GameManager.resetForTest());
 afterEach(() => GameManager.resetForTest());
@@ -16,7 +17,7 @@ describe("game creation request check", () => {
               return stored;
             },
           };
-    const gm = GameManager.getInstance({} as any, {} as any, db as any);
+    const gm = makeTestGameManager({ db });
     return { found: gm.hasGameCreationRequest(12n, chatId, messageId), reads };
   };
 

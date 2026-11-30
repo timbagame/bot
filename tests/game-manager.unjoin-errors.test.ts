@@ -203,7 +203,7 @@ describe("GameManager unjoin errors", () => {
       (gm as any).recoverParticipantsFromChain = () => {};
       (gm as any).buildUnjoinAccounts = async () => ({});
       (gm as any).sendInstructionsWithFallback = async () => "SIG";
-      return { gm: gm as any, gamePda, player, removed, confirmations };
+      return { gm, program, gamePda, player, removed, confirmations };
     };
 
     test("an RPC error while checking the game keeps the local record and throws", async () => {
@@ -212,7 +212,7 @@ describe("GameManager unjoin errors", () => {
       });
 
       await expect(
-        gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123"),
+        gm["unjoinPlayerFromGame"](gamePda, player, player.publicKey, "123"),
       ).rejects.toThrow(/rpc down/);
       expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([]);
@@ -221,23 +221,25 @@ describe("GameManager unjoin errors", () => {
     test("a game that is really gone counts as the player removed", async () => {
       const { gm, gamePda, player, removed, confirmations } = await setup(async () => null);
 
-      await gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123");
+      await gm["unjoinPlayerFromGame"](gamePda, player, player.publicKey, "123");
 
       expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([[gamePda.toBase58(), "123"]]);
     });
 
     test("without fetchNullable, a missing-account error from fetch counts as removed", async () => {
-      const { gm, gamePda, player, removed, confirmations } = await setup(async () => null);
+      const { gm, program, gamePda, player, removed, confirmations } = await setup(
+        async () => null,
+      );
       let reads = 0;
-      gm.program.account.game.fetchNullable = undefined;
-      gm.program.account.game.fetch = async () => {
+      program.account.game.fetchNullable = undefined;
+      program.account.game.fetch = async () => {
         // The first read loads the account to build the unjoin; the probe's read finds it closed.
         if (reads++ === 0) return { creator: player.publicKey, participants: [] };
         throw new Error("Account does not exist or has no data");
       };
 
-      await gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123");
+      await gm["unjoinPlayerFromGame"](gamePda, player, player.publicKey, "123");
 
       expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([[gamePda.toBase58(), "123"]]);
@@ -248,7 +250,7 @@ describe("GameManager unjoin errors", () => {
         participants: [],
       }));
 
-      await gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123");
+      await gm["unjoinPlayerFromGame"](gamePda, player, player.publicKey, "123");
 
       expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([[gamePda.toBase58(), "123"]]);
@@ -260,7 +262,7 @@ describe("GameManager unjoin errors", () => {
       }));
 
       await expect(
-        gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123"),
+        gm["unjoinPlayerFromGame"](gamePda, player, player.publicKey, "123"),
       ).rejects.toThrow(/still pending|timeout/i);
       expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([]);

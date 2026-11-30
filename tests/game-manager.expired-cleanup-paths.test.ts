@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
+import type { GameDatabase } from "../src/utils/game-database";
+import { fake, makeTestGameManager, type FakeMembers } from "./helpers/fakes";
 
 const GAME = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const ADDRESS = GAME.toBase58();
@@ -16,8 +18,10 @@ afterEach(() => {
   GameManager.resetForTest();
 });
 
-const manager = (db: Record<string, unknown> = {}) =>
-  GameManager.getInstance({ account: { game: {} } } as any, {} as any, db as any) as any;
+// These tests stub private steps of the expired-game cleanup to reach each branch.
+// GameManager has no public way to inject those steps, so typed bracket access sets them.
+const manager = (db: FakeMembers<GameDatabase> = {}) =>
+  makeTestGameManager({ program: { account: { game: {} } }, db });
 
 describe("display amount and game type", () => {
   test.each([
@@ -28,7 +32,7 @@ describe("display amount and game type", () => {
     ["a coinflip ticket", { coinflip: {} }, 7, 3, 3],
     ["a broken ticket amount", { coinflip: {} }, 7, "x", 0],
   ])("%s", (_name, gameType, totalAmount, ticketAmount, expected) => {
-    expect(manager().getDisplayAmountFromAccount({ gameType, totalAmount, ticketAmount })).toBe(
+    expect(manager()["getDisplayAmountFromAccount"]({ gameType, totalAmount, ticketAmount })).toBe(
       expected,
     );
   });
@@ -40,7 +44,7 @@ describe("display amount and game type", () => {
     ["an unnamed game type", { gameType: { "": {} } }, "game"],
     ["a named game type", { gameType: { giveaway: {} } }, "giveaway"],
   ])("the game type of %s", (_name, account, expected) => {
-    expect(manager().getGameType(account)).toBe(expected);
+    expect(manager()["getGameType"](account)).toBe(expected);
   });
 });
 
@@ -52,8 +56,8 @@ describe("expired giveaway timing", () => {
       cancels.push(args);
       return { success: true };
     };
-    gm.isGameExpiredWithBuffer = () => bufferElapsed;
-    const handled = await gm.handleExpiredGiveaway(
+    gm["isGameExpiredWithBuffer"] = () => bufferElapsed;
+    const handled = await gm["handleExpiredGiveaway"](
       GAME,
       { gameType: { giveaway: {} }, ...account },
       ADDRESS,
@@ -86,11 +90,11 @@ describe("expired giveaway timing", () => {
 });
 
 describe("expired coinflip checks", () => {
-  type Keys = Record<string, unknown>;
+  type Keys = FakeMembers<ReturnType<GameManager["analyzePlayerKeys"]>>;
   const coinflip = async (
     keys: Keys,
     account: Record<string, unknown> = {},
-    db: Record<string, unknown> = {},
+    db: FakeMembers<GameDatabase> = {},
   ) => {
     const removed: unknown[][] = [];
     const gm = manager({
@@ -100,15 +104,22 @@ describe("expired coinflip checks", () => {
     });
     const cancels: unknown[][] = [];
     const cleanups: string[] = [];
-    gm.reconcilePendingParticipants = async () => undefined;
-    gm.analyzePlayerKeys = () => ({ available: [], total: 0, ...keys });
-    gm.cancelGameWithCreator = async (...args: unknown[]) => {
+    gm["reconcilePendingParticipants"] = async () => undefined;
+    gm["analyzePlayerKeys"] = () =>
+      fake<ReturnType<GameManager["analyzePlayerKeys"]>>({ available: [], total: 0, ...keys });
+    gm["cancelGameWithCreator"] = async (...args: unknown[]) => {
       cancels.push(args.slice(2));
       return true;
     };
-    gm.executeCompleteCleanup = async () => cleanups.push("complete");
-    gm.executePartialCleanup = async () => cleanups.push("partial");
-    const handled = await gm.handleExpiredCoinflip(
+    gm["executeCompleteCleanup"] = async () => {
+      cleanups.push("complete");
+      return true;
+    };
+    gm["executePartialCleanup"] = async () => {
+      cleanups.push("partial");
+      return true;
+    };
+    const handled = await gm["handleExpiredCoinflip"](
       GAME,
       { ticketsCount: 2, creator: CREATOR.toBase58(), ...account },
       ADDRESS,
@@ -170,7 +181,7 @@ describe("expired coinflip checks", () => {
     ]);
   });
 
-  const emptyGame = (db: Record<string, unknown>, keys: Keys = {}) =>
+  const emptyGame = (db: FakeMembers<GameDatabase>, keys: Keys = {}) =>
     coinflip({ onChainTickets: 0, onChainParticipants: 0, dbParticipantCount: 0, ...keys }, {}, db);
 
   test("an empty game without stale rows cancels with the analyzed creator", async () => {

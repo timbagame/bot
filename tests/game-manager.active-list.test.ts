@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { PublicKey } from "#solana";
+import type { Context } from "grammy";
 import { GameManager } from "../src/utils/game";
+import { fake, makeTestGameManager } from "./helpers/fakes";
 import { DEFAULT_TOKEN_TICKER } from "../src/utils/constants";
 
 const A = new PublicKey("BPFLoader1111111111111111111111111111111111").toBase58();
@@ -19,8 +21,9 @@ afterEach(() => {
   GameManager.resetForTest();
 });
 
-const manager = (game: unknown) =>
-  GameManager.getInstance({ account: { game } } as any, {} as any, {} as any) as any;
+// The list builder and the batch read are private. Typed bracket access calls them, so a
+// changed signature breaks the build.
+const manager = (game: unknown) => makeTestGameManager({ program: { account: { game } } });
 
 describe("batch game account read", () => {
   test("reads each valid address once and keeps only the answers it got", async () => {
@@ -31,7 +34,7 @@ describe("batch game account read", () => {
         return [{ id: "a" }, null];
       },
     });
-    const map = await gm.fetchGameAccountsBatch([A, "not a key", B, A, "x"]);
+    const map = await gm["fetchGameAccountsBatch"]([A, "not a key", B, A, "x"]);
     expect(reads).toEqual([[A, B]]);
     expect([...map.entries()]).toEqual([
       [A, { id: "a" }],
@@ -41,7 +44,7 @@ describe("batch game account read", () => {
 
   test("an answer without an entry is left out for a single lookup", async () => {
     const gm = manager({ fetchMultiple: async () => [undefined, { id: "b" }] });
-    const map = await gm.fetchGameAccountsBatch([A, B]);
+    const map = await gm["fetchGameAccountsBatch"]([A, B]);
     expect([...map.entries()]).toEqual([[B, { id: "b" }]]);
   });
 
@@ -52,7 +55,7 @@ describe("batch game account read", () => {
     ["no account reader", undefined, [A]],
   ])("%s reads nothing", async (_name, game, addresses) => {
     const gm = manager(game);
-    expect((await gm.fetchGameAccountsBatch(addresses)).size).toBe(0);
+    expect((await gm["fetchGameAccountsBatch"](addresses)).size).toBe(0);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -63,7 +66,7 @@ describe("batch game account read", () => {
         throw failure;
       },
     });
-    expect((await gm.fetchGameAccountsBatch([A])).size).toBe(0);
+    expect((await gm["fetchGameAccountsBatch"]([A])).size).toBe(0);
     expect(warn).toHaveBeenCalledWith(
       "Batch game account lookup failed; falling back to single lookups:",
       failure,
@@ -81,7 +84,7 @@ describe("active game list", () => {
       formatCalls.push(args.slice(2));
       return { messageText: "card", keyboard: [["k"]] };
     };
-    const result = await gm.formatActiveGamesList({}, rows);
+    const result = await gm["formatActiveGamesList"](fake<Context>({}), rows);
     return { result, formatCalls };
   };
 
@@ -152,7 +155,9 @@ describe("active game list", () => {
     gm.getGameCreatorUsername = async () => {
       throw failure;
     };
-    const rows = await gm.formatActiveGamesList({}, [{ game_address: A, game_account: {} }]);
+    const rows = await gm["formatActiveGamesList"](fake<Context>({}), [
+      { game_address: A, game_account: {} },
+    ]);
     expect(rows).toEqual([]);
     expect(warn).toHaveBeenCalledWith(`Failed to format active game ${A}:`, failure);
   });

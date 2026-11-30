@@ -3,6 +3,7 @@ import { InlineKeyboard } from "grammy";
 import { onBalance, onMainWallet, onWalletSettings, showWalletUI } from "../src/handlers/wallet";
 import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
 import { RateLimitExceededError } from "../src/utils/rate-limiter";
+import { itemAt } from "./helpers/fakes";
 
 const ADDRESS = "WALLETADDR11111111111111111111111111111111";
 const NOW = 9_000_000;
@@ -287,7 +288,10 @@ describe("background refresh targets", () => {
     await showWalletUI(ctx, cachedDeps(3e9));
     await ctx.__walletBackgroundRefresh;
 
-    const edit = calls.find(([kind]) => kind === "apiEditCaption")!;
+    const edit = itemAt(
+      calls.filter(([kind]) => kind === "apiEditCaption"),
+      0,
+    );
     expect(edit.slice(1, 3)).toEqual([1, 700]);
     expect(edit[3].caption).toContain("SOL=3");
   });
@@ -307,7 +311,10 @@ describe("background refresh targets", () => {
       await showWalletUI(ctx, cachedDeps(3e9));
       await ctx.__walletBackgroundRefresh;
 
-      const edit = calls.find(([kind]) => kind === "apiEditCaption")!;
+      const edit = itemAt(
+        calls.filter(([kind]) => kind === "apiEditCaption"),
+        0,
+      );
       expect(edit.slice(1, 3)).toEqual([1, 33]);
     },
   );

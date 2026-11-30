@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { Keypair, PublicKey } from "#solana";
+import { Keypair, PublicKey, type Connection } from "#solana";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
 import { TokenPolicySchema } from "@timbagame/protocol/oracle";
 import {
@@ -18,6 +18,8 @@ import { contractCapabilities } from "../src/utils/contract-idl";
 import { OracleClient } from "../src/utils/oracle";
 import { getSupportedTokens } from "../src/utils/token-registry";
 import { TransactionHistory, type FinanceEventRecord } from "../src/utils/transaction-history";
+import { fake } from "./helpers/fakes";
+import type { WalletManager } from "../src/utils/wallet";
 
 const price = (value: number, extra: Record<string, unknown> = {}) =>
   (async () => ({ price: value, identifier: "x", resolvedAt: Date.now(), ...extra })) as any;
@@ -166,12 +168,12 @@ describe("SOL price validation before swaps", () => {
     const admin = await Keypair.generate();
     const swaps: unknown[] = [];
     await __test_sweepTokensToSol(
-      {
+      fake<WalletManager>({
         getOperatorKeypair: async () => admin,
         getTokenMetadata: async () => ({ decimals: 6 }),
         formatSolBalance: String,
-      } as any,
-      { getBalance: async () => lamports } as any,
+      }),
+      fake<Connection>({ getBalance: async () => lamports }),
       [{ mint: (await Keypair.generate()).publicKey.toBase58(), ticker: "AAA" }],
       () =>
         ({
@@ -377,8 +379,11 @@ describe("WSOL unwrap with the default balance reader", () => {
     const payer = await Keypair.generate();
     const unwrapSolWithKeypair = mock(async () => ({ signature: "sig", remainingLamports: 0 }));
     await __test_unwrapWsolBalance(
-      { getTokenMetadata: async () => ({ decimals: 9 }), unwrapSolWithKeypair } as any,
-      {} as any,
+      fake<WalletManager>({
+        getTokenMetadata: async () => ({ decimals: 9 }),
+        unwrapSolWithKeypair,
+      }),
+      fake<Connection>(),
       payer.publicKey,
       payer,
       price(Infinity),

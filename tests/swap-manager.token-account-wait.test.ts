@@ -2,6 +2,8 @@ import { describe, expect, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { SwapManager } from "../src/utils/swap-manager";
 import { mockDateNowWithReadLimit } from "./helpers/timers";
+import type { SwapQuote, SwapRequest } from "../src/utils/swap/types";
+import { fake } from "./helpers/fakes";
 
 const WSOL = "So11111111111111111111111111111111111111112";
 
@@ -128,19 +130,19 @@ describe("SwapManager token-account setup wait", () => {
       const user = await Keypair.generate();
       await expect(
         sm.executeJupiterSwap(
-          {
+          fake<SwapRequest>({
             inputMint: WSOL,
             outputMint: created.toBase58(),
             amount: "1",
             userKeypair: user,
-          } as any,
-          {
+          }),
+          fake<SwapQuote>({
             inputMint: WSOL,
             outputMint: created.toBase58(),
             inputAmountRaw: "1",
-            providerQuote: {} as any,
+            providerQuote: {},
             providerQuoteTimestamp: 0,
-          } as any,
+          }),
         ),
       ).rejects.toThrow("quote expired");
 

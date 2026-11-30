@@ -100,7 +100,7 @@ describe("wallet handler showWalletUI", () => {
           capturedLines = lines;
           return "CAPTION";
         },
-        createWalletKeyboard: () => ({ rows: [] }) as any,
+        createWalletKeyboard: () => new InlineKeyboard(),
         WINNER_VIDEO_ID: "VID",
       };
       await showWalletUI(ctx, deps);
@@ -151,7 +151,7 @@ describe("wallet handler showWalletUI", () => {
         capturedLines = lines;
         return "CAPTION";
       },
-      createWalletKeyboard: () => ({ rows: [] }) as any,
+      createWalletKeyboard: () => new InlineKeyboard(),
       WINNER_VIDEO_ID: "VID",
     };
 
@@ -192,7 +192,7 @@ describe("wallet handler showWalletUI", () => {
         return record;
       },
       buildWalletCaption: () => "CAPTION",
-      createWalletKeyboard: () => ({ rows: [] }) as any,
+      createWalletKeyboard: () => new InlineKeyboard(),
       WINNER_VIDEO_ID: "VID",
     };
     await showWalletUI(ctx, deps);
@@ -229,7 +229,7 @@ describe("wallet handler showWalletUI", () => {
         return record;
       },
       buildWalletCaption: () => "CAPTION",
-      createWalletKeyboard: () => ({ rows: [] }) as any,
+      createWalletKeyboard: () => new InlineKeyboard(),
       WINNER_VIDEO_ID: "VID",
     };
 
@@ -308,7 +308,7 @@ describe("wallet handler showWalletUI", () => {
       getCachedWalletData: async () => ({ solBalance: 0n, tokenBalances: [] }),
       fetchPricesUSD: async () => ({}),
       buildWalletCaption: () => "CAPTION",
-      createWalletKeyboard: () => ({ rows: [] }) as any,
+      createWalletKeyboard: () => new InlineKeyboard(),
       WINNER_VIDEO_ID: "VID",
     };
 
