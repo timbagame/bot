@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
 import {
   bot,
@@ -346,9 +346,24 @@ describe("wrap and unwrap flows", () => {
       wraps.push(args);
       return "fake-wrap";
     });
-    await press(`confirm_wrap_${amount}`, { userId: USER });
-    expect(wraps).toEqual([]);
-    expect(answers().at(-1)).toBe("❌ Wrap failed");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(`confirm_wrap_${amount}`, { userId: USER });
+      expect(wraps).toEqual([]);
+      expect(answers().at(-1)).toBe("❌ Wrap failed");
+      expect(lastText()).toContain("❌ Something went wrong");
+      expect(lastText()).not.toContain("Invalid wrap amount");
+      expect(
+        errors.mock.calls.filter(([stage]) => stage === "Error in wrap confirmation:"),
+      ).toEqual([
+        [
+          "Error in wrap confirmation:",
+          expect.objectContaining({ message: "Invalid wrap amount" }),
+        ],
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test("wrap failures and invalid amounts show an error", async () => {
