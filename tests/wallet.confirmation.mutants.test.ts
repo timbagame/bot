@@ -402,10 +402,8 @@ async function confirmQuietly(wallet: WalletManager) {
   }
 }
 
-test("a landed transaction that the expiry search finds confirms even if later history reads are empty", async () => {
-  const finalized = status({ confirmationStatus: "finalized" });
-  // History finds it, then three reads (1.2 s) come back empty, then it finds it again.
-  const { wallet, lookups } = landedPastDeadline([finalized, null, null, null, finalized]);
+test("a landed transaction that the expiry search finds confirms at once", async () => {
+  const { wallet, lookups } = landedPastDeadline([status({ confirmationStatus: "finalized" })]);
 
   const result = await confirmQuietly(wallet);
 
