@@ -51,8 +51,9 @@ async function tryMetaplexMetadata(
       return null;
     }
     const metadata = deserializeMetadata(metadataAccount as any);
-    const symbol = metadata.symbol.replace(/\0/g, "").trim();
-    const name = metadata.name.replace(/\0/g, "").trim();
+    // The umi string decoder already removes the null padding, so only spaces remain to trim.
+    const symbol = metadata.symbol.trim();
+    const name = metadata.name.trim();
 
     if (symbol && symbol !== "UNKNOWN") {
       return {
