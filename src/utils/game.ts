@@ -1870,13 +1870,14 @@ export class GameManager {
     tokenMint?: string;
     isSol: boolean;
   }> {
-    const normalizedTicker = typeof tokenTicker === "string" ? tokenTicker.toUpperCase() : "";
+    // A stored ticker can be null at runtime, so the type is checked first.
+    const isSolTicker = typeof tokenTicker === "string" && tokenTicker.toUpperCase() === "SOL";
     const gameAddress = gamePda.toBase58();
     const storedGame =
       typeof this.gameDb.getGame === "function" ? this.gameDb.getGame(gameAddress) : undefined;
     let tokenMint = tokenMintHint ?? storedGame?.token_mint ?? undefined;
 
-    let isSolToken = normalizedTicker === "SOL" || tokenMint === "SOL";
+    let isSolToken = isSolTicker || tokenMint === "SOL";
 
     if (!tokenMint && !isSolToken) {
       try {
@@ -1904,7 +1905,7 @@ export class GameManager {
         const lamports = coerceLamportValue(value);
         if (lamports !== null) {
           if (lamports > MAX_SAFE_LAMPORTS) {
-            return formatAmount(lamports, decimals, { trim: true });
+            return formatAmount(lamports, decimals);
           }
           return formatWithWallet(Number(lamports));
         }
@@ -1916,7 +1917,7 @@ export class GameManager {
           }
         }
 
-        return formatAmount(0, decimals, { trim: true });
+        return formatAmount(0, decimals);
       };
     };
 
@@ -1964,27 +1965,18 @@ export class GameManager {
     decimals: number,
     price: number,
   ): string | null {
-    const lamports = coerceLamportValue(amount);
-    if (lamports === null || lamports <= 0n) return null;
-    if (!Number.isFinite(price) || price <= 0) return null;
+    const lamports = coerceLamportValue(amount) ?? 0n;
+    // Zero, negative and unsafe amounts have no USD value. A price that is not a
+    // positive number gives a value that is not positive, which the next check rejects.
+    if (lamports < 1n || lamports > MAX_SAFE_LAMPORTS) return null;
 
-    if (lamports > MAX_SAFE_LAMPORTS) {
-      return null;
-    }
-
-    const normalizedAmount = Number(lamports) / Math.pow(10, decimals);
-    const usdValue = normalizedAmount * price;
+    const usdValue = (Number(lamports) / Math.pow(10, decimals)) * price;
     if (!Number.isFinite(usdValue) || usdValue <= 0) {
       return null;
     }
 
-    const formatted = formatUsdValueText(usdValue, {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-      fallback: "0",
-    });
-
-    return `$${formatted}`;
+    // The formatter defaults are 0 to 2 fraction digits, and a finite value never needs its fallback.
+    return `$${formatUsdValueText(usdValue)}`;
   }
 
   private async getUsdApproximation(
@@ -3423,7 +3415,7 @@ export class GameManager {
 
       const { formatBalance, decimals, tokenMint, isSol } = await this.resolveTokenFormattingInfo(
         gamePda,
-        resolvedTicker || "",
+        resolvedTicker,
         resolvedMint,
       );
 
