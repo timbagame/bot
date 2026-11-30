@@ -90,6 +90,7 @@ export function invoiceMatchesSats(invoice: string, sats: string): boolean {
   const match = invoice.toLowerCase().match(/^lnbc([1-9]\d*)([munp]?)1/);
   if (!match?.[1]) return false;
   const units = BigInt(match[1]);
+  // Stryker disable next-line StringLiteral: the group ([munp]?) always takes part in a match, so match[2] is always a string.
   const unit = match[2] ?? "";
   const scale: Record<string, bigint> = {
     "": 100_000_000_000n,
@@ -104,6 +105,7 @@ export function invoiceMatchesSats(invoice: string, sats: string): boolean {
 }
 
 export class FixedFloatClient {
+  // Stryker disable next-line ArrayDeclaration: call() first keeps only entries whose at is later than a minute ago. A placeholder [] has Array.prototype.at there, which compares false, so it is dropped before it is read.
   private requests = new Array<{ at: number; weight: number }>();
   constructor(
     private readonly config: { key: string; secret: string; refcode: string },
