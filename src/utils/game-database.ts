@@ -1943,8 +1943,10 @@ export class GameDatabase extends BaseDatabase {
   private ensureGameMessagesSchema(): void {
     try {
       const count =
+        // Stryker disable next-line OptionalChaining: An ungrouped SQLite COUNT returns one row or throws.
         this.get<{ count: number }>(
           "SELECT COUNT(*) as count FROM game_messages",
+          // Stryker disable next-line ArrayDeclaration: The SQLite statement has no parameters and ignores extra bindings.
           [],
           "counting game messages",
         )?.count ?? 0;
