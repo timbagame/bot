@@ -301,6 +301,20 @@ const formatRateLimitWindow = (windowMs: number): string => {
 
 export const __test_formatRateLimitWindow = formatRateLimitWindow;
 
+/** The text for a creator who reached the creation limit of the rate window. */
+const formatCreationRateLimitMessage = (
+  windowCreations: number,
+  maxCreations: number,
+  hasPendingRequests: boolean,
+): string =>
+  `Game creation rate limit reached. You have ${windowCreations} game creation${
+    windowCreations === 1 ? "" : "s"
+  } in the last ${formatRateLimitWindow(GAME_CREATION_RATE_LIMIT_WINDOW_MS)} (maximum ${maxCreations}). Please wait before creating a new game.${
+    hasPendingRequests ? " Some requests are still processing." : ""
+  }`;
+
+export const __test_formatCreationRateLimitMessage = formatCreationRateLimitMessage;
+
 // ================================
 // UTILITY FUNCTIONS
 // ================================
@@ -4402,14 +4416,13 @@ export class GameManager {
     const totalWindowCreations = pendingCount + recentCreationCount;
 
     if (totalWindowCreations >= MAX_GAMES_PER_CREATOR_WINDOW) {
-      const windowLabel = formatRateLimitWindow(GAME_CREATION_RATE_LIMIT_WINDOW_MS);
       return {
         success: false,
-        error: `Game creation rate limit reached. You have ${totalWindowCreations} game creation${
-          totalWindowCreations === 1 ? "" : "s"
-        } in the last ${windowLabel} (maximum ${MAX_GAMES_PER_CREATOR_WINDOW}). Please wait before creating a new game.${
-          pendingCount > 0 ? " Some requests are still processing." : ""
-        }`,
+        error: formatCreationRateLimitMessage(
+          totalWindowCreations,
+          MAX_GAMES_PER_CREATOR_WINDOW,
+          pendingCount > 0,
+        ),
       };
     }
 
@@ -7116,21 +7129,6 @@ export class GameManager {
     } as unknown as Context;
   }
 
-  private getPendingGameCreationMessages(gameAddress: string): Array<{
-    chatId?: number;
-    chat_id?: number;
-    messageId?: number;
-    message_id?: number;
-  }> {
-    const getGameMessages = (this.gameDb as any)?.getGameMessages;
-    if (typeof getGameMessages !== "function") {
-      return [];
-    }
-
-    const messages = getGameMessages.call(this.gameDb, gameAddress);
-    return Array.isArray(messages) ? messages : [];
-  }
-
   private async finishCreationPlaceholder(
     ctx: Context,
     pending: PendingGameCreationRecord,
@@ -7156,11 +7154,9 @@ export class GameManager {
     gameData: GameData,
   ): Promise<void> {
     const originContext = this.createChatBoundContext(ctx, pending.chat_id);
-    const hasOriginMessage = this.getPendingGameCreationMessages(pending.game_address).some(
-      (message) =>
-        Number(message.chatId ?? message.chat_id) === pending.chat_id &&
-        Number(message.messageId ?? message.message_id) > 0,
-    );
+    const hasOriginMessage = this.gameDb
+      .getGameMessages(pending.game_address)
+      .some((message) => message.chatId === pending.chat_id && message.messageId > 0);
     if (hasOriginMessage) {
       await this.finishCreationPlaceholder(ctx, pending);
       return;
@@ -7214,7 +7210,7 @@ export class GameManager {
     signature: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const pending = this.gameDb.getPendingGameCreation?.(gameAddress);
+    const pending = this.gameDb.getPendingGameCreation(gameAddress);
     if (
       pending &&
       pending.transaction_signature === signature &&

@@ -178,7 +178,7 @@ describe("deliverPendingGameCreation", () => {
     ...overrides,
   });
   const build = (db: GameManagerFakes["db"] = {}) => {
-    const gm = makeTestGameManager({ db });
+    const gm = makeTestGameManager({ db: { getGameMessages: () => [], ...db } });
     const createMessage = spyOn(gm, "createGameMessage").mockResolvedValue(77);
     const finish = mock(async () => undefined);
     gm["finishCreationPlaceholder"] = finish;
@@ -189,7 +189,7 @@ describe("deliverPendingGameCreation", () => {
 
   test.each([
     ["a card in another chat", { chatId: 6, messageId: 3 }],
-    ["a card without a message", { chat_id: 5, message_id: 0 }],
+    ["a card without a message", { chatId: 5, messageId: 0 }],
   ])("%s does not count as delivered", async (_name, message) => {
     const { gm, createMessage, finish } = build({ getGameMessages: () => [message] });
 

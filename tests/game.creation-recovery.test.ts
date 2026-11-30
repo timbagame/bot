@@ -229,7 +229,7 @@ describe("deliverPendingGameCreation", () => {
 
   test("only finishes the placeholder when the origin chat already has the card", async () => {
     const { manager, created } = setup({
-      getGameMessages: () => [{ chat_id: 5, message_id: 11 }],
+      getGameMessages: () => [{ chatId: 5, messageId: 11 }],
     });
     const { ctx, calls } = makeCtx();
 
