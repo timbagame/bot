@@ -882,24 +882,37 @@ describe("EVM refresh loop", () => {
   test("game messages are rendered, deferred when unchanged and show winners", async () => {
     h.store.message({ game: gameId, chat: 1, message: 9, body: "", creator: "1" });
     const player = h.runtime.service.account("2").address;
+    const players = Array.from(
+      { length: 12 },
+      (_, index): Address => `0x${(index + 1).toString(16).padStart(40, "0")}`,
+    );
     const game = spyOn(h.runtime.service, "game").mockResolvedValue({
       creator: player,
       token: tokenAddress,
       gameType: 0,
       status: 1,
       ticketAmount: 10n ** 18n,
-      totalAmount: 10n ** 18n,
+      totalAmount: 3n * 10n ** 18n,
       minPlayers: 2,
-      maxPlayers: 2,
-      participants: [player],
+      maxPlayers: 20,
+      participants: players,
     } as any);
 
     await h.runtime.refresh();
     const open = h.calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(open.payload.text.split("\n")[0]).toBe("<b>🪙 Coinflip 🔎 • 1 TEST</b>");
+    expect(open.payload.text).toContain(`Creator: ${player} • 12/20 players`);
     expect(open.payload.text).toContain("Network: Anvil");
+    expect(open.payload.text).toContain("Prize pool: 3 TEST");
     expect(open.payload.text).toContain(`Game: ${gameId}`);
+    expect(open.payload.text.split("\n").filter((line: Address) => players.includes(line))).toEqual(
+      players.slice(0, 10),
+    );
     const buttons = open.payload.reply_markup.inline_keyboard.flat().map((b: any) => b.text);
     expect(buttons).toEqual(["View game", "Join", "Refund", "Close"]);
+    expect(open.payload.reply_markup.inline_keyboard[0][0].url).toBe(
+      `http://localhost/en/play/games/${gameId}?chainId=31337&deployment=${address}`,
+    );
 
     // Unchanged text is deferred instead of edited again.
     const editsBefore = h.calls.filter((c) => c.method === "editMessageText").length;
@@ -926,9 +939,18 @@ describe("EVM refresh loop", () => {
     h.store.db.query("UPDATE game_messages SET next_check=0").run();
     await h.runtime.refresh();
     const completed = h.calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(completed.payload.text.split("\n")[0]).toBe("<b>🎁 Giveaway 🔎 • 2 TEST</b>");
     expect(completed.payload.text).toContain("Status: Completed");
     expect(completed.payload.text).toContain(`Winner: ${player}`);
     expect(completed.payload.text).toContain("Prize: 2 TEST");
+    expect(completed.payload.reply_markup.inline_keyboard).toEqual([
+      [
+        {
+          text: "View game",
+          url: `http://localhost/en/play/games/${gameId}?chainId=31337&deployment=${address}`,
+        },
+      ],
+    ]);
     oracle.mockRestore();
 
     game.mockResolvedValue({
