@@ -369,6 +369,25 @@ describe("GameDatabase stored values and lookups", () => {
     });
   });
 
+  describe("getPlayerGlobalStats", () => {
+    test("a player without a wallet key does not win a game that has no winner address", () => {
+      db.saveGame("G_NO_WINNER", "5", 100, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
+      db.saveGameParticipant("G_NO_WINNER", "5", "PK5");
+      db.saveGameParticipant("G_NO_WINNER", "6", "PK6");
+      db.completeGame("G_NO_WINNER", "", NOW);
+
+      expect(db.getPlayerGlobalStats("5")).toMatchObject({
+        telegramId: "5",
+        totalGames: 1,
+        gamesWon: 0,
+        winRate: 0,
+        wonAmountByToken: { MINT_A: 0 },
+        lostAmountByToken: { MINT_A: 100 },
+        netAmountByToken: { MINT_A: -100 },
+      });
+    });
+  });
+
   describe("global leaderboard", () => {
     test("counts created and played games, the win rate and net amounts for each token", () => {
       db.savePlayerMapping("PK1", "1");

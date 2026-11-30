@@ -2437,9 +2437,8 @@ export class GameDatabase extends BaseDatabase {
           ) AS win_rate
         FROM player_game_summary pgs
       `,
-        // A player without a wallet key needs a filler that matches no winner address.
-        // Stryker disable next-line StringLiteral: the bot stores a wallet address, "cancelled" or the null address as winner, and no filler matches those.
-        [telegramId, telegramId, telegramId, playerKey ?? ""],
+        // Without a wallet key, NULL matches no winner address, not even a blank one.
+        [telegramId, telegramId, telegramId, playerKey],
         "getting player global stats",
       );
 
@@ -2538,9 +2537,8 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY COALESCE(pgs.token_mint, 'SOL')
       `,
-        // A player without a wallet key needs a filler that matches no winner address.
-        // Stryker disable next-line StringLiteral: the bot stores a wallet address, "cancelled" or the null address as winner, and no filler matches those.
-        [telegramId, telegramId, telegramId, playerKey ?? ""],
+        // Without a wallet key, NULL matches no winner address, not even a blank one.
+        [telegramId, telegramId, telegramId, playerKey],
         "getting player won/lost amounts per token",
       );
 
