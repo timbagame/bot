@@ -43,6 +43,29 @@ test("replacing, deleting, and clearing cache entries cancel pending timers", ()
   }
 });
 
+test("cancels a deleted entry's timer once and never sends a missing handle to the clock", () => {
+  vi.useFakeTimers({ now: 1_000 });
+  const cancel = spyOn(globalThis, "clearTimeout");
+  try {
+    const cache = createExpiringCache<number>(20);
+    expect(cache.delete("missing")).toBe(false);
+    expect(cancel).not.toHaveBeenCalled();
+
+    cache.setWithTTL("price", 42);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(cache.delete("price")).toBe(true);
+    expect(cache.delete("price")).toBe(false);
+    cache.clear();
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel.mock.calls[0]?.[0]).toBeDefined();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    cancel.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 test("a real expiry timer does not keep the process alive", () => {
   const schedule = spyOn(globalThis, "setTimeout");
   const cache = createExpiringCache<number>(60_000);
