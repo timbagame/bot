@@ -3,8 +3,7 @@ import { PublicKey, Keypair } from "#solana";
 import { GameManager } from "../src/utils/game";
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 function baseProgram(gameAccount: any) {
@@ -165,6 +164,7 @@ describe("GameManager unjoin errors", () => {
       const player = await Keypair.generate();
       const gamePda = new PublicKey("BPFLoader8111111111111111111111111111111111");
       const removed: any[][] = [];
+      const confirmations: string[] = [];
       const db = baseDb({
         getGameParticipants: (_: string) => ["123"],
         getPlayerPublicKey: (_: string) => player.publicKey.toBase58(),
@@ -188,8 +188,11 @@ describe("GameManager unjoin errors", () => {
       } as any;
       const wallet = {
         getKeyPair: () => player,
-        confirmTransaction: async () => {
-          throw new Error("transaction confirmation timeout");
+        confirmTransaction: async (signature: string) => {
+          confirmations.push(signature);
+          if (confirmations.length <= 3) {
+            throw new Error("transaction confirmation timeout");
+          }
         },
         getConnection: () => ({ getSignatureStatuses: async () => ({ value: [null] }) }),
       } as any;
@@ -197,30 +200,32 @@ describe("GameManager unjoin errors", () => {
       (gm as any).recoverParticipantsFromChain = () => {};
       (gm as any).buildUnjoinAccounts = async () => ({});
       (gm as any).sendInstructionsWithFallback = async () => "SIG";
-      return { gm: gm as any, gamePda, player, removed };
+      return { gm: gm as any, gamePda, player, removed, confirmations };
     };
 
     test("an RPC error while checking the game keeps the local record and throws", async () => {
-      const { gm, gamePda, player, removed } = await setup(async () => {
+      const { gm, gamePda, player, removed, confirmations } = await setup(async () => {
         throw new Error("rpc down");
       });
 
       await expect(
         gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123"),
       ).rejects.toThrow(/rpc down/);
+      expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([]);
     });
 
     test("a game that is really gone counts as the player removed", async () => {
-      const { gm, gamePda, player, removed } = await setup(async () => null);
+      const { gm, gamePda, player, removed, confirmations } = await setup(async () => null);
 
       await gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123");
 
+      expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([[gamePda.toBase58(), "123"]]);
     });
 
     test("without fetchNullable, a missing-account error from fetch counts as removed", async () => {
-      const { gm, gamePda, player, removed } = await setup(async () => null);
+      const { gm, gamePda, player, removed, confirmations } = await setup(async () => null);
       let reads = 0;
       gm.program.account.game.fetchNullable = undefined;
       gm.program.account.game.fetch = async () => {
@@ -231,25 +236,30 @@ describe("GameManager unjoin errors", () => {
 
       await gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123");
 
+      expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([[gamePda.toBase58(), "123"]]);
     });
 
     test("a player no longer in the on-chain list counts as removed", async () => {
-      const { gm, gamePda, player, removed } = await setup(async () => ({ participants: [] }));
+      const { gm, gamePda, player, removed, confirmations } = await setup(async () => ({
+        participants: [],
+      }));
 
       await gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123");
 
+      expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([[gamePda.toBase58(), "123"]]);
     });
 
     test("a player still in the on-chain list is not removed", async () => {
-      const { gm, gamePda, player, removed } = await setup(async () => ({
+      const { gm, gamePda, player, removed, confirmations } = await setup(async () => ({
         participants: [player.publicKey],
       }));
 
       await expect(
         gm.unjoinPlayerFromGame(gamePda, player, player.publicKey, "123"),
       ).rejects.toThrow(/still pending|timeout/i);
+      expect(confirmations).toEqual(["SIG", "SIG", "SIG"]);
       expect(removed).toEqual([]);
     });
   });
