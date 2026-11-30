@@ -547,7 +547,6 @@ async function runReferralSweep(
         for (const tokenAccount of allTokenAccounts) {
           const address = tokenAccount.pubkey.toBase58();
           const delta = referralDeltaFromTransaction(confirmed, address);
-          // Stryker disable next-line EqualityOperator: referralDeltaFromTransaction returns null for a zero delta, so >= and > match.
           if (!delta || delta.delta >= 0n) continue;
           TransactionHistory.getInstance().recordFinanceEvent({
             eventId: `jupiter:${sig}:${address}:claimed`,

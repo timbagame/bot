@@ -523,6 +523,9 @@ describe("referral claims", () => {
       ),
     ).toBe(2);
     expect(s.sent.map((raw) => Array.from(raw))).toEqual([[8], [9]]);
+    // The log counts claims by their position in the provider list.
+    expect(logSpy).toHaveBeenCalledWith("   ✅ Referral claim 2/4: claim-1");
+    expect(logSpy).toHaveBeenCalledWith("   ✅ Referral claim 4/4: claim-2");
     expect(first.sign).toHaveBeenCalledTimes(1);
     expect(second.sign).toHaveBeenCalledTimes(1);
   });
