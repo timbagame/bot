@@ -131,6 +131,9 @@ const documentMessage = {
   document: { file_id: "doc-file", file_unique_id: "d", file_name: "a.mp4" },
 };
 
+/** The hint that a refused settings reply ends with. */
+const RETRY_HINT = "\n\nReply to the prompt to try again.";
+
 describe("media replies for chat defaults", () => {
   test("a video reply sets the coinflip media", async () => {
     prompt("video_coinflip");
@@ -166,7 +169,7 @@ describe("media replies for chat defaults", () => {
     });
   });
 
-  test("files sent as documents are rejected and the prompt closes", async () => {
+  test("files sent as documents are rejected and the prompt takes the next media", async () => {
     prompt("video_coinflip");
 
     await sendMedia(documentMessage, { replyTo: PROMPT });
@@ -174,10 +177,63 @@ describe("media replies for chat defaults", () => {
     expectSenderOnly(
       "❌ <b>Please send media directly</b>\n\n" +
         "Only <b>photos</b>, <b>videos</b>, or <b>GIFs</b> sent directly are accepted.\n\n" +
-        "Files sent as documents are not supported.",
+        "Files sent as documents are not supported." +
+        RETRY_HINT,
     );
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ setting: "video_coinflip" });
+
+    await sendMedia(video, { replyTo: PROMPT });
+
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+      coinflip_video_id: "video-file",
+    });
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
   });
+
+  test("media with an unusable file id is refused and the prompt takes the next media", async () => {
+    prompt("video_coinflip");
+
+    await sendMedia(
+      { video: { file_id: "abc", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
+      { replyTo: PROMPT },
+    );
+
+    expectSenderOnly("❌ Invalid file ID. Please send a valid Telegram file ID." + RETRY_HINT);
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ setting: "video_coinflip" });
+
+    await sendMedia(video, { replyTo: PROMPT });
+
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+      coinflip_video_id: "video-file",
+    });
+  });
+
+  test.each([
+    ["a document", documentMessage],
+    ["a text with a bad file id", { text: "abc" }],
+    [
+      "a video with a bad file id",
+      { video: { file_id: "abc", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
+    ],
+  ] as const)(
+    "after %s is refused, only a reply fills the prompt, not any later media",
+    async (_name, refused) => {
+      prompt("video_coinflip");
+      await sendMedia(refused, { replyTo: PROMPT });
+
+      // A later photo that does not reply to the prompt is not taken as the game media.
+      await sendMedia(photo);
+      expect(
+        botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.coinflip_video_id ?? null,
+      ).toBeNull();
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ setting: "video_coinflip" });
+
+      await sendMedia(video, { replyTo: PROMPT });
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+        coinflip_video_id: "video-file",
+      });
+    },
+  );
 
   test("replies from another member are refused", async () => {
     prompt("video_coinflip", "9999");
@@ -313,25 +369,25 @@ describe("typed replies to chat default prompts", () => {
       "many",
       // Startup reads the limit from the oracle account, so it follows the module state.
       () =>
-        `❌ Invalid number. Please enter a value between 2-${botModule.__test_getOracleMaxPlayers()}.`,
+        `❌ Invalid number. Please enter a value between 2-${botModule.__test_getOracleMaxPlayers()}.${RETRY_HINT}`,
     ],
     [
       "an invalid timeout",
       { setting: "timeout" },
       "soon",
-      "❌ Please enter a valid number of seconds.",
+      "❌ Please enter a valid number of seconds." + RETRY_HINT,
     ],
     [
       "an invalid media file id",
       { setting: "video_coinflip" },
       "abc",
-      "❌ Invalid file ID. Please send a valid Telegram file ID.",
+      "❌ Invalid file ID. Please send a valid Telegram file ID." + RETRY_HINT,
     ],
     [
       "an invalid minimum buy",
       { target: "buy_alerts_min_custom" },
       "lots",
-      "❌ Invalid amount. Enter a number between 0.001 and 10000 SOL, or 0 / off.",
+      "❌ Invalid amount. Enter a number between 0.001 and 10000 SOL, or 0 / off." + RETRY_HINT,
     ],
     [
       "an expired minimum buy prompt",
@@ -343,7 +399,7 @@ describe("typed replies to chat default prompts", () => {
       "an invalid join rate",
       { target: "join_rate_custom" },
       "999",
-      "❌ Invalid rate. Please enter a number between 0 and 30.",
+      "❌ Invalid rate. Please enter a number between 0 and 30." + RETRY_HINT,
     ],
     [
       "an expired join rate prompt",
@@ -362,6 +418,38 @@ describe("typed replies to chat default prompts", () => {
     },
   );
 
+  test.each([
+    ["players", { setting: "coinflip" }, "many", "12", { coinflip_max_players: 12 }],
+    ["timeout", { setting: "timeout" }, "soon", "900", { timeout_seconds: 900 }],
+    ["join rate", { target: "join_rate_custom" }, "999", "5", { join_notifications_per_minute: 5 }],
+  ] as const)(
+    "a %s prompt takes a valid reply after an invalid one",
+    async (_name, fields, invalid, valid, saved) => {
+      promptFor(fields);
+
+      await sendReply(invalid);
+      // The refusal does not post a new menu: the prompt is still the one to reply to.
+      expect(callsTo("sendMessage")).toHaveLength(1);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeDefined();
+
+      await sendReply(valid);
+
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject(saved);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+    },
+  );
+
+  test("a minimum buy prompt takes a valid reply after an invalid one", async () => {
+    minPrompt();
+
+    await sendReply("lots");
+    await sendReply("0.5");
+
+    expect(botModule.__test_getChatDatabase().getChatBuyAlerts(CHAT)).toMatchObject({
+      min_sol_lamports: 500_000_000,
+    });
+  });
+
   test("an unknown token is answered only to the admin who typed it", async () => {
     botModule.__test_setTokenManager({
       getKnownTokenByTicker: () => null,
@@ -373,7 +461,9 @@ describe("typed replies to chat default prompts", () => {
 
     await sendReply("nope");
 
-    expectRefusalOnlyToSender('❌ Token "NOPE" not found.\n\n📋 Supported tokens:\n• AAA\n');
+    expectRefusalOnlyToSender(
+      '❌ Token "NOPE" not found.\n\n📋 Supported tokens:\n• AAA\n' + RETRY_HINT,
+    );
   });
 
   test("a non-admin's typed reply is answered only to them", async () => {

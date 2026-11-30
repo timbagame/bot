@@ -167,4 +167,22 @@ describe("/faucet in the bot", () => {
 
     expect(outcomes).toHaveBeenCalledWith("pending-sig");
   });
+
+  test("faucet refusals show an alert, and other answers a short notice", async () => {
+    const { claim, messageId } = await createFaucet();
+    resetCalls();
+
+    await collect(claim, messageId + 1, CREATOR + 1);
+    await press(claim.replace("claim", "cancel"), { userId: CREATOR, chatId: GROUP, messageId });
+
+    expect(callsTo("answerCallbackQuery").map((call) => call.payload)).toStrictEqual([
+      {
+        callback_query_id: expect.any(String),
+        text: "This faucet button is no longer valid.",
+        show_alert: true,
+      },
+      { callback_query_id: expect.any(String), text: "Faucet cancelled." },
+    ]);
+    expect(transferSol).not.toHaveBeenCalled();
+  });
 });

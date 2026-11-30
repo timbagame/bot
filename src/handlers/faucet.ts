@@ -8,7 +8,7 @@ import {
 } from "../utils/faucet-database";
 import type { InferPlayersResult } from "../utils/arg-parsing";
 import { getTelegramUserDisplayName } from "../utils/telegram-display";
-import { getErrorDescription, isBotInitiationForbidden } from "../utils/telegram-errors";
+import { getErrorDescription } from "../utils/telegram-errors";
 import { replyEphemeralToSender, replyToCallbackMessage } from "../utils/context-helpers";
 
 const DEFAULT_MAX_CLAIMS = 4;
@@ -60,17 +60,22 @@ export interface FaucetModuleDeps {
 const escapeHtml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-const parseRequestedUsd = (args: string[]): string | null => {
-  const amount = args[1]?.trim() ?? "";
-  const next = args[2]?.trim().toUpperCase() ?? "";
+const USD_UNITS = ["USD", "$", "US$"];
+
+// The command splits on whitespace, so neither word has spaces to trim.
+const parseRequestedUsd = (amount: string, unit: string | undefined): string | null => {
   const marked = amount.startsWith("$") || amount.endsWith("$");
-  if (!marked && !["USD", "$", "US$"].includes(next)) return null;
+  if (!marked && !(unit !== undefined && USD_UNITS.includes(unit.toUpperCase()))) return null;
   const normalized = amount.replace(/^\$/, "").replace(/\$$/, "");
   return normalized ? `$${normalized}` : null;
 };
 
-const buildDisplayAmount = (args: string[], parsed: ParsedAmount): string => {
-  const usd = parseRequestedUsd(args);
+const buildDisplayAmount = (
+  amount: string,
+  unit: string | undefined,
+  parsed: ParsedAmount,
+): string => {
+  const usd = parseRequestedUsd(amount, unit);
   return usd
     ? `${usd} worth of ${parsed.tokenTicker}`
     : parsed.formattedAmount.includes(parsed.tokenTicker)
@@ -84,8 +89,8 @@ const progressBar = (paid: number, max: number): string => {
   return `${"🟩".repeat(filled)}${"⬜".repeat(cells - filled)}`;
 };
 
+// Telegram's "bot can't initiate conversation" refusal is a 403 too.
 const isPermanentDirectMessageError = (error: unknown): boolean => {
-  if (isBotInitiationForbidden(error)) return true;
   if (!error || typeof error !== "object") return false;
   const code = (error as { error_code?: unknown }).error_code;
   return code === 400 || code === 403;
@@ -316,7 +321,8 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
     try {
       return await currentRun;
     } finally {
-      if (reconciliationPromise === currentRun) reconciliationPromise = undefined;
+      // Callers reuse the stored run until it settles, so it is still this one.
+      reconciliationPromise = undefined;
     }
   };
 
@@ -336,17 +342,19 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
   const handleCommand = async (ctx: Context): Promise<void> => {
     const creatorId = await deps.getRequiredTelegramId(ctx, "faucet command");
     if (creatorId == null || !ctx.chat) return;
-    const args = ctx.message?.text?.trim().split(/\s+/) ?? [];
-    if (args.length < 2) {
-      await replyEphemeralToSender(
+    const showUsage = () =>
+      replyEphemeralToSender(
         ctx,
         "Usage: <code>/faucet &lt;amount&gt; [USD|TOKEN] [users]</code>\n" +
           "Examples: <code>/faucet $1 4</code>, <code>/faucet 1 USD 4</code>, " +
           "<code>/faucet 1 TIMBA 4</code>",
         { parse_mode: "HTML" },
       );
-      return;
-    }
+    const text = ctx.message?.text;
+    if (text === undefined) return await showUsage();
+    const args = text.trim().split(/\s+/);
+    const [, amountArg, unitArg] = args;
+    if (amountArg === undefined) return await showUsage();
 
     // Faucet payouts use wallet-transfer semantics, so native SOL must remain
     // native SOL instead of being normalized to WSOL as it is for games.
@@ -409,7 +417,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
       isSol: parsed.isSol,
       amountPerClaim: parsed.amount,
       maxClaims: inferred.value,
-      displayAmount: buildDisplayAmount(args, parsed),
+      displayAmount: buildDisplayAmount(amountArg, unitArg, parsed),
       createdAt,
       expiresAt: createdAt + (deps.lifetimeMs ?? DEFAULT_LIFETIME_MS),
     });
@@ -447,22 +455,21 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
       getTelegramUserDisplayName(ctx.from, `User ${claimantId}`),
     );
     if (!reserved.ok) {
-      const messages: Record<typeof reserved.reason, string> = {
+      if (reserved.reason === "processing") {
+        // The claim remains locked while reconciliation runs. A silent
+        // callback acknowledgement avoids adding another chat message.
+        await answer(ctx);
+        return;
+      }
+      const messages: Record<Exclude<typeof reserved.reason, "processing">, string> = {
         not_found: "This faucet no longer exists.",
         inactive: "This faucet is no longer active.",
         expired: "This faucet has expired.",
         full: "This faucet has already been fully collected.",
         creator: "You cannot collect your own faucet.",
         already_paid: "You already collected from this faucet.",
-        // The claim remains locked while reconciliation runs. A silent
-        // callback acknowledgement avoids adding another chat message.
-        processing: "",
       };
-      if (reserved.reason === "processing") {
-        await answer(ctx);
-      } else {
-        await answer(ctx, messages[reserved.reason], true);
-      }
+      await answer(ctx, messages[reserved.reason], true);
       if (reserved.reason === "expired") await render(ctx, faucetId);
       return;
     }
@@ -581,10 +588,10 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
 
   const registerCallbacks = (): void => {
     deps.bot.callbackQuery(/^faucet:claim:(\d+)$/, async (ctx) => {
-      await handleClaim(ctx, Number(ctx.match?.[1]));
+      await handleClaim(ctx, Number(ctx.match[1]));
     });
     deps.bot.callbackQuery(/^faucet:cancel:(\d+)$/, async (ctx) => {
-      await handleCancel(ctx, Number(ctx.match?.[1]));
+      await handleCancel(ctx, Number(ctx.match[1]));
     });
   };
 

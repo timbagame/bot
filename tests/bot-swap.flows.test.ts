@@ -23,7 +23,12 @@ import * as priceService from "../src/utils/price-service";
 import * as pricesModule from "../src/utils/prices";
 import * as holderModule from "../src/services/buy-alerts/holder";
 import { WSOL_MINT } from "../src/utils/constants";
-import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
+import { ZERO_PERCENTAGE_TEXT } from "../src/utils/errors/formatter";
+import {
+  __test_listInputSessions,
+  clearAllInputSessions,
+  storePendingTransaction,
+} from "../src/utils/user-state";
 
 useBotHarness();
 
@@ -328,6 +333,145 @@ describe("custom swap inputs", () => {
   });
 });
 
+describe("refused custom swap amounts", () => {
+  const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
+
+  test.each([
+    ["SOL", "USDC"],
+    ["USDC", "SOL"],
+  ])("a %s amount the swap refuses keeps the prompt open for the next reply", async (from, to) => {
+    await at(`swap_amount_${from}_${to}_CUSTOM`);
+    const prompt = lastText();
+    const refusals: (string | undefined)[] = [];
+    for (const invalid of ["abc", "150%", "1e2", "999999"]) {
+      await replyToPrompt(invalid);
+      refusals.push(lastText());
+    }
+
+    expect(refusals).toEqual([
+      `❌ Invalid amount format\n\n${FORMAT}`,
+      `❌ Invalid percentage format\n\n${FORMAT}`,
+      `❌ Invalid amount format\n\n${FORMAT}`,
+      `❌ ${from === "SOL" ? "Insufficient SOL balance" : "Insufficient token balance"}\n\n${FORMAT}`,
+    ]);
+    // The prompt itself was not replaced by an error card.
+    expect(messageCalls().filter((call) => messageText(call) === prompt)).toHaveLength(1);
+    expect(prepareSwap).not.toHaveBeenCalled();
+
+    await replyToPrompt("0.5");
+    expect(lastText()).toContain("Confirm this swap?");
+  });
+});
+
+describe("custom SOL swap amounts inside the fee buffer", () => {
+  const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
+
+  test("an exact amount that leaves less than the fee buffer names the SOL to keep", async () => {
+    stub(wallet, "getBalance", async () => 0.03 * LAMPORTS);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    // 0.025 fits the balance, but not the 0.01 SOL fee buffer, and it is too small for gasless.
+    await replyToPrompt("0.025");
+
+    expect(lastText()).toBe(
+      `❌ Not enough SOL to swap this amount and pay fees (keep ~0.01 SOL for fees)\n\n${FORMAT}`,
+    );
+    expect(prepareSwap).not.toHaveBeenCalled();
+
+    await replyToPrompt("0.02");
+    expect(lastText()).toContain("Confirm this swap?");
+  });
+
+  test("a percentage under the gasless minimum gives the gasless reason without a second hint", async () => {
+    stub(wallet, "getBalance", async () => 0.009 * LAMPORTS);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt("50%");
+
+    expect(lastText()).toMatch(
+      /^❌ Swaps under ~\S+ must keep at least 0\.01 SOL for fees\. Add SOL or try a larger swap\.\n\n/,
+    );
+    expect(lastText()).not.toContain("(keep ~");
+    expect(lastText()).toEndWith(FORMAT);
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["0.5", "❌ Insufficient SOL balance"],
+    ["50%", "❌ Not enough SOL to swap this amount and pay fees"],
+    ["max", "❌ Not enough SOL to swap this amount and pay fees"],
+  ])("with no SOL, %s is refused without a fee hint", async (amount, reason) => {
+    stub(wallet, "getBalance", async () => 0);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt(amount);
+
+    expect(lastText()).toBe(`${reason}\n\n${FORMAT}`);
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
+  test("a percentage when the fee buffer takes the whole balance uses swap wording", async () => {
+    // A large wrap rent makes the fee buffer as large as the 0.04 SOL balance.
+    botModule.__test_setSolWrapRentReserveLamports(0.05 * LAMPORTS);
+    stub(wallet, "getBalance", async () => 0.04 * LAMPORTS);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt("50%");
+
+    expect(lastText()).toBe(
+      `❌ Not enough SOL to swap this amount and pay fees (keep ~0.04 SOL for fees)\n\n${FORMAT}`,
+    );
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+});
+
+describe("custom swap amounts that end the prompt", () => {
+  const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
+
+  test.each([
+    ["SOL", "USDC"],
+    ["USDC", "SOL"],
+  ])("a %s percentage that leaves nothing gives the friendly text", async (from, to) => {
+    stub(wallet, "getBalance", async () => 50);
+    stub(wallet, "getAllWalletTokenBalances", async () => [
+      { mint: USDC, ticker: "USDC", balance: 50, decimals: 6, rawBalance: "50" },
+    ]);
+    await at(`swap_amount_${from}_${to}_CUSTOM`);
+
+    await replyToPrompt("1%");
+
+    expect(lastText()).toBe(`${ZERO_PERCENTAGE_TEXT}\n\n${FORMAT}`);
+    expect(__test_listInputSessions()).toHaveLength(1);
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["SOL", "USDC", "formatSolBalance"],
+    ["USDC", "SOL", "formatTokenBalance"],
+  ] as const)(
+    "a bug in the %s amount step is logged and ends the prompt with the generic error",
+    async (from, to, formatter) => {
+      await at(`swap_amount_${from}_${to}_CUSTOM`);
+      stub(wallet, formatter, () => {
+        throw new TypeError("format bug");
+      });
+
+      await replyToPrompt("max");
+
+      expect(lastText()).toContain("❌ Something went wrong");
+      expect(lastText()).not.toContain(FORMAT);
+      expect(
+        errorSpy.mock.calls.filter((call: unknown[]) => call[0] === "Error getting swap quote:"),
+      ).toEqual([
+        ["Error getting swap quote:", expect.objectContaining({ message: "format bug" })],
+      ]);
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Refused an amount reply"));
+      expect(__test_listInputSessions()).toHaveLength(0);
+      expect(prepareSwap).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("swap confirmation side effects", () => {
   let chatId: number;
   let fetchSpy: ReturnType<typeof spyOn>;
@@ -505,6 +649,13 @@ describe("spending nearly all SOL", () => {
     expect(Number(request.amount)).toBeGreaterThan(4.99 * LAMPORTS);
     expect(lastText()).toContain("Confirm this swap?");
     expect(priceSpy.mock.calls[0]?.[0]).toEqual({ tokenMint: WSOL_MINT });
+  });
+
+  test("a custom max that goes gasless shows the formatted SOL it spends", async () => {
+    await at("swap_amount_SOL_USDC_CUSTOM");
+    await replyToPrompt("max");
+
+    expect(lastText()).toContain("<b>You Pay:</b> 4.9995 SOL");
   });
 
   test("a small trade keeps the fee buffer instead of going gasless", async () => {

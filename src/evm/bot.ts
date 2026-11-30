@@ -16,6 +16,7 @@ import { buildGameHeader, buildGameStatus, buildPrizeLine } from "../utils/game-
 import { escapeHtml } from "../utils/format-amount";
 import { parseTokenAmount, formatTokenAmount } from "@timbagame/protocol/amounts";
 import { GrammyError, Bot, InlineKeyboard, Context } from "grammy";
+import type { Message, Update } from "grammy/types";
 import { erc20Abi, formatUnits, getAddress, type Hex } from "viem";
 import {
   validateGameDraft,
@@ -28,6 +29,9 @@ import { loadEvmBotConfig } from "./config";
 import { EvmBotStore, json, type EvmAction } from "./store";
 import { EvmBotService, type ActionBody } from "./service";
 import { loadWalletMnemonic, readProtectedSecretFile } from "../utils/secrets";
+
+/** The words of a command, without empty strings. */
+const words = (text: string) => text.match(/\S+/g) ?? [];
 
 export function gameCallback(action: string, game: Hex) {
   return `evm:${action}:${Buffer.from(game.slice(2), "hex").toString("base64url")}`;
@@ -57,12 +61,23 @@ export function registerEvmBot(
     config.database,
     `${config.chainId}:${config.address.toLowerCase()}`,
   );
-  const service = new EvmBotService(
-    config,
-    loadWalletMnemonic(),
-    readProtectedSecretFile(config.oracleTokenFile, "EVM oracle API token"),
-    store,
-  );
+  let service: EvmBotService;
+  try {
+    service = new EvmBotService(
+      config,
+      loadWalletMnemonic(),
+      readProtectedSecretFile(config.oracleTokenFile, "EVM oracle API token"),
+      store,
+    );
+  } catch (error) {
+    // Close the database that the store opened, so a failed start leaves no open handle.
+    store.close();
+    throw error;
+  }
+  // A failed lookup counts as not found.
+  const findSolana = (token: string | undefined, chat: number) =>
+    resolveSolana ? resolveSolana(token, chat).catch(() => undefined) : Promise.resolve(undefined);
+  const findMetadata = () => service.metadata().catch(() => undefined);
   store.db.exec(
     "CREATE TABLE IF NOT EXISTS token_choices (id TEXT PRIMARY KEY, body TEXT NOT NULL, selected TEXT)",
   );
@@ -76,8 +91,9 @@ export function registerEvmBot(
       await ctx.answerCallbackQuery("Selection unavailable.");
       return;
     }
+    // The middleware saves only text commands.
     const saved = JSON.parse(row.body) as {
-      update: Context["update"];
+      update: Update & { message: Message.TextMessage };
       user: number;
       chat: number;
       solana: string;
@@ -91,11 +107,10 @@ export function registerEvmBot(
     store.db
       .query("UPDATE token_choices SET selected=? WHERE id=? AND selected IS NULL")
       .run(chain, ctx.match[1]!);
-    const original = saved.update.message!;
+    const original = saved.update.message;
     // Find the token as when the command arrived, skipping whoever it names.
     const named = findChallengeNames(original);
-    const parts =
-      named?.args ?? ("text" in original ? (original.text ?? "") : "").trim().split(/\s+/);
+    const parts = named?.args ?? words(original.text);
     const index = parseGameCommandInput(parts.slice(1)).mode === "menu" ? 1 : 2;
     const message = replaceCommandWord(original, named?.positions[index] ?? index, saved[chain]);
     const restored = new Context({ ...saved.update, message }, ctx.api, ctx.me);
@@ -103,7 +118,7 @@ export function registerEvmBot(
     await ctx.answerCallbackQuery();
     if (chain === "solana") await dispatchSolana?.(restored);
     else {
-      const route = routeNetworkCommand(message.text ?? "", ctx.me.username, "evm")!;
+      const route = routeNetworkCommand(message.text, ctx.me.username, "evm")!;
       restored.match = route.args;
       await handlers.get(route.command)!(restored);
     }
@@ -115,37 +130,40 @@ export function registerEvmBot(
     bot.command(name, handler);
   };
   // Canonical commands route before the Solana handlers. Old EVM commands remain aliases.
-  bot.use(async (ctx, next) => {
-    if (!ctx.chat) return next();
-    const candidate = routeNetworkCommand(ctx.message?.text ?? "", ctx.me.username, "evm");
+  bot.on("message:text", async (ctx, next) => {
+    const candidate = routeNetworkCommand(ctx.message.text, ctx.me.username, "evm");
     if (!candidate) return next();
     if (candidate.command === "ecf" || candidate.command === "egiveaway") {
       // Whoever a coinflip names is not its token.
       const named = candidate.command === "ecf" ? findChallengeNames(ctx.message) : null;
-      const args = named?.args.slice(1) ?? candidate.args.trim().split(/\s+/).filter(Boolean);
+      const args = named?.args.slice(1) ?? words(candidate.args);
       const { token: tokenInput } = parseGameCommandInput(args);
       const preferred = store.network(String(ctx.chat.id));
       let selected: "solana" | "evm" = preferred;
       if (tokenInput) {
         const [solana, metadata] = await Promise.all([
-          resolveSolana?.(tokenInput, ctx.chat.id).catch(() => null),
-          service.metadata().catch(() => null),
+          findSolana(tokenInput, ctx.chat.id),
+          findMetadata(),
         ]);
         if (!metadata && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(tokenInput)) {
           await ctx.reply("Token lookup is temporarily unavailable. Please try again shortly.");
           return;
         }
-        const evm = metadata?.tokens.find(
+        const tokens = metadata?.tokens ?? [];
+        const evm = tokens.find(
           (t) =>
             t.symbol.toLowerCase() === tokenInput.toLowerCase() ||
             t.address.toLowerCase() === tokenInput.toLowerCase(),
         );
+        if (!evm && !solana) {
+          await ctx.reply("Token unavailable. Check its symbol or address.");
+          return;
+        }
         if (solana && evm) {
           const defaultSolana =
-            preferred === "solana"
-              ? await resolveSolana?.(undefined, ctx.chat.id).catch(() => null)
-              : null;
-          const defaultEvm = store.token(String(ctx.chat.id)) ?? metadata?.tokens[0]?.address;
+            preferred === "solana" ? await findSolana(undefined, ctx.chat.id) : null;
+          // Stryker disable next-line OptionalChaining: evm was found in tokens, so tokens has a first entry.
+          const defaultEvm = store.token(String(ctx.chat.id)) ?? tokens[0]?.address;
           const matchesDefault =
             preferred === "solana"
               ? defaultSolana?.address === solana.address
@@ -155,7 +173,7 @@ export function registerEvmBot(
               String(ctx.update.update_id),
               JSON.stringify({
                 update: ctx.update,
-                user: ctx.from!.id,
+                user: ctx.from.id,
                 chat: ctx.chat.id,
                 solana: solana.address,
                 evm: evm.address,
@@ -168,13 +186,7 @@ export function registerEvmBot(
             });
             return;
           }
-        }
-        if (solana && !evm) selected = "solana";
-        else if (evm && !solana) selected = "evm";
-        else if (!evm && !solana) {
-          await ctx.reply("Token unavailable. Check its symbol or address.");
-          return;
-        }
+        } else selected = solana ? "solana" : "evm";
       }
       const network = store.commandNetwork(
         String(ctx.update.update_id),
@@ -183,18 +195,20 @@ export function registerEvmBot(
       );
       if (network !== "evm") return next();
     } else if (candidate.command === "ewithdraw") {
-      const symbol = candidate.args.split(/\s+/)[0];
+      // The router puts the token first: SYMBOL AMOUNT ADDRESS, one space apart.
+      const symbol = candidate.args.replace(/ .*/, "");
+      const native = symbol.toUpperCase() === "ETH";
       const [solana, metadata] = await Promise.all([
-        resolveSolana?.(symbol, ctx.chat.id).catch(() => null),
-        service.metadata().catch(() => null),
+        findSolana(symbol, ctx.chat.id),
+        findMetadata(),
       ]);
-      if (!metadata && symbol?.toUpperCase() !== "ETH") {
+      if (!metadata && !native) {
         await ctx.reply("Token lookup is temporarily unavailable. Please try again shortly.");
         return;
       }
       const evm =
-        symbol?.toUpperCase() === "ETH" ||
-        metadata?.tokens.some((token) => token.symbol.toLowerCase() === symbol?.toLowerCase());
+        metadata?.tokens.some((token) => token.symbol.toLowerCase() === symbol.toLowerCase()) ||
+        native;
       const selected =
         evm && !solana ? "evm" : solana && !evm ? "solana" : store.network(String(ctx.chat.id));
       if (
@@ -214,7 +228,7 @@ export function registerEvmBot(
 
   bot.callbackQuery(/^game_network(?::(solana|evm))?$/, async (ctx) => {
     if (!ctx.chat || !ctx.from) return;
-    if (ctx.chat?.type !== "private") {
+    if (ctx.chat.type !== "private") {
       const member = await ctx.getChatMember(ctx.from.id);
       if (member.status !== "creator" && member.status !== "administrator") {
         await ctx.answerCallbackQuery("Only group admins can change the network.");
@@ -250,6 +264,7 @@ export function registerEvmBot(
         const token = metadata.tokens.find(
           (token) => token.address.toLowerCase() === chosen.toLowerCase(),
         );
+        // Stryker disable next-line CallExpression,StringLiteral: without this throw, token.address throws in the same try, and the catch gives the same answer.
         if (!token) throw new Error("Unsupported token");
         store.setToken(String(ctx.chat.id), token.address);
         store.setNetwork(String(ctx.chat.id), "evm");
@@ -259,7 +274,7 @@ export function registerEvmBot(
         keyboard.text(token.symbol, `game_token:${token.address}`).row();
       await ctx.answerCallbackQuery();
       await ctx.reply(
-        `Default token on ${config.name}: ${metadata.tokens.find((token) => token.address === store.token(String(ctx.chat!.id)))?.symbol ?? metadata.tokens[0]?.symbol}\nChoose a token for new games.`,
+        `Default token on ${config.name}: ${metadata.tokens.find((token) => token.address === store.token(String(ctx.chat!.id)))?.symbol ?? metadata.tokens[0]?.symbol ?? "none"}\nChoose a token for new games.`,
         { reply_markup: keyboard },
       );
     } catch {
@@ -270,6 +285,7 @@ export function registerEvmBot(
   let stopped = false;
   let lastWarning = 0;
   const user = (ctx: Context) => {
+    // Stryker disable next-line CallExpression,StringLiteral: without this throw, ctx.from.id throws on the next line, and every caller handles both errors the same way.
     if (!ctx.from) throw new Error("Missing user");
     return String(ctx.from.id);
   };
@@ -320,6 +336,7 @@ export function registerEvmBot(
       functionName: "balanceOf",
       args: [service.account(setup.user).address],
     });
+    // Stryker disable next-line StringLiteral: the setup catch sends the same answer for every error.
     if (balance < amount) throw new Error("Insufficient token balance");
     queue(
       ctx,
@@ -342,6 +359,7 @@ export function registerEvmBot(
       .catch(() => undefined);
   });
   command("evm", async (ctx) => {
+    // Stryker disable next-line OptionalChaining: without a chat, ctx.reply below throws too.
     if (ctx.chat?.type !== "private") {
       await ctx.reply("Open a private chat with me and use /balance to view your wallet.");
       return;
@@ -406,6 +424,7 @@ export function registerEvmBot(
         // EVM games have no challenge support; never open one to everyone instead.
         if (
           gameType === 0 &&
+          // Stryker disable next-line OptionalChaining: only a channel post comes here without a message, and it has no sender, so user(ctx) throws in the same try.
           (ctx.message?.external_reply ||
             resolveChallengeTarget(ctx.message, BigInt(user(ctx))) ||
             findChallengeNames(ctx.message) ||
@@ -426,7 +445,7 @@ export function registerEvmBot(
           timeout: 3600,
           isPrivate: false,
         };
-        const args = String(ctx.match).trim().split(/\s+/).filter(Boolean);
+        const args = words(String(ctx.match));
         const input = parseGameCommandInput(args);
         const amountText = input.amount;
         if (input.mode === "direct") args.shift();
@@ -444,6 +463,7 @@ export function registerEvmBot(
             )
           : (metadata.tokens.find((token) => token.address === store.token(String(ctx.chat!.id))) ??
             metadata.tokens[0]);
+        // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
         if (!token) throw new Error("Invalid token");
         if (!amountText) {
           await openSetup(ctx, token, type, settings);
@@ -466,17 +486,20 @@ export function registerEvmBot(
           gameType === 0 ? 2 : 1,
           100,
         );
+        // Stryker disable next-line CallExpression: validateGameDraft refuses a missing player count too, and the catch sends the same usage.
         if (!inferred.ok) throw new Error(inferred.error);
         const players = inferred.value;
+        const minPlayers = Math.min(settings.minPlayers, players);
+        const isPrivate = visibility ? visibility === "private" : settings.isPrivate;
         const amount = validateGameDraft(
           {
             type,
             tokenMint: token.address,
             amount: amountText,
-            minPlayers: Math.min(settings.minPlayers, players),
+            minPlayers,
             maxPlayers: players,
             timeoutMinutes: settings.timeout / 60,
-            isPrivate: visibility ? visibility === "private" : settings.isPrivate,
+            isPrivate,
           },
           {
             decimals: token.decimals,
@@ -505,9 +528,9 @@ export function registerEvmBot(
             token: token.address,
             amount: amount.toString(),
             gameType,
-            minPlayers: Math.min(settings.minPlayers, players),
+            minPlayers,
             maxPlayers: players,
-            isPrivate: visibility ? visibility === "private" : settings.isPrivate,
+            isPrivate,
             timeout: settings.timeout,
           },
           message.message_id,
@@ -520,8 +543,9 @@ export function registerEvmBot(
     });
   command("einvite", async (ctx) => {
     try {
-      const [game, player] = String(ctx.match).trim().split(/\s+/);
+      const [game, player] = words(String(ctx.match));
       if (!game || !/^0x[0-9a-fA-F]{64}$/.test(game) || !player)
+        // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
         throw new Error("Invalid invitation");
       const invitation = await service.invite(game as Hex, user(ctx), player);
       store.invite(game as Hex, player, json(invitation));
@@ -535,26 +559,41 @@ export function registerEvmBot(
     }
   });
   command("ewithdraw", async (ctx) => {
+    // Stryker disable next-line OptionalChaining: commands always come with a chat.
     if (ctx.chat?.type !== "private") return;
     try {
-      const [symbol, amountText, recipientText] = String(ctx.match).trim().split(/\s+/);
+      // Stryker disable next-line StringLiteral: a missing amount or address fails the checks below either way, and the catch sends the same usage.
+      const [symbol, amountText = "", recipientText = ""] = words(String(ctx.match));
       const metadata = await service.metadata();
+      // Without a token word, symbol is undefined. Each OptionalChaining mutant below then
+      // throws in this try, and the catch sends the same usage.
+      // Stryker disable next-line OptionalChaining: see above.
       const native = symbol?.toUpperCase() === "ETH";
       const token = metadata.tokens.find(
+        // Stryker disable next-line OptionalChaining: see above.
         (token) => token.symbol.toLowerCase() === symbol?.toLowerCase(),
       );
+      // Stryker disable next-line OptionalChaining: an unknown token throws here too, in the same try.
       const decimals = native ? 18 : token?.decimals;
-      if (
-        decimals === undefined ||
-        !amountText ||
-        !/^\d+(\.\d+)?$/.test(amountText) ||
-        (amountText.split(".")[1]?.length ?? 0) > decimals ||
-        !recipientText
-      )
-        throw new Error("Invalid withdrawal");
+      // parseTokenAmount refuses a missing decimals count too. This check narrows the type.
+      // Stryker disable next-line CallExpression,StringLiteral: see above.
+      if (decimals === undefined) throw new Error("Unknown token");
+      // parseTokenAmount also takes ".5" and "1.", which this command refuses.
+      // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
+      if (!/^\d+(\.\d+)?$/.test(amountText)) throw new Error("Invalid amount format");
       const recipient = getAddress(recipientText);
+      // parseTokenAmount refuses more decimal places than the token has.
       const amount = parseTokenAmount(amountText, decimals);
+      // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
       if (amount <= 0n) throw new Error("Invalid amount");
+      // The store refuses a new action while the wallet is busy. Refuse before the proposal
+      // is sent, so the user does not get a proposal without buttons.
+      if (store.pending().some((action) => action.user === user(ctx))) {
+        await ctx.reply(
+          `Your ${config.name} wallet still has a transaction awaiting confirmation.`,
+        );
+        return;
+      }
       const reply = await ctx.reply(
         `Withdraw ${amountText} ${native ? "ETH" : token!.symbol} on ${config.name} to ${recipient}? Network fees are paid from this wallet's ETH balance.`,
       );
@@ -576,22 +615,26 @@ export function registerEvmBot(
   });
   bot.callbackQuery(/^evm:([a-z]):(.+)$/, async (ctx) => {
     try {
-      const [, operation, value] = ctx.match;
-      if (!value) throw new Error("Invalid callback");
+      // Both groups always take part in a match. The defaults only narrow the types.
+      // Stryker disable next-line StringLiteral: see above.
+      const [, operation = "", value = ""] = ctx.match;
       if (operation === "w" || operation === "x") {
         const action = store.action(value);
         if (
           !action ||
           action.user !== user(ctx) ||
+          // Stryker disable next-line OptionalChaining: without a chat, ctx.chat.id throws in the same try, and the catch sends the same alert.
           action.chat !== ctx.chat?.id ||
           action.phase !== "proposal"
         )
+          // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
           throw new Error("Unavailable withdrawal");
         const body = JSON.parse(action.body) as ActionBody;
         if (operation === "x" || Date.now() - (body.createdAt ?? 0) > 300_000)
           action.phase = "failed";
         else {
           if (store.pending().some((row) => row.user === action.user))
+            // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
             throw new Error("Wallet busy");
           action.phase = "new";
         }
@@ -599,7 +642,9 @@ export function registerEvmBot(
         await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard() });
       } else {
         const game = callbackGame(value);
-        if (!["j", "r", "c"].includes(operation ?? "")) throw new Error("Invalid action");
+        if (!["j", "r", "c"].includes(operation))
+          // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
+          throw new Error("Invalid action");
         const account = service.account(user(ctx)).address;
         const data = await service.game(game);
         const limits = await service.client.readContract({
@@ -625,13 +670,15 @@ export function registerEvmBot(
             (await service.client.getBlock()).timestamp,
             BigInt(limits[1]),
           ).refund;
+        // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
         if (!actions[actionName] && !cleanup) throw new Error("Action unavailable");
         const invitation = store.invitation(game, user(ctx));
         if (operation === "j" && data.isPrivate && !invitation)
+          // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
           throw new Error("Invitation required");
         queue(
           ctx,
-          operation === "j" ? "join" : operation === "r" ? "refund" : "close",
+          actionName,
           {
             game,
             invitation: invitation
