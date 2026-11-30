@@ -239,6 +239,9 @@ test.each([
   ["null prototype", Object.create(null), "Unknown error", undefined],
   ["non-callable toString", { toString: 42 }, "Unknown error", undefined],
   ["malformed Error message", Object.assign(new Error(), { message: 42 }), "Error: 42", undefined],
+  ["empty Error message", new Error(""), "Error", undefined],
+  ["boolean code", { message: "oops", code: true }, "oops", undefined],
+  ["structured code", { message: "oops", code: { status: 503 } }, "oops", undefined],
 ] as const)(
   "still answers the callback when the error has a %s",
   async (_label, error, message, code) => {
