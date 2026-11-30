@@ -320,16 +320,6 @@ describe("runPendingGameCreationRecovery", () => {
     await expect(gm["runPendingGameCreationRecovery"](ctx, pendingRecord())).rejects.toBe(error);
   });
 
-  test("a database that cannot schedule a retry still rethrows the failure", async () => {
-    const error = new Error("rpc down");
-    const pending = pendingRecord();
-    const { gm } = build({ getPendingGameCreation: () => pending }, async () => {
-      throw error;
-    });
-
-    await expect(gm["runPendingGameCreationRecovery"](ctx, pending)).rejects.toBe(error);
-  });
-
   test.each([
     [
       "a rate limit before the minimum wait",

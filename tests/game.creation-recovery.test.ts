@@ -245,20 +245,47 @@ describe("deliverPendingGameCreation", () => {
 });
 
 describe("isPendingGameCreationLifetimeExpired", () => {
-  test("treats invalid lifetimes and missing connections as not expired", async () => {
-    const noConnection = makeManager({ wallet: {} });
-    for (const lastValid of [-1, 1.5, Number.NaN, "abc"]) {
+  test("treats a missing or invalid lifetime as not expired without reading the height", async () => {
+    const reads: unknown[] = [];
+    const manager = makeManager({
+      wallet: {
+        getConnection: () => ({
+          getBlockHeight: async (commitment: unknown) => {
+            reads.push(commitment);
+            return 1_000;
+          },
+        }),
+      },
+    });
+    for (const lastValid of [null, undefined, -1, 1.5, Number.NaN, "abc"]) {
       expect(
-        await (noConnection as any).isPendingGameCreationLifetimeExpired(
+        await (manager as any).isPendingGameCreationLifetimeExpired(
           makePending({ last_valid_block_height: lastValid }),
         ),
       ).toBe(false);
     }
+    expect(reads).toEqual([]);
+  });
+
+  test("a lifetime of zero is valid and reads the finalized height", async () => {
+    const reads: unknown[] = [];
+    const manager = makeManager({
+      wallet: {
+        getConnection: () => ({
+          getBlockHeight: async (commitment: unknown) => {
+            reads.push(commitment);
+            return 1;
+          },
+        }),
+      },
+    });
+
     expect(
-      await (noConnection as any).isPendingGameCreationLifetimeExpired(
-        makePending({ last_valid_block_height: 10 }),
+      await (manager as any).isPendingGameCreationLifetimeExpired(
+        makePending({ last_valid_block_height: 0 }),
       ),
-    ).toBe(false);
+    ).toBe(true);
+    expect(reads).toEqual(["finalized"]);
   });
 
   test("compares the finalized block height to the stored lifetime", async () => {
@@ -329,8 +356,14 @@ describe("rebroadcastPendingGameCreation", () => {
     };
   }
 
+  const heightReads: unknown[] = [];
   const wallet = (send: (...args: any[]) => Promise<string>, height = 5) => ({
-    getConnection: () => ({ getBlockHeight: async () => height }),
+    getConnection: () => ({
+      getBlockHeight: async (commitment: unknown) => {
+        heightReads.push(commitment);
+        return height;
+      },
+    }),
     sendFullySignedGameTransaction: send,
   });
 
@@ -369,17 +402,98 @@ describe("rebroadcastPendingGameCreation", () => {
     expect(sent).toEqual([]);
   });
 
-  test("requires durable submission admission support", async () => {
-    const manager = makeManager({ db: {}, wallet: wallet(async () => "x") });
+  test("a lifetime of zero is valid", async () => {
+    const { db: stubDb } = db({ claimPendingGameCreationSubmission: () => undefined });
+    const manager = makeManager({ db: stubDb, wallet: wallet(async () => "x", 0) });
+
     await expect(
       (manager as any).rebroadcastPendingGameCreation(
         makePending({
           signed_transaction_base64: "w",
           transaction_blockhash: "h",
-          last_valid_block_height: 10,
+          last_valid_block_height: 0,
         }),
       ),
-    ).rejects.toThrow("Durable game submission admission is unavailable");
+    ).rejects.toThrow("Pending game creation submission was not admitted (unavailable)");
+  });
+
+  test("sends while the confirmed height equals the lifetime", async () => {
+    const fixture = await signedFixture();
+    const sends: unknown[] = [];
+    heightReads.length = 0;
+    const manager = makeManager({
+      db: db().db,
+      wallet: wallet(async (...args) => {
+        sends.push(args);
+        return fixture.signature;
+      }, 10),
+    });
+
+    await (manager as any).rebroadcastPendingGameCreation(
+      makePending({
+        signed_transaction_base64: fixture.wire,
+        transaction_blockhash: fixture.blockhash,
+        last_valid_block_height: 10,
+        transaction_signature: fixture.signature,
+      }),
+    );
+
+    expect(sends).toHaveLength(1);
+    expect(heightReads).toEqual(["confirmed"]);
+  });
+
+  test("claims the submission lease from now for the lease length", async () => {
+    const fixture = await signedFixture();
+    const { db: stubDb, claims } = db();
+    const manager = makeManager({ db: stubDb, wallet: wallet(async () => fixture.signature) });
+    const before = Date.now();
+
+    await (manager as any).rebroadcastPendingGameCreation(
+      makePending({
+        signed_transaction_base64: fixture.wire,
+        transaction_blockhash: fixture.blockhash,
+        last_valid_block_height: 10,
+        transaction_signature: fixture.signature,
+      }),
+    );
+
+    const [, leaseId, expiresAt, now] = claims[0]!;
+    expect(typeof leaseId).toBe("string");
+    expect(now).toBeGreaterThanOrEqual(before);
+    // The submission lease lasts two minutes.
+    expect(expiresAt - now).toBe(120_000);
+  });
+
+  test("refuses a transaction that is not fully signed and marks the submission unknown", async () => {
+    const fixture = await signedFixture();
+    const unsigned = decodeGameTransaction(fixture.wire);
+    const firstSigner = Object.keys(unsigned.signatures)[0]!;
+    const partial = getBase64EncodedWireTransaction({
+      ...unsigned,
+      signatures: { ...unsigned.signatures, [firstSigner]: null },
+    } as typeof unsigned);
+    const sends: unknown[] = [];
+    const { db: stubDb, finishes } = db();
+    const manager = makeManager({
+      db: stubDb,
+      wallet: wallet(async (...args) => {
+        sends.push(args);
+        return fixture.signature;
+      }),
+    });
+
+    await expect(
+      (manager as any).rebroadcastPendingGameCreation(
+        makePending({
+          signed_transaction_base64: partial,
+          transaction_blockhash: fixture.blockhash,
+          last_valid_block_height: 10,
+          transaction_signature: fixture.signature,
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(sends).toEqual([]);
+    expect(finishes[0]![2]).toBe("unknown");
   });
 
   for (const [label, claim, message] of [
@@ -518,7 +632,7 @@ describe("rebroadcastPendingGameCreation", () => {
     expect(finishes[0]![2]).toBe("unknown");
   });
 
-  test("stringifies non-Error failures and tolerates a missing finish helper", async () => {
+  test("stringifies non-Error failures", async () => {
     const fixture = await signedFixture();
     const { db: stubDb, finishes } = db();
     const manager = makeManager({
@@ -538,14 +652,6 @@ describe("rebroadcastPendingGameCreation", () => {
       "plain failure",
     );
     expect(finishes[0]![3].error).toBe("plain failure");
-
-    const bare = makeManager({
-      db: { claimPendingGameCreationSubmission: () => ({ acquired: true }) },
-      wallet: wallet(async () => "OTHER"),
-    });
-    await expect((bare as any).rebroadcastPendingGameCreation(pending)).rejects.toThrow(
-      /unexpected signature/,
-    );
   });
 });
 

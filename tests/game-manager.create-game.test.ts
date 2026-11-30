@@ -57,6 +57,8 @@ function createConnectionStub(owner: PublicKey = TOKEN_PROGRAM_ID) {
     // Individual rent tests provide a size-aware implementation. Other unit tests
     // use a nominal positive value so rent does not dominate their fixture balances.
     getMinimumBalanceForRentExemption: async (size: number) => (size === 0 ? 890_880 : 1),
+    // The test blockhash is valid through height 1, so a signed creation can still be sent.
+    getBlockHeight: async () => 0,
   } as any;
 }
 
@@ -1253,7 +1255,10 @@ describe("GameManager.createGame", () => {
     });
     const gm = Object.create(GameManager.prototype) as any;
     gm.gameDb = { claimPendingGameCreationSubmission };
-    gm.wallet = { sendFullySignedGameTransaction };
+    gm.wallet = {
+      getConnection: () => ({ getBlockHeight: async () => 0 }),
+      sendFullySignedGameTransaction,
+    };
 
     const pending = {
       game_address: "11111111111111111111111111111111",
@@ -1292,6 +1297,8 @@ describe("GameManager.createGame", () => {
     const finishPendingGameCreationSubmission = vi.fn(() => true);
     let pendingRow: unknown = null;
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       savePlayerMapping: () => {},
       savePendingGameCreation,
       setPendingGameCreationState,
@@ -1510,6 +1517,8 @@ describe("GameManager.createGame", () => {
     program.account.game.fetch = vi.fn(async () => null);
     const clearPendingGameCreation = vi.fn();
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       getGame: () => null,
       getPendingGameCreation: (): unknown => pending,
       clearPendingGameCreation,
@@ -1564,6 +1573,8 @@ describe("GameManager.createGame", () => {
     const program = makeProgram(wallet.connection);
     program.account.game.fetch = vi.fn(async () => null);
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       getGame: () => null,
       getPendingGameCreation: (): unknown => pending,
       clearPendingGameCreation,
@@ -1639,6 +1650,8 @@ describe("GameManager.createGame", () => {
     );
     const recordPendingGameCreationAttempt = vi.fn();
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       getGame: () => null,
       getPendingGameCreation: (): unknown => pending,
       getGameMessages: () => [],

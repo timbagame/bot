@@ -7234,19 +7234,9 @@ export class GameManager {
       return false;
     }
 
-    const getConnection = (this.wallet as any)?.getConnection;
-    if (typeof getConnection !== "function") {
-      return false;
-    }
-
-    const connection = getConnection.call(this.wallet) as unknown as {
-      getBlockHeight?: (commitment?: "finalized") => Promise<number | bigint>;
-    };
-    if (typeof connection.getBlockHeight !== "function") {
-      return false;
-    }
-
-    const currentBlockHeight = Number(await connection.getBlockHeight("finalized"));
+    const currentBlockHeight = Number(
+      await this.wallet.getConnection().getBlockHeight("finalized"),
+    );
     return Number.isFinite(currentBlockHeight) && currentBlockHeight > lastValidBlockHeight;
   }
 
@@ -7266,10 +7256,8 @@ export class GameManager {
       throw new Error("pending game creation has no reusable signed transaction lifetime");
     }
 
-    const connection = this.wallet.getConnection?.();
     if (
-      typeof connection?.getBlockHeight === "function" &&
-      Number(await connection.getBlockHeight("confirmed")) > lastValidBlockHeight
+      Number(await this.wallet.getConnection().getBlockHeight("confirmed")) > lastValidBlockHeight
     ) {
       throw new Error("Game transaction is no longer broadcastable; awaiting finalized expiry");
     }
@@ -7278,15 +7266,9 @@ export class GameManager {
     // Do not admit a new send once its confirmation owner has stopped.
     signal?.throwIfAborted();
 
-    const claimSubmission = (this.gameDb as any)?.claimPendingGameCreationSubmission;
-    if (typeof claimSubmission !== "function") {
-      throw new Error("Durable game submission admission is unavailable");
-    }
-
     const leaseId = randomUUID();
     const now = Date.now();
-    const claim = claimSubmission.call(
-      this.gameDb,
+    const claim = this.gameDb.claimPendingGameCreationSubmission(
       pending.game_address,
       leaseId,
       now + PENDING_GAME_CREATION_SUBMISSION_LEASE_MS,
@@ -7304,10 +7286,8 @@ export class GameManager {
     }
 
     const finishSubmission = (state: "submitted" | "unknown", error?: unknown): void => {
-      const finish = (this.gameDb as any)?.finishPendingGameCreationSubmission;
-      if (typeof finish !== "function") return;
       try {
-        finish.call(this.gameDb, pending.game_address, leaseId, state, {
+        this.gameDb.finishPendingGameCreationSubmission(pending.game_address, leaseId, state, {
           error: error instanceof Error ? error.message : error ? String(error) : null,
           now: Date.now(),
         });
@@ -7370,7 +7350,7 @@ export class GameManager {
     ctx: Context,
     pending: PendingGameCreationRecord,
   ): Promise<boolean> {
-    const latest = this.gameDb.getPendingGameCreation?.(pending.game_address) ?? pending;
+    const latest = this.gameDb.getPendingGameCreation(pending.game_address) ?? pending;
     if (latest.recovery_paused_at != null || (latest.recovery_retry_not_before ?? 0) > Date.now())
       return false;
     pending = latest;
@@ -7387,12 +7367,12 @@ export class GameManager {
     } catch (error) {
       // Resolve the chain outcome first. A definitive failure must retain its
       // placeholder for the durable failure edit, even on an old request.
-      const current = this.gameDb.getPendingGameCreation?.(pending.game_address);
+      const current = this.gameDb.getPendingGameCreation(pending.game_address);
       if (current) {
         const now = Date.now();
         const notBefore =
           error instanceof RpcRetryLaterError ? Math.max(now + 3_000, error.retryAt) : null;
-        this.gameDb.scheduleGameCreationRecovery?.(
+        this.gameDb.scheduleGameCreationRecovery(
           current.game_address,
           current.transaction_signature,
           error instanceof Error ? error.message : String(error),
