@@ -713,6 +713,21 @@ describe("confirmTransaction polling", () => {
       }
     });
 
+    // The Kit-backed RPC client returns instruction indexes as BigInt.
+    test("a final-check failure with a BigInt instruction index keeps its error text", async () => {
+      const { wallet, clock } = lateStatus({
+        err: { InstructionError: [0n, "IllegalOwner"] },
+        confirmationStatus: "confirmed",
+      });
+      try {
+        await expect(wallet.confirmTransaction("SIG_LATE_BIGINT")).rejects.toThrow(
+          'Transaction failed: {"InstructionError":[0,"IllegalOwner"]}',
+        );
+      } finally {
+        clock.restore();
+      }
+    });
+
     test("an unconfirmed final status falls through to the post-timeout probe", async () => {
       const { wallet, clock } = lateStatus({ confirmationStatus: "processed", confirmations: 3 });
       try {

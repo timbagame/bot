@@ -86,7 +86,7 @@ import {
 } from "./constants";
 import { formatAmount } from "./format-amount";
 import { isMissingAccountError } from "./account-errors";
-import { stringifyErrorDetail } from "./errors/parser";
+import { stringifyErrorDetail, transactionErrorText } from "./errors/parser";
 import { WSOL_MINT } from "./token-registry";
 import { resolveTokenMetadata } from "./token-metadata";
 import { isMintDecimals } from "./token-decimals";
@@ -2488,7 +2488,7 @@ export class WalletManager {
 
           if (status.err) {
             console.error(`❌ Transaction ${signature} failed:`, status.err);
-            throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+            throw new Error(`Transaction failed: ${transactionErrorText(status.err)}`);
           }
 
           if (currentStatus === "confirmed" || currentStatus === "finalized") {
@@ -2541,7 +2541,7 @@ export class WalletManager {
         }
         if (finalStatus.err) {
           console.error(`❌ Transaction ${signature} failed:`, finalStatus.err);
-          throw new Error(`Transaction failed: ${JSON.stringify(finalStatus.err)}`);
+          throw new Error(`Transaction failed: ${transactionErrorText(finalStatus.err)}`);
         }
 
         const finalStatusLabel = finalStatus.confirmationStatus || "unknown";

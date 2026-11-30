@@ -220,7 +220,8 @@ test("checks the block height exactly one check interval after the start", async
 });
 
 test("logs a failed status before rejecting it", async () => {
-  const err = { InstructionError: [1, "InvalidArgument"] };
+  // The Kit-backed RPC client returns the instruction index as a BigInt, as on a real validator.
+  const err = { InstructionError: [1n, "InvalidArgument"] };
   const wallet = walletWith({
     getSignatureStatuses: async () => statusesOf(status({ confirmationStatus: "processed", err })),
   });
@@ -230,7 +231,7 @@ test("logs a failed status before rejecting it", async () => {
   try {
     await expect(
       withinTestDeadline(wallet.confirmTransaction(signature), "failed status"),
-    ).rejects.toThrow(`Transaction failed: ${JSON.stringify(err)}`);
+    ).rejects.toThrow('Transaction failed: {"InstructionError":[1,"InvalidArgument"]}');
     expect(error.mock.calls).toEqual([[`❌ Transaction ${signature} failed:`, err]]);
   } finally {
     error.mockRestore();
