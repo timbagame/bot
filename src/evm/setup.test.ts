@@ -14,6 +14,7 @@ function fixture(group = false) {
   stores.push(store);
   const submitted: Setup[] = [];
   let mode: "ok" | "fail" | "lost-response" = "ok";
+  let editError: { error_code: number; description: string } | undefined;
   let visible: any;
   const answers: string[] = [];
   let sends = 0;
@@ -40,6 +41,7 @@ function fixture(group = false) {
     bot.api.config.use(async (_previous, method, payload) => {
       if (method === "editMessageText") {
         edits++;
+        if (editError) return { ok: false, ...editError };
         if (mode === "fail") throw new Error("Telegram unavailable");
         if (JSON.stringify(visible) === JSON.stringify(payload))
           return {
@@ -86,6 +88,9 @@ function fixture(group = false) {
     answers,
     fail: (value: typeof mode) => {
       mode = value;
+    },
+    failEdit: (error?: typeof editError) => {
+      editError = error;
     },
     restart: () => {
       bot = createBot();
@@ -269,6 +274,42 @@ test("lost edit responses recover through either visible generation without dupl
     expect(f.submitted).toHaveLength(1);
     expect(f.submitted[0]?.amount).toBe("0.000000000000000001");
   }
+});
+
+test.each([
+  ["other bad request", 400, "Bad Request: message to edit not found"],
+  ["not modified with the wrong status", 500, "message is not modified"],
+] as const)("keeps the old setup available after %s", async (_case, error_code, description) => {
+  const f = fixture();
+  await f.open();
+  const amount = f.buttonAt(0);
+  f.failEdit({ error_code, description });
+
+  await f.click(amount);
+
+  expect(f.answers).toEqual(["Unable to continue. Check the amount, players and wallet balance."]);
+  expect(f.buttonAt(0)).toBe(amount);
+  f.failEdit();
+  await f.click(amount);
+  expect(f.answers.at(-1)).toBe("");
+  expect(f.labels()).toContain("👥 2");
+});
+
+test("selecting the already active hour does not edit or open another prompt", async () => {
+  const f = fixture();
+  await toConfirm(f, "2");
+  const menu = f.visible();
+  const edits = f.edits();
+  const sends = f.sends();
+
+  await f.click(f.button((text) => text === "1h"));
+
+  expect(f.visible()).toEqual(menu);
+  expect(f.edits()).toBe(edits);
+  expect(f.sends()).toBe(sends);
+  expect(f.answers.at(-1)).toBe("");
+  await f.click(f.button((text) => text === "✅ Create Game"));
+  expect(f.submitted[0]).toMatchObject({ screen: "confirm", timeoutSeconds: 3_600 });
 });
 
 test("initial failed menu delivery retries the saved message on update replay", async () => {
