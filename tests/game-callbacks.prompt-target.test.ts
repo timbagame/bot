@@ -272,6 +272,23 @@ test("keeps the existing custom players card and its precise text when it can be
   expect(getGameSetupSession(sentKey)).toBeUndefined();
 });
 
+test("a compact player prompt keeps the setup fields it read when the stored setup is cleared during the edit", async () => {
+  seedSession();
+  const { invoke } = makeHandlers();
+  // Another update clears the setup while the prompt edit is in flight. The prompt still
+  // stores every field it read before the edit.
+  await invoke(compactPlayers(), false, { onEdit: () => clearGameSetupSession(oldKey) });
+  expect(getGameSetupSession(oldKey)).toMatchObject({
+    waitingFor: "players_input",
+    chatId: CHAT,
+    messageId: OLD,
+    userBalance: 10,
+    timeoutSeconds: 4_500,
+    minPlayers: 2,
+    maxPlayersLimit: 20,
+  });
+});
+
 test("updates a compact player prompt on the original message without a stored session", async () => {
   const { invoke } = makeHandlers();
   const { reply, editMessageText } = await invoke(compactPlayers(), false);

@@ -1913,8 +1913,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               .row(),
           });
 
-          // storeSetupPromptSession keeps the stored setup fields on both paths.
           storeSetupPromptSession(ctx, creatorContext, response, {
+            ...(creatorContext.session ?? {}),
             waitingFor: "players_input",
             gameType,
             amount,
