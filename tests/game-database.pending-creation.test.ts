@@ -52,6 +52,30 @@ describe("GameDatabase pending game creation lifecycle", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  test("audit lookup returns an exact game or none and includes failed creations in order", () => {
+    db.savePendingGameCreation({ ...pendingInput(), state: "submitted" });
+    db.savePendingGameCreation({
+      ...pendingInput({
+        gameAddress: "FAILED_GAME",
+        transactionSignature: "FAILED_SIG",
+        now: NOW + 1,
+      }),
+      state: "failed",
+    });
+
+    expect(db.getPendingGameCreationAuditRecords("MISSING_GAME")).toEqual([]);
+    expect(db.getPendingGameCreationAuditRecords("FAILED_GAME")).toMatchObject([
+      { game_address: "FAILED_GAME", transaction_signature: "FAILED_SIG", state: "failed" },
+    ]);
+    expect(db.getPendingGameCreationAuditRecords().map((record) => record.game_address)).toEqual([
+      "FAILED_GAME",
+      "PENDING_1",
+    ]);
+    expect(db.getPendingGameCreations(NOW + 1).map((record) => record.game_address)).toEqual([
+      "PENDING_1",
+    ]);
+  });
+
   describe("savePendingGameCreation", () => {
     test("rejects a second game for a creation request that already has a game", () => {
       db.savePendingGameCreation(pendingInput({ replyToMessageId: 7 }) as never);
