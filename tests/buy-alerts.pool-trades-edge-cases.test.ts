@@ -136,6 +136,42 @@ describe("pool trade poller", () => {
     now: () => 0,
   };
 
+  test("skips absent pools, folds duplicate addresses, and removes obsolete work from the next cycle", async () => {
+    const start = Date.parse("2026-09-03T20:00:00Z");
+    let pools: PairStats[] = [{ ...pool(""), pairAddress: null }, pool(" ")];
+    const requested: string[] = [];
+    const observed: Array<[string, string | null | undefined]> = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        now: () => start,
+        poolsPerCycle: 1,
+        fetchPoolStats: async () => pools,
+        fetchTrades: async (pair) => {
+          requested.push(pair);
+          return { data: [trade(`${pair}-after`, start + 1), trade(`${pair}-before`, start - 1)] };
+        },
+      }),
+    );
+    poller.onTrade((event) => observed.push([event.signature, event.dexId]));
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(requested).toEqual([]);
+
+    pools = [pool(" pair-a "), { ...pool("pair-a"), dexId: "meteora" }, pool("pair-b")];
+    await poller.pollNow();
+
+    pools = [pool("pair-b"), pool("pair-c")];
+    await poller.pollNow();
+    await poller.pollNow();
+    expect(requested).toEqual(["pair-a", "pair-b", "pair-c"]);
+    expect(observed).toEqual([
+      ["pair-a-after", "raydium"],
+      ["pair-b-after", "raydium"],
+      ["pair-c-after", "raydium"],
+    ]);
+  });
+
   test.each([
     ["removed", false],
     ["re-added", true],
