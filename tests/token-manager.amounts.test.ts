@@ -54,6 +54,18 @@ describe("parseAmount argument validation", () => {
     });
   });
 
+  test("rejects an absent command argument list without looking up a price", async () => {
+    const tm = makeManager();
+    const quote = spyOn(priceService, "getUsdPrice");
+    for (const args of [undefined, null, []]) {
+      expect(await Reflect.apply(tm.parseAmount, tm, [args, 0, 1, "game"])).toEqual({
+        success: false,
+        error: "invalid_amount",
+      });
+    }
+    expect(quote).not.toHaveBeenCalled();
+  });
+
   test("rejects a non-numeric token amount", async () => {
     const tm = makeManager();
 
@@ -87,6 +99,26 @@ describe("parseAmount argument validation", () => {
       error: "invalid_amount",
     });
   });
+
+  test.each(["7", "10", "123456789012345678", "10.125"])(
+    "keeps a following numeric argument %s separate from a first-position stake",
+    async (following) => {
+      const tm = makeManager();
+      expect(await tm.parseAmount(["2.25", following], 0, 1, "game")).toEqual({
+        success: true,
+        data: {
+          amount: 2_250_000,
+          formattedAmount: "2.25 DISC",
+          tokenMint: "MINT",
+          tokenTicker: "DISC",
+          decimals: 6,
+          isSol: false,
+          tokenWasSpecified: false,
+          requestedNativeSol: false,
+        },
+      });
+    },
+  );
 });
 
 describe("parseAmount USD conversion", () => {
