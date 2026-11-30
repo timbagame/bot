@@ -1,6 +1,7 @@
 import { describe, mock, spyOn, test, expect } from "bun:test";
 import { createHmac } from "node:crypto";
 import {
+  DepositInputError,
   FixedFloatClient,
   FixedFloatError,
   satsToBtc,
@@ -38,6 +39,9 @@ describe("Lightning deposits", () => {
     expect(satsToBtc("2100000000000000")).toBe("21000000.00000000");
     for (const invalid of ["0", "-1", "1.2", "1e8", " 1", "2100000000000001", "10000000000000000"])
       expect(() => satsToBtc(invalid)).toThrow();
+    // Trailing text is a user input error, not a BigInt parse failure.
+    for (const invalid of ["12x", "1.2"])
+      expect(() => satsToBtc(invalid)).toThrow(DepositInputError);
   });
 
   test("an existing quote avoids repeat provider calls and invalid sats never reach the provider", async () => {
