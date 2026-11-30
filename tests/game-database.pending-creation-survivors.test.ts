@@ -74,6 +74,17 @@ describe("GameDatabase pending game creation edge cases", () => {
   });
 
   describe("savePendingGameCreation", () => {
+    test("saves a prepared creation again while it is still prepared", () => {
+      db.savePendingGameCreation(pendingInput({ state: "prepared" }));
+
+      expect(() =>
+        db.savePendingGameCreation(
+          pendingInput({ state: "prepared", creatorDisplayName: "Later Name" }),
+        ),
+      ).not.toThrow();
+      expect(stored()).toMatchObject({ state: "prepared", creator_display_name: "Later Name" });
+    });
+
     test("stores the creator name and leaves privacy unknown when it is not given", () => {
       db.savePendingGameCreation(pendingInput({ creatorDisplayName: "Fictional Creator" }));
 

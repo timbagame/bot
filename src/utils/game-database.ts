@@ -1594,6 +1594,7 @@ export class GameDatabase extends BaseDatabase {
   ): void {
     const normalized =
       typeof normalizedUsername === "string" ? normalizedUsername.trim().toLowerCase() : "";
+    // Stryker disable next-line StringLiteral: any fallback that is not all digits fails the id check below the same way.
     const trimmedId = typeof telegramId === "string" ? telegramId.trim() : "";
     const trimmedDisplay =
       typeof displayName === "string" && displayName.trim().length > 0 ? displayName.trim() : null;
@@ -2235,7 +2236,7 @@ export class GameDatabase extends BaseDatabase {
       );
 
       const didUpdate = result.changes > 0;
-      // Stryker disable next-line ConditionalExpression: this check only decides whether to print a debug log line.
+      // Stryker disable next-line ConditionalExpression,StringLiteral: this check only decides whether to print a debug log line.
       if (didUpdate && (process.env["TIMBA_DEBUG"] ?? "").toLowerCase() === "true") {
         console.log(
           `🕐 Updated lastSlot for game ${gameAddress} to ${lastSlot} (timestamp: ${timestamp})`,
@@ -2437,6 +2438,8 @@ export class GameDatabase extends BaseDatabase {
           ) AS win_rate
         FROM player_game_summary pgs
       `,
+        // A player without a wallet key needs a filler that matches no winner address.
+        // Stryker disable next-line StringLiteral: winner addresses come from the chain, so no game has a blank or test-text winner.
         [telegramId, telegramId, telegramId, playerKey ?? ""],
         "getting player global stats",
       );
@@ -2536,6 +2539,8 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY COALESCE(pgs.token_mint, 'SOL')
       `,
+        // A player without a wallet key needs a filler that matches no winner address.
+        // Stryker disable next-line StringLiteral: winner addresses come from the chain, so no game has a blank or test-text winner.
         [telegramId, telegramId, telegramId, playerKey ?? ""],
         "getting player won/lost amounts per token",
       );
@@ -2612,7 +2617,8 @@ export class GameDatabase extends BaseDatabase {
       );
 
       const chatMemberIds = chatMembersRows
-        .map((row: any) => String(row.telegram_id ?? "").trim())
+        // Each branch of the query skips a NULL id.
+        .map((row: any) => String(row.telegram_id).trim())
         .filter((id: string) => id.length > 0);
 
       // Without member ids, both queries below use IN () and return no rows.
@@ -2965,10 +2971,9 @@ export class GameDatabase extends BaseDatabase {
         return [];
       }
 
-      // A blank id can only match blank net rows, and the final map drops blank ids.
-      const telegramIds: string[] = aggregateRows.map((row: any) =>
-        String(row.telegram_id ?? "").trim(),
-      );
+      // Each branch of the query skips a NULL id. The final map trims each id and drops a blank one,
+      // so a padded or blank id finds no net amounts, as before.
+      const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
 
       // Second query: get per-token net amounts for each player (no chat_id filter)
       // Uses actual participant count instead of assuming 2 players for total_amount fallback
@@ -3080,7 +3085,7 @@ export class GameDatabase extends BaseDatabase {
 
       return aggregateRows
         .map((row: any) => {
-          const telegramId = String(row.telegram_id ?? "").trim();
+          const telegramId = String(row.telegram_id).trim();
           if (!telegramId) {
             return null;
           }
