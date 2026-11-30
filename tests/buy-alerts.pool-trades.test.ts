@@ -47,6 +47,16 @@ test("parseGeckoPoolTrade skips trades whose output is another mint", () => {
   ).toBeNull();
 });
 
+test.each([
+  ["a zero token amount", { to_token_amount: "0" }],
+  ["a blank transaction hash", { tx_hash: "  " }],
+  ["no trader", { tx_from_address: undefined }],
+])("parseGeckoPoolTrade skips a trade with %s", (_label, change) => {
+  expect(
+    parseGeckoPoolTrade(mint, { attributes: { ...geckoBuy.attributes, ...change } }),
+  ).toBeNull();
+});
+
 test("parseRetryAfterMs accepts seconds and HTTP dates", () => {
   const now = Date.parse("2026-09-03T20:00:00.000Z");
   expect(parseRetryAfterMs("30", now)).toBe(30_000);

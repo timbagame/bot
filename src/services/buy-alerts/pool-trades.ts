@@ -128,7 +128,6 @@ export function parseGeckoPoolTrade(
   const trader = (attrs.tx_from_address ?? "").trim();
   const tokenAmount = parseFiniteNumber(attrs.to_token_amount);
   const fromAmount = parseFiniteNumber(attrs.from_token_amount);
-  // Stryker disable next-line ConditionalExpression: null <= 0 is true, so the amount check also rejects null. TypeScript needs the null check.
   if (!signature || !trader || tokenAmount == null || tokenAmount <= 0) {
     return null;
   }
