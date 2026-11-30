@@ -1568,6 +1568,52 @@ describe("chat defaults menus and inputs", () => {
     expect(h.replies).toEqual([]);
   });
 
+  test.each(["cLeAr", "rEmOvE"])(
+    "the group command %s resets the token and refreshes feeds once",
+    async (alias) => {
+      const h = setup();
+      h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
+
+      await h.module.handleDefaultCommand(h.ctxFor(), ["/default", alias]);
+
+      expect(h.tokenManager.getChatDefaultToken(99)).toBeNull();
+      expect(h.refreshes()).toBe(1);
+      expect(h.replies).toEqual([
+        "✅ Default token cleared for this chat. Using bot default token now.",
+      ]);
+      expect(h.menus).toEqual([]);
+    },
+  );
+
+  test("resets each game privacy to its own default and acknowledges only the affected setting", async () => {
+    const h = setup();
+    await h.press("chat_defaults_game_coinflip");
+    expect(h.lastMenu().text).toContain("👁️ Privacy: Public 🌍");
+    await h.press("chat_defaults_game_giveaway");
+    expect(h.lastMenu().text).toContain("👁️ Privacy: Private 🔒");
+
+    await h.press("chat_defaults_set_privacy_coinflip_private");
+    await h.press("chat_defaults_set_privacy_giveaway_public");
+    await h.press("chat_defaults_set_privacy_coinflip_clear");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_default_privacy: null,
+      giveaway_default_privacy: "public",
+    });
+    await h.press("chat_defaults_set_privacy_giveaway_clear");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_default_privacy: null,
+      giveaway_default_privacy: null,
+    });
+    expect(h.answers).toEqual([
+      undefined,
+      undefined,
+      "Privacy setting updated",
+      "Privacy setting updated",
+      "Privacy setting reset",
+      "Privacy setting reset",
+    ]);
+  });
+
   test("without a usable actor the group command leaves settings intact", async () => {
     const h = setup();
     h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
