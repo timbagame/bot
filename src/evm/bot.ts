@@ -571,7 +571,7 @@ export function registerEvmBot(
       // getAddress and parseTokenAmount refuse each of these too. This check narrows the types.
       // Stryker disable next-line ConditionalExpression,LogicalOperator: see above.
       if (decimals === undefined || amountText === undefined || recipientText === undefined)
-        // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
+        // Stryker disable next-line CallExpression,StringLiteral: without this throw, the checks below throw in the same try, and the catch sends the same usage.
         throw new Error("Invalid withdrawal");
       // parseTokenAmount also takes ".5" and "1.", which this command refuses.
       // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
