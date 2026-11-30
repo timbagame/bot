@@ -111,15 +111,17 @@ export interface TradeTokenBalanceSnapshot {
 
 /**
  * The hint that names the SOL a trade must keep for fees, for example " (keep ~0.01 SOL for fees)".
- * Without a formatter it gives the raw lamports.
+ * Without a formatter it gives the raw lamports. A buffer of 0 or less keeps nothing, so it gives "".
  */
 export const formatSolFeeBufferHint = (
   solFeeBufferLamports: number,
   formatSol?: (lamports: number) => string,
 ): string =>
-  ` (keep ~${
-    formatSol ? `${formatSol(solFeeBufferLamports)} SOL` : `${solFeeBufferLamports} lamports`
-  } for fees)`;
+  solFeeBufferLamports > 0
+    ? ` (keep ~${
+        formatSol ? `${formatSol(solFeeBufferLamports)} SOL` : `${solFeeBufferLamports} lamports`
+      } for fees)`
+    : "";
 
 export interface EvaluateTradeAmountParams {
   amount: string;
@@ -180,7 +182,7 @@ export const evaluateTradeAmount = ({
 
     if (spendable <= 0) {
       const bufferHint =
-        applySolFeeBuffer && solFeeBufferLamports > 0 && !omitSolFeeBufferHint
+        applySolFeeBuffer && !omitSolFeeBufferHint
           ? formatSolFeeBufferHint(solFeeBufferLamports, formatSol)
           : "";
       throw new AmountInputError(`${insufficientSolForFeesMessage}${bufferHint}`);

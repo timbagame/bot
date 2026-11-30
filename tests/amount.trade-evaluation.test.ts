@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateTradeAmount, presentTradeAmount } from "../src/utils/amount";
+import {
+  evaluateTradeAmount,
+  formatSolFeeBufferHint,
+  presentTradeAmount,
+} from "../src/utils/amount";
 
 const token = (balance: number) => ({ balance });
 
@@ -77,6 +81,13 @@ describe("evaluateTradeAmount SOL balance boundaries", () => {
         formatSol: (lamports) => String(lamports / 1_000_000_000),
       }),
     ).toThrow("Not enough SOL to cover purchase and fees (keep ~0.1 SOL for fees)");
+  });
+
+  test("the fee hint names nothing to keep for a buffer of 0 or less", () => {
+    const formatSol = (lamports: number) => String(lamports / 1_000_000_000);
+    expect(formatSolFeeBufferHint(1, formatSol)).toBe(" (keep ~1e-9 SOL for fees)");
+    expect(formatSolFeeBufferHint(0, formatSol)).toBe("");
+    expect(formatSolFeeBufferHint(-1)).toBe("");
   });
 
   test("omits fee hints when the reserve is zero or the caller suppresses it", () => {

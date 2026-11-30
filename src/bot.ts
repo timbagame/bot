@@ -1182,6 +1182,8 @@ const prepareTokenTradeQuote = async ({
         formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
         applySolFeeBuffer: false,
         userSolBufferLamports: USER_SOL_MAX_BUFFER_LAMPORTS,
+        // With no SOL at all, a percentage or max is refused here, before the main path.
+        insufficientSolForFeesMessage: SWAP_SOL_FEES_MESSAGE,
       });
     } catch (error) {
       await onAmountError(error);

@@ -396,6 +396,20 @@ describe("custom SOL swap amounts inside the fee buffer", () => {
     expect(prepareSwap).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["0.5", "❌ Insufficient SOL balance"],
+    ["50%", "❌ Not enough SOL to swap this amount and pay fees"],
+    ["max", "❌ Not enough SOL to swap this amount and pay fees"],
+  ])("with no SOL, %s is refused without a fee hint", async (amount, reason) => {
+    stub(wallet, "getBalance", async () => 0);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt(amount);
+
+    expect(lastText()).toBe(`${reason}\n\n${FORMAT}`);
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
   test("a percentage when the fee buffer takes the whole balance uses swap wording", async () => {
     // A large wrap rent makes the fee buffer as large as the 0.04 SOL balance.
     botModule.__test_setSolWrapRentReserveLamports(0.05 * LAMPORTS);
