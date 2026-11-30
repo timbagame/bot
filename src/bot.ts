@@ -4714,6 +4714,11 @@ export const __test_financeBackfillWorker = financeBackfillWorker;
 export const __test_lightningDeposits = lightningDeposits;
 export const __test_buyAlertService = buyAlertService;
 export const __test_getFinanceLedgerService = getFinanceLedgerService;
+export const __test_getFinanceReadContext = getFinanceReadContext;
+export const __test_resetFinanceServices = () => {
+  financeLedgerService = undefined;
+  financeReadContext = undefined;
+};
 
 const financeHandlers = createFinanceHandlers({
   financeLedger: {
@@ -4741,20 +4746,24 @@ const financeHandlers = createFinanceHandlers({
   },
 });
 
-registerCaseInsensitiveCommand("finance", "Show the bot finance report", { showInMenu: false })(
-  async (ctx: Context) => {
-    try {
-      await financeHandlers.handleCommand(ctx);
-    } catch (error) {
-      await handleCommandError(ctx, error, "finance");
-    }
-  },
-);
+registerCaseInsensitiveCommand(
+  "finance",
+  // Stryker disable next-line StringLiteral: a hidden command's description is shown nowhere
+  "Show the bot finance report",
+  { showInMenu: false },
+)(async (ctx: Context) => {
+  try {
+    await financeHandlers.handleCommand(ctx);
+  } catch (error) {
+    await handleCommandError(ctx, error, "finance");
+  }
+});
 
 bot.callbackQuery(
   /^finance:(7d|30d|90d)$/,
   wrapCallbackHandler(
     async (ctx: Context) => {
+      // Stryker disable next-line OptionalChaining: the route pattern always sets the match
       const period = ctx.match?.[1];
       if (period === "7d" || period === "30d" || period === "90d") {
         await financeHandlers.handleCallback(ctx, period);
@@ -4766,7 +4775,7 @@ bot.callbackQuery(
 
 const adminStatusCommand = createAdminStatusCommand({
   getRpcEndpoints: () => {
-    const active = wallet.getConnection()?.rpcEndpoint;
+    const active = wallet.getConnection().rpcEndpoint;
     let configured: string[] = [];
     try {
       configured = parseRpcEndpointList(process.env.SOLANA_NETWORK, {
@@ -4777,8 +4786,8 @@ const adminStatusCommand = createAdminStatusCommand({
     }
     return active && !configured.includes(active) ? [active, ...configured] : configured;
   },
-  getActiveRpcEndpoint: () => wallet.getConnection()?.rpcEndpoint,
-  getCallbackQueue: () => getCallbackQueue(),
+  getActiveRpcEndpoint: () => wallet.getConnection().rpcEndpoint,
+  getCallbackQueue,
   getActiveGameLocks: () => getGameOperationQueue().activeLocks,
   getPendingCreations: () => gameDb.getPendingGameCreationAuditRecords(),
 });
@@ -4786,45 +4795,51 @@ const adminStatusCommand = createAdminStatusCommand({
 export const __test_adminStatusCommand = adminStatusCommand;
 
 // Admin-only health check. Hidden from the command menu; non-admins get no reply.
-registerCaseInsensitiveCommand("status", "Bot health for admins", { showInMenu: false })(
-  async (ctx: Context) => {
-    try {
-      await adminStatusCommand.handle(ctx);
-    } catch (error) {
-      await handleCommandError(ctx, error, "status");
-    }
-  },
-);
+registerCaseInsensitiveCommand(
+  "status",
+  // Stryker disable next-line StringLiteral: a hidden command's description is shown nowhere
+  "Bot health for admins",
+  { showInMenu: false },
+)(async (ctx: Context) => {
+  try {
+    await adminStatusCommand.handle(ctx);
+  } catch (error) {
+    await handleCommandError(ctx, error, "status");
+  }
+});
 
-registerCaseInsensitiveCommand("oracle", "Fees and game limits", { showInMenu: false })(
-  async (ctx: Context) => {
-    try {
-      const oraclePda = await PDAManager.getOraclePDA(program.programId);
-      const oracleAccount = await program.account.oracle.fetch(oraclePda);
+registerCaseInsensitiveCommand(
+  "oracle",
+  // Stryker disable next-line StringLiteral: a hidden command's description is shown nowhere
+  "Fees and game limits",
+  { showInMenu: false },
+)(async (ctx: Context) => {
+  try {
+    const oraclePda = await PDAManager.getOraclePDA(program.programId);
+    const oracleAccount = await program.account.oracle.fetch(oraclePda);
 
-      const response = [
-        "🔮 <b>Fees and game limits</b>",
-        "",
-        `💸 Fee: ${oracleAccount.feePercentage}% of each prize pool`,
-        `⏱️ Game timeout: ${formatDuration(Number(oracleAccount.minTimeout))} to ${formatDuration(Number(oracleAccount.maxTimeout))}`,
-        `👥 Max players: ${oracleAccount.maxTickets}`,
-        `⏳ Grace period after expiry: ${formatDuration(Number(oracleAccount.oracleBufferTime))}`,
-        "",
-        `Oracle: <code>${oracleAccount.operator.toString()}</code>`,
-      ].join("\n");
+    const response = [
+      "🔮 <b>Fees and game limits</b>",
+      "",
+      `💸 Fee: ${oracleAccount.feePercentage}% of each prize pool`,
+      `⏱️ Game timeout: ${formatDuration(Number(oracleAccount.minTimeout))} to ${formatDuration(Number(oracleAccount.maxTimeout))}`,
+      `👥 Max players: ${oracleAccount.maxTickets}`,
+      `⏳ Grace period after expiry: ${formatDuration(Number(oracleAccount.oracleBufferTime))}`,
+      "",
+      `Oracle: <code>${oracleAccount.operator.toString()}</code>`,
+    ].join("\n");
 
-      await ctx.reply(response, {
-        parse_mode: "HTML",
-      });
-    } catch (error) {
-      await handleCommandError(ctx, error, "oracle");
-    }
-  },
-);
+    await ctx.reply(response, {
+      parse_mode: "HTML",
+    });
+  } catch (error) {
+    await handleCommandError(ctx, error, "oracle");
+  }
+});
 
 const handlePlayerEvent = async (
   event: PlayerEvent,
-  eventName: string,
+  eventName: "PlayerJoined" | "PlayerRefunded",
   emoji: string,
   action: string,
 ): Promise<void> => {
@@ -4836,6 +4851,7 @@ const handlePlayerEvent = async (
     const timestamp = Number(event.timestamp);
 
     console.log(
+      // Stryker disable next-line StringLiteral: log text only
       `${emoji} ${eventName} event: ${playerAddress} ${action} game ${gameAddress} (lastSlot: ${lastSlot}, totalPot: ${totalPot}, timestamp: ${timestamp})`,
     );
 
@@ -4849,7 +4865,7 @@ const handlePlayerEvent = async (
           event.ticketIndex,
           event.ticketsCount,
         );
-      } else if (eventName === "PlayerRefunded") {
+      } else {
         const unjoinedEvent = event as PlayerRefundedEvent;
         gameDb.recordGameParticipantUnjoined(
           gameAddress,
@@ -4863,9 +4879,9 @@ const handlePlayerEvent = async (
       const targets = getGameMessageTargets(gameAddress);
 
       if (targets.length > 0) {
-        if (pendingPlayerEvents.has(gameAddress)) {
-          await flushPendingPlayerEvents(gameAddress, "notify");
-        }
+        // Older queued events go first. The flush does nothing when none are queued.
+        // Stryker disable next-line StringLiteral: targets exist here, so the flush does not read the reason
+        await flushPendingPlayerEvents(gameAddress, "notify");
         await processPlayerEvent(event, eventName, targets);
       } else {
         enqueuePendingPlayerEvent(gameAddress, {
@@ -4889,6 +4905,7 @@ bot.callbackQuery(
   wrapCallbackHandler(
     async (ctx) => {
       // Only show private key in private chats for security
+      // Stryker disable next-line OptionalChaining: recentUpdateGuard drops inline callbacks, and a callback with a message has a chat
       if (ctx.chat?.type !== "private") {
         await safeAnswerCallbackQuery(ctx, "❌ Private key only available in private chat");
         return;
@@ -4915,6 +4932,7 @@ bot.callbackQuery(
   "confirm_privatekey",
   wrapCallbackHandler(
     async (ctx) => {
+      // Stryker disable next-line OptionalChaining: recentUpdateGuard drops inline callbacks, and a callback with a message has a chat
       if (ctx.chat?.type !== "private") {
         await safeAnswerCallbackQuery(ctx, "❌ Private key only available in private chat");
         return;

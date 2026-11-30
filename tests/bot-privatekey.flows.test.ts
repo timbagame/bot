@@ -14,6 +14,7 @@ import {
   useBotHarness,
   wallet,
 } from "./helpers/bot-harness";
+import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
 
 useBotHarness();
 
@@ -38,6 +39,51 @@ afterEach(() => {
 });
 
 const at = (data: string, userId = USER) => press(data, { userId });
+
+describe("private key access checks", () => {
+  test.each(["cmd_privatekey", "confirm_privatekey"])(
+    "%s without a Telegram id only reports the missing id",
+    async (data) => {
+      await press(data, { userId: 0, chatId: 5, chatType: "private" });
+
+      expect(warnSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+        "Missing Telegram ID for show private key",
+      ]);
+      expect(answers()).toHaveLength(1);
+      expect(answers()[0]).not.toContain("Error");
+      expect(callsTo("sendMessage").map((call) => call.payload.text)).toEqual([
+        MISSING_TELEGRAM_ID_MESSAGE,
+      ]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a failed confirmation screen is logged and answered", async () => {
+    failApiMethod("editMessageText", "Forbidden: bot was blocked by the user", 403);
+    failApiMethod("sendMessage", "Forbidden: bot was blocked by the user", 403);
+
+    await at("cmd_privatekey");
+
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toContain(
+      "Error in cmd_privatekey:",
+    );
+    expect(answers().at(-1)).toBe("❌ Error preparing private key export");
+  });
+
+  test("a failed key lookup is logged and answered", async () => {
+    await at("cmd_privatekey");
+    stub(wallet, "getKeyPair", async () => {
+      throw new Error("key store offline");
+    });
+
+    await at("confirm_privatekey");
+
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Error in confirm_privatekey:",
+    ]);
+    expect(answers().at(-1)).toBe("❌ Error showing private key");
+  });
+});
 
 describe("private key export", () => {
   test("asks for confirmation before revealing the key", async () => {
@@ -70,8 +116,23 @@ describe("private key export", () => {
 
     const secret = Buffer.from(keypair.secretKey).toString("base64");
     const shown = callsTo("sendMessage").at(-1)!;
-    expect(shown.payload.text).toContain(`<code>${keypair.publicKey.toBase58()}</code>`);
-    expect(shown.payload.text).toContain(`<span class="tg-spoiler"><code>${secret}</code></span>`);
+    expect(shown.payload).toMatchObject({ chat_id: USER, parse_mode: "HTML" });
+    expect(shown.payload.text).toBe(
+      [
+        "🔐 <b>Private Key</b>",
+        "",
+        "⚠️ <b>Keep This Secret!</b>",
+        "Never share your private key with anyone.",
+        "Store it securely offline.",
+        "",
+        `Wallet Address: <code>${keypair.publicKey.toBase58()}</code>`,
+        "",
+        "<b>Secret Key (Base64):</b>",
+        `<span class="tg-spoiler"><code>${secret}</code></span>`,
+        "",
+        "You can import this key into Phantom, Solflare, or other Solana wallets.",
+      ].join("\n"),
+    );
     expect(answers().at(-1)).toBe("🔐 Private key shown");
 
     const deletion = timers.find((timer) => timer.ms === 60_000)!;

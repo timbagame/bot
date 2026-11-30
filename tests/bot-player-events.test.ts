@@ -101,12 +101,34 @@ describe("player program events", () => {
     );
   });
 
+  test("a leave without a moved participant records none", async () => {
+    const left = await event();
+
+    await botModule.__test_handlePlayerRefundedProgramEvent(left as any);
+
+    expect(gameDb.recordGameParticipantUnjoined).toHaveBeenCalledWith(
+      left.gameKey.toString(),
+      left.player.toString(),
+      1,
+      2,
+      undefined,
+    );
+    expect(gameDb.recordGameParticipantJoined).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
   test("events for games without a visible card are queued until one appears", async () => {
     const joined = await event();
     const address = joined.gameKey.toString();
+    const before = Date.now();
 
     await botModule.__test_handlePlayerJoinedProgramEvent(joined as any);
-    expect(botModule.__test_getPendingPlayerEventsState(address)).toBeDefined();
+    const queued = botModule.__test_getPendingPlayerEventsState(address);
+    expect(queued?.events).toEqual([
+      { event: joined, eventName: "PlayerJoined", receivedAt: expect.any(Number) },
+    ]);
+    expect(queued?.events[0]?.receivedAt).toBeGreaterThanOrEqual(before);
+    expect(queued?.events[0]?.receivedAt).toBeLessThanOrEqual(Date.now());
 
     targets.set(-5, { chatId: -5, messageId: 9 });
     await botModule.__test_handlePlayerJoinedProgramEvent(

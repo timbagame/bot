@@ -6,6 +6,7 @@ import {
   callsTo,
   failApiMethod,
   lastCall,
+  overrideApiMethod,
   press,
   resetCalls,
   restoreStubs,
@@ -95,7 +96,8 @@ describe("/finance", () => {
       "⏳ Building the finance report. You can continue using the bot.",
     );
     const report = lastCall("editMessageText")!.payload.text as string;
-    expect(report).toContain("TIMBA");
+    expect(report).toContain("📊 <b>Timba Finance: Last 30 days</b>");
+    expect(report.split("\n")).toContain("2 TIMBA ≈ $1.00");
     expect(priceSpy).toHaveBeenCalledWith({ tokenMint: TIMBA });
     expect(capitalSpy).toHaveBeenCalledTimes(1);
     const policyMints = capitalSpy.mock.calls[0]?.[2];
@@ -110,6 +112,17 @@ describe("/finance", () => {
     await settle();
 
     expect(callsTo("editMessageText")).toHaveLength(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("a token without a price is reported as unpriced", async () => {
+    priceSpy.mockResolvedValue(null as any);
+
+    await sendText("/finance", { userId: ADMIN });
+    await settle();
+
+    expect(lastCall("editMessageText")!.payload.text.split("\n")).toContain("2 TIMBA (unpriced)");
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   test("failing to send the loading message is a command error", async () => {
@@ -127,9 +140,85 @@ describe("/finance", () => {
     expect(answers()).toContain("Refreshing finance report…");
     expect(lastCall("editMessageText")!.payload.text).toContain("TIMBA");
   });
+
+  test.each(["7d", "30d", "90d"] as const)("the %s button shows that period", async (period) => {
+    await press(`finance:${period}`, { userId: ADMIN });
+    await settle();
+
+    expect(lastCall("editMessageText")!.payload.text).toStartWith(
+      `📊 <b>Timba Finance: Last ${period.slice(0, -1)} days</b>`,
+    );
+  });
+
+  test.each(["xfinance:7d", "finance:7dx"])("%s is not a period button", async (data) => {
+    await press(data, { userId: ADMIN });
+    await settle();
+
+    expect(answers()).not.toContain("Refreshing finance report…");
+    expect(snapshotSpy).not.toHaveBeenCalled();
+  });
+
+  test("a failed period button is logged and answered", async () => {
+    let attempts = 0;
+    overrideApiMethod("answerCallbackQuery", () => {
+      attempts += 1;
+      return attempts === 1
+        ? { ok: false, error_code: 400, description: "Bad Request: query is too old" }
+        : true;
+    });
+
+    await press("finance:7d", { userId: ADMIN });
+
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Error in finance report:",
+    ]);
+    expect(answers()).toEqual(["Refreshing finance report…", "Unable to load finance report"]);
+  });
 });
 
 describe("finance ledger wiring", () => {
+  afterEach(() => {
+    botModule.__test_resetFinanceServices();
+  });
+
+  test("the reader uses its own confirmed connection that does not retry rate limits", async () => {
+    // The connection reads globalThis.fetch when it is created.
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async () => new Response("", { status: 429 })) as any,
+    );
+    botModule.__test_resetFinanceServices();
+    const finance = botModule.__test_getFinanceReadContext();
+
+    expect(botModule.__test_getFinanceReadContext()).toBe(finance);
+    expect(finance.connection).not.toBe(wallet.getConnection());
+    expect(finance.connection.rpcEndpoint).toBe(wallet.getConnection().rpcEndpoint);
+    expect(finance.connection.commitment).toBe("confirmed");
+    expect(finance.program).toBeDefined();
+
+    await expect(finance.connection.getSlot()).rejects.toThrow();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("the ledger service is created once, even for concurrent first requests", async () => {
+    botModule.__test_resetFinanceServices();
+    const operator = await Keypair.generate();
+    let keypairRequests = 0;
+    stub(wallet, "getOperatorKeypair", async () => {
+      keypairRequests += 1;
+      return operator;
+    });
+
+    const [first, second] = await Promise.all([
+      botModule.__test_getFinanceLedgerService(),
+      botModule.__test_getFinanceLedgerService(),
+    ]);
+    expect(second).toBe(first);
+    expect(keypairRequests).toBe(2);
+
+    expect(await botModule.__test_getFinanceLedgerService()).toBe(first);
+    expect(keypairRequests).toBe(2);
+  });
+
   test("the backfill worker indexes the last 90 days", async () => {
     await botModule.__test_financeBackfillWorker.runOnce();
 
@@ -206,6 +295,56 @@ describe("/status", () => {
     expect(statusText()!.split(host).length - 1).toBe(1);
   });
 
+  test("without SOLANA_NETWORK the default mainnet endpoint is probed", async () => {
+    Reflect.deleteProperty(process.env, "SOLANA_NETWORK");
+
+    await sendText("/status", { userId: ADMIN });
+
+    const lines = statusText()!.split("\n");
+    expect(lines.some((line) => line.startsWith("✅ 2. api.mainnet-beta.solana.com"))).toBe(true);
+  });
+
+  test("an unparsable SOLANA_NETWORK lists only the active endpoint", async () => {
+    process.env["SOLANA_NETWORK"] = "[not json]";
+
+    await sendText("/status", { userId: ADMIN });
+
+    const lines = statusText()!.split("\n");
+    const host = new URL(wallet.getConnection().rpcEndpoint).host;
+    expect(lines.filter((line) => /^\S+ \d+\. /u.test(line))).toEqual([
+      expect.stringMatching(new RegExp(`^✅ 1\\. ${host.replaceAll(".", "\\.")}.* \\(active\\): `)),
+    ]);
+  });
+
+  test("a configured active endpoint keeps its place and is marked active", async () => {
+    const active = wallet.getConnection().rpcEndpoint;
+    process.env["SOLANA_NETWORK"] = `https://rpc-a.example,${active}`;
+
+    await sendText("/status", { userId: ADMIN });
+
+    const lines = statusText()!.split("\n");
+    expect(lines.some((line) => line.startsWith("✅ 1. rpc-a.example:"))).toBe(true);
+    expect(
+      lines.some(
+        (line) => line.startsWith(`✅ 2. ${new URL(active).host}`) && line.includes(" (active): "),
+      ),
+    ).toBe(true);
+  });
+
+  test("shows game locks and pending game creations", async () => {
+    const gameDb = botModule.__test_getGameDatabase();
+    stub(gameDb as any, "getPendingGameCreationAuditRecords", () => [
+      { state: "submitted", recovery_paused_at: null },
+      { state: "prepared", recovery_paused_at: 1 },
+    ]);
+
+    await sendText("/status", { userId: ADMIN });
+
+    const lines = statusText()!.split("\n");
+    expect(lines).toContain("Active game locks: 0");
+    expect(lines).toContain("Pending game creations: 2 (1 prepared, 1 submitted, 1 paused)");
+  });
+
   test("other users get no reply", async () => {
     await sendText("/status", { userId: ADMIN + 1 });
     expect(callsTo("sendMessage")).toHaveLength(0);
@@ -250,11 +389,19 @@ describe("/oracle", () => {
     const id = await sendText("/oracle", { userId: ADMIN + 7 });
 
     const reply = lastCall("sendMessage")!;
-    expect(reply.payload.reply_to_message_id).toBe(id);
-    expect(reply.payload.text).toContain("💸 Fee: 5% of each prize pool");
-    expect(reply.payload.text).toContain("👥 Max players: 50");
-    expect(reply.payload.text).toContain("⏱️ Game timeout: 5m to 1d");
-    expect(reply.payload.text).toContain(`Oracle: <code>${operator.toBase58()}</code>`);
+    expect(reply.payload).toMatchObject({ reply_to_message_id: id, parse_mode: "HTML" });
+    expect(reply.payload.text).toBe(
+      [
+        "🔮 <b>Fees and game limits</b>",
+        "",
+        "💸 Fee: 5% of each prize pool",
+        "⏱️ Game timeout: 5m to 1d",
+        "👥 Max players: 50",
+        "⏳ Grace period after expiry: 1m",
+        "",
+        `Oracle: <code>${operator.toBase58()}</code>`,
+      ].join("\n"),
+    );
     expect(fetched).toHaveLength(1);
   });
 
