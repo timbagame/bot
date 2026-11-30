@@ -8,7 +8,7 @@ Catch the open StrykerJS mutants in the "evm" group of Issue #451. The ledger ro
 | `src/handlers/lightning.ts` | 196 | 185 | 11 |
 | `src/handlers/faucet.ts` | 140 | 139 | 1 |
 
-This PR changes these three source files, plus tests and test helpers. To fix the faucet alert bug, it also changes 1 line in `src/bot.ts` (the faucet wiring) and adds an option to `safeAnswerCallbackQuery` in `src/utils/context-helpers.ts`. To fix the EVM button bug, it adds 4 prefixes to the skip list in `src/handlers/game-callbacks.ts`. PR #460 and PR #462 also edit `src/bot.ts`, so a merge conflict on that one line is possible.
+This PR changes these three source files, plus tests and test helpers. To fix the faucet alert bug, it also changes 1 line in `src/bot.ts` (the faucet wiring) and adds an option to `safeAnswerCallbackQuery` in `src/utils/context-helpers.ts`. To fix the two EVM button bugs, it adds 5 prefixes to the skip list in `src/handlers/game-callbacks.ts`. PR #460 and PR #462 also edit `src/bot.ts`, so a merge conflict on that one line is possible.
 
 This PR does not change `scripts/stryker-ignorers.mjs`, `stryker.conf.mjs`, `package.json`, `bun.lock` or `.npmrc`. Each change is a test that kills a mutant, a rewrite that keeps behavior, a listed bug fix with a test that fails on `main`, or a named exclusion with an exact reason.
 
@@ -58,6 +58,7 @@ Part of #451
 13. `test(evm)`: clean up the EVM harness after a failed registration (from the agent review, see **Review**). `createEvmHarness` restores the `setInterval` spy in a `finally` and deletes its temporary folder when registration fails. The config writer is shared as `writeEvmConfig`. The two refused-registration tests now check that `setInterval` is restored and the folder is gone.
 14. `fix(evm)`: close the database when the EVM bot fails to start (see **Bugs fixed**).
 15. `fix(evm)`: let the EVM settings and wallet buttons reach their handlers (see **Bugs fixed**). Found by the user-like check. `createEvmHarness` takes a new `before` option that registers middleware before the EVM handlers, as `src/bot.ts` does. The new test file `tests/evm-bot.callback-order.test.ts` registers the real generic game callback handler first.
+16. `fix(evm)`: let EVM game buttons with `_` in the game ID reach their handler (bug 5 in **Bugs fixed**). Then a merge of `origin/main` at `f0555e6` (PR #464), with no conflicts.
 
 ## Bugs fixed
 
@@ -72,14 +73,20 @@ Each fix has a test that fails on `main` and passes on this branch. The user-lik
    c. The chain choice for a token symbol on both chains ("USDC on Solana" / "USDC on Anvil") does not work, so that game is never created.
    d. The EVM wallet's **💸 Withdraw** and **🔁 Refresh** buttons do not work.
    The fix adds the prefixes `game_network`, `game_token:`, `game_choice:` and `evm_wallet_` to the generic handler's skip list, as for the other non-game callbacks. No Solana game callback starts with these prefixes. Tests: "the network, token, choice and wallet buttons reach the EVM handlers" in `tests/evm-bot.callback-order.test.ts`. On `main` all 6 presses answer "Game not found or has expired." A second test checks that a game button still reaches the generic handler.
+5. **About half of the EVM game buttons answered "Game not found or has expired."** Found by a review of `71531ba`. It is the same kind of bug as bug 4. The EVM game buttons (**Join**, **Refund**, **Close**) carry `evm:<j|r|c>:<game id>`, where the game ID is 32 bytes in base64url (43 characters). Base64url uses `_`. When the ID has a `_` inside it, the generic handler splits the data on the first `_`, reads the rest as a game ID, does not find a game, and answers "Game not found or has expired." The EVM button handler never runs, so the user cannot join, refund or close that game from Telegram. The money stays safe: the game stays open on chain, and the web app can still act on it.
+   a. Measured share: 47.331% of 100,000 random game IDs (47,331). 48.11% have a `_` somewhere. The other 0.78% escape because the first `_` is part of `__`, so the "game ID" part is empty and the handler calls `next()`.
+   b. The review said that a `_` as the last character also escapes. That case cannot happen: the last base64url character of 32 bytes carries only 4 bits, so it is always `A`, `Q`, `g` or `w`. In the 100,000 IDs, 0 ended with `_`.
+   c. The withdrawal buttons (`evm:w:<id>`, `evm:x:<id>`) use numeric IDs, so they were not affected.
+   d. Game IDs are `keccak256(chainId, proxy, creator, nonce)`, so a creator cannot choose one. In the user-like check, Alice's first and third games on Anvil have a `_` inside, and her second has none.
+   The fix adds the prefix `evm:` to the skip list. No Solana or generic callback data starts with `evm:` (all callback data in `src/` was checked: the only producers are `gameCallback` and the withdrawal buttons in `src/evm/bot.ts`). Test: "game buttons with a _ inside the id reach the EVM handler" in `tests/evm-bot.callback-order.test.ts` presses **Join** and **Refund** for an ID with `_` inside, with the real generic handler registered first, and checks that both actions are queued. On `main` both presses answer "Game not found or has expired." The same test with an ID without `_` passes on both sides. The first test in that file now also presses `game_network:solana` and `evm_wallet_refresh`.
 
 **Not a user-visible bug: the "none" default token.** The unit test "a deployment without tokens shows none as the default token" replaces the oracle metadata with an empty token list, and `main` then shows "Default token on Anvil: undefined". The user-like check showed that users cannot reach this. The real oracle refuses to start with `"tokens": []` ("Invalid EVM config: tokens: Too small: expected array to have >=1 items"). When a proxy gives the bot an empty list, the bot's own metadata schema (`tokens.min(1)` in `@timbagame/protocol`) refuses it, and the menu answers "Token settings are temporarily unavailable." The "none" change stays as a defensive change that keeps behavior for every reachable input.
 
 ## Changed-code mutants
 
-The CI mutant job on `71531ba` says "258 of 259 changes caught by a test." It lists one survivor: `src/evm/bot.ts:580:11-580:33` `ConditionalExpression → "false"`.
+The CI mutant job on `0f0c337` says "258 of 259 changes caught by a test." It lists one survivor: `src/evm/bot.ts:580:11-580:33` `ConditionalExpression → "false"`.
 
-The local run of `bun run scripts/mutants.ts diff origin/main` on `71531ba` gives the same result: 476 killed, 2 survived, 0 timeouts, 0 no coverage. It also counts `src/handlers/lightning.ts:195` as survived, but does not list it as a changed line. `src/handlers/game-callbacks.ts` is one of the 6 files in the run, but its changed lines (4 entries in the skip list) get no mutants.
+The CI job on `71531ba` gave the same result. The local run of `bun run scripts/mutants.ts diff origin/main` on `0f0c337` gives the same result too: 476 killed, 2 survived, 0 timeouts, 0 no coverage. It also counts `src/handlers/lightning.ts:195` as survived, but does not list it as a changed line. `src/handlers/game-callbacks.ts` is one of the 6 files in the run, but its changed lines (5 entries in the skip list) get no mutants.
 
 | File | Killed | Survived |
 |---|---:|---:|
@@ -117,9 +124,9 @@ The agent review found no blocker and one nit.
 2. **Fix:** `cab7c43` restores the spy in a `finally` and deletes the folder when registration fails. The two tests now check both. With the old harness, both tests fail.
 3. The open database came from `registerEvmBot` itself, not from the harness: the store opened before the token file read failed, and nothing closed it. `a688599` closes the store in `registerEvmBot` (bug 3 in **Bugs fixed**). For the deployment mismatch, `EvmBotStore` already closed its own database.
 
-### User-like check on `71531ba`
+### User-like check on `71531ba` and `0f0c337`
 
-Main is `851c7f0` and head is `71531ba`. Each run starts the real bot entry (`bun run /app/src/bot.ts`) in its own sealed container and sends Telegram updates as users. The check found bug 4 in **Bugs fixed**, so head moved from `a688599` to `71531ba` and every run below uses `71531ba`.
+For the first tables, main is `851c7f0` and head is `71531ba`. Each run starts the real bot entry (`bun run /app/src/bot.ts`) in its own sealed container and sends Telegram updates as users. The check found bug 4 in **Bugs fixed**, so head moved from `a688599` to `71531ba` and every run in the first tables uses `71531ba`. A review of `71531ba` then found bug 5. The EVM game table and the second full run use `f0555e6` as main and `0f0c337` as head.
 
 | Step (user action) | `main` | Head |
 |---|---|---|
@@ -152,6 +159,26 @@ Main is `851c7f0` and head is `71531ba`. Each run starts the real bot entry (`bu
 
 "undefined" did not appear in any run on either side.
 
+#### EVM games on `0f0c337` (bug 5)
+
+For bug 5, main is `f0555e6` (after the merge of PR #464) and head is `0f0c337`. Same sealed setup, with a new script part (`SCRIPT_PART=games`). Anvil mines a block every second for these runs. In the group, Alice sends `/cf 1 TEST` (1 TEST is the oracle minimum) three times, and Bob presses **Join** on the first two cards. A game ID is `keccak256(chainId, proxy, creator, nonce)`, so the three IDs are the same on both sides. TEST exists only on Anvil, so `/cf 1 TEST` creates an EVM game on `main` too, although the group network menu does not open there (bug 4).
+
+| Game (Alice's nonce) | Button data | `_` inside | Step | `main` | Head |
+|---|---|---|---|---|---|
+| A (0) | `evm:j:T3A9_gpv2gmaaUbBH9sekVPqYZG6Xelo8IPN_dkVXto` | Yes (2) | Alice `/cf 1 TEST` | Card "1/2 players" with **Join**, **Refund**, **Close** | Same |
+| | | | Bob presses **Join** | Toast "Game not found or has expired." Nothing is queued. After 90 s the card still says "Needs 1 more player". | Silent answer. 9.5 s later: "Status: Completed", "Winner: Bob", "Prize: 1.98 TEST" |
+| | | | On chain at the end | Open, players [Alice], 1 TEST held | Completed, players [Alice, Bob] |
+| B (1) | `evm:j:1S9EbDI8T-ix50Sw740XPl6ChiWD2qJlOuHmzh3TzXc` | No | Alice `/cf 1 TEST`, Bob presses **Join** | Silent answer, then "Status: Completed", "Winner: Alice", "Prize: 1.98 TEST" | Same |
+| | | | On chain at the end | Completed, players [Alice, Bob] | Same |
+| C (2) | `evm:j:j8zzjsRunjLwhbS8-UNxDOzrxFyPIfJAjn3O_Hy2fiQ` | Yes (1) | Alice `/cf 1 TEST`, then `evm_increaseTime 3700` and `evm_mine` (past the 1-hour timeout) | Card "1/2 players" | Same |
+| | | | Alice presses **Refund** | Toast "Game not found or has expired." No change after 60 s. | Silent answer. 5.5 s later the card says "0/2 players". |
+| | | | Alice presses **Close** | Toast "Game not found or has expired." No change after 60 s. | Silent answer. 5.5 s later: "Status: Closed", only **View game** |
+| | | | On chain at the end | Open, players [Alice], 1 TEST held | Closed, no players |
+| A, after the timeout | | | Alice presses **Close** on card A | Toast "Game not found or has expired." | No **Close** button: the game is completed |
+| **TEST balances at the end** | | | | Alice 98.98, Bob 99, contract 2 | Alice 99.98, Bob 99.98, contract 0 |
+
+On `main`, 2 TEST stay locked in the contract: Alice's stakes in games A and C. Telegram gives Alice no way to get them back. On head, the totals add up: each player staked 1 TEST in 2 settled games, each prize was 1.98 TEST, and Alice's refund in game C returned her stake. Alice won game B on both sides, and Bob won game A on head. The oracle makes a new secret in each run, so a winner can differ between runs.
+
 #### Counts
 
 1. Full harness script (no `SCRIPT_PART`), 319 steps on each side, compared with `diff_runs.py`: 312 identical, 0 order-only, 7 different.
@@ -162,14 +189,18 @@ Main is `851c7f0` and head is `71531ba`. Each run starts the real bot entry (`bu
 3. EVM run with one token (19 steps): 4 identical, 15 different. Each difference comes from bug 4 or bug 1. Steps 6, 7 and 17 differ only in message numbers and action IDs, because `main` sent different messages earlier. The fake Solana RPC got 40 calls on `main` and 31 on head, because on head `/balance` shows the Anvil wallet after the network switch.
 4. EVM runs with an empty token list: 15 identical and 4 different, both with the proxy and with the refused oracle. The 4 differences are the group network and token steps (bug 4).
 5. Token file 644 runs: both sides refuse to start with the same error and leave the same files.
+6. Second full run, `f0555e6` against `0f0c337`, 319 steps on each side: 312 identical, 0 order-only, 7 different. The 7 steps are the same as in item 1 (4 faucet alerts from bug 2, 3 random `swap_retry_<id>` values). 0 regressions. `rpc_totals.py`: 295 Solana RPC calls on each side. The same 29 Lightning steps are skipped on both sides. Both runs finished in 851 s.
+7. EVM game runs (13 steps): on `main`, 4 waits ran to their limit with no change (the game A join, the game C refund, the game C close and the game A close), and 1 step had no target (the **Anvil** network button, because of bug 4). On head, every wait ended in 5.5 to 9.5 s, and the last step had no target, because game A was completed and its card had no **Close** button.
 
 #### Not reached
 
 1. The Lightning deposit menu. The same 29 steps are skipped on both sides, because the harness has no Lightning backend.
 2. The faucet refusals for an expired, full, already collected or processing faucet. The script does not create those states. Unit tests cover them.
 3. The chain choice for a token symbol on both chains (`game_choice:`). The local deployment has only TEST, which is not a Solana token. The new unit test covers this button.
-4. The EVM wallet **🔁 Refresh** button and EVM games (`/cf`, `/ga` on Anvil). The script does not press or send them.
-5. `lsof` was not used for the 644 case. The bot process exits at once on both sides, so no handle can stay. The check used the `-wal` and `-shm` files.
+4. The EVM wallet **🔁 Refresh** button through the real bot entry. The unit test "the network, token, choice and wallet buttons reach the EVM handlers" presses it behind the real generic handler.
+5. EVM giveaways (`/ga`) and private games with invitations. The game runs use public coinflips only. Bug 5 is in the shared button data, so it affects these the same way.
+6. A game that times out with 2 players in it. A full 2-player coinflip settles at once, so it cannot time out. The refund path ran with one player (game C).
+7. `lsof` was not used for the 644 case. The bot process exits at once on both sides, so no handle can stay. The check used the `-wal` and `-shm` files.
 
 #### Setup
 
@@ -178,6 +209,7 @@ Main is `851c7f0` and head is `71531ba`. Each run starts the real bot entry (`bu
 3. Additions to the harness copy (local only, not pushed):
    a. 5 faucet steps after `/faucet 1 USDC 2` in the group: the creator presses **Collect**, another user presses **Cancel**, the claim data arrives on another bot message, the creator presses **Cancel**, and another user presses **Collect** on the cancelled faucet.
    b. `SCRIPT_PART=evm` with the steps in the table, and `evm-inside.sh` / `evm-run.sh`. These run Anvil, the real oracle, the fakes and the bot in one sealed container.
+   c. `SCRIPT_PART=games` with the steps in the EVM game table. A step can now wait until a condition holds on the chat (for example "the card for game A says Completed with a winner"), with its own limit. A chain step sends JSON-RPC to Anvil (`evm_increaseTime`, `evm_mine`). At the end, `snapshot.ts` reads `getGame` for the three IDs and the TEST balances with viem. `anvil_setBalance` gives Bob 10 ETH too. `BLOCK_S=1` sets the block interval to 1 s.
 4. Chain: Anvil from Foundry v1.10.0 (the version `timbagame/contracts` pins), chain ID 31337. `timbagame/contracts` at `62b2289`: `forge script script/Deploy.s.sol:Deploy --broadcast --offline` with Anvil account 1 as the operator and a contract address (made with `anvil_setCode`) as the upgrade authority. `SmokeToken` from `script/LocalSmoke.s.sol` (symbol TEST, 18 decimals) gives 100 TEST to Alice's EVM wallet. `anvil_setBalance` gives it 10 ETH. After the deployment, Anvil mines one block every 30 s, so a sent withdrawal stays unconfirmed for at least 30 s.
 5. Oracle: the real `timba-evm-oracle` from `timbagame/oracle` at `b7bc3e1`, built with `cargo build --release --locked --bin timba-evm-oracle` (2 minutes). Config: one token (TEST, minimum 1), confirmations 1, port 3012 (the bot's internal server uses 3002). Key and token files have mode 600.
 6. Bot: `EVM_BOT_CONFIG_FILE` with chain 31337, the deployed proxy, name "Anvil", confirmations 2 and an oracle token file with mode 600 (644 for that variant). The empty-list proxy is a 1-line Bun server that forwards to the real oracle and empties `tokens` in `/evm/config`.
@@ -190,6 +222,8 @@ Main is `851c7f0` and head is `71531ba`. Each run starts the real bot entry (`bu
 4. The busy-wallet check in `/withdraw` runs after the input checks, so bad input still gets the usage reply. A replay of an old `/withdraw` update while the wallet is busy now gets the busy reply, and not the old proposal again.
 5. `safeAnswerCallbackQuery` with `showAlert` sends an object (`{ text, show_alert: true }`). The throttled queue (`useQueue`) and the late-answer fallback ignore `showAlert`. The faucet uses neither.
 6. The EVM button fix (`71531ba`) makes the EVM network and token settings usable for the first time in a deployment that sets `EVM_BOT_CONFIG_FILE`. Before, only the EVM commands (`/evm`, `/withdraw ... ETH`, a token symbol that exists only on EVM) reached the EVM bot. After the merge, a group admin can switch the group to the EVM network, and then `/cf` and `/ga` without a token create EVM games. This is the documented design (`src/evm/README.md`, "Select the network through `/settings` → Network"), but it is new reachable behavior in production.
+7. The `evm:` prefix (`8665ed5`) sends every `evm:` callback to the EVM handler, which answers its own alert for anything it cannot use. EVM games that are open on `main` today and have a `_` in their ID become usable from their existing Telegram cards after the merge: players can join, refund and close them again.
+8. Seen in the game runs, not changed by this PR, and the same on both sides: the card of an open game that has passed its timeout still says "Needs N more players to start" and still shows **Join**. The runs did not press that **Join**. From the code, `evmGameActions` allows a join only before the timeout, so the press gets the alert "Action unavailable. …" and nothing is sent to the chain. A fix would change the card for every expired game, so it is left for a separate PR.
 
 ## Disable audit
 
@@ -234,19 +268,19 @@ Full Stryker runs (`nice -n 10 bun x stryker run --mutate <file>`). The baseline
 | `src/handlers/faucet.ts` | 400 / 101 / 6 | 486 / 6 / 1 timeout (detected) |
 | **Total** | 1,623 / 404 / 7 | 1,889 / 37 / 8 |
 
-Approximate net counts: about 266 killed, about 100 removed by rewrites, 4 bugs fixed (plus 1 defensive change), 30 excluded, 8 left (7 equivalent survivors and 1 timeout). The killed and rewritten counts are net changes in Stryker status, not a mutant-by-mutant mapping.
+Approximate net counts: about 266 killed, about 100 removed by rewrites, 5 bugs fixed (plus 1 defensive change), 30 excluded, 8 left (7 equivalent survivors and 1 timeout). The killed and rewritten counts are net changes in Stryker status, not a mutant-by-mutant mapping.
 
-CI on `71531ba`: **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code** and **CodeQL** passed. **Publish OCI image** and the full mutant matrix were skipped, as expected on a pull request.
+CI on `0f0c337`: **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code** and **CodeQL** passed. **Publish OCI image** and the full mutant matrix were skipped, as expected on a pull request.
 
 ## Done when
 
 - [x] `bun run format:check`
 - [x] `bun run lint`
 - [x] `bun run typecheck`
-- [x] Coverage run for contract 0.3.0 → `coverage/v03`: 6,547 pass, 0 fail
-- [x] Coverage run for contract 0.2.0 → `coverage/v02`: 6,546 pass, 1 skip, 0 fail. The skip is the contract-gated `tests/bot-token-policy.test.ts:87`, which is already on `main`.
-- [x] `bun run scripts/check-coverage.ts coverage-scope.json coverage/v03/lcov.info coverage/v02/lcov.info`: 100% of 37,833 lines
+- [x] Coverage run for contract 0.3.0 → `coverage/v03`: 6,709 pass, 0 fail
+- [x] Coverage run for contract 0.2.0 → `coverage/v02`: 6,708 pass, 1 skip, 0 fail. The skip is the contract-gated `tests/bot-token-policy.test.ts:87`, which is already on `main`.
+- [x] `bun run scripts/check-coverage.ts coverage-scope.json coverage/v03/lcov.info coverage/v02/lcov.info`: 100% of 37,745 lines
 - [x] `bun run scripts/mutants.ts diff origin/main`: every survivor in changed lines has a reason (see **Changed-code mutants**)
 - [x] `git diff --stat origin/main -- package.json bun.lock .npmrc` prints nothing
 - [x] Each bug fix has a test that fails on `main`
-- [x] CI on `71531ba` passed
+- [x] CI on `0f0c337` passed
