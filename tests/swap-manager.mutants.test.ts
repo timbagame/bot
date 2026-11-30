@@ -1442,6 +1442,17 @@ describe("SwapManager token account setup", () => {
     );
   });
 
+  test("names the programs the other way round", async () => {
+    const { manager } = setupManager(true);
+
+    await manager["createTokenAccountsIfNeeded"](user, OTHER_MINT, TOKEN_MINT, []);
+
+    expect(logSpy.mock.calls).toEqual([
+      [`Creating input token account for ${OTHER_MINT} (Token-SPL)`],
+      [`Creating output token account for ${TOKEN_MINT} (Token-2022)`],
+    ]);
+  });
+
   test("adds nothing for accounts that already exist", async () => {
     const { manager, calls } = setupManager(false);
     const created: PublicKey[] = [];
