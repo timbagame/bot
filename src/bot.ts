@@ -2358,7 +2358,8 @@ const runProcessGameCompletion = async (
     );
     return true;
   } finally {
-    if (ownsCompletionJob) {
+    // A job that ran past the stale limit may have been replaced. Then the entry belongs to the newer job.
+    if (ownsCompletionJob && inFlightCompletionJobs.get(gameAddress) === now) {
       inFlightCompletionJobs.delete(gameAddress);
     }
   }

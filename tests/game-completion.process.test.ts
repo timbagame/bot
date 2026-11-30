@@ -292,12 +292,15 @@ describe("one completion job per game", () => {
       releaseAll: () => {
         for (const release of releases.splice(0)) release();
       },
+      releaseFirst: () => releases.shift()?.(),
     };
   };
 
   test("a repeat while a job runs records finance only and keeps the job", async () => {
     const db = useGameDb({ before: { status: "active" } });
     const held = holdCompletions();
+    // The repeat starts at the same time, so only ownership tells the two jobs apart.
+    spyOn(Date, "now").mockReturnValue(1_000_000);
 
     const first = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
     expect(
@@ -329,6 +332,28 @@ describe("one completion job per game", () => {
     held.releaseAll();
     expect(await next).toBe(true);
     await stuck;
+  });
+
+  test("a stuck job that ends late leaves the newer job in place", async () => {
+    useGameDb({ before: { status: "active" } });
+    const held = holdCompletions();
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+
+    const stuck = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
+    now.mockReturnValue(1_000_000 + STALE_MS + 1);
+    const next = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
+    held.releaseFirst();
+    expect(await stuck).toBe(true);
+
+    expect(botModule.__test_isCompletionJobActive(GAME)).toBe(true);
+    expect(
+      await botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1),
+    ).toBe(false);
+    expect(held.handler).toHaveBeenCalledTimes(2);
+
+    held.releaseAll();
+    expect(await next).toBe(true);
+    expect(botModule.__test_isCompletionJobActive(GAME)).toBe(false);
   });
 
   test("a repeat does not restart the two-minute limit of the running job", async () => {
