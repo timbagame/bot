@@ -12,8 +12,8 @@ import {
 import "./utils/logging";
 import { Bot, Context, InlineKeyboard } from "grammy";
 import type { NextFunction } from "grammy";
-import type { InlineKeyboardButton } from "grammy/types";
-import { run, sequentialize, type RunnerHandle } from "@grammyjs/runner";
+import type { InlineKeyboardButton, Update } from "grammy/types";
+import { run, sequentialize, type RunnerHandle, type RunOptions } from "@grammyjs/runner";
 import {
   BotHealthResponseSchema,
   CompletedGameNotificationResponseSchema,
@@ -4776,6 +4776,8 @@ const financeBackfillWorker = new FinanceBackfillWorker(async () =>
 );
 
 export const __test_financeBackfillWorker = financeBackfillWorker;
+export const __test_lightningDeposits = lightningDeposits;
+export const __test_buyAlertService = buyAlertService;
 export const __test_getFinanceLedgerService = getFinanceLedgerService;
 
 const financeHandlers = createFinanceHandlers({
@@ -6416,7 +6418,6 @@ export const handleInternalApiRequest = async (request: Request): Promise<Respon
       await runProcessGameCompletion(gameAddress, winnerAddress, totalPot, winnerTxSignature);
       return new Response(
         JSON.stringify(CompletedGameNotificationResponseSchema.parse({ success: true })),
-        { status: 200 },
       );
     } catch (error) {
       console.error("Error handling /internal/completed:", error);
@@ -6435,26 +6436,26 @@ export type BotStartupRuntime = {
   serve: (options: { port: number; fetch: (request: Request) => Promise<Response> }) => {
     stop: () => unknown;
   };
-  runBot: () => Pick<RunnerHandle, "stop" | "task"> | undefined;
+  runBot: () => Pick<RunnerHandle, "stop" | "task">;
   onSignal: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void;
   exit: (code: number) => void;
   feeSweeperEnabled: boolean;
 };
 
+/** Polling asks Telegram only for the update types the bot handles. */
+const BOT_RUNNER_OPTIONS = {
+  runner: { fetch: { allowed_updates: ["message", "callback_query"] } },
+} satisfies RunOptions<Update>;
+export const __test_botRunnerOptions = BOT_RUNNER_OPTIONS;
+
 // Bound functions keep these thin wrappers free of untestable bodies.
+// Stryker disable next-line ObjectLiteral: only a production start uses this runtime; tests pass their own
 const defaultStartupRuntime: BotStartupRuntime = {
   setupProgram,
   setInterval: globalThis.setInterval.bind(globalThis) as BotStartupRuntime["setInterval"],
   serve: Bun.serve.bind(Bun) as BotStartupRuntime["serve"],
   // run() infers its update type from the adapter; bind() cannot, so widen the bot.
-  runBot: run.bind(undefined, bot as never, {
-    runner: {
-      fetch: {
-        // Only handle updates we actually process
-        allowed_updates: ["message", "callback_query"],
-      },
-    },
-  }),
+  runBot: run.bind(undefined, bot as never, BOT_RUNNER_OPTIONS),
   onSignal: process.once.bind(process) as BotStartupRuntime["onSignal"],
   exit: process.exit.bind(process),
   feeSweeperEnabled: ENABLE_FEE_SWEEPER,
@@ -6499,6 +6500,7 @@ export const startBot = async (
     const expireFaucets = async () => {
       try {
         const count = await faucetModule.expireDue();
+        // Stryker disable next-line ConditionalExpression,EqualityOperator: these only choose the log text
         if (count > 0) console.log(`⌛ Expired ${count} faucet${count === 1 ? "" : "s"}`);
       } catch (error) {
         console.error("❌ Faucet expiry check failed:", error);
@@ -6515,6 +6517,7 @@ export const startBot = async (
 
       const runSweep = async () => {
         try {
+          // Stryker disable next-line ObjectLiteral: without it sweepFees takes WalletManager.getInstance, the same instance as wallet
           await sweepFees({ walletManager: wallet });
         } catch (error) {
           console.error("❌ Automated fee sweep failed:", error);
@@ -6523,6 +6526,7 @@ export const startBot = async (
 
       console.log(
         `🧹 Automated fee sweeper enabled (interval: ${Math.round(
+          // Stryker disable next-line ArithmeticOperator: log text only
           FEE_SWEEP_INTERVAL_MS / 60_000,
         )} min)`,
       );
@@ -6540,6 +6544,7 @@ export const startBot = async (
       const runCleanup = () => {
         try {
           const result = gameDb.cleanupOldGames(CLEANUP_DAYS_OLD);
+          // Stryker disable next-line ConditionalExpression,EqualityOperator,LogicalOperator: this only chooses whether to log
           if (result.gamesDeleted > 0 || result.participantsDeleted > 0) {
             console.log(
               `🧹 Database cleanup: removed ${result.gamesDeleted} games and ${result.participantsDeleted} participants older than ${CLEANUP_DAYS_OLD} days`,
@@ -6599,8 +6604,8 @@ export const startBot = async (
         financeBackfillWorker.stop();
         buyAlertService.stop();
         await unregisterProgramEventListeners();
-        await handle?.stop();
-        internalServer?.stop();
+        await handle.stop();
+        internalServer.stop();
         console.log("✅ Bot stopped successfully");
         runtime.exit(0);
       } catch (error) {
@@ -6609,13 +6614,13 @@ export const startBot = async (
       }
     };
 
-    // Handle different shutdown signals
-    runtime.onSignal("SIGINT", () => shutdown("SIGINT"));
-    runtime.onSignal("SIGTERM", () => shutdown("SIGTERM"));
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      runtime.onSignal(signal, () => shutdown(signal));
+    }
 
-    // Handle the runner task completion
+    // The runner has no task when it is not running.
     handle
-      ?.task()
+      .task()
       ?.then(() => {
         console.log("🏁 Bot runner task completed");
       })
