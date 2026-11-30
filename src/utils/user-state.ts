@@ -252,6 +252,14 @@ const listNamespaceEntries = <T>(namespace: string): Array<[string, T]> => {
   return results;
 };
 
+export const clearInputSessionsWhere = (
+  predicate: (key: string, session: InputSessionState) => boolean,
+): void => {
+  for (const [key, session] of listNamespaceEntries<InputSessionState>(INPUT_SESSION_NAMESPACE)) {
+    if (predicate(key, session)) clearInputSession(key);
+  }
+};
+
 export const __test_listGameSetupSessions = () =>
   listNamespaceEntries<GameSetupSessionState>(GAME_SETUP_NAMESPACE);
 

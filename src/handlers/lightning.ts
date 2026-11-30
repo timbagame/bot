@@ -16,6 +16,7 @@ import {
   findInputSession,
   getInputSession,
   clearInputSession,
+  clearInputSessionsWhere,
   markInputSessionProcessing,
   clearInputSessionProcessing,
 } from "../utils/user-state";
@@ -150,16 +151,12 @@ export function registerLightningDeposits(
       ctx.from &&
       (ctx.callbackQuery || ctx.message?.text?.startsWith("/"))
     ) {
-      let pending;
-      while (
-        (pending = findInputSession(
-          (_key, session) =>
-            session.type === "deposit_usd" && session.initiatorId === String(ctx.from!.id),
-        ))
-      )
-        clearInputSession(pending.key);
+      const owner = String(ctx.from.id);
+      clearInputSessionsWhere(
+        (_key, session) => session.type === "deposit_usd" && session.initiatorId === owner,
+      );
       const messageId = ctx.callbackQuery?.message?.message_id;
-      if (messageId) store?.detachMessage(String(ctx.from.id), messageId);
+      if (messageId) store?.detachMessage(owner, messageId);
     }
     await next();
   });

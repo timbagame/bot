@@ -13,7 +13,12 @@ import {
 } from "../src/handlers/lightning";
 import { FixedFloatClient, type FixedFloatOrder } from "../src/services/lightning/fixedfloat";
 import { DepositStore, type Deposit } from "../src/services/lightning/store";
-import { clearAllInputSessions } from "../src/utils/user-state";
+import {
+  clearAllInputSessions,
+  getInputSession,
+  markInputSessionProcessing,
+  setInputSession,
+} from "../src/utils/user-state";
 import type { WalletManager } from "../src/utils/wallet";
 
 const address = "So11111111111111111111111111111111111111112";
@@ -297,6 +302,45 @@ describe("deposit access", () => {
       expect(h.text()).toBe("Lightning deposits are temporarily unavailable.");
     });
   });
+
+  test.each(["private callback", "private command", "group callback"] as const)(
+    "only private deposit navigation removes the owner's pending quotes via a %s",
+    async (navigation) => {
+      await withHarness({}, async (h) => {
+        const ownerId = String(owner.id);
+        for (const [key, initiatorId, type] of [
+          ["321_40", ownerId, "deposit_usd"],
+          ["321_41", ownerId, "deposit_usd"],
+          ["999_42", "999", "deposit_usd"],
+          ["321_43", ownerId, "wrap_custom_amount"],
+        ] as const) {
+          setInputSession(key, { type, initiatorId });
+        }
+        expect(markInputSessionProcessing("321_41", "old-request")).toBe(true);
+        const otherDeposit = getInputSession("999_42");
+        const wrap = getInputSession("321_43");
+
+        if (navigation === "private command") await h.send("/deposit");
+        else
+          await h.click(
+            "wallet_lightning",
+            navigation === "group callback" ? groupChat : privateChat,
+          );
+
+        if (navigation === "group callback") {
+          expect(getInputSession("321_40")).toMatchObject({ type: "deposit_usd" });
+          expect(getInputSession("321_41")).toMatchObject({ processingBy: "old-request" });
+          expect(h.answers()).toEqual(["Open a private chat with the bot to deposit."]);
+        } else {
+          expect(getInputSession("321_40")).toBeUndefined();
+          expect(getInputSession("321_41")).toBeUndefined();
+        }
+        expect(getInputSession("999_42")).toEqual(otherDeposit);
+        expect(getInputSession("321_43")).toEqual(wrap);
+        expect(h.store!.active(ownerId)).toBeNull();
+      });
+    },
+  );
 });
 
 describe("quote failures", () => {
