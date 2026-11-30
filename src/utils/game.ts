@@ -519,6 +519,12 @@ const formatCompactDate = (timestamp: number): string => {
  * Format an amount with k/M suffix for compact display.
  * e.g., 151100 -> "151.1k", 14000 -> "14.0k"
  */
+/** A stored game amount as a number. A negative amount or one that is not finite counts as zero. */
+const toNonNegativeAmount = (value: unknown): number => {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.max(amount, 0) : 0;
+};
+
 const formatCompactAmount = (amount: number, decimals: number = 0): string => {
   const value = decimals > 0 ? amount / Math.pow(10, decimals) : amount;
 
@@ -4216,7 +4222,7 @@ export class GameManager {
 
       // Get token info from database
       const gameData = this.gameDb.getGame(gamePda.toBase58());
-      if (!gameData?.token_mint || !gameData?.token_ticker) {
+      if (!gameData?.token_mint || !gameData.token_ticker) {
         return `Error: Game token information not found`;
       }
 
@@ -4227,7 +4233,7 @@ export class GameManager {
       const creatorInfo =
         creatorUsername !== "Unknown" ? creatorUsername : `<code>${creatorPubkey}</code>`;
 
-      const status = gameData?.status ?? "active";
+      const status = gameData.status ?? "active";
       const formatted = await this.formatGameMessage(
         ctx,
         gamePda,
@@ -4236,7 +4242,7 @@ export class GameManager {
         creatorInfo,
         status,
         tokenTicker,
-        gameData?.winner_address,
+        gameData.winner_address,
         Number(gameAccount.totalAmount) || undefined,
         undefined,
         { suppressMentions: true, gameAccount },
@@ -4258,8 +4264,7 @@ export class GameManager {
         ctx,
         gameData.creator_telegram_id,
       );
-      const rawAmount = Number(gameData.amount);
-      const amount = Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : 0;
+      const amount = toNonNegativeAmount(gameData.amount);
       const gameAddress = gameData.game_address as string | undefined;
       const getCount = (this.gameDb as any).getGameParticipantsCount?.bind(this.gameDb) as
         ((address: string) => number) | undefined;
@@ -4278,8 +4283,8 @@ export class GameManager {
         }
       }
       const storedMax = Number(gameData.max_players);
-      const maxTickets =
-        Number.isFinite(storedMax) && storedMax > 0 ? storedMax : Math.max(currentTickets, 0);
+      // The ticket count is never negative, so it is the fallback capacity as it is.
+      const maxTickets = Number.isFinite(storedMax) && storedMax > 0 ? storedMax : currentTickets;
       const playerCountDisplay =
         maxTickets > 0 ? `${currentTickets}/${maxTickets}` : `${currentTickets}`;
       const gameTypeText = formatGameTypeWithEmoji(gameData.game_type);
@@ -4304,20 +4309,18 @@ export class GameManager {
         ? sanitizeTelegramDisplayNameWithoutMention(creatorUsername)
         : `Player ${String(gameData.creator_telegram_id).slice(0, 6)}...`;
 
-      // Handle different winner states
-      let winnerLine = "";
+      // A cancelled game and a game without a winner have no winner section.
+      let winnerSection = "";
       if (
-        gameData.winner_address === "cancelled" ||
-        gameData.winner_address === DEFAULT_NULL_ADDRESS
+        gameData.winner_address !== "cancelled" &&
+        gameData.winner_address !== DEFAULT_NULL_ADDRESS
       ) {
-        winnerLine = "";
-      } else {
         const winnerUsername = await this.getPlayerUsername(ctx, gameData.winner_address);
         const safeWinner =
           winnerUsername === this.formatAddress(gameData.winner_address)
             ? buildPlayerProfileLink(gameData.winner_address)
             : escapeHtml(sanitizeTelegramDisplayNameWithoutMention(winnerUsername));
-        winnerLine = `Winner: ${safeWinner}`;
+        winnerSection = `\n\nWinner: ${safeWinner}`;
       }
 
       const amountDisplay = formatCompactTokenDisplay(formatBalanceForDisplay(amount));
@@ -4330,7 +4333,6 @@ export class GameManager {
         `\nCreator: ${safeCreator} • ${safePlayerCount} players`;
 
       // Build simple message without participants list
-      const winnerSection = winnerLine ? `\n\n${winnerLine}` : "";
       let composed = message + winnerSection;
 
       if (composed.length > TELEGRAM_MESSAGE_CHAR_LIMIT) {
@@ -6319,8 +6321,7 @@ export class GameManager {
         if (category === "created") continue;
 
         const gameAddress = gameData.game_address as string;
-        const rawAmount = Number(gameData.amount);
-        const amount = Number.isFinite(rawAmount) ? Math.max(rawAmount, 0) : 0;
+        const amount = toNonNegativeAmount(gameData.amount);
         const tokenTicker = gameData.token_ticker || "TOKENS";
         const tokenMint = gameData.token_mint || "";
         const completedAt = gameData.completed_at || Date.now();
@@ -6943,14 +6944,15 @@ export class GameManager {
 
     // Filter for public (non-private) games that are still joinable.
     const publicGames = allGames.filter((game) => {
+      // The program returns an account for every game it lists.
       const account = game.account as any;
-      if (account?.isPrivate) return false;
+      if (account.isPrivate) return false;
       return !GameManager.isPublicEntryExpired(account);
     });
 
     const getExpiryTimestamp = (account: any): number => {
-      const createdAt = Number(account?.createdAt ?? 0);
-      const timeout = Number(account?.timeout ?? 0);
+      const createdAt = Number(account.createdAt ?? 0);
+      const timeout = Number(account.timeout ?? 0);
       if (Number.isFinite(createdAt) && Number.isFinite(timeout) && timeout > 0) {
         return createdAt + timeout;
       }
@@ -6965,8 +6967,8 @@ export class GameManager {
         return leftExpiry - rightExpiry;
       }
 
-      const leftCreatedAt = Number(left.account?.createdAt ?? 0);
-      const rightCreatedAt = Number(right.account?.createdAt ?? 0);
+      const leftCreatedAt = Number(left.account.createdAt ?? 0);
+      const rightCreatedAt = Number(right.account.createdAt ?? 0);
       return leftCreatedAt - rightCreatedAt;
     });
 
@@ -6977,6 +6979,7 @@ export class GameManager {
       if (!pending) {
         pending = this.wallet
           .getTokenMetadata(tokenMint)
+          // Stryker disable next-line OptionalChaining: missing metadata throws into the catch, which returns the same default ticker.
           .then((metadata) => metadata?.symbol || DEFAULT_TOKEN_TICKER)
           .catch(() => DEFAULT_TOKEN_TICKER);
         tickerByMint.set(tokenMint, pending);
