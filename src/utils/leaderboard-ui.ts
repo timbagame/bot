@@ -1,6 +1,8 @@
 import { escapeHtml } from "./format-amount";
 import { sanitizeTelegramDisplayNameWithoutMention } from "./telegram-display";
 
+export type LeaderboardPlayerStats = Omit<LeaderboardPlayerDisplay, "displayName">;
+
 export type LeaderboardPlayerDisplay = {
   telegramId: string;
   displayName: string;
@@ -8,9 +10,6 @@ export type LeaderboardPlayerDisplay = {
   wins: number;
   losses: number;
   winRate: number;
-  gamesCreated: number;
-  gamesJoined: number;
-  totalVolume: number;
   /** Net winnings in USD (positive = profit, negative = loss) */
   netWonUsd: number;
 };
@@ -71,6 +70,61 @@ export const buildLeaderboardMessage = ({
   const highlights = buildLeaderboardHighlights(highlightsSource, champion);
 
   return [heading, rows, highlights].filter(Boolean).join("\n\n");
+};
+
+/** The stats that a highlight compares. buildLeaderboardHighlights names one player for each. */
+const HIGHLIGHT_KEYS = ["winRate", "totalGames"] as const;
+
+/**
+ * Returns, in rank order, the players whose names a leaderboard message prints: the first
+ * `limit` included players and each included player that wins a highlight. A message built
+ * with this list as `allPlayers` and its first `limit` players as `players` is the same as a
+ * message built from every included player, so a caller needs names only for this list.
+ *
+ * `ranked` is every candidate in rank order. `filterIncluded` gets at most `batchSize`
+ * candidates at a time and returns the ones to keep (for example the chat members). It is
+ * asked only about candidates that can change the result, and never twice about one.
+ */
+export const selectNamedLeaderboardPlayers = async <T extends LeaderboardPlayerStats>(
+  ranked: readonly T[],
+  limit: number,
+  batchSize: number,
+  filterIncluded: (players: T[]) => Promise<T[]>,
+): Promise<T[]> => {
+  const included = new Map<T, boolean>();
+
+  // The first `count` included players of `order`, read `batchSize` players at a time.
+  const firstIncluded = async (order: readonly T[], count: number): Promise<T[]> => {
+    const found: T[] = [];
+    const batches = Array.from({ length: Math.ceil(order.length / batchSize) }, (_, index) =>
+      order.slice(index * batchSize, (index + 1) * batchSize),
+    );
+    for (const batch of batches) {
+      if (found.length >= count) break;
+      const unknown = batch.filter((player) => !included.has(player));
+      const kept = new Set(await filterIncluded(unknown));
+      for (const player of unknown) included.set(player, kept.has(player));
+      found.push(...batch.filter((player) => included.get(player)));
+    }
+    return found.slice(0, count);
+  };
+
+  const shown = await firstIncluded(ranked, limit);
+  const champion = shown[0];
+  if (!champion) return [];
+
+  const named = new Set(shown);
+  for (const key of HIGHLIGHT_KEYS) {
+    // buildLeaderboardHighlights keeps the champion unless a player has a strictly higher
+    // value, and then names the first such player in rank order with the highest value.
+    // The sort is stable, so equal values keep their rank order.
+    const better = ranked
+      .filter((player) => player[key] > champion[key])
+      .sort((a, b) => b[key] - a[key]);
+    for (const winner of await firstIncluded(better, 1)) named.add(winner);
+  }
+
+  return ranked.filter((player) => named.has(player));
 };
 
 const formatDisplayName = (value: string): string => {
