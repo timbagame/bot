@@ -575,6 +575,10 @@ describe("unjoinGame", () => {
       `Error unjoining game ${GAME_ADDRESS}:`,
       expect.objectContaining({ message: "unjoin transaction failed" }),
     );
+    expect(errorSpy).toHaveBeenCalledWith(
+      `Error in unjoining game ${GAME_ADDRESS}:`,
+      expect.objectContaining({ message: "unjoin transaction failed" }),
+    );
   });
 });
 

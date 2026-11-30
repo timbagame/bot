@@ -122,6 +122,10 @@ describe("cancelGameWithPlayerKeys", () => {
       `❌ Error closing lottery game ${GAME_ADDRESS}:`,
       expect.objectContaining({ message: "rpc exploded" }),
     );
+    expect(errorSpy).toHaveBeenCalledWith(
+      `Error in cancelling lottery game ${GAME_ADDRESS}:`,
+      expect.objectContaining({ message: "rpc exploded" }),
+    );
     expect(gm.sendInstructionsWithFallback).not.toHaveBeenCalled();
   });
 });

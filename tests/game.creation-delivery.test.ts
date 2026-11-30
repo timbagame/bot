@@ -289,6 +289,7 @@ describe("runPendingGameCreationRecovery", () => {
   test.each([
     ["confirmed", "confirmed" as const],
     ["delivered", "delivered" as const],
+    ["failed", "failed" as const],
   ])("a %s creation uses the delivery recovery window", async (_name, state) => {
     const pending = pendingRecord({ state, recovery_started_at: NOW - 1_000_000 });
     const { gm, recover } = build({ getPendingGameCreation: () => pending });

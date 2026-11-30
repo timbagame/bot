@@ -1,4 +1,4 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, spyOn } from "bun:test";
 import { GameManager } from "../src/utils/game";
 import { PublicKey } from "#solana";
 
@@ -57,15 +57,25 @@ describe("GameManager processActiveGames/processRecentGames", () => {
       return "Good";
     };
     const ctx = { chat: { id: 1, type: "private" } } as any;
-    const out = await (gm as any).processRecentGames(
-      ctx,
-      [
-        { game_address: "bad", winner_address: "cancelled", creator_telegram_id: "1" },
-        { game_address: "good", winner_address: null, creator_telegram_id: "1" },
-      ],
-      "1",
-      new PublicKey("BPFLoader2111111111111111111111111111111111").toBase58(),
-    );
+    const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+    let out: Array<{ gameInfo: unknown }>;
+    try {
+      out = await (gm as any).processRecentGames(
+        ctx,
+        [
+          { game_address: "bad", winner_address: "cancelled", creator_telegram_id: "1" },
+          { game_address: "good", winner_address: null, creator_telegram_id: "1" },
+        ],
+        "1",
+        new PublicKey("BPFLoader2111111111111111111111111111111111").toBase58(),
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        "Error processing game bad:",
+        expect.objectContaining({ message: "boom" }),
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
     expect(out.length).toBe(1);
     expect(out[0]?.gameInfo).toBe("Good");
   });

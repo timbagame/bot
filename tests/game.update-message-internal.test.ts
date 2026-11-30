@@ -173,6 +173,41 @@ describe("updateGameMessageInternal targets", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  test("an empty target map that the database cannot fill formats nothing", async () => {
+    const { update, format, tracked } = build({ targets: [], dbMessages: [] });
+
+    await update();
+
+    expect(tracked()?.size).toBe(0);
+    expect(format).not.toHaveBeenCalled();
+  });
+
+  test("an update superseded during the edits skips the chats that have not started", async () => {
+    const targets = [1, 2, 3, 4, 5].map((chatId) => ({
+      chatId,
+      messageId: 10 + chatId,
+      usesVideo: false,
+    }));
+    const { gm, update, payload } = build({ targets });
+    let newerUpdate = false;
+    gm["isSupersededActiveGameMessageUpdate"] = () => newerUpdate;
+    payload.mockImplementation(async (_ctx, _params, formatted) => {
+      // A newer update arrives while the first four chats build their payloads.
+      await tick();
+      newerUpdate = true;
+      return { text: formatted?.messageText ?? "", keyboard: [], media: undefined };
+    });
+    const lookup = mock<TerminalLookup>(() => null);
+    gm["getPersistedTerminalUpdate"] = lookup;
+
+    await update();
+
+    expect(payload).toHaveBeenCalledTimes(4);
+    // Two reads before the edits, then one before and one after each started payload.
+    // The fifth chat starts after the update is known to be superseded and reads nothing.
+    expect(lookup).toHaveBeenCalledTimes(10);
+  });
+
   test("the cached price goes to the formatter and to each payload", async () => {
     const { gm, update, format, payload } = build();
     const price: CachedPriceLookup = { price: 2, identifier: "MINT", resolvedAt: 1 };

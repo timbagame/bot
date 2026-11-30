@@ -1616,7 +1616,6 @@ export class GameManager {
       return participants.some((value: any) => {
         try {
           return new PublicKey(value).equals(playerPubkey);
-          // Stryker disable next-line BlockStatement: an empty catch returns undefined, which some() also reads as no match.
         } catch {
           return false;
         }
@@ -1637,7 +1636,6 @@ export class GameManager {
       const accountInterface = this.program.account.game as any;
       if (typeof accountInterface?.fetchNullable !== "function") return false;
       return (await accountInterface.fetchNullable(gamePda)) === null;
-      // Stryker disable next-line BlockStatement: the only caller reads the result as true or not, and undefined is not.
     } catch {
       return false;
     }
@@ -1809,7 +1807,6 @@ export class GameManager {
       let identifier: string;
       try {
         identifier = new PublicKey(publicKey).toBase58();
-        // Stryker disable next-line BlockStatement: an unset identifier reads as "undefined", which no participant set holds, so the mapping is skipped the same way.
       } catch (_) {
         continue;
       }
@@ -2161,7 +2158,6 @@ export class GameManager {
           try {
             const gameAccount = await fetchGameAccountNullable();
             return Boolean(gameAccount);
-            // Stryker disable next-line BlockStatement: an empty catch returns undefined, which the probe runner also reads as not confirmed.
           } catch {
             return false;
           }
@@ -2175,7 +2171,6 @@ export class GameManager {
           try {
             const gameAccount = await fetchGameAccountNullable();
             return !gameAccount;
-            // Stryker disable next-line BlockStatement: an empty catch returns undefined, which the probe runner also reads as not confirmed.
           } catch {
             return false;
           }
@@ -2959,8 +2954,9 @@ export class GameManager {
     const chatId = ctx.chat?.id;
     const media = resolveGameMedia(gameType, chatId);
     const stateUnavailable = formatted.stateUnavailable === true || formatted.skipUpdate === true;
+    // The formatter always returns text, so only a blank card needs the placeholder.
     const messageText =
-      typeof formatted.messageText === "string" && formatted.messageText.trim().length > 0
+      formatted.messageText.trim().length > 0
         ? formatted.messageText
         : buildGameStateUnavailableMessage(gameAddress, gameType);
     const keyboard =
@@ -3378,8 +3374,9 @@ export class GameManager {
     const media = resolveGameMedia(params.gameType, params.chatId ?? ctx.chat?.id);
     const isUnavailable =
       formatResult.stateUnavailable === true || formatResult.skipUpdate === true;
+    // The formatter always returns text, so only a blank card needs the placeholder.
     const text =
-      typeof formatResult.messageText === "string" && formatResult.messageText.trim().length > 0
+      formatResult.messageText.trim().length > 0
         ? formatResult.messageText
         : buildGameStateUnavailableMessage(params.gameAddress, params.gameType);
     const keyboard =
@@ -3964,7 +3961,6 @@ export class GameManager {
                         reply_markup: inlineKeyboard,
                       }),
                     ),
-                    skipped: false,
                   };
 
               // Only an edit that a newer queued edit replaced has no result.
@@ -5415,7 +5411,7 @@ export class GameManager {
       const lamportsBalance = solBalance;
       if (lamportsBalance < minSolBuffer) {
         if (swapAllowanceRaw <= 0) {
-          // Stryker disable ObjectLiteral,MethodExpression,ArithmeticOperator: the object only feeds a debug trace, which prints only with TIMBA_DEBUG=true.
+          // Stryker disable CallExpression,ObjectLiteral,MethodExpression,ArithmeticOperator: this block is only a debug trace, which prints only with TIMBA_DEBUG=true.
           debugLog("Game join funding shortfall:", {
             currentSolLamports: solBalance,
             feeSafetyReserveLamports: minSolBuffer,
@@ -5423,7 +5419,7 @@ export class GameManager {
             stakeRaw: reservedTicketAmount,
             spareTokenRaw: swapAllowanceRaw,
           });
-          // Stryker restore ObjectLiteral,MethodExpression,ArithmeticOperator
+          // Stryker restore CallExpression,ObjectLiteral,MethodExpression,ArithmeticOperator
 
           if (currentGameType === "coinflip") {
             const formattedStake = this.wallet.formatTokenBalance(gameAmount, metadata.decimals);
@@ -5824,6 +5820,7 @@ export class GameManager {
         gameAccount,
         creatorTelegramId,
         gameType,
+        // Stryker disable next-line StringLiteral: this text only feeds a debug trace, which prints only with TIMBA_DEBUG=true.
         attemptLog: `Attempting to close ${gameType} game ${gameAddress} with cleanup`,
       });
     } catch (error: any) {
@@ -6011,7 +6008,7 @@ export class GameManager {
       const adminKp = authResult.operatorKeypair!;
       const loadGameAccount = async (): Promise<any | null> => {
         const accountApi = this.program.account.game as any;
-        const fetchNullable = accountApi?.fetchNullable?.bind(accountApi);
+        const fetchNullable = accountApi.fetchNullable?.bind(accountApi);
         const account = fetchNullable
           ? await fetchNullable(gamePda)
           : await accountApi.fetch(gamePda);
@@ -6771,9 +6768,10 @@ export class GameManager {
             undefined,
             { suppressMentions: true, gameAccount: onChainGame },
           );
+          // An empty game type gets the same "Game" label as an unknown one.
           const messageText =
             formatted.messageText ||
-            buildGameStateUnavailableMessage(gameData.game_address, gameData.game_type || "game");
+            buildGameStateUnavailableMessage(gameData.game_address, gameData.game_type);
           const keyboard = formatted.keyboard;
           const currentTickets = Number(onChainGame.ticketsCount ?? 0);
           const maxTickets = Number(onChainGame.maxTickets ?? 0);
@@ -6903,8 +6901,8 @@ export class GameManager {
       if (!pending) {
         pending = this.wallet
           .getTokenMetadata(tokenMint)
-          // Stryker disable next-line OptionalChaining: missing metadata throws into the catch, which returns the same default ticker.
-          .then((metadata) => metadata?.symbol || DEFAULT_TOKEN_TICKER)
+          // The wallet returns metadata or throws, and the catch below returns the default ticker.
+          .then((metadata) => metadata.symbol || DEFAULT_TOKEN_TICKER)
           .catch(() => DEFAULT_TOKEN_TICKER);
         tickerByMint.set(tokenMint, pending);
       }
@@ -6941,9 +6939,12 @@ export class GameManager {
   ): boolean {
     if (!filter) return true;
     if (filter.gameType && entry.gameData.game_type !== filter.gameType) return false;
-    if (filter.ticker) {
-      const ticker = String(entry.gameData.token_ticker ?? "").toUpperCase();
-      if (ticker !== filter.ticker.toUpperCase()) return false;
+    // Every listed game has a ticker: the token symbol or the default ticker.
+    if (
+      filter.ticker &&
+      entry.gameData.token_ticker.toUpperCase() !== filter.ticker.toUpperCase()
+    ) {
+      return false;
     }
     return true;
   }

@@ -45,7 +45,13 @@ describe("GameManager private helpers", () => {
     expect((gm as any).handleGameProcessingError(new Error("Account does not exist"), "addr")).toBe(
       true,
     );
-    expect((gm as any).handleGameProcessingError(new Error("boom"), "addr")).toBe(false);
+    const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect((gm as any).handleGameProcessingError(new Error("boom"), "addr")).toBe(false);
+      expect(errorSpy.mock.calls).toEqual([["❌ Error processing orphaned game addr:", "boom"]]);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 

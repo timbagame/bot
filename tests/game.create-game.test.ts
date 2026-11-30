@@ -410,6 +410,8 @@ describe("createGame submission admission", () => {
     const result = await create(gm);
     expect(result.success).toBe(true);
     expect(sendFullySigned).toHaveBeenCalledTimes(1);
+    // Later state writes skip the missing writer instead of failing on it.
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -514,6 +516,26 @@ describe("createGame funding checks", () => {
       "Swap completed but only 0.995 TIMBA remain, which is below the required 1. Please top up your tokens and try again.",
     );
     expect(sendFullySigned).not.toHaveBeenCalled();
+  });
+
+  test("creates the game when the swap leaves exactly the stake", async () => {
+    let tokenCalls = 0;
+    const { gm, sendFullySigned } = await setup({
+      wallet: {
+        getTokenBalance: async () => {
+          tokenCalls += 1;
+          return tokenCalls === 1 ? AMOUNT + 5_000 : AMOUNT;
+        },
+        getBalance: async (_id: bigint, opts?: { forceFresh?: boolean }) =>
+          opts?.forceFresh ? 3_000_000 : 100_000,
+      },
+      gm: {
+        swapManager: { performJustInTimeSolSwap: async () => ({ swapped: true }) },
+      },
+    });
+    const result = await create(gm);
+    expect(result.success).toBe(true);
+    expect(sendFullySigned).toHaveBeenCalledTimes(1);
   });
 
   test("reports when the swap still leaves too little SOL", async () => {
