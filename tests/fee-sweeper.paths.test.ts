@@ -14,7 +14,7 @@ import {
 import { WSOL_MINT } from "../src/utils/constants";
 import { contractCapabilities } from "../src/utils/contract-idl";
 import { getSupportedTokens } from "../src/utils/token-registry";
-import { TransactionHistory } from "../src/utils/transaction-history";
+import { TransactionHistory, type FinanceEventRecord } from "../src/utils/transaction-history";
 
 const price = (value: number, extra: Record<string, unknown> = {}) =>
   (async () => ({ price: value, identifier: "x", resolvedAt: Date.now(), ...extra })) as any;
@@ -329,6 +329,7 @@ describe("WSOL unwrap with the default balance reader", () => {
 });
 
 describe("referral claims", () => {
+  type SweepInputs = Parameters<typeof __test_runReferralSweep>;
   const referral = "GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U";
 
   test("the default provider reads referral token accounts from the connection", async () => {
@@ -411,7 +412,6 @@ describe("referral claims", () => {
   });
 
   test("skips empty entries and sends each referral claim once in provider order", async () => {
-    type SweepInputs = Parameters<typeof __test_runReferralSweep>;
     const first = { ...fakeTx(), serialize: () => new Uint8Array([8]) };
     const second = { ...fakeTx(), serialize: () => new Uint8Array([9]) };
     const s = await claimSetup({ transactions: [undefined, first, undefined, second] });
@@ -429,60 +429,84 @@ describe("referral claims", () => {
     expect(second.sign).toHaveBeenCalledTimes(1);
   });
 
-  test("signs each claim with a fresh blockhash and records claimed deltas", async () => {
-    const tx = fakeTx();
-    const s = await claimSetup({ transactions: [undefined, tx] });
-    const events: any[] = [];
-    const history = TransactionHistory.getInstance();
-    const record = spyOn(history, "recordFinanceEvent").mockImplementation((event: any) => {
-      events.push(event);
-    });
-    const confirmed = {
-      slot: 12,
-      blockTime: 300,
-      meta: {
-        fee: 5000,
-        preTokenBalances: [
-          { accountIndex: 1, mint: s.mint.toBase58(), uiTokenAmount: { amount: "9" } },
-        ],
-        postTokenBalances: [
-          { accountIndex: 1, mint: s.mint.toBase58(), uiTokenAmount: { amount: "2" } },
-        ],
-      },
-      transaction: { message: { staticAccountKeys: [s.payer.publicKey, s.accountKey] } },
-    };
-    (s.connection as any).getTransaction = async () => confirmed;
-    try {
-      const claims = await __test_runReferralSweep(
-        s.connection as any,
-        s.payer,
-        referral,
-        price(1),
-        () => s.provider as any,
-      );
-
-      expect(claims).toBe(1);
-      expect(tx.message.recentBlockhash).toBe("11111111111111111111111111111111");
-      expect(tx.sign).toHaveBeenCalledWith([s.payer]);
-      expect(events).toEqual([
-        {
-          eventId: `jupiter:claim-1:${s.accountKey.toBase58()}:claimed`,
-          source: "sweeper",
-          category: "swap_fee",
-          kind: "claimed",
-          signature: "claim-1",
-          account: s.accountKey.toBase58(),
-          mint: s.mint.toBase58(),
-          amountRaw: "7",
-          networkFeeLamports: "5000",
-          timestamp: 300_000,
-          slot: 12,
+  test.each([
+    [300, 300_000],
+    [0, 0],
+    [null, 1_800_000_000_000],
+  ] as const)(
+    "signs each claim and records only an outgoing delta with block time %p",
+    async (blockTime, timestamp) => {
+      const tx = fakeTx();
+      const s = await claimSetup({ transactions: [undefined, tx] });
+      const incoming = (await Keypair.generate()).publicKey;
+      const unchanged = (await Keypair.generate()).publicKey;
+      const absent = (await Keypair.generate()).publicKey;
+      const list = spyOn(s.provider, "getReferralTokenAccountsV2").mockResolvedValue({
+        tokenAccounts: [s.accountKey, incoming, unchanged, absent].map((pubkey) => ({
+          pubkey,
+          account: { mint: s.mint, amount: 10_000_000_000n },
+        })),
+        token2022Accounts: [],
+      });
+      const clock = spyOn(Date, "now").mockReturnValue(1_800_000_000_321);
+      const events: FinanceEventRecord[] = [];
+      const history = TransactionHistory.getInstance();
+      const record = spyOn(history, "recordFinanceEvent").mockImplementation((event) => {
+        events.push(event);
+      });
+      const balance = (accountIndex: number, amount: string) => ({
+        accountIndex,
+        mint: s.mint.toBase58(),
+        uiTokenAmount: { amount },
+      });
+      const confirmed = {
+        slot: 12,
+        blockTime,
+        meta: {
+          fee: 5000,
+          preTokenBalances: [balance(1, "9"), balance(2, "3"), balance(3, "5")],
+          postTokenBalances: [balance(1, "2"), balance(2, "8"), balance(3, "5")],
         },
-      ]);
-    } finally {
-      record.mockRestore();
-    }
-  });
+        transaction: {
+          message: { staticAccountKeys: [s.payer.publicKey, s.accountKey, incoming, unchanged] },
+        },
+      };
+      const connection = { ...s.connection, getTransaction: async () => confirmed };
+      try {
+        const claims = await __test_runReferralSweep(
+          connection as unknown as SweepInputs[0],
+          s.payer,
+          referral,
+          price(1),
+          () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+        );
+
+        expect(claims).toBe(1);
+        expect(tx.message.recentBlockhash).toBe("11111111111111111111111111111111");
+        expect(tx.sign).toHaveBeenCalledWith([s.payer]);
+        expect(events).toEqual([
+          {
+            eventId: `jupiter:claim-1:${s.accountKey.toBase58()}:claimed`,
+            source: "sweeper",
+            category: "swap_fee",
+            kind: "claimed",
+            signature: "claim-1",
+            account: s.accountKey.toBase58(),
+            mint: s.mint.toBase58(),
+            amountRaw: "7",
+            networkFeeLamports: "5000",
+            timestamp,
+            slot: 12,
+          },
+        ]);
+        expect(warnSpy.mock.calls).toEqual([]);
+      } finally {
+        record.mockRestore();
+        clock.mockRestore();
+        list.mockRestore();
+      }
+    },
+  );
 
   test("a claim that cannot be recorded is still counted", async () => {
     const s = await claimSetup({ transactions: [fakeTx()] });
