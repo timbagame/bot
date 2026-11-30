@@ -28,6 +28,12 @@ describe("WalletManager time-related helpers", () => {
       expect(await wallet.getBlockchainTime()).toBe(1_700_000_010);
       expect(await wallet.getBlockchainTime()).toBe(1_700_000_010);
       expect(getBlockTime.mock.calls).toEqual([[42n], [42n]]);
+      expect(logger.mock.calls).toEqual([
+        [
+          "Falling back to system time:",
+          expect.objectContaining({ message: "Could not get blockchain time" }),
+        ],
+      ]);
     } finally {
       now.mockRestore();
       logger.mockRestore();

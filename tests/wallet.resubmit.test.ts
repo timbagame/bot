@@ -30,6 +30,60 @@ class ResubmitConnection implements Partial<Connection> {
 }
 
 describe("WalletManager sendAndConfirmWithResubmits", () => {
+  test.each([0, 1, 2] as const)(
+    "reports the confirmed signature after %i resubmits",
+    async (retries) => {
+      const connection = new ResubmitConnection();
+      const wallet = WalletManager.createForTest(MNEMONIC, {
+        connection: connection as unknown as Connection,
+      });
+      let checked = 0;
+      const confirm = spyOn(wallet, "confirmTransaction").mockImplementation(async (signature) => {
+        checked += 1;
+        if (checked <= retries) throw new Error(`Transaction ${signature} timed out`);
+      });
+      const log = spyOn(console, "log").mockImplementation(() => {});
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const signers = [await Keypair.generate()];
+        const instruction = new TransactionInstruction({
+          programId: PublicKey.default,
+          keys: [],
+          data: Buffer.alloc(0),
+        });
+        const result = await wallet.sendAndConfirmWithResubmits([instruction], signers, {
+          operationLabel: "Test claim",
+          maxResubmits: 2,
+        });
+        expect(result).toBe(`SIG${retries + 1}`);
+        expect(connection.sendCalls).toBe(retries + 1);
+        expect(confirm.mock.calls).toEqual(
+          Array.from({ length: retries + 1 }, (_, index) => [`SIG${index + 1}`]),
+        );
+        const namedLogs = (calls: unknown[][]) =>
+          calls.filter(([value]) => typeof value === "string" && value.includes("Test claim"));
+        expect(namedLogs(warn.mock.calls)).toEqual(
+          Array.from({ length: retries }, (_, index) => [
+            `♻️ Test claim resubmit ${index + 1}/2 after failure: Transaction SIG${index + 1} timed out`,
+          ]),
+        );
+        expect(namedLogs(log.mock.calls)).toEqual(
+          retries === 0
+            ? []
+            : [
+                [
+                  `✅ Test claim confirmed after ${retries} ${retries === 1 ? "resubmit" : "resubmits"}: SIG${retries + 1}`,
+                ],
+              ],
+        );
+      } finally {
+        confirm.mockRestore();
+        log.mockRestore();
+        warn.mockRestore();
+      }
+    },
+  );
+
   test("re-signs and confirms on blockhash expiry", async () => {
     const connection = new ResubmitConnection();
     const wallet = WalletManager.createForTest(MNEMONIC, {
