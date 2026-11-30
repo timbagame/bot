@@ -284,10 +284,11 @@ describe("swapping to a token typed by the user", () => {
     );
   });
 
-  const bonk = (overrides: Record<string, unknown> = {}): ResolvedSwapToken => ({
+  const bonk = (overrides: Partial<NonNullable<ResolvedSwapToken>> = {}): ResolvedSwapToken => ({
     token_mint: BONK,
     token_ticker: "bonk",
     decimals: 5,
+    added_at: 0,
     newlyDiscovered: true,
     ...overrides,
   });
