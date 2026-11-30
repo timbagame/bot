@@ -19,6 +19,7 @@ function fixture(group = false) {
   let sends = 0;
   let edits = 0;
   const sent: string[] = [];
+  const sentPayloads: unknown[] = [];
   let updateId = 1;
   const chat = group
     ? { id: -10001, type: "supergroup" as const, title: "Setup Test Group" }
@@ -53,6 +54,7 @@ function fixture(group = false) {
       if (method === "sendMessage") {
         sends++;
         sent.push((payload as any).text);
+        sentPayloads.push(payload);
       }
       return {
         ok: true,
@@ -92,6 +94,7 @@ function fixture(group = false) {
     sends: () => sends,
     edits: () => edits,
     sent,
+    sentPayloads,
     labels: () => visible.reply_markup?.inline_keyboard.flat().map((b: any) => b.text) ?? [],
     buttonAt: (index: number) =>
       visible.reply_markup.inline_keyboard.flat()[index].callback_data as string,
@@ -399,6 +402,39 @@ test("custom amounts below the token minimum are rejected", async () => {
 
   expect(f.sent.at(-1)).toBe("Invalid value. Reply to the prompt again.");
   expect(f.labels()).toContain("✏️ Custom Amount");
+});
+
+test("renders stake presets from the exact token minimum in the HTML setup menu", async () => {
+  const f = fixture();
+  await f.open();
+
+  expect(f.sentPayloads[0]).toMatchObject({ parse_mode: "HTML" });
+  expect(f.visible()).toMatchObject({ parse_mode: "HTML" });
+  expect(f.labels()).toEqual([
+    "0.000000000000000001",
+    "0.000000000000000002",
+    "0.000000000000000005",
+    "0.00000000000000001",
+    "✏️ Custom Amount",
+    "❌ Cancel",
+  ]);
+});
+
+test("the custom stake prompt uses force reply and accepts the exact minimum", async () => {
+  const f = fixture();
+  await f.open();
+  await f.click(f.button((text) => text === "✏️ Custom Amount"));
+
+  expect(f.sentPayloads.at(-1)).toMatchObject({
+    text: "Reply with the amount in TEST.",
+    reply_markup: { force_reply: true },
+  });
+  await f.reply("0.000000000000000001");
+  await f.click(f.button((text) => text === "👥 2"));
+  await f.click(f.button((text) => text === "✅ Create Game"));
+
+  expect(f.submitted).toHaveLength(1);
+  expect(f.submitted[0]).toMatchObject({ amount: "0.000000000000000001", players: 2 });
 });
 
 test("an unknown action index is refused", async () => {
