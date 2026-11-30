@@ -5101,7 +5101,7 @@ export class GameManager {
       const authoritativeExpiresAtMs = hasAuthoritativeTiming
         ? (createdAtSeconds + timeoutSeconds) * 1_000
         : undefined;
-      const setPendingChainTiming = (this.gameDb as any)?.setPendingGameCreationChainTiming;
+      const setPendingChainTiming = (this.gameDb as any).setPendingGameCreationChainTiming;
       if (
         hasAuthoritativeTiming &&
         typeof setPendingChainTiming === "function" &&
@@ -5141,12 +5141,6 @@ export class GameManager {
           lastVerifiedAt: Date.now(),
         });
         autoJoinResult = { success: true };
-      } else {
-        debugLog(
-          `🎁 ${
-            gameType.charAt(0).toUpperCase() + gameType.slice(1)
-          } game ${gamePda.toBase58()} created - creator not auto-joined`,
-        );
       }
 
       if (parsedAmount.priceLookup) {

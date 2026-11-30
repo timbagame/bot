@@ -588,6 +588,67 @@ describe("createGame confirmed-account verification", () => {
     expect(saveArgs.slice(-2)).toEqual([1_700_000_060_000, 1_700_000_000_000]);
   });
 
+  test.each([
+    ["a missing creation time", { createdAt: undefined, timeout: 60 }],
+    ["a zero creation time", { createdAt: 0, timeout: 60 }],
+    ["a negative creation time", { createdAt: -5, timeout: 60 }],
+    ["an unreadable creation time", { createdAt: "soon", timeout: 60 }],
+    ["a missing timeout", { createdAt: 1_700_000_000, timeout: undefined }],
+  ])("keeps the requested timing when the account has %s", async (_label, account) => {
+    const setPendingGameCreationChainTiming = vi.fn();
+    const db = durableDb({ setPendingGameCreationChainTiming });
+    const { gm } = await setup({ db, account });
+    const result = await create(gm);
+    expect(result.success).toBe(true);
+    expect(setPendingGameCreationChainTiming).not.toHaveBeenCalled();
+    const saveArgs = db.saveGame.mock.calls[0] as unknown[];
+    expect(saveArgs.slice(-2)).toEqual([undefined, undefined]);
+  });
+
+  test("saves the chain timing when the database has no pending timing writer", async () => {
+    const db = durableDb();
+    const { gm } = await setup({ db, account: { createdAt: 1_700_000_000, timeout: 60 } });
+    const result = await create(gm);
+    expect(result.success).toBe(true);
+    const saveArgs = db.saveGame.mock.calls[0] as unknown[];
+    expect(saveArgs.slice(-2)).toEqual([1_700_000_060_000, 1_700_000_000_000]);
+  });
+
+  test("a failed hydration keeps the pending creation confirmed with its error", async () => {
+    const setPendingGameCreationState = vi.fn();
+    const db = durableDb({ setPendingGameCreationState });
+    const { gm } = await setup({ db, account: { maxTickets: 9 } });
+    const result = await create(gm);
+    expect(result.success).toBe(false);
+    expect(setPendingGameCreationState.mock.calls.at(-1)).toEqual([
+      FIXED_PDA.toBase58(),
+      "confirmed",
+      expect.objectContaining({
+        error: "Confirmed game account does not match the requested configuration",
+      }),
+    ]);
+  });
+
+  test("a failure before confirmation returns a user error and logs the game type", async () => {
+    const failure = new Error("synthetic metadata failure");
+    const db = durableDb();
+    const { gm } = await setup({
+      db,
+      wallet: {
+        getTokenMetadata: async () => {
+          throw failure;
+        },
+      },
+    });
+    const result = await create(gm, { gameType: "giveaway" });
+    expect(Object.keys(result).sort()).toEqual(["error", "success"]);
+    expect(result.success).toBe(false);
+    expect(typeof result.error).toBe("string");
+    expect(result.error.length).toBeGreaterThan(0);
+    expect(errorSpy).toHaveBeenCalledWith("Error in creating giveaway game:", failure);
+    expect(db.saveGame).not.toHaveBeenCalled();
+  });
+
   test("remembers the price used for the stake against the new game", async () => {
     const mint = (await Keypair.generate()).publicKey.toBase58();
     const { gm } = await setup();
