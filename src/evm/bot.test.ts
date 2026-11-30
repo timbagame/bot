@@ -1,205 +1,19 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Bot, GrammyError, type Context } from "grammy";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { Address, Hex } from "viem";
-import { registerEvmBot, gameCallback } from "./bot";
+import { GrammyError } from "grammy";
+import type { Address } from "viem";
+import { gameCallback } from "./bot";
 import type { EvmAction } from "./store";
 import { itemAt } from "../../tests/helpers/fakes";
-
-const address = `0x${"11".repeat(20)}` as Address;
-const tokenAddress = `0x${"22".repeat(20)}` as Address;
-const usdcAddress = `0x${"33".repeat(20)}` as Address;
-const recipient = `0x${"44".repeat(20)}` as Address;
-const gameId = `0x${"55".repeat(32)}` as Hex;
-const token = { address: tokenAddress, symbol: "TEST", decimals: 18, minimumAmount: "1" };
-const usdc = { address: usdcAddress, symbol: "USDC", decimals: 6, minimumAmount: "1000" };
-const metadataValue = {
-  chainId: 31337,
+import {
   address,
-  version: "0.1.0" as const,
-  confirmations: 2,
-  tokens: [token, usdc],
-};
-
-type Call = { method: string; payload: any };
-
-type Harness = Awaited<ReturnType<typeof createHarness>>;
-
-const createHarness = async (
-  options: {
-    resolveSolana?: (value: string | undefined) => { address: string; symbol: string } | null;
-  } = {},
-) => {
-  const folder = mkdtempSync(join(tmpdir(), "evm-bot-"));
-  writeFileSync(join(folder, "token"), "test-token", { mode: 0o600 });
-  writeFileSync(
-    join(folder, "config.json"),
-    JSON.stringify({
-      chainId: 31337,
-      address,
-      version: "0.1.0",
-      name: "Anvil",
-      rpcUrls: ["http://127.0.0.1:1"],
-      oracleUrl: "http://127.0.0.1:1",
-      oracleTokenFile: join(folder, "token"),
-      database: join(folder, "db.sqlite"),
-      webUrl: "http://localhost/",
-      confirmations: 2,
-    }),
-  );
-  const bot = new Bot<Context>("123:test", {
-    botInfo: {
-      id: 123,
-      is_bot: true,
-      first_name: "Test",
-      username: "TestBot",
-      can_join_groups: true,
-      can_read_all_group_messages: true,
-      supports_inline_queries: false,
-    } as any,
-  });
-  const calls: Call[] = [];
-  let messageId = 100;
-  let memberStatus = "member";
-  let apiFailure: Error | undefined;
-  bot.api.config.use(async (_prev, method, payload) => {
-    calls.push({ method, payload });
-    if (apiFailure && (method === "editMessageText" || method === "sendMessage")) {
-      throw apiFailure;
-    }
-    if (method === "getChatMember") {
-      return { ok: true, result: { status: memberStatus, user: { id: 1 } } } as any;
-    }
-    return {
-      ok: true,
-      result: method.startsWith("send")
-        ? { message_id: ++messageId, date: 1, chat: { id: 1, type: "private", first_name: "T" } }
-        : true,
-    } as any;
-  });
-  const solanaDispatched: string[] = [];
-  // Keep the background refresh timer out of the tests; they call refresh() directly.
-  let intervalCallback: (() => void) | undefined;
-  const intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void) => {
-    intervalCallback = fn;
-    return { unref() {} };
-  }) as any);
-  const runtime = registerEvmBot(
-    bot,
-    join(folder, "config.json"),
-    undefined,
-    async (value) => options.resolveSolana?.(value) ?? null,
-    async (ctx) => {
-      solanaDispatched.push(ctx.message?.text ?? "");
-    },
-  );
-  intervalSpy.mockRestore();
-  const fallthrough: string[] = [];
-  bot.on("message", (ctx) => {
-    fallthrough.push(ctx.message.text ?? "");
-  });
-  const metadata = spyOn(runtime.service, "metadata").mockResolvedValue(metadataValue as any);
-  const balances = new Map<string, bigint>();
-  const client = runtime.service.client as any;
-  const readContract = spyOn(client, "readContract").mockImplementation((async (args: any) => {
-    if (args.functionName === "balanceOf") return balances.get(args.args[0]) ?? 10n ** 30n;
-    if (args.functionName === "config") return [0n, 600n];
-    throw new Error(`unexpected read ${args.functionName}`);
-  }) as any);
-  const getBalance = spyOn(client, "getBalance").mockResolvedValue((10n ** 18n) as never);
-  const getBlock = spyOn(client, "getBlock").mockResolvedValue({ timestamp: 1_000n } as never);
-
-  let id = 0;
-  const chats = {
-    private: { id: 1, type: "private", first_name: "T" },
-    group: { id: -100, type: "supergroup", title: "G" },
-  } as const;
-  const text = async (
-    value: string,
-    options: {
-      chat?: keyof typeof chats;
-      from?: number;
-      updateId?: number;
-      replyTo?: Record<string, unknown>;
-      externalReply?: Record<string, unknown>;
-    } = {},
-  ) => {
-    const updateId = options.updateId ?? ++id;
-    await bot.handleUpdate({
-      update_id: updateId,
-      message: {
-        message_id: updateId,
-        date: Math.floor(Date.now() / 1000),
-        chat: chats[options.chat ?? "private"] as any,
-        from: { id: options.from ?? 1, is_bot: false, first_name: "T" },
-        text: value,
-        ...(options.replyTo ? { reply_to_message: options.replyTo as any } : {}),
-        ...(options.externalReply ? { external_reply: options.externalReply as any } : {}),
-        entities: value.startsWith("/")
-          ? [{ type: "bot_command", offset: 0, length: value.split(" ")[0]!.length }]
-          : undefined,
-      },
-    });
-    return updateId;
-  };
-  const click = async (
-    data: string,
-    options: { chat?: keyof typeof chats; from?: number; message?: number } = {},
-  ) => {
-    await bot.handleUpdate({
-      update_id: ++id,
-      callback_query: {
-        id: String(id),
-        chat_instance: "test",
-        from: { id: options.from ?? 1, is_bot: false, first_name: "T" },
-        data,
-        message: {
-          message_id: options.message ?? messageId,
-          date: 1,
-          chat: chats[options.chat ?? "private"] as any,
-          text: "menu",
-        },
-      },
-    });
-  };
-  const replies = () =>
-    calls.filter((c) => c.method === "sendMessage").map((c) => c.payload.text as string);
-  const answers = () =>
-    calls
-      .filter((c) => c.method === "answerCallbackQuery")
-      .map((c) => c.payload.text as string | undefined);
-  return {
-    bot,
-    runtime,
-    store: runtime.service.store,
-    calls,
-    replies,
-    answers,
-    text,
-    click,
-    metadata,
-    readContract,
-    getBalance,
-    getBlock,
-    balances,
-    solanaDispatched,
-    fallthrough,
-    tickInterval: () => intervalCallback?.(),
-    setMemberStatus: (status: string) => {
-      memberStatus = status;
-    },
-    failApi: (error?: Error) => {
-      apiFailure = error;
-    },
-    cleanup: () => {
-      runtime.stop();
-      runtime.service.store.close();
-      rmSync(folder, { recursive: true, force: true });
-    },
-  };
-};
+  createEvmHarness as createHarness,
+  gameId,
+  metadataValue,
+  recipient,
+  tokenAddress,
+  usdcAddress,
+  type EvmHarness as Harness,
+} from "../../tests/helpers/evm-bot";
 
 const oldMnemonic = process.env.MNEMONIC;
 const oldMnemonicFile = process.env.MNEMONIC_FILE;
@@ -957,7 +771,7 @@ describe("EVM game buttons", () => {
 
     await h.click(gameCallback("r", gameId), { chat: "group", message: 91 });
 
-    expect(h.answers()).toEqual([undefined]);
+    expect(h.answers()).toStrictEqual([undefined]);
     expect(h.store.pending()).toHaveLength(1);
     expect(h.store.pending()[0]).toMatchObject({ kind: "refund", chat: -100, message: 91 });
     expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({ game: gameId });
