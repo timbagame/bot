@@ -92,6 +92,44 @@ afterEach(() => {
 });
 
 describe("createGameViaCommand validation", () => {
+  test.each([
+    ["no receipt", undefined, undefined],
+    ["no chat", { message_id: 501 }, undefined],
+    ["no chat id", { chat: {}, message_id: 501 }, undefined],
+    ["no message id", { chat: { id: -100 } }, undefined],
+    ["complete receipt", { chat: { id: -100 }, message_id: 501 }, 501],
+  ] as const)(
+    "only attaches and deletes a complete creation receipt with %s",
+    async (_label, receipt, id) => {
+      const { module, gameManager } = setup();
+      const { ctx } = makeCtx();
+      ctx.reply = mock(async () => receipt);
+      ctx.from = { id: 1, first_name: "" };
+
+      await module.createGameViaCommand(
+        ctx,
+        ["/cf", "5", "TKN"],
+        1n,
+        module.COINFLIP_COMMAND_OPTIONS,
+      );
+
+      const creation = gameManager.createGame.mock.calls[0] as unknown[] | undefined;
+      expect(creation?.[6]).toMatchObject({ creationMessageId: id, replyToMessageId: 10 });
+      expect(creation?.[8]).toBe(1_700_000_000_000);
+      const card = gameManager.createGameMessage.mock.calls[0] as unknown[] | undefined;
+      expect(card?.slice(1, 7)).toEqual([
+        "GAME",
+        "Coinflip",
+        5_000_000,
+        "Unknown",
+        "TKN",
+        "Active",
+      ]);
+      expect(ctx.api.deleteMessage.mock.calls).toEqual(id === undefined ? [] : [[-100, id]]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    },
+  );
+
   test("rejects an amount below the token policy minimum", async () => {
     const { module, gameManager } = setup({
       deps: { parseAmount: async () => parsedAmount({ amount: 999_999 }) },
@@ -169,6 +207,43 @@ describe("createGameViaCommand validation", () => {
       [text, { parse_mode: "HTML", ...ONLY_SENDER }],
     ]);
     expect(gameManager.createGameMessage).not.toHaveBeenCalled();
+  });
+
+  test("limits creation notices per sender until the exact next minute", async () => {
+    const { module } = setup({
+      gameManager: {
+        createGame: mock(async () => ({
+          success: false,
+          error: "Game creation rate limit reached",
+        })),
+      },
+    });
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const notice = "❌ Too many games are being created. Please try again shortly.";
+    const attempt = async (sender: number) => {
+      const { ctx, replies } = makeCtx();
+      ctx.from = { id: sender, first_name: "Sender" };
+      await module.createGameViaCommand(
+        ctx,
+        ["/cf", "5"],
+        BigInt(sender),
+        module.COINFLIP_COMMAND_OPTIONS,
+      );
+      return replies;
+    };
+    try {
+      expect(await attempt(1)).toEqual(["⏳ Creating game…", notice]);
+      expect(await attempt(1)).toEqual(["⏳ Creating game…"]);
+      expect(await attempt(2)).toEqual(["⏳ Creating game…", notice]);
+      now = 59_999;
+      expect(await attempt(1)).toEqual(["⏳ Creating game…"]);
+      now = 60_000;
+      expect(await attempt(1)).toEqual(["⏳ Creating game…", notice]);
+      expect(await attempt(1)).toEqual(["⏳ Creating game…"]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("rejects a token amount above the wallet balance", async () => {
@@ -472,6 +547,25 @@ describe("handleGiveawayCommand", () => {
     expect(deps.startInteractiveGameSetup).toHaveBeenCalledWith(ctx, 1n, copy.giveaway, undefined);
   });
 
+  test.each([undefined, { message_id: 10, photo: [] }])(
+    "opens the giveaway menu when the context has no command text",
+    async (message) => {
+      const { module, deps, gameManager } = setup();
+      const { ctx } = makeCtx();
+      ctx.message = message;
+
+      await module.handleGiveawayCommand(ctx);
+
+      expect(deps.startInteractiveGameSetup).toHaveBeenCalledWith(
+        ctx,
+        1n,
+        copy.giveaway,
+        undefined,
+      );
+      expect(gameManager.createGame).not.toHaveBeenCalled();
+    },
+  );
+
   test("opens the menu with a resolved token override", async () => {
     const override = { tokenMint: TOKEN, tokenTicker: "TKN", tokenDecimals: 6 };
     const { module, deps } = setup({
@@ -498,14 +592,15 @@ describe("handleGiveawayCommand", () => {
   });
 
   test("creates a giveaway from arguments", async () => {
-    const { module, gameManager } = setup();
-    const { ctx } = makeCtx("/ga 5 TKN");
+    const { module, gameManager, deps } = setup();
+    const { ctx } = makeCtx(" \t/ga  \t5  TKN \n");
 
     await module.handleGiveawayCommand(ctx);
 
     const call = gameManager.createGame.mock.calls[0] as any[];
     expect(call[0]).toBe("giveaway");
     expect(call[3]).toBe(1);
+    expect(deps.parseAmount).toHaveBeenCalledWith(["/ga", "5", "TKN"], 1, -100);
   });
 
   test("apologises when setup throws", async () => {
