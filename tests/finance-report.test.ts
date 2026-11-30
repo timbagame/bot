@@ -197,6 +197,70 @@ describe("finance report", () => {
     expect(report.networkExpensesUsd).toBe(90);
   });
 
+  test("renders exact priced and unpriced lines, prorated expense, and negative result", async () => {
+    const unknownMint = "unpriced-mint";
+    const report = await buildFinanceReport(
+      "7d",
+      reportInputs({
+        financeEvents: [
+          event({ eventId: "priced", amountRaw: "2000000" }),
+          event({ eventId: "unpriced", category: "swap_fee", mint: unknownMint }),
+        ],
+        monthlyExpenses: [{ category: "hosting", description: "VPS & DB", amountUsd: 30 }],
+        contractRentLamports: 1_250_000_000n,
+        coverage: "partial",
+        backfill: {
+          totalSources: 0,
+          completedSources: 0,
+          processedTransactions: 0,
+          lastError: null,
+        },
+        resolveTokenMetadata: async (mint) =>
+          mint === unknownMint ? { ticker: "UNKNOWN<&>", decimals: 6 } : metadata(mint),
+        resolveTokenPriceUsd: async (mint) =>
+          mint === unknownMint || mint === SOL ? null : price(mint),
+      }),
+    );
+    expect(formatFinanceReport(report)).toBe(
+      [
+        "📊 <b>Timba Finance: Last 7 days</b>",
+        "",
+        "<b>Revenue</b>",
+        "Game fees earned: $0.02",
+        "Swap fees earned: $0.00",
+        "<b>Total: $0.02</b>",
+        "",
+        "<b>Expenses</b>",
+        "Game completion transactions: $0.00",
+        "Sponsored swap transactions: $0.00",
+        "Fee collection transactions: $0.00",
+        "VPS &amp; DB: $7.00",
+        "<b>Total: $7.00</b>",
+        "",
+        "<b>Result: −$6.98</b>",
+        "",
+        "<b>Activity</b>",
+        "1 completed games",
+        "1 fee-generating swaps",
+        "",
+        "<b>Fee status</b>",
+        "",
+        "<b>Capital (not profit)</b>",
+        "Contract deposits: 1.25 SOL",
+        "",
+        "<b>Game revenue by token</b>",
+        "2 TIMBA ≈ $0.02",
+        "",
+        "<b>Swap revenue by token</b>",
+        "1 UNKNOWN&lt;&amp;&gt; (unpriced)",
+        "",
+        "<i>Data coverage: partial; historical backfill has not started.</i>",
+        "<i>Unpriced tokens are excluded from USD totals.</i>",
+        "<i>Token values use current market prices.</i>",
+      ].join("\n"),
+    );
+  });
+
   test("combines claimable raw units and omits zero or negative totals before resolving metadata", async () => {
     const unknown = "unpriced-mint";
     const neverLookUp = "unused-mint";
@@ -494,18 +558,37 @@ describe("finance authorization", () => {
       trackBackgroundTask: (task: Promise<void>) => backgroundTasks.push(task),
     });
     let message = "";
+    let deliveredOptions: unknown;
     await handlers.handleCommand({
       chat: { type: "private" },
       from: { id: 123 },
       reply: async () => ({ chat: { id: 123 }, message_id: 456 }),
       api: {
-        editMessageText: async (_chatId: number, _messageId: number, text: string) => {
+        editMessageText: async (
+          _chatId: number,
+          _messageId: number,
+          text: string,
+          options: unknown,
+        ) => {
           message = text;
+          deliveredOptions = options;
         },
       },
     } as any);
     await Promise.all(backgroundTasks);
     expect(message).toContain("Timba Finance");
+    expect(deliveredOptions).toMatchObject({
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "7 days", callback_data: "finance:7d" },
+            { text: "30 days", callback_data: "finance:30d" },
+            { text: "90 days", callback_data: "finance:90d" },
+          ],
+        ],
+      },
+    });
   });
 
   test("returns after acknowledging while report assembly continues in the background", async () => {
