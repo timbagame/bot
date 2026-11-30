@@ -12,6 +12,7 @@ import {
   formatFinanceReport,
 } from "../src/handlers/finance";
 import type { FinanceEventRecord } from "../src/utils/transaction-history";
+import { makeTestTelegramContext } from "./helpers/grammy";
 
 const TIMBA = "timba-mint";
 const USDC = "usdc-mint";
@@ -403,18 +404,29 @@ describe("finance report", () => {
     expect(report.recurringExpensesUsd).toBe(6);
     expect(formatFinanceReport(report)).toContain("complete on-chain history");
     expect(formatFinanceReport(report)).toContain("Game revenue by token");
+    const partial = {
+      ...report,
+      coverage: "partial" as const,
+      backfill: {
+        totalSources: 4,
+        completedSources: 1,
+        processedTransactions: 30,
+        lastError: null,
+      },
+    };
+    expect(formatFinanceReport(partial).split("\n").at(-2)).toBe(
+      "<i>Data coverage: partial; backfill 1/4 sources, 30 transactions indexed.</i>",
+    );
     expect(
       formatFinanceReport({
-        ...report,
-        coverage: "partial",
-        backfill: {
-          totalSources: 4,
-          completedSources: 1,
-          processedTransactions: 30,
-          lastError: "429 Too Many Requests",
-        },
-      }),
-    ).toContain("backfill 1/4 sources, 30 transactions indexed; retrying after an RPC error");
+        ...partial,
+        backfill: { ...partial.backfill, lastError: "429 Too Many Requests" },
+      })
+        .split("\n")
+        .at(-2),
+    ).toBe(
+      "<i>Data coverage: partial; backfill 1/4 sources, 30 transactions indexed; retrying after an RPC error.</i>",
+    );
   });
 
   test("ignores malformed stored raw amounts instead of failing the report", async () => {
@@ -514,6 +526,11 @@ describe("finance report", () => {
       expect(report.completionNetworkExpensesUsd).toBe(20);
       expect(report.sponsorNetworkExpensesUsd).toBe(expected);
       expect(report.networkExpensesUsd).toBe(expected + 20);
+      expect(
+        formatFinanceReport(report)
+          .split("\n")
+          .find((line) => line.startsWith("Sponsored swap transactions:")),
+      ).toBe(`Sponsored swap transactions: $${expected}.00 <i>estimated</i>`);
     },
   );
 });
@@ -549,6 +566,33 @@ describe("finance authorization", () => {
       reply: async () => replies++,
     } as any);
     expect(replies).toBe(0);
+  });
+
+  test("requires both a private chat and a sender on the update", async () => {
+    const handlers = createFinanceHandlers(makeDependencies());
+    const admin = { id: 123, is_bot: false, first_name: "Admin" };
+    const noChat = makeTestTelegramContext({
+      update_id: 1,
+      inline_query: { id: "inline", from: admin, query: "finance", offset: "" },
+    });
+    const noSender = makeTestTelegramContext({
+      update_id: 2,
+      message: {
+        message_id: 15,
+        date: NOW / 1_000,
+        chat: { id: 123, type: "private", first_name: "Admin" },
+        from: admin,
+        text: "/finance",
+      },
+    });
+    // Non-channel messages must have a sender, but the guard also handles an incomplete context.
+    Object.defineProperty(noSender, "from", { value: undefined });
+    for (const ctx of [noChat, noSender]) {
+      expect(handlers.isAuthorized(ctx)).toBe(false);
+      const reply = spyOn(ctx, "reply");
+      await handlers.handleCommand(ctx);
+      expect(reply).not.toHaveBeenCalled();
+    }
   });
 
   test("returns the report to an allowlisted private-chat admin", async () => {
