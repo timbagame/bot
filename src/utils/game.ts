@@ -1819,7 +1819,7 @@ export class GameManager {
         unmatchedParticipants.delete(String(identifier));
       }
 
-      // Stryker disable next-line ConditionalExpression,BlockStatement: the loop only stops early here; with nothing left to match, the other mappings change nothing. The "true" variant is caught by the two-mapping test, but a disable cannot split the mutator.
+      // Stryker disable next-line BlockStatement: the loop only stops early here; with nothing left to match, the other mappings change nothing.
       if (unmatchedParticipants.size === 0) {
         break;
       }
@@ -4609,7 +4609,6 @@ export class GameManager {
 
     try {
       const { tokenMint, tokenTicker, amount } = parsedAmount;
-      // Stryker disable next-line ConditionalExpression: Stryker runs only contract 0.3.0, which has the token policy. The 0.2.0 test run catches the "true" variant, and the 0.3.0 run catches "false", but a disable cannot split the mutator.
       if (contractCapabilities.oracleTokenPolicy) {
         await this.oracleClient.requireTokenPolicy(tokenMint, BigInt(amount));
       }
@@ -5080,7 +5079,6 @@ export class GameManager {
         error: userFriendlyError,
       };
     } finally {
-      // Stryker disable next-line ConditionalExpression: deleting a key that is not in the set changes nothing. The "false" variant is caught by the cleanup test, but a disable cannot split the mutator.
       if (foregroundGameAddress) this.foregroundCreationGames.delete(foregroundGameAddress);
       if (requestKey) this.activeCreationRequestKeys.delete(requestKey);
       this.decrementInFlightCreations(telegramIdStr);
