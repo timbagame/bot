@@ -62,6 +62,17 @@ describe("addToken decimals validation", () => {
     });
   });
 
+  test("does not coerce a decimal string reported by a wallet provider", async () => {
+    const getFull = vi.fn(async (_mint: string) => full({ decimals: "6" }));
+    const getToken = vi.fn(async (_mint: string) => ({ decimals: 0 }));
+    const tm = makeManager({ getFullTokenMetadata: getFull, getTokenMetadata: getToken });
+
+    expect(await tm.autoDiscoverTokenInfo(UNKNOWN_MINT)).toEqual({ ticker: "DISC", decimals: 0 });
+    expect(getFull.mock.calls).toEqual([[UNKNOWN_MINT]]);
+    expect(getToken.mock.calls).toEqual([[UNKNOWN_MINT]]);
+    expect(tm.getKnownTokenByMint(UNKNOWN_MINT)).toBeNull();
+  });
+
   test("rejects invalid decimals reported by the wallet and logs the failure", async () => {
     const tm = makeManager({ getTokenMetadata: async () => ({ decimals: 40 }) });
 
@@ -81,6 +92,16 @@ describe("autoDiscoverTokenInfo metadata resolution", () => {
     const tm = makeManager({ getFullTokenMetadata: getFull, getTokenMetadata: getToken });
 
     expect(await tm.autoDiscoverTokenInfo(USDC_MINT)).toEqual({ ticker: "USDC", decimals: 6 });
+    expect(getFull).not.toHaveBeenCalled();
+    expect(getToken).not.toHaveBeenCalled();
+  });
+
+  test("labels discovery by wrapped SOL mint as WSOL without querying the wallet", async () => {
+    const getFull = vi.fn(async () => full());
+    const getToken = vi.fn(async () => ({ decimals: 0 }));
+    const tm = makeManager({ getFullTokenMetadata: getFull, getTokenMetadata: getToken });
+
+    expect(await tm.autoDiscoverTokenInfo(WSOL_MINT)).toEqual({ ticker: "WSOL", decimals: 9 });
     expect(getFull).not.toHaveBeenCalled();
     expect(getToken).not.toHaveBeenCalled();
   });
