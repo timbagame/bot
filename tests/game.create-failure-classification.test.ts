@@ -210,11 +210,6 @@ describe("GameManager.createGame definitive failure classification", () => {
     resetGM();
   });
 
-  const cyclicTransportCause: { cause?: unknown; logs: unknown[] } = {
-    logs: [null, 404, "provider disconnected while reading the response"],
-  };
-  cyclicTransportCause.cause = cyclicTransportCause;
-
   const cases: Array<{ name: string; error: unknown; state: "failed" | "unknown" }> = [
     {
       name: "a plain string cause naming a simulation failure",
@@ -252,11 +247,6 @@ describe("GameManager.createGame definitive failure classification", () => {
       error: Object.assign(new Error("socket hang up"), { cause: "connection reset by peer" }),
       state: "unknown",
     },
-    {
-      name: "cyclic network diagnostics with no definitive marker",
-      error: new Error("socket hang up", { cause: cyclicTransportCause }),
-      state: "unknown",
-    },
   ];
 
   for (const { name, error, state } of cases) {
@@ -276,6 +266,32 @@ describe("GameManager.createGame definitive failure classification", () => {
       }
     });
   }
+
+  test("visits a cyclic network cause once and keeps the submission unknown", async () => {
+    resetGM();
+    const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+    let causeReads = 0;
+    const cyclicCause: { cause: unknown; logs: unknown[] } = {
+      get cause() {
+        causeReads += 1;
+        // Terminate within a few reads if the cycle check is removed.
+        return causeReads < 4 ? cyclicCause : undefined;
+      },
+      logs: [null, 404, "provider disconnected while reading the response"],
+    };
+    try {
+      const { gm, finishPendingGameCreationSubmission } = await makeSubmittedCreationHarness(
+        new Error("socket hang up", { cause: cyclicCause }),
+      );
+      await attemptCreate(gm);
+
+      expect(finishPendingGameCreationSubmission).toHaveBeenCalledTimes(1);
+      expect(finishPendingGameCreationSubmission.mock.calls[0]?.[2]).toBe("unknown");
+      expect(causeReads).toBe(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe("GameManager.createGame limit check error formatting", () => {
