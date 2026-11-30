@@ -121,6 +121,57 @@ describe("rpc probe", () => {
     expect(result).toMatchObject({ ok: false, error: "unexpected response" });
   });
 
+  test("an empty error message is reported as a plain error", async () => {
+    const result = await probeRpcEndpoint("https://rpc.example", {
+      fetchFn: mockProbeFetch(async () => {
+        throw new Error("");
+      }),
+    });
+    expect(result).toMatchObject({ ok: false, error: "error" });
+  });
+
+  test("a long error message is cut to 80 characters", async () => {
+    const result = await probeRpcEndpoint("https://rpc.example", {
+      fetchFn: mockProbeFetch(async () => {
+        throw new Error("x".repeat(100));
+      }),
+    });
+    expect(result).toMatchObject({ ok: false, error: "x".repeat(80) });
+  });
+
+  test("redacts a plain HTTP endpoint from remote errors", async () => {
+    const result = await probeRpcEndpoint("https://rpc.example", {
+      fetchFn: mockProbeFetch(async () => {
+        throw new Error("Unable to connect to http://rpc.example/?token=fixture-only");
+      }),
+    });
+    expect(result).toMatchObject({ ok: false, error: "Unable to connect to [url]" });
+  });
+
+  test("an HTTP failure reports the time the request took", async () => {
+    let clock = 1_000;
+    const result = await probeRpcEndpoint("https://rpc.example", {
+      now: () => clock,
+      fetchFn: mockProbeFetch(async () => {
+        clock += 25;
+        return jsonResponse({}, 503);
+      }),
+    });
+    expect(result).toEqual({
+      endpoint: "https://rpc.example",
+      ok: false,
+      latencyMs: 25,
+      error: "HTTP 503",
+    });
+  });
+
+  test("a null JSON body is an unexpected response", async () => {
+    const result = await probeRpcEndpoint("https://rpc.example", {
+      fetchFn: mockProbeFetch(async () => new Response("null")),
+    });
+    expect(result).toMatchObject({ ok: false, error: "unexpected response" });
+  });
+
   test("accepts slot zero and measures through the RPC response body", async () => {
     let clock = 100;
     const result = await probeRpcEndpoint("https://rpc.example", {
