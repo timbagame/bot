@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { type Connection, PublicKey } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { type KnownTokenDefinition, WalletManager } from "../src/utils/wallet";
-import { WSOL_MINT } from "../src/utils/token-registry";
+import { getSupportedTokens, WSOL_MINT } from "../src/utils/token-registry";
 import { __test_setVerifiedTokenMints } from "../src/utils/verified-token-registry";
 import { fake, itemAt } from "./helpers/fakes";
 
@@ -53,6 +53,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const spy of silenced) spy.mockRestore();
 });
+// Later files in the same run sort tokens by the verified list, so leave the local mints.
+afterAll(() => __test_setVerifiedTokenMints(getSupportedTokens().map((token) => token.mint)));
 
 describe("getWalletTokenBalancePage account checks", () => {
   test("drops non-string amounts, decimals above 255 and zero balances", async () => {
