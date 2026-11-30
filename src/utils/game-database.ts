@@ -662,7 +662,7 @@ export class GameDatabase extends BaseDatabase {
   public getGamesExpiringBefore(
     cutoffMs: number,
     limit = 25,
-    // Stryker disable next-line ArrayDeclaration: excluding a filler address that matches no game changes no result.
+    // Stryker disable next-line ArrayDeclaration: a filler address drops only a games row whose address is NULL or the filler text. saveGame writes every game with its address, so no such row exists.
     excludeAddresses: string[] = [],
   ): GameData[] {
     const expireClause = `status != 'completed' AND expires_at IS NOT NULL AND expires_at <= ?`;

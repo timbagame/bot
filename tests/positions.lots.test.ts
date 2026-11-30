@@ -502,6 +502,27 @@ describe("position snapshots", () => {
     expect(after).toMatchObject([{ mint: TOKEN, solSpent: 2 }]);
   });
 
+  test("a known token without a mint keeps the fills built with the decimals known before", async () => {
+    const swaps = [
+      swap({ output_mint: OTHER, output_ticker: "OTH" }),
+      swap({
+        signature: "rotate",
+        input_mint: OTHER,
+        input_ticker: "OTH",
+        amount_in: "100000000",
+        timestamp: 2,
+      }),
+    ];
+    const args = loader({ getSwaps: () => swaps, knownTokens: [{ mint: OTHER, decimals: 6 }] });
+
+    const before = await loadTokenPositionsForWallet(args);
+    // A rebuild now would not know the decimals of OTHER, so it would lose the rotated cost.
+    const after = await loadTokenPositionsForWallet({ ...args, knownTokens: [{ decimals: 6 }] });
+
+    expect(before).toMatchObject([{ mint: TOKEN, solSpent: 2 }]);
+    expect(after).toEqual(before);
+  });
+
   test("clearing one wallet keeps the snapshot of another", async () => {
     const priceRequests: string[][] = [];
     const first = loader({ walletAddress: "wallet-1", priceRequests });

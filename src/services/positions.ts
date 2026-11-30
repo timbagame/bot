@@ -670,7 +670,6 @@ async function resolvePositionWork(
   const extraTokens: KnownToken[] = args.knownTokens ?? [];
   const knownTokens: KnownToken[] = [...extraTokens, ...holdings];
   const fillKnownMints = new Set(
-    // Stryker disable next-line ArrayDeclaration: a filler mint matches no swap. It can only force one more rebuild from the same swaps.
     knownTokens.flatMap((token) => (token.mint ?? token.token_mint) || []),
   );
   const cached = positionWorkCache.get(args.walletAddress);
