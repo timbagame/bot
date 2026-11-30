@@ -123,7 +123,8 @@ export class TokenManager {
   private isTokenSupportedForGames(
     tokenMint: string,
     isSol?: boolean,
-    options?: { chatId?: number },
+    // A chat's default token gets no special support, so the chat is not read.
+    _options?: { chatId?: number },
   ): boolean {
     if (isSol) {
       return true;
@@ -139,19 +140,8 @@ export class TokenManager {
       return false;
     }
 
-    const chatDefaultMint = options?.chatId
-      ? this.chatDb.getChatDefaultToken(options.chatId)?.token_mint
-      : null;
-
-    const normalizedChatMint = chatDefaultMint?.trim();
-
     if (normalizedMint === WSOL_MINT || normalizedMint === normalizedDefaultMint) {
       return true;
-    }
-
-    // Stryker disable next-line BlockStatement,ConditionalExpression,EqualityOperator: Both branches return the same static mint membership check.
-    if (normalizedMint === normalizedChatMint) {
-      return SUPPORTED_TOKEN_MINTS.has(normalizedMint);
     }
 
     return SUPPORTED_TOKEN_MINTS.has(normalizedMint);
