@@ -403,6 +403,15 @@ describe("getUserGamesHistory fallbacks", () => {
     expect(result.won.totalUsd).toBe(0);
     expect(result.lost.totalUsd).toBe(0);
   });
+  test("a zero quote adds nothing, even for an amount without a finite unit value", async () => {
+    const mint = "COIN_MINT";
+    // Infinity times a zero price is NaN, so a zero price must give no quote at all.
+    const { gm } = await build({ games: [], stats: { wonAmountByToken: { [mint]: Infinity } } });
+    priceSpy.mockResolvedValue({ price: 0, identifier: mint, resolvedAt: 0 });
+
+    const result = await gm.getUserGamesHistory(CTX, 12345n);
+    expect(result.won.totalUsd).toBe(0);
+  });
 });
 
 describe("formatGamesHeader and formatGamesMessage", () => {

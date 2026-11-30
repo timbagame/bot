@@ -154,7 +154,7 @@ describe("player key analysis", () => {
     expect(info.unavailable).toEqual(["2", "3", "4", "walletA", "walletB"]);
     // Only the stored key that does not parse is reported. A missing or empty key is normal.
     expect(warnings).toEqual([
-      ["⚠️ Stored wallet key for player 3 is not valid:", expect.any(Error)],
+      ["⚠️ Could not read a valid wallet key for player 3:", expect.any(Error)],
     ]);
     expect(info.unmatchedParticipants).toEqual(["walletA", "walletB"]);
     expect(info.canCompleteCleanup).toBe(false);

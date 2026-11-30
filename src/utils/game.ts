@@ -6473,11 +6473,12 @@ export class GameManager {
           tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
         });
         // A missing lookup has no price. Number.isFinite is false for every value that is
-        // not a number. A zero or negative price adds nothing to a total.
-        // Stryker disable next-line OptionalChaining: a missing lookup throws into the catch, and a null quote also adds nothing.
+        // not a number. A zero price gives no quote, so an amount without a finite unit
+        // value cannot turn the total into NaN.
+        // Stryker disable next-line OptionalChaining: a missing lookup throws into the catch, which also returns null.
         const price = lookup?.price ?? 0;
-        return Number.isFinite(price)
-          ? { price: Math.max(price, 0), divisor: Math.pow(10, decimals) }
+        return Number.isFinite(price) && price > 0
+          ? { price, divisor: Math.pow(10, decimals) }
           : null;
       } catch {
         return null;
@@ -8602,8 +8603,9 @@ export class GameManager {
           isCreator,
         });
       } catch (error) {
-        // A player without a key is normal. A stored key that does not parse is bad data.
-        console.warn(`⚠️ Stored wallet key for player ${telegramId} is not valid:`, error);
+        // A player without a key is normal. A key read error or a stored key that does not
+        // parse is not.
+        console.warn(`⚠️ Could not read a valid wallet key for player ${telegramId}:`, error);
         unavailable.push(telegramId);
       }
     }
