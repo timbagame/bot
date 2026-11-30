@@ -32,6 +32,30 @@ export const chats = {
   group: { id: -100, type: "supergroup", title: "G" },
 } as const;
 
+/** Writes an Anvil config, an oracle token file and a database path in a new temporary folder. */
+export const writeEvmConfig = (configAddress: string = address) => {
+  const folder = mkdtempSync(join(tmpdir(), "evm-bot-"));
+  const config = join(folder, "config.json");
+  const database = join(folder, "db.sqlite");
+  writeFileSync(join(folder, "token"), "test-token", { mode: 0o600 });
+  writeFileSync(
+    config,
+    JSON.stringify({
+      chainId: 31337,
+      address: configAddress,
+      version: "0.1.0",
+      name: "Anvil",
+      rpcUrls: ["http://127.0.0.1:1"],
+      oracleUrl: "http://127.0.0.1:1",
+      oracleTokenFile: join(folder, "token"),
+      database,
+      webUrl: "http://localhost/",
+      confirmations: 2,
+    }),
+  );
+  return { folder, config, database };
+};
+
 export const createEvmHarness = async (
   options: {
     /** Finds a Solana token. Null registers the bot without a Solana resolver. */
@@ -45,24 +69,7 @@ export const createEvmHarness = async (
     prepare?: (database: string) => void;
   } = {},
 ) => {
-  const folder = mkdtempSync(join(tmpdir(), "evm-bot-"));
-  const database = join(folder, "db.sqlite");
-  writeFileSync(join(folder, "token"), "test-token", { mode: 0o600 });
-  writeFileSync(
-    join(folder, "config.json"),
-    JSON.stringify({
-      chainId: 31337,
-      address: options.configAddress ?? address,
-      version: "0.1.0",
-      name: "Anvil",
-      rpcUrls: ["http://127.0.0.1:1"],
-      oracleUrl: "http://127.0.0.1:1",
-      oracleTokenFile: join(folder, "token"),
-      database,
-      webUrl: "http://localhost/",
-      confirmations: 2,
-    }),
-  );
+  const { folder, config, database } = writeEvmConfig(options.configAddress);
   options.prepare?.(database);
   const bot = new Bot<Context>("123:test", {
     botInfo: {
@@ -115,23 +122,31 @@ export const createEvmHarness = async (
     return timer;
   }) as unknown as typeof setInterval);
   const resolveSolana = options.resolveSolana;
-  const runtime = registerEvmBot(
-    bot,
-    join(folder, "config.json"),
-    options.defaults,
-    resolveSolana === null
-      ? undefined
-      : async (value) => {
-          solanaLookups.push(value);
-          return resolveSolana?.(value) ?? null;
-        },
-    options.dispatchSolana === false
-      ? undefined
-      : async (ctx) => {
-          solanaDispatched.push(ctx.message?.text ?? "");
-        },
-  );
-  intervalSpy.mockRestore();
+  let runtime: ReturnType<typeof registerEvmBot>;
+  try {
+    runtime = registerEvmBot(
+      bot,
+      config,
+      options.defaults,
+      resolveSolana === null
+        ? undefined
+        : async (value) => {
+            solanaLookups.push(value);
+            return resolveSolana?.(value) ?? null;
+          },
+      options.dispatchSolana === false
+        ? undefined
+        : async (ctx) => {
+            solanaDispatched.push(ctx.message?.text ?? "");
+          },
+    );
+  } catch (error) {
+    // registerEvmBot closes its database when it fails, so only the files remain.
+    rmSync(folder, { recursive: true, force: true });
+    throw error;
+  } finally {
+    intervalSpy.mockRestore();
+  }
   const fallthrough: string[] = [];
   bot.on("message", (ctx) => {
     fallthrough.push(ctx.message.text ?? "");

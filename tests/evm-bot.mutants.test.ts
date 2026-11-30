@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAddress, type Address } from "viem";
 import { gameCallback } from "../src/evm/bot";
@@ -68,22 +68,34 @@ describe("registration", () => {
     expect(t.runtime.network(1).chain).toBe("solana");
   });
 
-  test("a database of another deployment is refused", async () => {
+  // A failed harness restores setInterval and deletes its folder.
+  const refuse = async (prepare: (database: string) => void, error: string) => {
+    const timer = globalThis.setInterval;
+    let folder = "";
     await expect(
       harness({
         prepare: (database) => {
-          new EvmBotStore(database, `1:${"0x".padEnd(42, "9")}`).close();
+          folder = dirname(database);
+          prepare(database);
         },
       }),
-    ).rejects.toThrow("EVM bot database deployment mismatch");
+    ).rejects.toThrow(error);
+    expect(globalThis.setInterval).toBe(timer);
+    expect(existsSync(folder)).toBe(false);
+  };
+
+  test("a database of another deployment is refused", async () => {
+    await refuse(
+      (database) => new EvmBotStore(database, `1:${"0x".padEnd(42, "9")}`).close(),
+      "EVM bot database deployment mismatch",
+    );
   });
 
   test("an oracle token file that others can read is refused by name", async () => {
-    await expect(
-      harness({
-        prepare: (database) => chmodSync(join(dirname(database), "token"), 0o644),
-      }),
-    ).rejects.toThrow("EVM oracle API token");
+    await refuse(
+      (database) => chmodSync(join(dirname(database), "token"), 0o644),
+      "EVM oracle API token",
+    );
   });
 });
 
