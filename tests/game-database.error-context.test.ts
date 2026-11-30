@@ -483,7 +483,7 @@ describe("GameDatabase error context", () => {
     ],
     [
       "getting leaderboard aggregate stats (global for chat members)",
-      { parts: ["WITH all_games AS", "HAVING"] },
+      { parts: ["WITH member_ids AS", "HAVING"] },
       () => db.getLeaderboardStats(-100),
       seedCompletedGame,
     ],
