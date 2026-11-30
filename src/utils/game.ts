@@ -4154,36 +4154,31 @@ export class GameManager {
       winnerSignature,
     };
     try {
-      let gameData = this.gameDb.getGame(gameAddress);
-      if (!gameData) {
+      const storedGame = this.gameDb.getGame(gameAddress);
+      if (!storedGame) {
         console.warn(`No game data found for ${gameAddress}`);
         return;
       }
-
-      let persistedStatus = String(gameData.status ?? "active").toLowerCase();
-      let terminalStatus = persistedStatus === "completed" || !!gameData.winner_address;
-      let effectiveStatus = terminalStatus ? "Completed" : status;
-      let effectiveWinner = terminalStatus ? gameData.winner_address : winnerAddress;
-      let effectiveTotalPot =
-        terminalStatus && typeof gameData.total_amount === "number"
-          ? gameData.total_amount
-          : totalPot;
-      let effectiveWinnerSignature = winnerSignature ?? gameData.completion_signature ?? undefined;
       const creatorUsername = await this.getGameCreatorUsername(ctx, gameAddress);
 
       // Username lookup can yield to completion persistence. Re-read all terminal fields
       // immediately before formatting so an active snapshot cannot win the race.
-      gameData = this.gameDb.getGame(gameAddress) ?? gameData;
-      persistedStatus = String(gameData.status ?? "active").toLowerCase();
-      terminalStatus = persistedStatus === "completed" || !!gameData.winner_address;
-      effectiveStatus = terminalStatus ? "Completed" : status;
-      effectiveWinner = terminalStatus ? gameData.winner_address : winnerAddress;
-      effectiveTotalPot =
+      const gameData = this.gameDb.getGame(gameAddress) ?? storedGame;
+      // A missing status reads as "undefined", which is not terminal, like "active".
+      const terminalStatus =
+        String(gameData.status).toLowerCase() === "completed" || !!gameData.winner_address;
+      const effectiveStatus = terminalStatus ? "Completed" : status;
+      const effectiveWinner = terminalStatus ? gameData.winner_address : winnerAddress;
+      const effectiveTotalPot =
         terminalStatus && typeof gameData.total_amount === "number"
           ? gameData.total_amount
           : totalPot;
-      effectiveWinnerSignature =
-        winnerSignature ?? gameData.completion_signature ?? effectiveWinnerSignature;
+      // The first read keeps a signature that the second read lost.
+      const effectiveWinnerSignature =
+        winnerSignature ??
+        gameData.completion_signature ??
+        storedGame.completion_signature ??
+        undefined;
 
       const gameType = gameData.game_type
         ? gameData.game_type.charAt(0).toUpperCase() + gameData.game_type.slice(1)
