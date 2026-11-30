@@ -209,14 +209,20 @@ interface JupiterExecuteRequest {
 }
 
 const extractJupiterErrorMessage = (errorText: string): string => {
+  let parsed: unknown = null;
   try {
-    const parsed = JSON.parse(errorText) as { error?: unknown; errorMessage?: unknown };
-    const message = parsed.errorMessage ?? parsed.error;
+    parsed = JSON.parse(errorText);
+  } catch {
+    // Jupiter can return either plain text or JSON. Plain text is handled below.
+  }
+
+  // A JSON null has no fields. Other JSON values without these fields read as undefined.
+  if (parsed != null) {
+    const { error, errorMessage } = parsed as { error?: unknown; errorMessage?: unknown };
+    const message = errorMessage ?? error;
     if (typeof message === "string" && message.trim().length > 0) {
       return message.trim();
     }
-  } catch {
-    // Jupiter can return either plain text or JSON. Plain text is handled below.
   }
 
   return errorText.trim() || "Unknown Jupiter error";
@@ -280,9 +286,8 @@ const jupiterErrorSchema = z
     errorCode: z.number().optional(),
     errorMessage: z.string().optional(),
   })
-  .refine((value) => Boolean(value.error || value.errorMessage), {
-    message: "A Jupiter error response must include an error message",
-  });
+  // Callers read only `success`, so the refinement needs no issue message.
+  .refine((value) => Boolean(value.error || value.errorMessage));
 const jupiterOrderResponseSchema = z
   .object({
     mode: z.string().default("order"),
@@ -427,7 +432,8 @@ export class JupiterClient {
       slippageBps: data.slippageBps,
       priceImpactPct,
       priceImpact: data.priceImpact,
-      routePlan: data.routePlan ?? [],
+      // The order schema requires routePlan.
+      routePlan: data.routePlan,
       feeMint: data.feeMint,
       feeBps: data.feeBps,
       router: data.router,
@@ -515,9 +521,8 @@ export class JupiterClient {
       if (errorResult.success) {
         const data = errorResult.data;
         const codeSuffix = typeof data.errorCode === "number" ? ` (code ${data.errorCode})` : "";
-        throw new Error(
-          `Jupiter order error${codeSuffix}: ${data.errorMessage || data.error || "Unknown Jupiter error"}`,
-        );
+        // The error schema accepts a payload only when one of the two messages is not empty.
+        throw new Error(`Jupiter order error${codeSuffix}: ${data.errorMessage || data.error}`);
       }
       const data: JupiterOrderResponse = jupiterOrderResponseSchema.parse(payload);
 
@@ -539,11 +544,8 @@ export class JupiterClient {
         }
       }
 
-      const referralApplied =
-        data.referralApplied === true ||
-        (requiredReferralFeeBps > 0 &&
-          appliedFeeBps !== null &&
-          appliedFeeBps >= requiredReferralFeeBps);
+      // A required fee that reaches this point is confirmed: the checks above threw otherwise.
+      const referralApplied = data.referralApplied === true || requiredReferralFeeBps > 0;
       const payerApplied = Boolean(data.payerApplied);
       const normalized = {
         ...this.normalizeQuote(data),
@@ -598,13 +600,12 @@ export class JupiterClient {
     });
 
     if (!order.transaction) {
-      const detail =
-        order.errorMessage ||
-        order.error ||
-        (order.gasless
+      // fetchOrder already threw for an order with a non-empty error or errorMessage.
+      throw new Error(
+        order.gasless
           ? "Jupiter order switched to gasless mode and did not provide a transaction"
-          : "Jupiter order did not return a swap transaction");
-      throw new Error(detail);
+          : "Jupiter order did not return a swap transaction",
+      );
     }
 
     if (!order.requestId) {
@@ -617,7 +618,8 @@ export class JupiterClient {
       quoteId: order.quoteId,
       router: order.router,
       expireAt: order.expireAt,
-      priceImpactPct: typeof order.priceImpactPct === "string" ? order.priceImpactPct : undefined,
+      // The order schema allows only a string or undefined here.
+      priceImpactPct: order.priceImpactPct,
       priceImpact: order.priceImpact,
       routePlan: order.routePlan,
       order,
@@ -676,9 +678,8 @@ export class JupiterClient {
       if (errorResult.success) {
         const data: JupiterBuildErrorResponse = errorResult.data;
         const codeSuffix = typeof data.errorCode === "number" ? ` (code ${data.errorCode})` : "";
-        throw new Error(
-          `Jupiter build error${codeSuffix}: ${data.errorMessage || data.error || "Unknown Jupiter error"}`,
-        );
+        // The error schema accepts a payload only when one of the two messages is not empty.
+        throw new Error(`Jupiter build error${codeSuffix}: ${data.errorMessage || data.error}`);
       }
       const data: JupiterBuildResponse = jupiterBuildResponseSchema.parse(payload);
 
@@ -718,9 +719,10 @@ export class JupiterClient {
         throw new Error(`Jupiter execute failed: ${errorMessage}`);
       }
 
-      if (data.error || data.errorMessage) {
+      const errorDetail = data.errorMessage || data.error;
+      if (errorDetail) {
         logExec();
-        throw new Error(data.errorMessage || data.error || "Jupiter execute error");
+        throw new Error(errorDetail);
       }
 
       if (data.status && data.status !== "Success") {
@@ -776,11 +778,9 @@ export class JupiterClient {
     }
 
     // Add route information
-    if (quote.routePlan && quote.routePlan.length > 0) {
-      const mainRoute = quote.routePlan[0];
-      if (mainRoute && mainRoute.swapInfo) {
-        message += `🛣️ <b>Route:</b> ${escapeHtml(mainRoute.swapInfo.label || "Unknown")}\n`;
-      }
+    const mainRoute = quote.routePlan?.[0];
+    if (mainRoute?.swapInfo) {
+      message += `🛣️ <b>Route:</b> ${escapeHtml(mainRoute.swapInfo.label || "Unknown")}\n`;
     }
 
     const totalTime = quote.totalTime ?? 0;
