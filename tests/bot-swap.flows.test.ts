@@ -22,7 +22,12 @@ import {
 import * as priceService from "../src/utils/price-service";
 import * as pricesModule from "../src/utils/prices";
 import * as holderModule from "../src/services/buy-alerts/holder";
-import { WSOL_MINT } from "../src/utils/constants";
+import {
+  DEFAULT_TOKEN_MINT,
+  INPUT_TIMEOUT_HINT,
+  TOKENS_LIST,
+  WSOL_MINT,
+} from "../src/utils/constants";
 import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
 
 useBotHarness();
@@ -1017,5 +1022,113 @@ describe("swap pair and amount buttons", () => {
     await at("swap_amount_SOL_USDC_25%");
 
     expect(answers()).toEqual(["⏳ Getting a quote…"]);
+  });
+});
+
+describe("looking up another token", () => {
+  const ALT_MINT = "So11111111111111111111111111111111111111113";
+  const cancel = [{ text: "❌ Cancel", data: "swap_to_SOL_OTHER" }];
+  const findToken = (found: Record<string, unknown> | null) => {
+    const tokenManager = botModule.__test_getTokenManager() as any;
+    tokenManager.resolveSwapToken = async () => found;
+  };
+  const lookUp = async (text: string, from = "SOL") => {
+    await at(`swap_to_${from}_OTHER`);
+    await replyToPrompt(text);
+  };
+
+  test("an empty lookup asks again with a cancel button", async () => {
+    await botModule.__test_handleSwapToTokenInput(directCtx(), { fromToken: "SOL" }, "   ");
+
+    expect(lastMessage()?.payload).toMatchObject({
+      text: "❌ <b>Invalid input</b>\n\nPlease provide a token symbol or contract address.",
+      parse_mode: "HTML",
+    });
+    expect(buttons(lastMessage())).toEqual(cancel);
+  });
+
+  test("the lookup shows its progress, then amounts that quote the found mint", async () => {
+    findToken({ token_mint: ALT_MINT, token_ticker: "usdc", decimals: 3 });
+
+    await lookUp("  alt <b> ");
+
+    const progress = messageCalls().find((call) =>
+      messageText(call).startsWith("🔍 <b>Looking up token"),
+    );
+    expect(progress?.payload).toMatchObject({
+      text: [
+        "🔍 <b>Looking up token…</b>",
+        "",
+        "<b>Input:</b> alt &lt;b&gt;",
+        "",
+        "<i>This usually takes a few seconds.</i>",
+      ].join("\n"),
+      parse_mode: "HTML",
+    });
+    expect(buttons(progress)).toEqual(cancel);
+    expect(lastText()).toContain("<b>To:</b> USDC");
+
+    const amount = buttons(lastMessage()).find((button) => button.data.endsWith("_25%"));
+    expect(amount?.data).not.toBe("swap_amount_SOL_USDC_25%");
+    await at(amount?.data ?? "");
+
+    expect((prepareSwap.mock.calls[0] as any[])[0]).toMatchObject({
+      outputMint: ALT_MINT,
+      outputDecimals: 3,
+      outputTicker: "USDC",
+    });
+  });
+
+  test("a token without decimals is offered", async () => {
+    findToken({ token_mint: ALT_MINT, token_ticker: "whole", decimals: 0 });
+
+    await lookUp("whole");
+
+    expect(lastText()).toContain("<b>To:</b> WHOLE");
+  });
+
+  test("native SOL found by lookup is shown as SOL", async () => {
+    findToken({ token_mint: WSOL_MINT, token_ticker: "wsol", decimals: 9, isNativeSol: true });
+
+    await lookUp("sol", "USDC");
+
+    expect(lastText()).toContain("<b>To:</b> SOL");
+  });
+
+  test("a failed lookup shows the accepted formats and keeps the first prompt open", async () => {
+    findToken({ token_mint: ALT_MINT, token_ticker: "neg", decimals: -1 });
+
+    await lookUp("neg");
+
+    const examples = [
+      ...new Set([...TOKENS_LIST.map((token) => token.mint), DEFAULT_TOKEN_MINT, WSOL_MINT]),
+    ]
+      .slice(0, 2)
+      .map((mint) => `• <code>${mint}</code>`);
+    expect(lastMessage()?.payload).toMatchObject({
+      text: [
+        "❌ <b>Token Not Found</b>",
+        "",
+        "<b>Input:</b> neg",
+        "",
+        "Please enter a valid token symbol or paste a contract address.",
+        "",
+        "<b>Examples:</b>",
+        "• <code>USDC</code>",
+        "• <code>EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v</code>",
+        "",
+        `<b>Contract format:</b>\n${examples.join("\n")}`,
+        "",
+        INPUT_TIMEOUT_HINT,
+      ].join("\n"),
+      parse_mode: "HTML",
+    });
+    expect(buttons(lastMessage())).toEqual(cancel);
+
+    // The first prompt (the menu message) still takes the next reply.
+    findToken({ token_mint: ALT_MINT, token_ticker: "alt", decimals: 3 });
+    await sendText("alt", { userId: USER, replyTo: 77 });
+
+    expect(lastText()).toContain("<b>To:</b> ALT");
   });
 });
