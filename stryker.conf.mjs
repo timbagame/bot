@@ -4,8 +4,8 @@
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   appendPlugins: ["@hughescr/stryker-bun-runner", "./scripts/stryker-ignorers.mjs"],
-  // Skip mutants that only change debug trace text (see scripts/stryker-ignorers.mjs).
-  ignorers: ["debug-trace"],
+  // Skip mutants that only change debug trace or console log text (see scripts/stryker-ignorers.mjs).
+  ignorers: ["debug-trace", "console-text"],
   testRunner: "bun",
   // The same isolation `bun run test` uses.
   // timeout bounds only the dry run, the whole suite once with coverage (about a minute in CI).
