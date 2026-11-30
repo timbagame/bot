@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import BN from "bn.js";
 import { PublicKey } from "#solana";
 import { FinanceLedgerService } from "../src/services/finance-ledger";
 import { EVENT_DISCRIMINATORS } from "@timbagame/protocol/contracts/events";
@@ -246,6 +247,51 @@ describe("program finance events", () => {
       networkFeeLamports: "10",
     });
   });
+
+  test.each([
+    ["preTokenBalances", "postTokenBalances"],
+    ["postTokenBalances", "preTokenBalances"],
+  ] as const)(
+    "infers a mint from %s alone and uses wall time when both block times are missing",
+    async (balanceSide, absentSide) => {
+      const history = createHistory(programSource);
+      const { meta, ...transaction } = programTransaction([gameCompleted(5n, 0n)], {
+        blockTime: null,
+      });
+      const clock = spyOn(Date, "now").mockReturnValue(1_800_000_000_321);
+      try {
+        const ledgerTransaction = {
+          ...transaction,
+          meta: {
+            ...meta,
+            [absentSide]: undefined,
+            [balanceSide]: [
+              { accountIndex: 1, mint: "", uiTokenAmount: { amount: "0" } },
+              { accountIndex: 2, mint: MINT.toBase58(), uiTokenAmount: { amount: "5" } },
+            ],
+          },
+        };
+        await serviceFor(history, singleTransaction(ledgerTransaction, null)).backfillNextBatch(0);
+        expect(history.events).toEqual([
+          {
+            eventId: `program:sig-1:game:${GAME.toBase58()}`,
+            source: "program",
+            category: "game_fee",
+            kind: "earned",
+            signature: "sig-1",
+            account: GAME.toBase58(),
+            mint: MINT.toBase58(),
+            amountRaw: "5",
+            networkFeeLamports: null,
+            timestamp: 1_800_000_000_000,
+            slot: 7,
+          },
+        ]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   test("skips a completed game whose mint cannot be determined", async () => {
     const history = createHistory(programSource);
@@ -560,8 +606,10 @@ describe("finance snapshot", () => {
     const snapshot = await serviceFor(history, connection, {
       referralReader,
       gameTokens: [
-        { account: { tokenMint: MINT, feeAmount: { toString: () => "12" } } },
-        { account: { tokenMint: PLAYER, feeAmount: 0 } },
+        { account: { tokenMint: MINT, feeAmount: new BN("9007199254740993") } },
+        { account: { tokenMint: PLAYER, feeAmount: new BN(0) } },
+        { account: { tokenMint: PAYER, feeAmount: new BN(-1) } },
+        { account: { tokenMint: GAME, feeAmount: "not-an-integer" } },
       ],
     }).getSnapshot();
 
@@ -571,7 +619,9 @@ describe("finance snapshot", () => {
       { mint: GAME.toBase58(), amountRaw: 9n },
     ]);
     expect(snapshot.gameClaimable).toEqual(
-      contractCapabilities.gameTokenAccount ? [{ mint: MINT.toBase58(), amountRaw: 12n }] : [],
+      contractCapabilities.gameTokenAccount
+        ? [{ mint: MINT.toBase58(), amountRaw: 9_007_199_254_740_993n }]
+        : [],
     );
   });
 
