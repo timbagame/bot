@@ -8747,12 +8747,13 @@ export class GameManager {
       } catch {
         // Not key-like: use its text form.
       }
+      let text: string | null = null;
       try {
-        return value.toString();
-        // Stryker disable next-line BlockStatement: every use reads an undefined mint like null.
+        text = value.toString();
       } catch {
-        return null;
+        // No text form: no mint.
       }
+      return text;
     };
 
     const tokenMintStr = resolvePublicKeyString(gameAccount?.tokenMint);
