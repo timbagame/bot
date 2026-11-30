@@ -170,6 +170,26 @@ describe("collectErrorLogs", () => {
     expect(readFields).toEqual(["data", "error", "cause"]);
   });
 
+  test("reads each nested field once and follows the value it read", async () => {
+    const readFields: string[] = [];
+    const once = (key: string, value: { logs: string[] }) => () => {
+      readFields.push(key);
+      // A getter that gives its value only once, like a consumed cause.
+      return readFields.filter((field) => field === key).length === 1 ? value : undefined;
+    };
+    const error = Object.defineProperties(
+      {},
+      {
+        data: { get: once("data", { logs: ["from data"] }) },
+        error: { get: once("error", { logs: ["from error"] }) },
+        cause: { get: once("cause", { logs: ["from cause"] }) },
+      },
+    );
+
+    expect(await collectErrorLogs(error)).toEqual(["from data", "from error", "from cause"]);
+    expect(readFields).toEqual(["data", "error", "cause"]);
+  });
+
   test.each([
     ["data", "Failed to read data from error"],
     ["error", "Failed to read nested error"],

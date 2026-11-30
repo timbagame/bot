@@ -86,22 +86,20 @@ export const collectErrorLogs = async (
     }
   }
 
-  const nestedCandidates: unknown[] = [];
-  try {
-    if (candidate["data"]) nestedCandidates.push(candidate["data"]);
-  } catch (nestedError) {
-    console.debug("Failed to read data from error", nestedError);
-  }
-  try {
-    if (candidate["error"]) nestedCandidates.push(candidate["error"]);
-  } catch (nestedError) {
-    console.debug("Failed to read nested error", nestedError);
-  }
-  try {
-    if (candidate["cause"]) nestedCandidates.push(candidate["cause"]);
-  } catch (nestedError) {
-    console.debug("Failed to read error cause", nestedError);
-  }
+  // Read each field once. An empty or unreadable value gives no logs in the nested call below.
+  const readNested = (key: string, failure: string): unknown => {
+    try {
+      return candidate[key];
+    } catch (nestedError) {
+      console.debug(failure, nestedError);
+      return undefined;
+    }
+  };
+  const nestedCandidates = [
+    readNested("data", "Failed to read data from error"),
+    readNested("error", "Failed to read nested error"),
+    readNested("cause", "Failed to read error cause"),
+  ];
 
   for (const nested of nestedCandidates) {
     try {
