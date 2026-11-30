@@ -4,6 +4,7 @@ import { GameManager } from "../src/utils/game";
 import { PublicKey, Keypair, TransactionInstruction } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
+import type { GameDatabase } from "../src/utils/game-database";
 
 const TEST_ORACLE = await Keypair.generate();
 
@@ -14,8 +15,7 @@ async function signGameTransactionAsOracle(txBase64: string): Promise<string> {
 }
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 function getGameManager(...args: Parameters<typeof GameManager.getInstance>): GameManager {
@@ -153,7 +153,9 @@ const makeSubmittedCreationHarness = async (sendError: unknown) => {
       throw sendError;
     }),
   });
-  const finishPendingGameCreationSubmission = vi.fn(() => true);
+  const finishPendingGameCreationSubmission = vi.fn<
+    GameDatabase["finishPendingGameCreationSubmission"]
+  >(() => true);
   const db = {
     savePlayerMapping: () => {},
     saveGame: vi.fn(),
@@ -208,12 +210,22 @@ describe("GameManager.createGame definitive failure classification", () => {
     resetGM();
   });
 
+  const cyclicTransportCause: { cause?: unknown; logs: unknown[] } = {
+    logs: [null, 404, "provider disconnected while reading the response"],
+  };
+  cyclicTransportCause.cause = cyclicTransportCause;
+
   const cases: Array<{ name: string; error: unknown; state: "failed" | "unknown" }> = [
     {
-      name: "a plain string cause naming a program failure",
+      name: "a plain string cause naming a simulation failure",
       error: Object.assign(new Error("send failed"), {
-        cause: "Transaction simulation failed: custom program error: 0x1",
+        cause: "Transaction simulation failed at instruction 1",
       }),
+      state: "failed",
+    },
+    {
+      name: "only a custom program error in a nested Error",
+      error: new Error("send failed", { cause: new Error("CUSTOM PROGRAM ERROR: 0x1") }),
       state: "failed",
     },
     {
@@ -223,9 +235,26 @@ describe("GameManager.createGame definitive failure classification", () => {
       }),
       state: "failed",
     },
+    ...[
+      "insufficient lamports",
+      "invalid transaction",
+      "invalid signature",
+      "transaction failed",
+      "program failed to complete",
+    ].map((message) => ({ name: message, error: message, state: "failed" as const })),
+    {
+      name: "an RPC diagnostic split between the message and logs",
+      error: Object.assign(new Error("simulation"), { logs: ["failed at instruction 1"] }),
+      state: "failed",
+    },
     {
       name: "a transport error with no definitive marker",
       error: Object.assign(new Error("socket hang up"), { cause: "connection reset by peer" }),
+      state: "unknown",
+    },
+    {
+      name: "cyclic network diagnostics with no definitive marker",
+      error: new Error("socket hang up", { cause: cyclicTransportCause }),
       state: "unknown",
     },
   ];
@@ -241,8 +270,7 @@ describe("GameManager.createGame definitive failure classification", () => {
         await attemptCreate(gm);
 
         expect(finishPendingGameCreationSubmission).toHaveBeenCalledTimes(1);
-        const call = finishPendingGameCreationSubmission.mock.calls[0] as unknown[];
-        expect(call[2]).toBe(state);
+        expect(finishPendingGameCreationSubmission.mock.calls[0]?.[2]).toBe(state);
       } finally {
         errorSpy.mockRestore();
       }
