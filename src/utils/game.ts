@@ -4432,7 +4432,6 @@ export class GameManager {
       | undefined;
     let pendingCreationPersisted = false;
     let pendingCreationState: PendingGameCreationState = "prepared";
-    let creationConfirmed = false;
     let activeSubmissionLeaseId: string | null = null;
     const buildPendingCreationInput = (state: PendingGameCreationState) => ({
       gameAddress: pendingCreation!.gameAddress,
@@ -4464,7 +4463,11 @@ export class GameManager {
       const setStateIfCurrent = database.setPendingGameCreationStateIfCurrent;
       const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
 
-      if (state === "prepared" && typeof savePending === "function" && !pendingCreationPersisted) {
+      if (state === "prepared") {
+        // A prepared record is the proof that no send path has started. Once it
+        // exists, no later error handler may write prepared back over a durable
+        // submission admission.
+        if (typeof savePending !== "function" || pendingCreationPersisted) return;
         savePending.call(this.gameDb, buildPendingCreationInput(state));
         pendingCreationPersisted = true;
         if (options?.creationMessageId)
@@ -4474,11 +4477,6 @@ export class GameManager {
           );
         return;
       }
-
-      // A prepared record is the proof that no send path has started. Once it
-      // exists, no later error handler may write prepared back over a durable
-      // submission admission.
-      if (state === "prepared") return;
 
       const expectedStates: PendingGameCreationState[] =
         state === "confirmed" ? ["submitted", "unknown", "confirmed"] : ["submitted", "unknown"];
@@ -4600,6 +4598,7 @@ export class GameManager {
 
     try {
       const { tokenMint, tokenTicker, amount } = parsedAmount;
+      // Stryker disable next-line ConditionalExpression: Stryker runs only contract 0.3.0, which has the token policy. The 0.2.0 test run catches the "true" variant, and the 0.3.0 run catches "false", but a disable cannot split the mutator.
       if (contractCapabilities.oracleTokenPolicy) {
         await this.oracleClient.requireTokenPolicy(tokenMint, BigInt(amount));
       }
@@ -4818,7 +4817,8 @@ export class GameManager {
         .instruction();
 
       const vaultSetupInstructions = contractCapabilities.gameTokenAccount
-        ? []
+        ? // Stryker disable next-line ArrayDeclaration: Stryker runs only contract 0.3.0, which takes the other branch. The 0.2.0 test run builds and sends this empty setup.
+          []
         : [
             createAssociatedTokenAccountIdempotentInstruction(
               playerKp.publicKey,
@@ -4860,83 +4860,58 @@ export class GameManager {
         ];
       }
 
-      let preparedCreation:
-        | {
-            transaction: Awaited<ReturnType<typeof finalizeOracleSignedGameTransaction>>;
-            blockhash: { blockhash: string; lastValidBlockHeight: number };
-            signature: string;
-          }
-        | undefined;
-      let submissionAttempted = false;
-      const sendCreationTransaction = async () => {
-        if (!preparedCreation) {
-          const latestBlockhash = await this.wallet.getLatestBlockhash();
-          const prepared = await buildOracleSignableGameTransaction({
-            instructions: creationInstructions,
-            creator: playerKp,
-            blockhash: latestBlockhash,
-          });
-          const oracleSignedBase64 = await this.oracleClient.signGameTransaction(prepared.txBase64);
-          const fullySigned = await finalizeOracleSignedGameTransaction({
-            oracleSignedBase64,
-            expectedMessageBytes: prepared.messageBytes,
-            creator: playerKp,
-          });
-          const signature = getSignatureFromTransaction(fullySigned);
-          preparedCreation = {
-            transaction: fullySigned,
-            blockhash: latestBlockhash,
-            signature,
-          };
-          pendingCreation = {
-            gameAddress: gamePda.toBase58(),
-            transactionSignature: signature,
-            blockhash: latestBlockhash.blockhash,
-            lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
-            signedTransactionBase64: getBase64EncodedWireTransaction(fullySigned),
-          };
-
-          // The exact signed transaction and its stable PDA/signature identity
-          // must be durable before the first broadcast. A prepared record is
-          // known not to have entered the send path yet, so recovery can safely
-          // resolve it as never-sent once its blockhash lifetime expires.
-          pendingCreationState = "prepared";
-          persistPendingCreation("prepared");
-          confirmedCreation = {
-            gameAddress: pendingCreation.gameAddress,
-            confirmedSignature: pendingCreation.transactionSignature,
-          };
-        }
-
-        const initialAttempt = !submissionAttempted;
-        const submissionLeaseId = admitPendingCreationSubmission();
-        submissionAttempted = true;
-        pendingCreationState = "submitted";
-        try {
-          const prepared = preparedCreation;
-          if (!prepared) throw new Error("Game creation transaction was not prepared");
-          const signature = await this.wallet.sendFullySignedGameTransaction(
-            prepared.transaction,
-            prepared.blockhash,
-          );
-          finishPendingCreationSubmission(submissionLeaseId, "submitted");
-          return signature;
-        } catch (error) {
-          const nextState =
-            initialAttempt && isDefinitiveGameCreationFailure(error) ? "failed" : "unknown";
-          const durableTransitionCompleted = finishPendingCreationSubmission(
-            submissionLeaseId,
-            nextState,
-            error,
-          );
-          // If the post-send state write failed, the durable admission remains
-          // submitted (or its lease remains recoverable). Never report a
-          // failed state locally in a way that could invite a second creation.
-          pendingCreationState = durableTransitionCompleted ? nextState : "submitted";
-          throw error;
-        }
+      const latestBlockhash = await this.wallet.getLatestBlockhash();
+      const prepared = await buildOracleSignableGameTransaction({
+        instructions: creationInstructions,
+        creator: playerKp,
+        blockhash: latestBlockhash,
+      });
+      const oracleSignedBase64 = await this.oracleClient.signGameTransaction(prepared.txBase64);
+      const fullySigned = await finalizeOracleSignedGameTransaction({
+        oracleSignedBase64,
+        expectedMessageBytes: prepared.messageBytes,
+        creator: playerKp,
+      });
+      pendingCreation = {
+        gameAddress: gamePda.toBase58(),
+        transactionSignature: getSignatureFromTransaction(fullySigned),
+        blockhash: latestBlockhash.blockhash,
+        lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+        signedTransactionBase64: getBase64EncodedWireTransaction(fullySigned),
       };
-      const creationTx = await sendCreationTransaction();
+
+      // The exact signed transaction and its stable PDA/signature identity
+      // must be durable before the first broadcast. A prepared record is
+      // known not to have entered the send path yet, so recovery can safely
+      // resolve it as never-sent once its blockhash lifetime expires.
+      // pendingCreationState is still "prepared" here.
+      persistPendingCreation("prepared");
+      confirmedCreation = {
+        gameAddress: pendingCreation.gameAddress,
+        confirmedSignature: pendingCreation.transactionSignature,
+      };
+
+      const submissionLeaseId = admitPendingCreationSubmission();
+      pendingCreationState = "submitted";
+      let creationTx: string;
+      try {
+        creationTx = await this.wallet.sendFullySignedGameTransaction(fullySigned, latestBlockhash);
+        finishPendingCreationSubmission(submissionLeaseId, "submitted");
+      } catch (error) {
+        // This is the only broadcast of this transaction here, so a definitive
+        // failure proves that the game was not created.
+        const nextState = isDefinitiveGameCreationFailure(error) ? "failed" : "unknown";
+        const durableTransitionCompleted = finishPendingCreationSubmission(
+          submissionLeaseId,
+          nextState,
+          error,
+        );
+        // If the post-send state write failed, the durable admission remains
+        // submitted (or its lease remains recoverable). Never report a
+        // failed state locally in a way that could invite a second creation.
+        pendingCreationState = durableTransitionCompleted ? nextState : "submitted";
+        throw error;
+      }
 
       debugLog(`📍 Game address: ${gamePda.toBase58()}`);
 
@@ -4957,8 +4932,8 @@ export class GameManager {
       } catch (error) {
         // After broadcast, even a processed failure can belong to a fork.
         // Recovery waits for finalized failure before releasing this intent.
+        // The outer catch writes this state.
         pendingCreationState = "unknown";
-        persistPendingCreation(pendingCreationState, error);
         throw error;
       }
 
@@ -4972,10 +4947,9 @@ export class GameManager {
           confirmedSignature: authoritativeCreation.transaction_signature,
         };
       }
-      creationConfirmed = true;
       pendingCreationState = "confirmed";
       confirmedCreation = {
-        gameAddress: confirmedCreation?.gameAddress ?? gamePda.toBase58(),
+        gameAddress: gamePda.toBase58(),
         confirmedSignature: confirmedCreationTx,
       };
       // Keep the durable intent until local hydration and Telegram delivery
@@ -5074,7 +5048,7 @@ export class GameManager {
       };
     } catch (error: any) {
       if (confirmedCreation && (pendingCreationState as string) !== "failed") {
-        persistPendingCreation(creationConfirmed ? "confirmed" : pendingCreationState, error);
+        persistPendingCreation(pendingCreationState, error);
         console.error("Failed to finish confirmed game creation", confirmedCreation, error);
         return {
           success: false,
@@ -5095,6 +5069,7 @@ export class GameManager {
         error: userFriendlyError,
       };
     } finally {
+      // Stryker disable next-line ConditionalExpression: deleting a key that is not in the set changes nothing. The "false" variant is caught by the cleanup test, but a disable cannot split the mutator.
       if (foregroundGameAddress) this.foregroundCreationGames.delete(foregroundGameAddress);
       if (requestKey) this.activeCreationRequestKeys.delete(requestKey);
       this.decrementInFlightCreations(telegramIdStr);
