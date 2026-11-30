@@ -39,6 +39,7 @@ export interface GameData {
 export interface PlayerMapping {
   public_key: string;
   telegram_id: string;
+  display_name?: string | null;
 }
 
 export interface ChatTokenConfig {

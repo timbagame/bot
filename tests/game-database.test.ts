@@ -1,5 +1,5 @@
 import { expect, test, beforeEach, spyOn } from "bun:test";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import fc from "fast-check";
 import { GameDatabase } from "../src/utils/game-database";
 import { GAME_CREATION_RATE_LIMIT_WINDOW_MS } from "../src/utils/constants";
@@ -875,6 +875,42 @@ test("username mapping lookup persists normalized usernames", () => {
   expect(db.findTelegramIdByNormalizedUsername("CaseUser")).toBe("888");
   expect(db.findTelegramIdByUsername("@CASEUSER")).toBe("888");
   expect(db.findTelegramIdByUsername("@missing")).toBeNull();
+});
+
+test.each([
+  ["  Alice 🎲  ", "Alice 🎲"],
+  [" \t ", null],
+  ["", null],
+  [undefined, null],
+  [null, null],
+] as const)("persists only a nonblank display name for %p", (displayName, expected) => {
+  const db = GameDatabase.getInstance();
+  db.savePlayerMapping("  wallet-key  ", "  123  ", displayName);
+  db.saveUsernameMapping("  Example_USER  ", "  123  ", displayName);
+
+  expect(db.getPlayerPublicKey("123")).toBe("wallet-key");
+  expect(db.getPlayerDisplayName("123")).toBe(expected);
+  expect(db.findTelegramIdByUsername("@EXAMPLE_USER")).toBe("123");
+  const sqlite: unknown = Reflect.get(db, "db");
+  if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+  expect(
+    sqlite
+      .query("SELECT display_name, trusted FROM username_mappings WHERE normalized_username = ?")
+      .get("example_user"),
+  ).toEqual({ display_name: expected, trusted: 1 });
+  expect(db.getAllPlayerMappings().map((mapping) => mapping.display_name)).toEqual([expected]);
+});
+
+test("treats a legacy stored blank display name as missing", () => {
+  const db = GameDatabase.getInstance();
+  db.savePlayerMapping("legacy-wallet", "123", "Alice");
+  const sqlite: unknown = Reflect.get(db, "db");
+  if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+  sqlite
+    .query("UPDATE player_mappings SET display_name = ? WHERE public_key = ?")
+    .run(" \t ", "legacy-wallet");
+  expect(db.getPlayerDisplayName("123")).toBeNull();
+  expect(db.getPlayerDisplayName("missing")).toBeNull();
 });
 
 test("renames remove old handles and stale invalidations preserve new owners", () => {
