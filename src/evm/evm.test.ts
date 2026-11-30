@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { mnemonicToAccount } from "viem/accounts";
 import { evmAccount } from "./wallet";
 import { EvmBotStore } from "./store";
 import { gameCallback, callbackGame } from "./bot";
@@ -8,6 +9,22 @@ test("EVM wallet derivation is stable and separated by Telegram identity", () =>
   expect(evmAccount(mnemonic, "101").address).toBe("0xa1d9b614985D5c277c6d59568ca25451604a1b9c");
   expect(evmAccount(mnemonic, "101").address).not.toBe(evmAccount(mnemonic, "102").address);
   for (const id of ["0", "-1", "1.0", "01", ""]) expect(() => evmAccount(mnemonic, id)).toThrow();
+});
+
+test.each(["101suffix", "901e2", " 101 ", "9007199254740992"])(
+  "rejects the entire invalid EVM wallet identity %s before deriving it",
+  (id) => {
+    expect(() => evmAccount(mnemonic, id)).toThrow("Invalid Telegram wallet identity");
+  },
+);
+
+test("derives the last safe wallet identity on the same path as the confirmed wallet fixture", () => {
+  const id = "9007199254740991";
+  const normal = mnemonicToAccount(mnemonic, { passphrase: id });
+  expect(evmAccount(mnemonic, id).address).toBe(normal.address);
+  expect(evmAccount(mnemonic, id).address).not.toBe(
+    evmAccount(mnemonic, "9007199254740990").address,
+  );
 });
 
 test("game callbacks fit Telegram's 64 byte limit and round trip full bytes32 IDs", () => {
