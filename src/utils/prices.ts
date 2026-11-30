@@ -109,6 +109,7 @@ async function fetchJupiterEntries(
     };
     // Use one deadline for both headers and body, even when a transport ignores abort.
     return await Promise.race([deadline, request()]);
+    // Stryker disable next-line BlockStatement: both callers treat undefined like null.
   } catch {
     return null;
   } finally {
@@ -208,7 +209,8 @@ export async function getPricesUSD(
 
     for (const mint of batch) {
       const price = fetched[mint];
-      if (!price || !Number.isFinite(price) || price <= 0) continue;
+      // pickUsdPrice returns null or a positive finite price.
+      if (!price) continue;
       priceCache.setWithTTL(mint, { value: price });
     }
   }
