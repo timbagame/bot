@@ -1326,8 +1326,13 @@ const parseActiveGameHeader = (
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line.length > 0);
-  // Each part is trimmed after the split.
-  const sanitized = firstLine?.replace(/<[^>]*>/g, "").replace(/🔎|🅴/g, "") ?? "";
+  // Each part is trimmed after the split. The tag pattern needs a closing bracket,
+  // so an unclosed tag stays after it. The last step removes any bracket that is left.
+  const sanitized =
+    firstLine
+      ?.replace(/<[^>]*>/g, "")
+      .replace(/🔎|🅴/g, "")
+      .replace(/[<>]/g, "") ?? "";
   const [left, right] = sanitized.split("•").map((part) => part.trim());
   const gameType = left || "Game";
   const amountPart = right || null;

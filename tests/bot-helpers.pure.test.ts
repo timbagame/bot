@@ -276,4 +276,11 @@ describe("active game list labels", () => {
     expect(joinRow("Coinflip • ($150)")?.[0]?.text).toBe("🎮 Join • ($150)");
     expect(joinRow("Coinflip")?.[0]?.text).toBe("🎮 Join");
   });
+
+  test("a bracket left after the tags are removed is removed too", () => {
+    // The tag pattern needs a closing bracket, so an unclosed tag stays after it.
+    expect(label("<b>🎲 Dice</b> <script • 1 SOL ($150)")).toBe("🎲 Dice script (0/∞) • SOL");
+    expect(label("<scr<script>ipt> • 1 SOL")).toBe("ipt (0/∞) • SOL");
+    expect(joinRow("Dice • 1 <script SOL")?.[0]?.text).toBe("🎮 Join • 1 script");
+  });
 });
