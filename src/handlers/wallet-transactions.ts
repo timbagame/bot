@@ -31,7 +31,11 @@ import {
   getTelegramId,
   getTelegramIdString,
 } from "../utils/context-helpers";
-import { presentTradeAmount, parseDecimalAmount } from "../utils/amount";
+import {
+  presentTradeAmount,
+  parseDecimalAmount,
+  type TradeTokenBalanceSnapshot,
+} from "../utils/amount";
 import { escapeHtml } from "../utils/format-amount";
 import { formatUserFriendlyError } from "../utils/errors";
 import { buildTransactionLinkMessage, NetworkDetector } from "../utils/network-detector";
@@ -50,7 +54,6 @@ import type {
   RegisterCallbackPrefixHandler,
   WrapCallbackHandler,
 } from "../utils/callback-registry";
-import type { TokenBalanceLike } from "../types/wallet";
 import { generateTransactionId } from "../utils/transaction-id";
 
 type PresentSpendAmountParams = {
@@ -58,7 +61,7 @@ type PresentSpendAmountParams = {
   assetTicker: string;
   decimals: number;
   solBalance: number;
-  tokenBalance?: TokenBalanceLike;
+  tokenBalance?: TradeTokenBalanceSnapshot;
   formatSol: (lamports: number) => string;
   formatToken: (amount: number, decimals: number) => string;
   applySolFeeBuffer?: boolean;
@@ -75,7 +78,7 @@ type SendAmountPromptParams = {
   rawAmount: string;
   decimals: number;
   solBalance: number;
-  tokenBalance?: TokenBalanceLike;
+  tokenBalance?: TradeTokenBalanceSnapshot;
   exampleAddress?: string;
   formatSol: (lamports: number) => string;
   formatToken: (amount: number, decimals: number) => string;
@@ -458,9 +461,7 @@ export const createWalletTransactionsModule = (
       rawAmount: amount,
       decimals: isSol ? 9 : selectedToken!.decimals,
       solBalance,
-      tokenBalance: selectedToken
-        ? { balance: selectedToken.balance, decimals: selectedToken.decimals }
-        : undefined,
+      tokenBalance: selectedToken ? { balance: selectedToken.balance } : undefined,
       exampleAddress,
       formatSol: (lamports) => wallet.formatSolBalance(lamports),
       formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
@@ -1064,9 +1065,7 @@ export const createWalletTransactionsModule = (
           rawAmount: amountChoice,
           decimals: isSol ? 9 : selectedToken!.decimals,
           solBalance,
-          tokenBalance: selectedToken
-            ? { balance: selectedToken.balance, decimals: selectedToken.decimals }
-            : undefined,
+          tokenBalance: selectedToken ? { balance: selectedToken.balance } : undefined,
           exampleAddress,
           formatSol: (lamports) => wallet.formatSolBalance(lamports),
           formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),

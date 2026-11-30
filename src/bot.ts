@@ -186,7 +186,7 @@ import { getContractCapitalLamports } from "./services/contract-capital";
 import { TransactionHistory } from "./utils/transaction-history";
 import { getConfirmedTransactionFeeLamports } from "./utils/transaction-fee";
 import { generateTransactionId } from "./utils/transaction-id";
-import type { TokenBalanceLike } from "./types/wallet";
+import type { TradeTokenBalanceSnapshot } from "./utils/amount";
 import { refreshDynamicFeeBudgets } from "./utils/fee-budget-refresh";
 import { SlidingWindowRateLimiter } from "./utils/rate-limiter";
 import { sweepFees } from "./services/fee-sweeper";
@@ -1055,7 +1055,7 @@ type ResolvedTradeAsset = {
   ticker: string;
   mint: string;
   decimals: number;
-  tokenBalance?: TokenBalanceLike;
+  tokenBalance?: TradeTokenBalanceSnapshot;
   applySolFeeBuffer?: boolean;
   metadata?: Record<string, unknown>;
 };
@@ -5935,9 +5935,7 @@ const showSwapQuoteAndConfirmation = async (
           ticker: fromToken,
           mint: inputMint,
           decimals,
-          tokenBalance: balanceEntry
-            ? { balance: balanceEntry.balance, decimals: balanceEntry.decimals }
-            : undefined,
+          tokenBalance: balanceEntry ? { balance: balanceEntry.balance } : undefined,
           applySolFeeBuffer: fromToken === "SOL",
         };
       },

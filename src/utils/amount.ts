@@ -78,9 +78,9 @@ export const parseTradeAmountInput = (amount: string): TradeAmountParseResult =>
   return { kind: "absolute", normalized: trimmed };
 };
 
+/** The raw token balance. Its decimals are the trade's own `decimals`, so one value sets both. */
 export interface TradeTokenBalanceSnapshot {
   balance: number;
-  decimals: number;
 }
 
 export interface EvaluateTradeAmountParams {
@@ -158,8 +158,7 @@ export const evaluateTradeAmount = ({
       return formatSol ? formatSol(rawAmount) : undefined;
     }
 
-    const { decimals: tokenDecimals } = getTokenSnapshot();
-    return formatToken ? formatToken(rawAmount, tokenDecimals) : undefined;
+    return formatToken ? formatToken(rawAmount, decimals) : undefined;
   };
 
   if (parsed.kind === "max") {
@@ -227,7 +226,7 @@ export const evaluateTradeAmount = ({
       throw new Error("Percentage results in zero amount");
     }
 
-    const formatted = formatAmount(rawAmount, tokenSnapshot.decimals);
+    const formatted = formatAmount(rawAmount, decimals);
 
     const displayOverride = formatDisplayAmount(rawAmount);
     const displayAmount = displayOverride ?? formatted;
@@ -280,14 +279,9 @@ export const presentTradeAmount = (
   params: EvaluateTradeAmountParams,
 ): PresentedTradeAmountResult => {
   const evaluation = evaluateTradeAmount(params);
-  const decimals =
-    params.assetTicker !== "SOL" && params.tokenBalance
-      ? params.tokenBalance.decimals
-      : params.decimals;
-
   const displayAmount =
     evaluation.displayAmount ||
-    (evaluation.kind === "max" ? "max" : formatAmount(evaluation.rawAmount, decimals));
+    (evaluation.kind === "max" ? "max" : formatAmount(evaluation.rawAmount, params.decimals));
 
   return {
     kind: evaluation.kind,

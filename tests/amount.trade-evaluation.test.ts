@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateTradeAmount, presentTradeAmount } from "../src/utils/amount";
 
-const token = (balance: number, decimals = 6) => ({ balance, decimals });
+const token = (balance: number) => ({ balance });
 
 describe("evaluateTradeAmount SOL balance boundaries", () => {
   const sol = { assetTicker: "SOL", decimals: 9, solBalance: 100_000_000 };
@@ -97,7 +97,7 @@ describe("evaluateTradeAmount token edge cases", () => {
         assetTicker: "TOK",
         decimals: 2,
         solBalance: 0,
-        tokenBalance: token(123, 2),
+        tokenBalance: token(123),
       }),
     ).toEqual({
       kind: "absolute",
@@ -114,7 +114,7 @@ describe("evaluateTradeAmount token edge cases", () => {
         assetTicker: "TOK",
         decimals: 2,
         solBalance: 0,
-        tokenBalance: token(123, 2),
+        tokenBalance: token(123),
       }),
     ).toThrow("Insufficient token balance");
   });
@@ -131,7 +131,7 @@ describe("evaluateTradeAmount token edge cases", () => {
         assetTicker: "BONK",
         decimals: 5,
         solBalance: 0,
-        tokenBalance: token(0, 5),
+        tokenBalance: token(0),
       }),
     ).toThrow("No BONK balance found");
   });
@@ -143,7 +143,7 @@ describe("evaluateTradeAmount token edge cases", () => {
         assetTicker: "BONK",
         decimals: 5,
         solBalance: 0,
-        tokenBalance: token(0.5, 5),
+        tokenBalance: token(0.5),
       }),
     ).toThrow("No BONK balance found");
   });
@@ -155,7 +155,7 @@ describe("evaluateTradeAmount token edge cases", () => {
         assetTicker: "BONK",
         decimals: 0,
         solBalance: 0,
-        tokenBalance: token(9, 0),
+        tokenBalance: token(9),
       }),
     ).toThrow("Percentage results in zero amount");
   });
@@ -167,7 +167,7 @@ describe("evaluateTradeAmount token edge cases", () => {
         assetTicker: "BONK",
         decimals: 2,
         solBalance: 0,
-        tokenBalance: token(1_001, 2),
+        tokenBalance: token(1_001),
       }),
     ).toEqual({ kind: "percentage", rawAmount: 500, displayAmount: "5", normalizedAmount: "5" });
   });
@@ -181,7 +181,7 @@ describe("presentTradeAmount display fallbacks", () => {
         assetTicker: "BONK",
         decimals: 5,
         solBalance: 0,
-        tokenBalance: token(123_456, 5),
+        tokenBalance: token(123_456),
       }),
     ).toEqual({ kind: "max", rawAmount: 123_456, normalizedAmount: "max", displayAmount: "max" });
   });
@@ -202,25 +202,25 @@ describe("presentTradeAmount display fallbacks", () => {
     });
   });
 
-  test("uses the token's own decimals for the fallback display", () => {
+  test("formats the fallback display with the trade decimals", () => {
     expect(
       presentTradeAmount({
         amount: "1.5",
         assetTicker: "USDC",
         decimals: 6,
         solBalance: 0,
-        tokenBalance: token(5_000_000, 0),
+        tokenBalance: token(5_000_000),
       }).displayAmount,
-    ).toBe("1500000");
+    ).toBe("1.5");
     expect(
       presentTradeAmount({
         amount: "1.5",
         assetTicker: "TOK",
-        decimals: 3,
+        decimals: 2,
         solBalance: 0,
-        tokenBalance: token(5_000, 2),
+        tokenBalance: token(5_000),
       }).displayAmount,
-    ).toBe("15");
+    ).toBe("1.5");
   });
 
   test("uses the exact amount if a display callback produces an empty string", () => {
@@ -251,7 +251,7 @@ describe("presentTradeAmount display fallbacks", () => {
         assetTicker: "USDC",
         decimals: 6,
         solBalance: 0,
-        tokenBalance: token(5_000_000, 6),
+        tokenBalance: token(5_000_000),
         formatToken: (raw, decimals) => `${raw}/${decimals}`,
       }).displayAmount,
     ).toBe("2000000/6");
