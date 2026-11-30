@@ -851,9 +851,10 @@ export const createWalletTransactionsModule = (
         const result = await executeUnwrapFlow(telegramId, {
           onProcessing: async (formattedAmount) => {
             await respondWithMenu(ctx, {
-              text: `⏳ <b>Unwrapping…</b>\n\nUnwrapping ${escapeHtml(
-                formattedAmount ?? "0",
-              )} WSOL to SOL...\n\n<i>This usually takes a few seconds.</i>`,
+              // Unwrap All reads the balance while it builds the transaction.
+              text: `⏳ <b>Unwrapping…</b>\n\nUnwrapping ${
+                formattedAmount ? escapeHtml(formattedAmount) : "all"
+              } WSOL to SOL...\n\n<i>This usually takes a few seconds.</i>`,
               keyboard: new InlineKeyboard(),
             });
           },

@@ -428,6 +428,11 @@ describe("wrap and unwrap flows", () => {
   test("unwrapping reports success, empty accounts and failures", async () => {
     stub(wallet, "unwrapSol", async () => ({ signature: "unwrap-sig", amountLamports: LAMPORTS }));
     await press("unwrap_confirm", { userId: USER });
+    // The button unwraps the whole balance, so the bot has no amount to show yet.
+    // On a real chain the progress text said "Unwrapping 0 WSOL" for 0.25 WSOL.
+    expect(texts()).toContain(
+      "⏳ <b>Unwrapping…</b>\n\nUnwrapping all WSOL to SOL...\n\n<i>This usually takes a few seconds.</i>",
+    );
     expect(lastText()).toContain("Unwrap Completed");
     expect(answers().at(-1)).toBe("✅ WSOL unwrapped");
 
