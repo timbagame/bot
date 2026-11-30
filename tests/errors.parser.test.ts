@@ -58,6 +58,16 @@ describe("collectErrorLogs", () => {
     expect(await collectErrorLogs(error)).toEqual(["a", "b", "c", "d"]);
   });
 
+  test("skips a log field that is not an array", async () => {
+    const error = {
+      logs: ["a", 1, "b"],
+      logMessages: ["c"],
+      transactionLogs: "not an array",
+    };
+
+    expect(await collectErrorLogs(error)).toEqual(["a", "b", "c"]);
+  });
+
   test("walks data, error and cause chains without looping on cycles", async () => {
     let rootReads = 0;
     const shared = { logs: ["cause"] };

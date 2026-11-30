@@ -3,12 +3,17 @@ import { afterEach, beforeEach, spyOn } from "bun:test";
 const scheduleDeadline = globalThis.setTimeout;
 const cancelDeadline = globalThis.clearTimeout;
 
-/** Use the normal test deadline even when a mutation removes a simulated timer. */
+/** Bun's default per-test timeout. */
+const BUN_TEST_TIMEOUT_MS = 5_000;
+/** End first, so the "did not settle" message shows instead of Bun's generic timeout. */
+const TEST_DEADLINE_MS = BUN_TEST_TIMEOUT_MS - 1_500;
+
+/** Fail with a named action even when a mutation removes a simulated timer. */
 export async function withinTestDeadline<T>(result: Promise<T>, action: string): Promise<T> {
   const timeout = Promise.withResolvers<never>();
   const timer = scheduleDeadline(
-    () => timeout.reject(new Error(`${action} did not settle`)),
-    5_000,
+    () => timeout.reject(new Error(`${action} did not settle within ${TEST_DEADLINE_MS} ms`)),
+    TEST_DEADLINE_MS,
   );
   try {
     return await Promise.race([result, timeout.promise]);
@@ -40,21 +45,64 @@ export const stubInstantTimers = (shouldStub?: (delayMs: number) => boolean) => 
   };
 };
 
-/** Keep recovery fixtures bounded even when they use the production backoff. */
+/** The production recovery backoff. These delays run at once. */
+const RECOVERY_DELAYS_MS = new Set([2_000, 4_000, 8_000, 12_000, 16_000, 20_000]);
+/** Timers that the code under test starts but that a test never waits for. */
+const BACKGROUND_DELAYS_MS = new Set([
+  3_000, // creation rebroadcast interval, cleared when the creation settles
+  30_000, // expiring cache entry
+  60_000, // expiring cache entry
+]);
+/** A shorter delay is a test's own small wait, so it uses the real clock. */
+const LONG_DELAY_MS = 1_000;
+
+/**
+ * Keep recovery fixtures bounded even when they use the production backoff.
+ * Any other long delay throws at once and fails the test in afterEach, because a
+ * real wait would only end at Bun's test timeout, with no hint of the cause.
+ */
 export function useInstantRecoveryBackoff() {
-  const recoveryDelays = new Set([2_000, 4_000, 8_000, 12_000, 16_000, 20_000]);
   let timers: ReturnType<typeof stubInstantTimers>;
+  let unexpected: number[] = [];
   beforeEach(() => {
-    timers = stubInstantTimers((delayMs) => recoveryDelays.has(delayMs));
+    unexpected = [];
+    timers = stubInstantTimers((delayMs) => {
+      if (RECOVERY_DELAYS_MS.has(delayMs)) return true;
+      if (delayMs >= LONG_DELAY_MS && !BACKGROUND_DELAYS_MS.has(delayMs)) {
+        unexpected.push(delayMs);
+        throw new Error(`Unexpected ${delayMs} ms timer in a recovery test`);
+      }
+      return false;
+    });
   });
-  afterEach(() => timers.restore());
+  afterEach(() => {
+    timers.restore();
+    if (unexpected.length > 0) {
+      throw new Error(
+        `Unexpected timer delays ${unexpected.join(", ")} ms: add them to the recovery or background delays in tests/helpers/timers.ts`,
+      );
+    }
+  });
 }
 
 export function mockDateNowWithReadLimit(readNow: () => number, maxReads = 1_000) {
   let reads = 0;
-  return spyOn(Date, "now").mockImplementation(() => {
+  let tripped = false;
+  const spy = spyOn(Date, "now").mockImplementation(() => {
     reads += 1;
-    if (reads > maxReads) throw new Error("Polling exceeded the fake clock read limit");
+    if (reads > maxReads) {
+      // The code under test may catch this error, so mockRestore() reports it too.
+      tripped = true;
+      throw new Error("Polling exceeded the fake clock read limit");
+    }
     return readNow();
   });
+  return {
+    mockRestore: () => {
+      spy.mockRestore();
+      if (tripped) {
+        throw new Error(`The fake clock passed ${maxReads} Date.now reads: polling did not stop`);
+      }
+    },
+  };
 }

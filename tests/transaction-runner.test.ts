@@ -47,18 +47,27 @@ const timeout = () => new Error("Transaction confirmation timeout");
 
 let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: Mock<typeof console.error>;
+let errorLimitTripped = false;
 beforeEach(() => {
   warnSpy = spyOn(console, "warn").mockImplementation(() => {});
   let errors = 0;
+  errorLimitTripped = false;
   errorSpy = spyOn(console, "error").mockImplementation(() => {
     // A mutant can decrement the resubmission index in a loop of caught errors.
     // Stop it synchronously so it cannot starve the runner's timeout timer.
-    if (++errors > 6) throw new Error("Unexpected seventh recovery error");
+    if (++errors > 6) {
+      // The runner may catch this error as a network error, so afterEach reports it too.
+      errorLimitTripped = true;
+      throw new Error("Unexpected seventh recovery error");
+    }
   });
 });
 afterEach(() => {
   warnSpy.mockRestore();
   errorSpy.mockRestore();
+  if (errorLimitTripped) {
+    throw new Error("console.error ran more than 6 times: the recovery loop did not stop");
+  }
 });
 
 describe("getConfirmationRetryDelays", () => {
