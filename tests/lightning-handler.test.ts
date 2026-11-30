@@ -447,6 +447,53 @@ describe("deposit cards", () => {
     ]);
   });
 
+  test("a completed payout with a zero quote shows the settlement without a USD estimate", () => {
+    const completed = depositMessage(
+      card("completed", {
+        ...providerOrder,
+        status: "DONE",
+        to: { ...providerOrder.to, amount: "0", tx: { id: "settled", amount: "0.18" } },
+      }),
+    );
+    expect(completed.text).toBe("✅ <b>Deposit received</b>\n\n0.18 SOL arrived in your wallet.");
+    expect(completed.keyboard.inline_keyboard).toEqual([
+      [{ text: "View transaction", url: "https://solscan.io/tx/settled" }],
+      [
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ],
+    ]);
+  });
+
+  test("a completed saved deposit without an order shows the stored SOL amount", () => {
+    const completed = depositMessage(card("completed", null));
+    expect(completed.text).toBe("✅ <b>Deposit received</b>\n\n0.24 SOL arrived in your wallet.");
+    expect(completed.keyboard.inline_keyboard).toEqual([
+      [
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ],
+    ]);
+  });
+
+  test.each(["active", "settling"] as const)(
+    "a provider exchange in the %s state does not offer a second payment",
+    (state) => {
+      const { text, keyboard } = depositMessage(
+        card(state, { ...providerOrder, status: "EXCHANGE" }),
+      );
+      expect(text).toBe(
+        "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.36 SOL (≈ $30.00)\n\nThis card updates automatically.",
+      );
+      expect(keyboard.inline_keyboard.flat()).toEqual([
+        { text: "Open FixedFloat order", url: "https://ff.io/order/TEST01" },
+        { text: "🔁 Refresh", callback_data: "ln_status:private-card" },
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ]);
+    },
+  );
+
   test.each(["unknown", "creating", "failed", "expired"] as const)(
     "never displays payment instructions in the %s state",
     (state) => {
