@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test, vi } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test, vi } from "bun:test";
 import {
   GeckoRateLimitError,
   createPoolTradePoller,
@@ -7,6 +7,7 @@ import {
   type PoolTradePoller,
 } from "../src/services/buy-alerts/pool-trades";
 import { WSOL_MINT } from "../src/utils/constants";
+import { MAX_TIMER_DELAY_MS } from "../src/utils/retry-delay";
 import type { BuyEvent, PairStats } from "../src/services/buy-alerts/types";
 
 const mint = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
@@ -239,10 +240,16 @@ describe("pool trade poller", () => {
   test("does not poll an obsolete pool discovered after restarting a mint watch", async () => {
     const firstDiscovery = Promise.withResolvers<PairStats[]>();
     const requestedPools: string[] = [];
+    const waits: number[] = [];
     let discoveries = 0;
     const poller = track(
       createPoolTradePoller({
         ...base,
+        // An obsolete pool must not take a request slot either.
+        minRequestIntervalMs: 1_000,
+        wait: async (delay) => {
+          waits.push(delay);
+        },
         fetchPoolStats: async () =>
           ++discoveries === 1 ? firstDiscovery.promise : [pool("current")],
         fetchTrades: async (pair) => {
@@ -261,6 +268,7 @@ describe("pool trade poller", () => {
       firstDiscovery.resolve([pool("obsolete")]);
       await finished;
       expect(requestedPools).toEqual(["current"]);
+      expect(waits).toEqual([]);
     } finally {
       firstDiscovery.resolve([]);
       poller.stop();
@@ -515,5 +523,173 @@ describe("pool trade poller", () => {
     batch = [trade("fresh", 11_000), ...batch];
     await poller.pollNow();
     expect(emitted).toEqual(["fresh"]);
+  });
+
+  test("a pool found after the first discovery also skips trades from before the watch started", async () => {
+    const start = Date.parse("2026-09-03T20:00:00Z");
+    let pools = [pool("pair-a")];
+    const observed: string[] = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        now: () => start,
+        fetchPoolStats: async () => pools,
+        fetchTrades: async (pair) => ({
+          data: [trade(`${pair}-after`, start + 1), trade(`${pair}-before`, start - 1)],
+        }),
+      }),
+    );
+    poller.onTrade(({ signature }) => observed.push(signature));
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(observed).toEqual(["pair-a-after"]);
+
+    pools = [pool("pair-a"), pool("pair-b")];
+    await poller.pollNow();
+    expect(observed).toEqual(["pair-a-after", "pair-b-after"]);
+  });
+
+  test("a pool keeps the watch start filter until one read succeeds, then emits every new trade", async () => {
+    const start = Date.parse("2026-09-03T20:00:00Z");
+    let reads = 0;
+    let batch = [trade("after", start + 1), trade("before", start - 1)];
+    const observed: string[] = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        now: () => start,
+        onError: () => {},
+        fetchPoolStats: async () => [pool("pair-a")],
+        fetchTrades: async () => {
+          reads += 1;
+          if (reads === 1) throw new Error("trades offline");
+          return { data: batch };
+        },
+      }),
+    );
+    poller.onTrade(({ signature }) => observed.push(signature));
+    poller.setMints([mint]); // The first read fails.
+    await poller.pollNow();
+    expect(observed).toEqual(["after"]);
+
+    // A late-indexed trade with an old timestamp is new after the first complete snapshot.
+    batch = [trade("late-indexed", start - 10), trade("undated"), ...batch];
+    await poller.pollNow();
+    // Snapshots arrive newest first and are emitted oldest first.
+    expect(observed).toEqual(["after", "undated", "late-indexed"]);
+  });
+
+  test("stops a snapshot when a trade handler removes the mint", async () => {
+    const observed: string[] = [];
+    const poller: PoolTradePoller = track(
+      createPoolTradePoller({
+        ...base,
+        fetchPoolStats: async () => [pool("pair-a")],
+        fetchTrades: async () => ({ data: [trade("second", 2), trade("first", 1)] }),
+      }),
+    );
+    poller.onTrade(({ signature }) => {
+      observed.push(signature);
+      poller.setMints([]);
+    });
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(observed).toEqual(["first"]);
+  });
+
+  test("ends the cycle when a trade handler removes every mint", async () => {
+    const fetched: string[] = [];
+    const errors: unknown[] = [];
+    const poller: PoolTradePoller = track(
+      createPoolTradePoller({
+        ...base,
+        poolsPerCycle: 2,
+        onError: (error) => errors.push(error),
+        fetchPoolStats: async () => [pool("pair-a"), pool("pair-b")],
+        fetchTrades: async (pair) => {
+          fetched.push(pair);
+          return { data: [trade(`${pair}-buy`, 1)] };
+        },
+      }),
+    );
+    poller.onTrade(() => poller.setMints([]));
+    poller.setMints([mint]); // Starts the cycle that the handler ends.
+    await poller.pollNow();
+    expect(fetched).toEqual(["pair-a"]);
+    expect(errors).toEqual([]);
+  });
+
+  test("does not wait for a request slot without a request interval, even if the clock goes back", async () => {
+    let now = 10_000;
+    let fetches = 0;
+    const waits: number[] = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        now: () => now,
+        fetchPoolStats: async () => [pool("pair-a")],
+        fetchTrades: async () => {
+          fetches += 1;
+          return { data: [] };
+        },
+        wait: async (delay) => {
+          waits.push(delay);
+        },
+      }),
+    );
+    poller.setMints([mint]);
+    await poller.pollNow();
+    now = 5_000;
+    await poller.pollNow();
+    expect(fetches).toBe(3);
+    expect(waits).toEqual([]);
+  });
+
+  test("waits for a request slot exactly at the longest timer delay", async () => {
+    let fetches = 0;
+    const waits: number[] = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        intervalMs: MAX_TIMER_DELAY_MS,
+        minRequestIntervalMs: MAX_TIMER_DELAY_MS,
+        fetchPoolStats: async () => [pool("pair-a")],
+        fetchTrades: async () => {
+          fetches += 1;
+          return { data: [] };
+        },
+        wait: async (delay) => {
+          waits.push(delay);
+        },
+      }),
+    );
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(fetches).toBe(2);
+    expect(waits).toEqual([MAX_TIMER_DELAY_MS]);
+  });
+
+  test("the interval timer does not keep the process alive", () => {
+    const unref = mock(() => {});
+    const fakeTimer = { unref };
+    const intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(
+      (() => fakeTimer) as unknown as typeof setInterval,
+    );
+    const clearSpy = spyOn(globalThis, "clearInterval").mockImplementation(() => {});
+    try {
+      const poller = track(
+        createPoolTradePoller({
+          ...base,
+          fetchPoolStats: async () => [],
+        }),
+      );
+      poller.setMints([mint]);
+      expect(unref).toHaveBeenCalledTimes(1);
+      poller.stop();
+      expect(clearSpy).toHaveBeenCalledWith(fakeTimer);
+    } finally {
+      intervalSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
   });
 });

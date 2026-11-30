@@ -128,6 +128,7 @@ export function parseGeckoPoolTrade(
   const trader = (attrs.tx_from_address ?? "").trim();
   const tokenAmount = parseFiniteNumber(attrs.to_token_amount);
   const fromAmount = parseFiniteNumber(attrs.from_token_amount);
+  // Stryker disable next-line ConditionalExpression: null <= 0 is true, so the amount check also rejects null. TypeScript needs the null check.
   if (!signature || !trader || tokenAmount == null || tokenAmount <= 0) {
     return null;
   }
@@ -184,7 +185,7 @@ export type PoolTradePoller = BuyFeed & {
 };
 
 type MintWatch = { since: number };
-type PollTarget = { mint: string; pair: PairStats; watch: MintWatch };
+type PollTarget = { mint: string; pairAddress: string; pair: PairStats; watch: MintWatch };
 
 export function createPoolTradePoller(options: PoolTradePollerOptions = {}): PoolTradePoller {
   const fetchPoolStats =
@@ -231,8 +232,6 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   const handlers = new Set<(event: BuyEvent) => void>();
   const seen = new Map<string, Map<string, Set<string>>>();
   const primed = new Map<string, Set<string>>();
-  const discoveredPools = new Map<string, Set<string>>();
-  const baselinePools = new Map<string, Set<string>>();
   const watches = new Map<string, MintWatch>();
   const stillWatching = (mint: string, watch: MintWatch) => watches.get(mint) === watch;
   let poolQueue: Array<{ mint: string; pairAddress: string }> = [];
@@ -296,35 +295,27 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     );
   };
 
-  const pollPool = async (
-    mint: string,
-    pair: PairStats,
-    watch: MintWatch,
-    firstPassCutoffMs: number | null,
-  ): Promise<boolean> => {
-    // Only targets with a non-empty pair address are queued (see the target filter).
-    const pairAddress = pair.pairAddress!.trim();
-
+  const pollPool = async ({ mint, pairAddress, pair, watch }: PollTarget): Promise<void> => {
     let payload: unknown;
     try {
-      if (!(await waitForTradeSlot())) return false;
+      if (!(await waitForTradeSlot())) return;
       if (!stillWatching(mint, watch)) {
-        return false;
+        return;
       }
       payload = await fetchTrades(pairAddress);
     } catch (error) {
       deferAfterTradeFailure(error);
       reportError(error);
-      return false;
+      return;
     }
-    if (!stillWatching(mint, watch)) return false;
+    if (!stillWatching(mint, watch)) return;
 
     const parsed = geckoTradesResponseSchema.safeParse(payload);
     if (!parsed.success) {
       const error = new Error("GeckoTerminal trades response was malformed");
       deferAfterTradeFailure(error);
       reportError(error);
-      return false;
+      return;
     }
     consecutiveTradeFailures = 0;
     healthySince ??= now();
@@ -333,6 +324,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     const mintSeen = seen.get(mint) ?? new Map<string, Set<string>>();
     const known = mintSeen.get(pairAddress) ?? new Set<string>();
     const mintPrimed = primed.get(mint) ?? new Set<string>();
+    // Until a pool has one complete snapshot, skip trades from before the watch started.
     const isFirstPass = !mintPrimed.has(pairAddress);
 
     // GeckoTerminal returns newest trades first. Process the snapshot oldest-first
@@ -343,13 +335,11 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       if (!event) continue;
       if (!rememberSignature(known, event.signature)) continue;
       const tradeTimestamp = Date.parse(trade.attributes.block_timestamp ?? "");
-      const occurredAfterWatchStarted =
-        firstPassCutoffMs != null &&
-        Number.isFinite(tradeTimestamp) &&
-        tradeTimestamp >= firstPassCutoffMs;
-      if (!isFirstPass || firstPassCutoffMs == null || occurredAfterWatchStarted) {
+      // An undated trade parses to NaN, and NaN >= since is false.
+      const occurredAfterWatchStarted = tradeTimestamp >= watch.since;
+      if (!isFirstPass || occurredAfterWatchStarted) {
         emit(event);
-        if (!stillWatching(mint, watch)) return false;
+        if (!stillWatching(mint, watch)) return;
       }
     }
 
@@ -357,46 +347,24 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     seen.set(mint, mintSeen);
     mintPrimed.add(pairAddress);
     primed.set(mint, mintPrimed);
-    return true;
   };
 
-  const discoverMintPools = async (mint: string, watch: MintWatch): Promise<PairStats[]> => {
+  const discoverMintPools = async (mint: string, watch: MintWatch): Promise<PollTarget[]> => {
     let pools: PairStats[];
     try {
       pools = await fetchPoolStats(mint);
     } catch (error) {
       reportError(error);
-      // Stryker disable next-line ArrayDeclaration: The injected string has no pair address and the queue discards it.
       return [];
     }
-    if (!stillWatching(mint, watch)) return [];
-    const uniquePools = new Map<string, PairStats>();
-    for (const pool of pools) {
-      const pairAddress = pool.pairAddress?.trim();
-      if (pairAddress && !uniquePools.has(pairAddress)) {
-        uniquePools.set(pairAddress, pool);
+    const targets = new Map<string, PollTarget>();
+    for (const pair of pools) {
+      const pairAddress = pair.pairAddress?.trim();
+      if (pairAddress && !targets.has(pairAddress)) {
+        targets.set(pairAddress, { mint, pairAddress, pair, watch });
       }
     }
-    const poolsToPoll = Array.from(uniquePools.values());
-    if (poolsToPoll.length === 0) {
-      // Stryker disable next-line ArrayDeclaration: The injected string has no pair address and the queue discards it.
-      return [];
-    }
-
-    let knownPools = discoveredPools.get(mint);
-    if (!knownPools) {
-      knownPools = new Set(uniquePools.keys());
-      discoveredPools.set(mint, knownPools);
-      baselinePools.set(mint, new Set(knownPools));
-    } else {
-      for (const pairAddress of uniquePools.keys()) {
-        if (!knownPools.has(pairAddress)) {
-          knownPools.add(pairAddress);
-          baselinePools.get(mint)?.add(pairAddress);
-        }
-      }
-    }
-    return poolsToPoll;
+    return Array.from(targets.values());
   };
 
   let pollChain = Promise.resolve();
@@ -407,22 +375,18 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   const refreshPoolQueue = (targets: PollTarget[]): Map<string, PollTarget> => {
     const targetByKey = new Map<string, PollTarget>();
     for (const target of targets) {
+      // A watch that restarted during discovery has newer targets.
       if (!stillWatching(target.mint, target.watch)) continue;
-      const pairAddress = target.pair.pairAddress?.trim();
-      if (!pairAddress) continue;
-      targetByKey.set(targetKey(target.mint, pairAddress), target);
+      targetByKey.set(targetKey(target.mint, target.pairAddress), target);
     }
 
     poolQueue = poolQueue.filter(({ mint, pairAddress }) =>
       targetByKey.has(targetKey(mint, pairAddress)),
     );
     const queued = new Set(poolQueue.map(({ mint, pairAddress }) => targetKey(mint, pairAddress)));
-    for (const { mint, pair } of targetByKey.values()) {
-      const pairAddress = pair.pairAddress!.trim();
-      const key = targetKey(mint, pairAddress);
+    for (const [key, { mint, pairAddress }] of targetByKey) {
       if (!queued.has(key)) {
         poolQueue.push({ mint, pairAddress });
-        queued.add(key);
       }
     }
     return targetByKey;
@@ -431,13 +395,12 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   const pollNow = async () => {
     queuedPolls += 1;
     const run = async () => {
-      if (mints.length === 0) return;
       const targetsByMint = await Promise.all(
         mints.map(async (mint) => {
           const watch = watches.get(mint);
+          // Stryker disable next-line ConditionalExpression,ArrayDeclaration: setMints stores a watch for every mint, so this check only narrows the type.
           if (!watch) return [];
-          const pools = await discoverMintPools(mint, watch);
-          return pools.map((pair) => ({ mint, pair, watch }));
+          return discoverMintPools(mint, watch);
         }),
       );
       const targetByKey = refreshPoolQueue(targetsByMint.flat());
@@ -448,17 +411,10 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
         if (!queuedTarget) break;
         const key = targetKey(queuedTarget.mint, queuedTarget.pairAddress);
         const target = targetByKey.get(key);
-        if (!target || !stillWatching(target.mint, target.watch)) continue;
+        // Stryker disable next-line ConditionalExpression: refreshPoolQueue queues only pools with a target and setMints only removes entries, so this check only narrows the type.
+        if (!target) continue;
         poolQueue.push(queuedTarget);
-
-        const { mint, pair, watch } = target;
-        const pairAddress = queuedTarget.pairAddress;
-        const isBaselinePool = baselinePools.get(mint)?.has(pairAddress) ?? false;
-        const firstPassCutoffMs = isBaselinePool ? watch.since : null;
-        const succeeded = await pollPool(mint, pair, watch, firstPassCutoffMs);
-        if (succeeded) {
-          baselinePools.get(mint)?.delete(pairAddress);
-        }
+        await pollPool(target);
       }
     };
     const next = pollChain.then(run, run);
@@ -503,8 +459,6 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
         if (!nextSet.has(mint)) {
           seen.delete(mint);
           primed.delete(mint);
-          discoveredPools.delete(mint);
-          baselinePools.delete(mint);
           watches.delete(mint);
         }
       }
@@ -529,8 +483,6 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       stopTimer();
       seen.clear();
       primed.clear();
-      discoveredPools.clear();
-      baselinePools.clear();
       watches.clear();
       poolQueue = [];
       nextTradeFetchAt = 0;
