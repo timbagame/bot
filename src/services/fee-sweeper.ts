@@ -33,6 +33,7 @@ import type { SwapRequest } from "../utils/swap/types";
 import { TransactionHistory } from "../utils/transaction-history";
 import { referralDeltaFromTransaction } from "./finance-ledger";
 import { OracleClient } from "../utils/oracle";
+import { isMintDecimals } from "../utils/token-decimals";
 import { sanitizeTokenSymbol } from "../utils/token-display";
 import type { TokenPolicy } from "@timbagame/protocol/oracle";
 
@@ -488,20 +489,18 @@ async function runReferralSweep(
     if (amount === 0n) continue;
 
     // Try to get price for this token
-    const priceData = await priceResolver({ tokenMint: mint });
-    if (!priceData?.price || !Number.isFinite(priceData.price)) continue;
+    const unitPrice = (await priceResolver({ tokenMint: mint }))?.price ?? 0;
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) continue;
 
     // Fetch decimals for this token
-    const mintInfo = await connection.getParsedAccountInfo(tokenAccount.account.mint);
-    const decimals =
-      mintInfo.value &&
-      "parsed" in mintInfo.value.data &&
-      mintInfo.value.data.parsed?.info?.decimals != null
-        ? mintInfo.value.data.parsed.info.decimals
-        : 9;
+    const { value } = await connection.getParsedAccountInfo(tokenAccount.account.mint);
+    const mintData = value?.data;
+    const parsedDecimals =
+      mintData && "parsed" in mintData ? mintData.parsed?.info?.decimals : undefined;
+    const decimals = isMintDecimals(parsedDecimals) ? parsedDecimals : SOL_DECIMALS;
 
     const tokenAmount = Number(amount) / 10 ** decimals;
-    totalUsdValue += finiteUsdValue(tokenAmount, priceData.price);
+    totalUsdValue += finiteUsdValue(tokenAmount, unitPrice);
   }
 
   if (!Number.isFinite(totalUsdValue) || totalUsdValue < MIN_USD_THRESHOLD) {
