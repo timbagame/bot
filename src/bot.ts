@@ -1314,13 +1314,7 @@ const filterActiveGameKeyboardRows = (
   keyboard
     .map((row) =>
       row.filter(
-        (button) =>
-          !(
-            "callback_data" in button &&
-            (button as InlineKeyboardButton & { callback_data: string }).callback_data?.startsWith(
-              "refresh_",
-            )
-          ),
+        (button) => !("callback_data" in button && button.callback_data.startsWith("refresh_")),
       ),
     )
     .filter((row) => row.length > 0);
@@ -1336,20 +1330,18 @@ const parseActiveGameHeader = (
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line.length > 0);
-  const sanitized =
-    firstLine
-      ?.replace(/<[^>]*>/g, "")
-      .replace(/🔎|🅴/g, "")
-      .trim() ?? "";
+  // Each part is trimmed after the split.
+  const sanitized = firstLine?.replace(/<[^>]*>/g, "").replace(/🔎|🅴/g, "") ?? "";
   const [left, right] = sanitized.split("•").map((part) => part.trim());
   const gameType = left || "Game";
   const amountPart = right || null;
 
   let ticker: string | null = null;
   if (right) {
-    const withoutUsd = right.replace(/\([^)]*\)\s*$/, "").trim();
-    const tokens = withoutUsd.split(/\s+/).filter(Boolean);
-    ticker = (tokens.length > 0 ? tokens[tokens.length - 1] : null) ?? null;
+    // The ticker is the last word before an optional USD value in parentheses.
+    // The part is already trimmed, so the parentheses end the text.
+    const withoutUsd = right.replace(/\([^)]*\)$/, "").trim();
+    ticker = /\S+$/.exec(withoutUsd)?.[0] ?? null;
   }
 
   return { gameType, ticker, amountPart };
@@ -1395,12 +1387,7 @@ const rewriteJoinButtons = (
   game: ActiveGameListing,
 ): InlineKeyboardButton[] =>
   row.map((button) => {
-    if (
-      "callback_data" in button &&
-      (button as InlineKeyboardButton & { callback_data: string }).callback_data?.startsWith(
-        "join_",
-      )
-    ) {
+    if ("callback_data" in button && button.callback_data.startsWith("join_")) {
       return {
         ...button,
         text: formatActiveJoinLabel(
@@ -2922,6 +2909,7 @@ const cleanupOrphanedGame = async (gameAddress: string): Promise<void> => {
       completionDetails.winnerAmount,
     );
 
+    // Stryker disable next-line ConditionalExpression,BooleanLiteral,BlockStatement: this only chooses whether to log
     if (!processed) {
       console.log(
         `⏳ Skipping orphaned cleanup replay for ${gameAddress}; completion already running`,
@@ -3113,6 +3101,7 @@ const buyAlertService = createBuyAlertService({
   sendHtml: async (chatId, text, media, keyboard) => {
     await sendMediaWithFallback({
       videoFileId: media?.fileId ?? null,
+      // Stryker disable next-line StringLiteral: the label only names the send in a log message
       logLabel: "buy alert",
       sendText: () =>
         bot.api.sendMessage(chatId, text, {
@@ -3428,13 +3417,15 @@ const checkOracleStatus = async () => {
   }
 };
 
+export const __test_checkOracleStatus = checkOracleStatus;
+
 /** Get the active contract version's minimum amount for a token. */
 export const getTokenPolicyMinimumAmount = async (
   tokenMint: string = DEFAULT_TOKEN_MINT,
   decimalsHint?: number,
 ): Promise<{ formatted: number; raw: number; decimals: number }> => {
   let resolvedMint = tokenMint;
-  let decimals = typeof decimalsHint === "number" ? decimalsHint : undefined;
+  let decimals = decimalsHint;
 
   if (decimals === undefined) {
     try {
@@ -3745,6 +3736,7 @@ registerCaseInsensitiveCommand(
     );
   }
 
+  // Stryker disable next-line OptionalChaining: the usage check above makes sure args has 3 items
   const amountArgRaw = args[2]?.trim();
   const tokenArgRaw = args[3]?.trim();
   const isAllRequest = amountArgRaw && ["all", "max"].includes(amountArgRaw.toLowerCase());
@@ -4851,7 +4843,6 @@ const handlePlayerEvent = async (
     const timestamp = Number(event.timestamp);
 
     console.log(
-      // Stryker disable next-line StringLiteral: log text only
       `${emoji} ${eventName} event: ${playerAddress} ${action} game ${gameAddress} (lastSlot: ${lastSlot}, totalPot: ${totalPot}, timestamp: ${timestamp})`,
     );
 

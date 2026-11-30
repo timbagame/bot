@@ -391,12 +391,15 @@ describe("games list callbacks", () => {
       `games_tab:won:0:${USER}x`,
       `xgames_refresh:${USER}`,
       `games_refresh:${USER}x`,
+      // The generic game handler takes other data, but it skips the list prefixes.
+      `games_tab:games_refresh:${USER}`,
     ]) {
       await press(data, { userId: USER });
     }
 
     expect(manager.getUserGamesHistory).not.toHaveBeenCalled();
     expect(callsTo("editMessageText")).toHaveLength(0);
+    expect(answers()).not.toContain("This isn't your games list.");
   });
 
   test("re-selecting the current tab is not an error", async () => {

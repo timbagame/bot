@@ -101,6 +101,71 @@ describe("parseOracleNumeric", () => {
       expect.any(Error),
     );
   });
+
+  test("NaN is not a number the oracle can use", () => {
+    expect(parse(Number.NaN)).toBeNull();
+  });
+
+  test("the safe integer limits are kept, and one past them is not", () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const min = Number.MIN_SAFE_INTEGER;
+    expect(parse(max)).toBe(max);
+    expect(parse(min)).toBe(min);
+    expect(parse(BigInt(max))).toBe(max);
+    expect(parse(BigInt(min))).toBe(min);
+    expect(parse(BigInt(max) + 1n)).toBeNull();
+    expect(parse(BigInt(min) - 1n)).toBeNull();
+    expect(parse({ toNumber: () => max })).toBe(max);
+    expect(parse({ toNumber: () => min })).toBe(min);
+  });
+
+  test("other values are not numbers, and nothing is logged", () => {
+    expect(parse("5")).toBeNull();
+    expect(parse(null)).toBeNull();
+    expect(parse(undefined)).toBeNull();
+    expect(parse({ toNumber: 5 })).toBeNull();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("the oracle player limit", () => {
+  const oracleWith = async (maxTickets: unknown) => {
+    const { Keypair } = await import("#solana");
+    botModule.__test_setProgram({
+      programId: (await Keypair.generate()).publicKey,
+      account: {
+        oracle: {
+          fetch: async () => ({
+            maxTickets,
+            oracleBufferTime: 60,
+            operator: (await Keypair.generate()).publicKey,
+          }),
+        },
+      },
+    } as any);
+    await botModule.__test_checkOracleStatus();
+  };
+
+  afterEach(async () => {
+    await oracleWith(100);
+    botModule.__test_resetProgram();
+  });
+
+  test("a positive limit from the oracle is used", async () => {
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await oracleWith(50);
+      expect(botModule.__test_getOracleMaxPlayers()).toBe(50);
+
+      await oracleWith(0);
+      expect(botModule.__test_getOracleMaxPlayers()).toBe(50);
+
+      await oracleWith(-3);
+      expect(botModule.__test_getOracleMaxPlayers()).toBe(50);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
 });
 
 describe("formatUsdThresholdLabel", () => {
@@ -153,5 +218,62 @@ describe("formatSlippagePercent", () => {
   test("zero and invalid values show 0%", () => {
     expect(format(0)).toBe("0%");
     expect(format(Number.NaN)).toBe("0%");
+  });
+});
+
+describe("active game list labels", () => {
+  const label = (text: string, current?: number, max?: number, index?: number) =>
+    botModule.__test_extractCondensedGameLabel(text, current, max, index);
+  /** The join row that the list shows under the game's title. */
+  const joinRow = (messageText: string) =>
+    botModule.__test_buildActiveGamesKeyboard([
+      {
+        messageText,
+        gameAddress: "Game1",
+        keyboard: [
+          [
+            { text: "🎮 Join", callback_data: "join_Game1" },
+            { text: "🔄 Refresh", callback_data: "refresh_Game1" },
+          ],
+        ],
+      },
+    ])[1];
+
+  test("the title comes from the first line with text", () => {
+    expect(label("  \n<b>🪙 Coinflip</b> 🔎 • 1 SOL ($150)\nmore", 1, 2, 3)).toBe(
+      "3. 🪙 Coinflip (1/2) • SOL",
+    );
+  });
+
+  test("a message without text is a game with no limit", () => {
+    expect(label("")).toBe("Game (0/∞)");
+    expect(label(" \n ")).toBe("Game (0/∞)");
+  });
+
+  test("only a positive player limit is shown", () => {
+    expect(label("Giveaway", 4)).toBe("Giveaway (4/∞)");
+    expect(label("Giveaway", 4, 0)).toBe("Giveaway (4/∞)");
+    expect(label("Giveaway", -2, 5.7)).toBe("Giveaway (0/5)");
+  });
+
+  test("a label of exactly 60 characters is not shortened", () => {
+    expect(label("A".repeat(54))).toBe(`${"A".repeat(54)} (0/∞)`);
+    expect(label("A".repeat(55))).toBe(`${"A".repeat(55)} (0/`.slice(0, 59) + "…");
+  });
+
+  test("the ticker is the last word before a USD value at the end", () => {
+    expect(label("Coinflip • (x) 1 SOL ($150)")).toBe("Coinflip (0/∞) • SOL");
+    expect(label("Coinflip • 1 SOL ($150)")).toBe("Coinflip (0/∞) • SOL");
+    expect(label("Coinflip • ($150)")).toBe("Coinflip (0/∞)");
+  });
+
+  test("the join button shows the amount without the ticker", () => {
+    expect(joinRow("Coinflip • 1 SOL ($150)")).toEqual([
+      { text: "🎮 Join • 1 ($150)", callback_data: "join_Game1" },
+    ]);
+    expect(joinRow("Coinflip • 5 $WIF")?.[0]?.text).toBe("🎮 Join • 5");
+    expect(joinRow("Coinflip • 10   ($1) BONK")?.[0]?.text).toBe("🎮 Join • 10 ($1)");
+    expect(joinRow("Coinflip • ($150)")?.[0]?.text).toBe("🎮 Join • ($150)");
+    expect(joinRow("Coinflip")?.[0]?.text).toBe("🎮 Join");
   });
 });

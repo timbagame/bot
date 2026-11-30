@@ -93,6 +93,12 @@ describe("/withdraw", () => {
     expect(lastText()).toBe("Invalid wallet address. Please provide a valid Solana address.");
   });
 
+  test("/wh is a short name for /withdraw", async () => {
+    await sendText("/wh", { userId: USER });
+
+    expect(lastText()).toContain("Usage: /withdraw &lt;address&gt; &lt;amount&gt;");
+  });
+
   test("all/max only works for SOL", async () => {
     await withdraw(`${recipient} all BONK`);
     expect(lastText()).toContain("`all` is only supported for SOL");

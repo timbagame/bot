@@ -471,6 +471,40 @@ describe("Game completion recovery", () => {
     expect(stubGameRecord.winner_address).toBe("RecoveredWinner");
   });
 
+  test.each([
+    ["a game the bot does not know", undefined],
+    ["a completed game", { status: "completed" }],
+  ] as const)("cleanup leaves %s alone", async (_name, record) => {
+    const gameAddress = await createTestGameAddress();
+    const gameDb = botModule.__test_getGameDatabase();
+    const gameDbAny = gameDb as unknown as {
+      getGame: (address: string) => unknown;
+      completeGame: (address: string) => void;
+    };
+    const originalGetGame = gameDbAny.getGame;
+    const originalCompleteGame = gameDbAny.completeGame;
+    const completed: string[] = [];
+    const historyCalls: string[] = [];
+    gameDbAny.getGame = (address) => (address === gameAddress ? record : originalGetGame(address));
+    gameDbAny.completeGame = (address) => {
+      completed.push(address);
+    };
+    botModule.__test_setCompletionHistoryFetcher(async (address: string) => {
+      historyCalls.push(address);
+      return null;
+    });
+
+    try {
+      await botModule.__test_cleanupOrphanedGame(gameAddress);
+    } finally {
+      gameDbAny.getGame = originalGetGame;
+      gameDbAny.completeGame = originalCompleteGame;
+    }
+
+    expect(historyCalls).toEqual([]);
+    expect(completed).toEqual([]);
+  });
+
   test("cleanup skips when completion is already running", async () => {
     const gameAddress = await createTestGameAddress();
     const gameDb = botModule.__test_getGameDatabase();

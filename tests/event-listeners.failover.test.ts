@@ -266,6 +266,63 @@ describe("program event listener management", () => {
     expect(addCalls).toEqual([]);
   });
 
+  test("without a program client the registered handles are kept", async () => {
+    await __test_registerProgramEventListeners();
+    __test_setProgram(undefined);
+
+    expect(await __test_unregisterProgramEventListeners()).toBe(true);
+
+    expect(removeCalls).toEqual([]);
+    expect(__test_getProgramEventListenerState()).toMatchObject({
+      gameCreatedListenerId: 1,
+      playerRefundedListenerId: 4,
+      programEventListenersReady: true,
+    });
+  });
+
+  test("a listener that cannot be removed is retried after 200 ms and 400 ms, then reported", async () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+    const delays: number[] = [];
+    try {
+      await __test_registerProgramEventListeners();
+      __test_setSleepImplementation(async (ms) => {
+        delays.push(ms);
+      });
+      let failing = true;
+      __test_setProgram({
+        addEventListener: async () => nextListenerId++,
+        removeEventListener: async (id: number) => {
+          if (id === 1 && failing) throw new Error("remove failed");
+        },
+      } as any);
+
+      expect(await __test_unregisterProgramEventListeners()).toBe(false);
+
+      expect(delays).toEqual([200, 400]);
+      expect(warnSpy.mock.calls.at(-1)).toEqual([
+        "⚠️ One or more program event listeners could not be removed; aborting re-registration to prevent duplicate subscriptions.",
+      ]);
+      failing = false;
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  test("removing every listener does not warn", async () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await __test_registerProgramEventListeners();
+
+      expect(await __test_unregisterProgramEventListeners()).toBe(true);
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   test("endpoint changes are ignored until listeners are registered", async () => {
     const callbacks = captureRpcListener();
     __test_attachRpcEndpointFailoverHandler();
