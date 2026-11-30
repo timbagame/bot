@@ -3053,10 +3053,8 @@ export class GameManager {
 
     const amountLamports = typeof amount === "bigint" ? amount : BigInt(Math.trunc(amount));
 
-    const coerceProvidedTotal =
-      providedTotalPot !== undefined && providedTotalPot !== null
-        ? coerceLamportValue(providedTotalPot)
-        : null;
+    // A missing total coerces to null.
+    const coerceProvidedTotal = coerceLamportValue(providedTotalPot);
 
     const gameStats = isCompleted
       ? await this.getCompletedGameStats(gamePda, amountLamports, coerceProvidedTotal ?? undefined)
