@@ -446,6 +446,35 @@ describe("respondWithMenu", () => {
     }
   });
 
+  test("explicit text edit errors log why before the next target is tried", async () => {
+    const textError = Object.assign(new Error("forbidden"), {
+      description: "Bad Request: message can't be edited",
+    });
+    const ctx = makeCtx({
+      api: {
+        editMessageText: async () => {
+          throw textError;
+        },
+      },
+    });
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await respondWithMenu(ctx, basePayload, {
+        targetChatId: 777,
+        targetMessageId: 888,
+        logLabel: "menu",
+      });
+
+      expect(result).toEqual({ messageId: 99, chatId: 42, respondedWithReply: false });
+      expect(warnSpy).toHaveBeenCalledWith(
+        "menu: editMessageText failed for explicit target, replying instead:",
+        textError,
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   test("explicit caption edits fall through to text edits when the message has no caption", async () => {
     const captionError: any = new Error("no caption");
     captionError.description = "Bad Request: there is no caption in the message to edit";
