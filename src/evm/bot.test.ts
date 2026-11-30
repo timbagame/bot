@@ -842,6 +842,14 @@ describe("EVM game commands", () => {
     });
   });
 
+  test("a coinflip without a token reads the player count right after the amount", async () => {
+    useEvm();
+    h.store.setToken("1", usdcAddress);
+    await h.text("/cf 2 7");
+    const body = JSON.parse(itemAt(h.store.pending(), 0).body);
+    expect(body).toMatchObject({ token: usdcAddress, gameType: 0, maxPlayers: 7 });
+  });
+
   test("accepts two-digit giveaway limits while an unrelated wallet is busy", async () => {
     useEvm();
     h.store.add({

@@ -456,7 +456,10 @@ export function registerEvmBot(
           return;
         }
         const inferred = inferMaxPlayers(
-          [command, amountText, ...(symbol ? [symbol] : []), ...(playersText ? [playersText] : [])],
+          // args never holds an empty string, so dropping undefined drops exactly the missing parts.
+          [command, amountText, symbol, playersText].filter(
+            (arg): arg is string => arg !== undefined,
+          ),
           1,
           Boolean(symbol),
           settings.maxPlayers,
