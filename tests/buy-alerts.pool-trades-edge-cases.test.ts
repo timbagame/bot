@@ -172,6 +172,36 @@ describe("pool trade poller", () => {
     ]);
   });
 
+  test("reports a discovery error without fetching trades and retries on the next poll", async () => {
+    const failure = new Error("pool index unavailable");
+    let unavailable = true;
+    const errors: unknown[] = [];
+    const requests: string[] = [];
+    const poller = track(
+      createPoolTradePoller({
+        ...base,
+        onError: (error) => errors.push(error),
+        fetchPoolStats: async () => {
+          if (unavailable) throw failure;
+          return [pool("recovered")];
+        },
+        fetchTrades: async (pair) => {
+          requests.push(pair);
+          return { data: [] };
+        },
+      }),
+    );
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(errors).toEqual([failure, failure]);
+    expect(requests).toEqual([]);
+
+    unavailable = false;
+    await poller.pollNow();
+    expect(errors).toEqual([failure, failure]);
+    expect(requests).toEqual(["recovered"]);
+  });
+
   test.each([
     ["removed", false],
     ["re-added", true],

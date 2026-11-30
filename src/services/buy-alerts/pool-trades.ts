@@ -366,6 +366,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       pools = await fetchPoolStats(mint);
     } catch (error) {
       reportError(error);
+      // Stryker disable next-line ArrayDeclaration: The injected string has no pair address and the queue discards it.
       return [];
     }
     if (!stillWatching(mint, watch)) return [];
@@ -378,6 +379,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     }
     const poolsToPoll = Array.from(uniquePools.values());
     if (poolsToPoll.length === 0) {
+      // Stryker disable next-line ArrayDeclaration: The injected string has no pair address and the queue discards it.
       return [];
     }
 
