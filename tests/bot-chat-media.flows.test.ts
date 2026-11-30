@@ -166,7 +166,7 @@ describe("media replies for chat defaults", () => {
     });
   });
 
-  test("files sent as documents are rejected and the prompt closes", async () => {
+  test("files sent as documents are rejected and the prompt takes the next media", async () => {
     prompt("video_coinflip");
 
     await sendMedia(documentMessage, { replyTo: PROMPT });
@@ -176,7 +176,32 @@ describe("media replies for chat defaults", () => {
         "Only <b>photos</b>, <b>videos</b>, or <b>GIFs</b> sent directly are accepted.\n\n" +
         "Files sent as documents are not supported.",
     );
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ setting: "video_coinflip" });
+
+    await sendMedia(video, { replyTo: PROMPT });
+
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+      coinflip_video_id: "video-file",
+    });
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+  });
+
+  test("media with an unusable file id is refused and the prompt takes the next media", async () => {
+    prompt("video_coinflip");
+
+    await sendMedia(
+      { video: { file_id: "abc", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
+      { replyTo: PROMPT },
+    );
+
+    expectSenderOnly("❌ Invalid file ID. Please send a valid Telegram file ID.");
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ setting: "video_coinflip" });
+
+    await sendMedia(video, { replyTo: PROMPT });
+
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+      coinflip_video_id: "video-file",
+    });
   });
 
   test("replies from another member are refused", async () => {
@@ -361,6 +386,38 @@ describe("typed replies to chat default prompts", () => {
       expectRefusalOnlyToSender(typeof text === "function" ? text() : text);
     },
   );
+
+  test.each([
+    ["players", { setting: "coinflip" }, "many", "12", { coinflip_max_players: 12 }],
+    ["timeout", { setting: "timeout" }, "soon", "900", { timeout_seconds: 900 }],
+    ["join rate", { target: "join_rate_custom" }, "999", "5", { join_notifications_per_minute: 5 }],
+  ] as const)(
+    "a %s prompt takes a valid reply after an invalid one",
+    async (_name, fields, invalid, valid, saved) => {
+      promptFor(fields);
+
+      await sendReply(invalid);
+      // The refusal does not post a new menu: the prompt is still the one to reply to.
+      expect(callsTo("sendMessage")).toHaveLength(1);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeDefined();
+
+      await sendReply(valid);
+
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject(saved);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+    },
+  );
+
+  test("a minimum buy prompt takes a valid reply after an invalid one", async () => {
+    minPrompt();
+
+    await sendReply("lots");
+    await sendReply("0.5");
+
+    expect(botModule.__test_getChatDatabase().getChatBuyAlerts(CHAT)).toMatchObject({
+      min_sol_lamports: 500_000_000,
+    });
+  });
 
   test("an unknown token is answered only to the admin who typed it", async () => {
     botModule.__test_setTokenManager({

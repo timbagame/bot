@@ -9,6 +9,7 @@ import {
 import { ChatDatabase } from "../src/utils/chat-database";
 import { GameDatabase } from "../src/utils/game-database";
 import { resetTestDatabase } from "./helpers/database";
+import { PromptInputError } from "../src/utils/errors/prompt-input";
 import {
   clearAllInputSessions,
   findInputSession,
@@ -85,6 +86,16 @@ const baseTokenManager = () => {
         : null,
     getAllKnownTokens: () => [],
   } as any;
+};
+
+/** Awaits a reply the prompt must refuse, and returns the refusal text for the user. */
+const refusalOf = async (pending: Promise<unknown>): Promise<string> => {
+  const error = await pending.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof PromptInputError)) throw new Error(`Expected a refusal, got ${error}`);
+  return error.message;
 };
 
 const buildMockContext = () => {
@@ -275,10 +286,12 @@ describe("chat defaults module", () => {
       await module.handleSettingsInput(ctx, session, valid);
       expect(chatDb.getChatGameSettings(99)?.[key]).toBe(expected);
       for (const invalid of ["2.5", "2e3", "0x10", "12players", "9007199254740992"]) {
-        await module.handleSettingsInput(ctx, session, invalid);
+        expect(await refusalOf(module.handleSettingsInput(ctx, session, invalid))).toStartWith(
+          "❌",
+        );
         expect(chatDb.getChatGameSettings(99)?.[key]).toBe(expected);
       }
-      expect(errors).toHaveLength(5);
+      expect(errors).toEqual([]);
     },
   );
 
@@ -453,10 +466,9 @@ describe("chat defaults module", () => {
       setting: "token",
     } as any;
 
-    await module.handleSettingsInput(ctx as any, session, "UNKNOWN");
-
-    const errorReply = replies.find((text) => text.includes("not found"));
-    expect(errorReply).toBeDefined();
+    const errorReply = await refusalOf(module.handleSettingsInput(ctx as any, session, "UNKNOWN"));
+    expect(replies).toEqual([]);
+    expect(errorReply).toContain("not found");
     expect(errorReply).toContain("Supported tokens");
     expect(errorReply).toContain("TIMBA");
   });
@@ -1233,9 +1245,10 @@ describe("chat defaults module", () => {
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBeNull();
     expect(replies.some((text) => text.includes("Min buy set to Off"))).toBe(true);
 
-    await module.handleSettingsInput(ctx as any, session, "nope");
+    expect(await refusalOf(module.handleSettingsInput(ctx as any, session, "nope"))).toContain(
+      "Invalid amount",
+    );
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBeNull();
-    expect(replies.some((text) => text.includes("Invalid amount"))).toBe(true);
   });
 
   test("buy alert media can be set from the defaults menu", async () => {
@@ -1327,7 +1340,7 @@ describe("chat defaults module", () => {
       setting: "token",
     } as any;
 
-    await module.handleSettingsInput(ctx as any, session, "UNKNOWN");
+    await refusalOf(module.handleSettingsInput(ctx as any, session, "UNKNOWN"));
     expect(refreshed).toBe(0);
 
     await module.handleSettingsInput(ctx as any, session, "AAA");
@@ -1816,8 +1829,9 @@ describe("chat defaults menus and inputs", () => {
     const session = promptSession()!;
     expect(session).toMatchObject({ target: "buy_alerts_min_custom", chatId: 99 });
 
-    await h.module.handleSettingsInput(h.ctxFor(), session, "lots");
-    expect(h.replies.at(-1)).toStartWith("❌ Invalid amount.");
+    expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session, "lots"))).toStartWith(
+      "❌ Invalid amount.",
+    );
 
     await h.module.handleSettingsInput(h.ctxFor(), session, "0.25");
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(250_000_000);
@@ -1847,8 +1861,9 @@ describe("chat defaults menus and inputs", () => {
     await h.press("chat_defaults_set_join_rate_custom");
     expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
     const session = promptSession()!;
-    expect(await h.module.handleSettingsInput(h.ctxFor(), session, "31")).toBe(true);
-    expect(h.replies.at(-1)).toBe("❌ Invalid rate. Please enter a number between 0 and 30.");
+    expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session, "31"))).toBe(
+      "❌ Invalid rate. Please enter a number between 0 and 30.",
+    );
     await h.module.handleSettingsInput(h.ctxFor(), session, "0");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to disabled");
     await h.module.handleSettingsInput(h.ctxFor(), session, "12");
@@ -2013,8 +2028,9 @@ describe("chat defaults menus and inputs", () => {
     });
     expect(h.replies.at(-1)).toBe("✅ Buy alert GIF set.");
 
-    await h.module.handleSettingsInput(h.ctxFor(), session("video_giveaway"), "abc");
-    expect(h.replies.at(-1)).toBe("❌ Invalid file ID. Please send a valid Telegram file ID.");
+    expect(
+      await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("video_giveaway"), "abc")),
+    ).toBe("❌ Invalid file ID. Please send a valid Telegram file ID.");
   });
 
   test("replying clear resets media settings", async () => {
@@ -2042,16 +2058,18 @@ describe("chat defaults menus and inputs", () => {
     const h = setup();
     chatDb.upsertChatGameSettings(99, { giveaway_max_players: 7, timeout_seconds: 900 });
 
-    await h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "many");
-    expect(h.replies.at(-1)).toBe("❌ Invalid number. Please enter a value between 1-50.");
+    expect(
+      await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "many")),
+    ).toBe("❌ Invalid number. Please enter a value between 1-50.");
     await h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "15");
     expect(h.replies.at(-1)).toBe("✅ Default giveaway players set to 15.");
     await h.module.handleSettingsInput(h.ctxFor(), session("coinflip"), "clear");
     await h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "clear");
     expect(chatDb.getChatGameSettings(99)?.giveaway_max_players).toBeNull();
 
-    await h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "soon");
-    expect(h.replies.at(-1)).toBe("❌ Please enter a valid number of seconds.");
+    expect(
+      await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "soon")),
+    ).toBe("❌ Please enter a valid number of seconds.");
     await h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "remove");
     expect(h.replies.at(-1)).toBe("✅ Reset timeout to bot default.");
     expect(chatDb.getChatGameSettings(99)?.timeout_seconds).toBeNull();
@@ -2087,14 +2105,15 @@ describe("chat defaults menus and inputs", () => {
       chatDb.upsertChatGameSettings(99, { coinflip_max_players: 4, timeout_seconds: 900 });
 
       for (const rejected of ["please clear", "remove this"]) {
-        await h.module.handleSettingsInput(h.ctxFor(), session(setting), rejected);
+        expect(
+          await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session(setting), rejected)),
+        ).toStartWith("❌");
         expect(chatDb.getChatGameSettings(99)).toMatchObject({
           coinflip_max_players: 4,
           timeout_seconds: 900,
         });
       }
-      expect(h.replies).toHaveLength(2);
-      expect(h.replies.every((reply) => reply.includes("❌"))).toBe(true);
+      expect(h.replies).toEqual([]);
 
       await h.module.handleSettingsInput(h.ctxFor(), session(setting), "  ReMoVe  ");
       expect(chatDb.getChatGameSettings(99)).toMatchObject({
@@ -2110,9 +2129,10 @@ describe("chat defaults menus and inputs", () => {
     await h.module.handleSettingsInput(h.ctxFor(), input, "30");
     expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
     for (const rejected of ["-1", "31"]) {
-      await h.module.handleSettingsInput(h.ctxFor(), input, rejected);
+      expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), input, rejected))).toContain(
+        "Invalid rate",
+      );
       expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
-      expect(h.replies.at(-1)).toContain("Invalid rate");
     }
     await h.module.handleSettingsInput(h.ctxFor(), input, "0");
     expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(0);
@@ -2126,9 +2146,9 @@ describe("chat defaults menus and inputs", () => {
     };
     const h = setup({ tokenManager });
 
-    await h.module.handleSettingsInput(h.ctxFor(), session("token"), "nope");
-
-    const reply = h.replies.at(-1)!;
+    const reply = await refusalOf(
+      h.module.handleSettingsInput(h.ctxFor(), session("token"), "nope"),
+    );
     expect(reply).toContain('❌ Token "NOPE" not found.');
     expect(reply).toContain("• T9\n");
     expect(reply).not.toContain("T10");

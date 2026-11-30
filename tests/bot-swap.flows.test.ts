@@ -328,6 +328,36 @@ describe("custom swap inputs", () => {
   });
 });
 
+describe("refused custom swap amounts", () => {
+  const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
+
+  test.each([
+    ["SOL", "USDC"],
+    ["USDC", "SOL"],
+  ])("a %s amount the swap refuses keeps the prompt open for the next reply", async (from, to) => {
+    await at(`swap_amount_${from}_${to}_CUSTOM`);
+    const prompt = lastText();
+    const refusals: string[] = [];
+    for (const invalid of ["abc", "150%", "1e2", "999999"]) {
+      await replyToPrompt(invalid);
+      refusals.push(lastText());
+    }
+
+    expect(refusals).toEqual([
+      `❌ Invalid amount format\n\n${FORMAT}`,
+      `❌ Invalid percentage format\n\n${FORMAT}`,
+      `❌ Invalid amount format\n\n${FORMAT}`,
+      `❌ ${from === "SOL" ? "Insufficient SOL balance" : "Insufficient token balance"}\n\n${FORMAT}`,
+    ]);
+    // The prompt itself was not replaced by an error card.
+    expect(messageCalls().filter((call) => messageText(call) === prompt)).toHaveLength(1);
+    expect(prepareSwap).not.toHaveBeenCalled();
+
+    await replyToPrompt("0.5");
+    expect(lastText()).toContain("Confirm this swap?");
+  });
+});
+
 describe("swap confirmation side effects", () => {
   let chatId: number;
   let fetchSpy: ReturnType<typeof spyOn>;

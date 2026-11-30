@@ -55,6 +55,7 @@ import type {
   WrapCallbackHandler,
 } from "../utils/callback-registry";
 import { generateTransactionId } from "../utils/transaction-id";
+import { PromptInputError, refuseAmountReply } from "../utils/errors/prompt-input";
 
 type PresentSpendAmountParams = {
   amount: string;
@@ -456,17 +457,22 @@ export const createWalletTransactionsModule = (
     }
 
     const exampleAddress = await tryGetUserWalletAddress(wallet, telegramId);
-    const amountResolution = resolveSendAmountSelection({
-      token: displayToken,
-      rawAmount: amount,
-      decimals: isSol ? 9 : selectedToken!.decimals,
-      solBalance,
-      tokenBalance: selectedToken ? { balance: selectedToken.balance } : undefined,
-      exampleAddress,
-      formatSol: (lamports) => wallet.formatSolBalance(lamports),
-      formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
-      solFeeBufferLamports: getSolFeeBufferLamports(),
-    });
+    let amountResolution: SendAmountPromptResult;
+    try {
+      amountResolution = resolveSendAmountSelection({
+        token: displayToken,
+        rawAmount: amount,
+        decimals: isSol ? 9 : selectedToken!.decimals,
+        solBalance,
+        tokenBalance: selectedToken ? { balance: selectedToken.balance } : undefined,
+        exampleAddress,
+        formatSol: (lamports) => wallet.formatSolBalance(lamports),
+        formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
+        solFeeBufferLamports: getSolFeeBufferLamports(),
+      });
+    } catch (error) {
+      throw refuseAmountReply(error, "Reply to the prompt with an amount such as 0.5, 25% or max.");
+    }
 
     await persistInputPrompt({
       ctx,
@@ -496,15 +502,18 @@ export const createWalletTransactionsModule = (
     const amountDisplay =
       userState.amountDisplay ?? (amount === "max" ? `MAX ${token}` : `${amount} ${token}`);
 
+    const invalidAddress = new PromptInputError(
+      "❌ Invalid wallet address\n\nReply to the prompt with a Solana wallet address.",
+    );
     if (address.length < 30 || address.length > 50) {
-      throw new Error("Invalid wallet address format");
+      throw invalidAddress;
     }
 
     try {
       // Ensure address is a valid base58 public key before persisting state
       new PublicKey(address);
     } catch {
-      throw new Error("Invalid wallet address format");
+      throw invalidAddress;
     }
 
     let transferWarnings: string[] = [];
@@ -577,8 +586,13 @@ export const createWalletTransactionsModule = (
   ): Promise<void> => {
     const initiatorId = assertSessionOwnership(ctx, userState);
     const trimmedAmount = amount.trim();
-    // Throws unless the amount is a positive safe integer of lamports.
-    const lamportsToWrap = toRawAmount(trimmedAmount, 9);
+    let lamportsToWrap: number;
+    try {
+      // Throws unless the amount is a positive safe integer of lamports.
+      lamportsToWrap = toRawAmount(trimmedAmount, 9);
+    } catch (error) {
+      throw refuseAmountReply(error, "Reply to the prompt with a SOL amount such as 0.5 or 1.25.");
+    }
 
     const telegramId = requireTelegramId(ctx, "wrap custom amount input");
     let nativeSolBalance = 0;

@@ -44,6 +44,7 @@ import type { ChatDatabase } from "../utils/chat-database";
 import type { TokenManager } from "../utils/token-manager";
 import type { GameManager } from "../utils/game";
 import type { WrapCallbackHandler } from "../utils/callback-registry";
+import { PromptInputError } from "../utils/errors/prompt-input";
 
 const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string) => {
   const safeTicker = escapeHtml(tokenTicker);
@@ -365,11 +366,12 @@ const buildGameSettingsMenu = (
   };
 };
 
+/** Sets or clears the chat default token. Returns the refusal text for an unknown token. */
 const handleTokenChange = async (
   ctx: Context,
   tokenInput: string,
   deps: ChatDefaultsModuleDeps,
-): Promise<void> => {
+): Promise<string | undefined> => {
   // Handle 'clear' command to remove chat default token
   if (/^(clear|remove)$/i.test(tokenInput.trim())) {
     deps.getTokenManager().removeChatDefaultToken(ctx.chat!.id);
@@ -378,7 +380,7 @@ const handleTokenChange = async (
       ctx,
       "✅ Default token cleared for this chat. Using bot default token now.",
     );
-    return;
+    return undefined;
   }
 
   const tokenManager = deps.getTokenManager();
@@ -404,8 +406,7 @@ const handleTokenChange = async (
       response += "💡 Contact the bot administrator to add new tokens.";
     }
 
-    await deps.replyErrorToMessage(ctx, response);
-    return;
+    return response;
   }
 
   tokenManager.setChatDefaultToken(
@@ -420,6 +421,7 @@ const handleTokenChange = async (
     ctx,
     formatDefaultTokenSetMessage(knownToken.token_ticker, knownToken.token_mint),
   );
+  return undefined;
 };
 
 const promptForSetting = async (
@@ -523,11 +525,9 @@ const handlePlayersUpdate = async (
   // clampChatPlayers returns null for a null candidate.
   const clamped = clampChatPlayers(parsed, target, maxLimit);
   if (clamped === null) {
-    await deps.replyErrorToMessage(
-      ctx,
+    throw new PromptInputError(
       `❌ Invalid number. Please enter a value between ${minValue}-${maxLimit}.`,
     );
-    return;
   }
 
   // Only update the target field, don't touch the other one
@@ -569,8 +569,7 @@ const handleTimeoutUpdate = async (
 
   const parsed = parseDecimalInteger(input);
   if (parsed === null) {
-    await deps.replyErrorToMessage(ctx, "❌ Please enter a valid number of seconds.");
-    return;
+    throw new PromptInputError("❌ Please enter a valid number of seconds.");
   }
 
   const clamped = clampGameTimeout(parsed);
@@ -620,11 +619,7 @@ const handleVideoIdUpdate = async (
 
   const videoId = input.trim();
   if (!videoId || videoId.length < 5) {
-    await deps.replyErrorToMessage(
-      ctx,
-      "❌ Invalid file ID. Please send a valid Telegram file ID.",
-    );
-    return;
+    throw new PromptInputError("❌ Invalid file ID. Please send a valid Telegram file ID.");
   }
 
   const message = (ctx as any).message;
@@ -721,7 +716,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       return;
     }
 
-    await handleTokenChange(ctx, tokenInput, deps);
+    const refusal = await handleTokenChange(ctx, tokenInput, deps);
+    if (refusal) await deps.replyErrorToMessage(ctx, refusal);
   };
 
   deps.bot.callbackQuery(
@@ -1245,11 +1241,9 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       const parsed = parseMinSolInput(userMessage);
       if (!parsed.ok) {
-        await deps.replyErrorToMessage(
-          ctx,
+        throw new PromptInputError(
           `❌ Invalid amount. Enter a number between ${MIN_BUY_ALERT_SOL} and ${MAX_BUY_ALERT_SOL} SOL, or 0 / off.`,
         );
-        return true;
       }
 
       deps.chatDb.upsertChatBuyAlerts(chatId, {
@@ -1276,11 +1270,9 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       const rate = parseDecimalInteger(userMessage);
       if (rate === null || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
-        await deps.replyErrorToMessage(
-          ctx,
+        throw new PromptInputError(
           `❌ Invalid rate. Please enter a number between 0 and ${MAX_JOIN_NOTIFICATIONS_PER_MINUTE}.`,
         );
-        return true;
       }
 
       deps.chatDb.upsertChatGameSettings(chatId, {
@@ -1317,7 +1309,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       const videoIdInput = fileId || userMessage;
       await handleVideoIdUpdate(ctx, deps, videoIdInput, setting);
     } else if (setting === "token") {
-      await handleTokenChange(ctx, userMessage, deps);
+      const refusal = await handleTokenChange(ctx, userMessage, deps);
+      if (refusal) throw new PromptInputError(refusal);
     } else if (setting === "timeout") {
       await handleTimeoutUpdate(ctx, deps, userMessage);
     } else if (setting === "coinflip" || setting === "giveaway") {
