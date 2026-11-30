@@ -521,6 +521,7 @@ describe("EVM wallet commands", () => {
       signature: "0x12",
     });
     await h.text(`/invite ${gameId} 202`);
+    expect(invite).toHaveBeenCalledWith(gameId, "1", "202");
     expect(h.replies().at(-1)).toContain("Invitation saved for five minutes");
     expect(h.store.invitation(gameId, "202")).toEqual({
       body: JSON.stringify({ deadline: "1300", signature: "0x12" }),
@@ -529,6 +530,29 @@ describe("EVM wallet commands", () => {
     await h.text("/invite nope");
     expect(h.replies().at(-1)).toContain("Only the creator can invite");
     invite.mockRestore();
+  });
+
+  test.each([
+    ["extra prefix", `extra${gameId}`, "202"],
+    ["extra suffix", `${gameId}a`, "202"],
+    ["non-hex digits", `0x${"g".repeat(64)}`, "202"],
+    ["a short ID", `0x${"a".repeat(63)}`, "202"],
+    ["missing player", gameId, ""],
+  ] as const)("does not call the invitation service with %s", async (_label, game, player) => {
+    useEvm();
+    const invite = spyOn(h.runtime.service, "invite").mockResolvedValue({
+      deadline: "1300",
+      signature: "0x12",
+    });
+    try {
+      await h.text(`/invite ${game} ${player}`);
+      expect(invite).not.toHaveBeenCalled();
+      expect(h.replies().at(-1)).toBe(
+        "Only the creator can invite a Telegram ID to an open private game. Use /invite GAME_ID TELEGRAM_ID.",
+      );
+    } finally {
+      invite.mockRestore();
+    }
   });
 });
 
