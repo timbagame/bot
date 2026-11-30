@@ -233,6 +233,36 @@ describe("wallet menu cache guards", () => {
     expect(module.__test_getWalletSnapshotCacheKeys()).toEqual([]);
   });
 
+  test("a stale fallback is cached for the TTL and is not read again", async () => {
+    const { wallet, state } = createStubWallet({ fail: true, staleNative: 42 });
+    const module = createModule(wallet);
+    module.__test_clearWalletSnapshotCache();
+
+    const first = await module.getCachedWalletData(14n);
+    const second = await module.getCachedWalletData(14n);
+
+    expect(first).toMatchObject({ solBalance: 42, nativeSolBalance: 42, tokenBalances: [] });
+    expect(second).toBe(first);
+    expect(module.__test_getWalletSnapshotCacheKeys()).toEqual(["14:rpc"]);
+    ensureBalanceCalled(state, 1);
+  });
+
+  test("a clear during a failed fetch keeps the stale fallback out of the cache", async () => {
+    let moduleRef: ReturnType<typeof createModule> | null = null;
+    const { wallet, state } = createStubWallet({
+      fail: true,
+      staleNative: 42,
+      beforeBalance: () => moduleRef?.clearWalletCache(15n),
+    });
+    const module = createModule(wallet);
+    moduleRef = module;
+    module.__test_clearWalletSnapshotCache();
+
+    expect(await module.getCachedWalletData(15n)).toMatchObject({ solBalance: 42 });
+    expect(module.__test_getWalletSnapshotCacheKeys()).toEqual([]);
+    ensureBalanceCalled(state, 1);
+  });
+
   test("TTL expiration triggers new RPC", async () => {
     const { wallet, state } = createStubWallet();
     const module = createModule(wallet);
