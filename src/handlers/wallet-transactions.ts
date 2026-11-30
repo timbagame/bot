@@ -958,8 +958,12 @@ export const createWalletTransactionsModule = (
           },
         });
 
-        if (result) {
+        if (result.status === "success") {
           await safeAnswerCallbackQuery(ctx, `✅ Wrap ${formattedAmount} SOL submitted`);
+        } else if (result.status === "insufficient") {
+          await safeAnswerCallbackQuery(ctx, "❌ Not enough SOL");
+        } else {
+          await safeAnswerCallbackQuery(ctx, "❌ Wrap failed");
         }
       } catch (error) {
         console.error("Error in wrap confirmation:", error);

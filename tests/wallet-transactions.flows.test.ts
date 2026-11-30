@@ -350,6 +350,7 @@ describe("wrap and unwrap flows", () => {
     stub(wallet, "getBalance", async () => 1_000);
     await press(`confirm_wrap_${LAMPORTS}`, { userId: USER });
     expect(lastText()).toContain("Wrap Failed");
+    expect(answers().at(-1)).toBe("❌ Not enough SOL");
   });
 
   test.each([
@@ -392,6 +393,8 @@ describe("wrap and unwrap flows", () => {
     });
     await press(`confirm_wrap_${LAMPORTS}`, { userId: USER });
     expect(texts().at(-1)).not.toContain("rpc down");
+    // Seen on a real chain: the error message came with a "submitted" toast.
+    expect(answers().at(-1)).toBe("❌ Wrap failed");
 
     await press("confirm_wrap_abc", { userId: USER });
     expect(answers().at(-1)).toBe("❌ Wrap failed");
