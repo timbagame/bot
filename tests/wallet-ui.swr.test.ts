@@ -37,6 +37,7 @@ type Setup = {
   fresh?: () => Promise<ReturnType<typeof page>>;
   callbackData?: string;
   callbackMessage?: Record<string, unknown> | null;
+  contextCanEditCaption?: boolean;
   editText?: (...args: any[]) => Promise<unknown>;
   editCaption?: (...args: any[]) => Promise<unknown>;
   isCurrent?: () => boolean;
@@ -66,6 +67,14 @@ const run = async (setup: Setup) => {
       calls.push(["ctxEditText", ...args]);
       return true;
     },
+    ...(setup.contextCanEditCaption
+      ? {
+          editMessageCaption: async (...args: unknown[]) => {
+            calls.push(["ctxEditCaption", ...args]);
+            return true;
+          },
+        }
+      : {}),
     reply: async (...args: any[]) => {
       calls.push(["reply", ...args]);
       return { message_id: 500, chat: { id: 99 } };
@@ -292,6 +301,29 @@ describe("showWalletUI stale-while-revalidate", () => {
     const apiCalls = calls.filter(([kind]) => kind.startsWith("api")).map(([kind]) => kind);
     expect(apiCalls).toEqual(["apiEditCaption", "apiEditText"]);
   });
+
+  test.each([
+    ["photo", { photo: [{ file_id: "photo" }] }, "apiEditCaption"],
+    ["video", { video: { file_id: "video" } }, "apiEditCaption"],
+    ["animation", { animation: { file_id: "animation" } }, "apiEditCaption"],
+    ["document", { document: { file_id: "document" } }, "apiEditCaption"],
+    ["empty caption", { caption: "" }, "apiEditCaption"],
+    ["plain text", { text: "old" }, "apiEditText"],
+  ] as const)(
+    "refreshes a %s in the original message and mode",
+    async (_label, callbackMessage, mode) => {
+      const { calls } = await run({
+        cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
+        callbackMessage,
+        contextCanEditCaption: true,
+      });
+      const edits = calls
+        .filter(([kind]) => kind.startsWith("apiEdit"))
+        .map(([kind, chatId, messageId]) => [kind, chatId, messageId]);
+      expect(edits).toEqual([[mode, 99, 11]]);
+      expect(calls.some(([kind]) => kind === "reply")).toBe(false);
+    },
+  );
 
   test.each([
     ["not modified", tgError("Bad Request: message is not modified")],
