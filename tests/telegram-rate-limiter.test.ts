@@ -79,7 +79,12 @@ describe("TelegramRateLimiter", () => {
       const clock = spyOn(Date, "now").mockReturnValue(1_000);
       try {
         limiter.recordRateLimit(5, 123);
-        for (const invalid of [Infinity, NaN, 1e308]) {
+        for (const invalid of [Infinity, -Infinity, NaN, 1e308]) {
+          limiter.recordRateLimit(invalid, 123);
+          expect(limiter.getWaitTimeMs(123)).toBe(5_000);
+        }
+        // Untyped values from a provider error, as JSON gives them.
+        for (const invalid of JSON.parse('[null, false, [], "5", true]')) {
           limiter.recordRateLimit(invalid, 123);
           expect(limiter.getWaitTimeMs(123)).toBe(5_000);
         }

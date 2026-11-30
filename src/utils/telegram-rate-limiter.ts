@@ -208,7 +208,9 @@ export class TelegramRateLimiter {
    * Record a rate limit error and set the blocked period.
    */
   recordRateLimit(retryAfterSeconds: number, chatId?: number): void {
-    // retrySecondsToMilliseconds also rejects NaN and Infinity.
+    // Math.max(0, x) turns -Infinity, null, false and [] into 0, which would clear an
+    // existing block, so reject every value that is not a finite number first.
+    if (!Number.isFinite(retryAfterSeconds)) return;
     const retryAfterMs = retrySecondsToMilliseconds(Math.max(0, retryAfterSeconds));
     if (retryAfterMs === null) return;
     const blockedUntil = Date.now() + retryAfterMs;
