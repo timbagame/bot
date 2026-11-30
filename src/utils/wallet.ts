@@ -2476,25 +2476,24 @@ export class WalletManager {
             // A landed transaction leaves the recent status cache after about 150
             // blocks. Only history can tell it apart from a dropped one, so search
             // it once unless this poll already did.
-            const history = shouldUseHistory
-              ? { found: null }
-              : await fetchStatus(true).then(
-                  (found) => ({ found }),
-                  (error: unknown) => {
-                    // An unanswered search proves nothing. The next check searches again.
-                    console.warn(
-                      `⚠️ History search failed for ${signature}: ${
-                        error instanceof Error ? error.message : String(error)
-                      }`,
-                    );
-                    return null;
-                  },
-                );
-            if (history?.found) {
+            let searchFailed = false;
+            const found = shouldUseHistory
+              ? null
+              : await fetchStatus(true).catch((error: unknown) => {
+                  // An unanswered search proves nothing. The next check searches again.
+                  console.warn(
+                    `⚠️ History search failed for ${signature}: ${
+                      error instanceof Error ? error.message : String(error)
+                    }`,
+                  );
+                  searchFailed = true;
+                  return null;
+                });
+            if (found) {
               historySearchEnabled = true;
               if (hasStatusesMethod) historyEnabledAt = now - startTime;
-              if (settleStatus(history.found, Date.now() - startTime)) return;
-            } else if (history) {
+              if (settleStatus(found, Date.now() - startTime)) return;
+            } else if (!searchFailed) {
               console.error(`⛔ ${expired}`);
               throw new Error(expired);
             }

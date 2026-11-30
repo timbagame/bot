@@ -275,6 +275,9 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       // does not search it again.
       expect(lookupsAtFinalCheck).not.toBeNull();
       expect(lookups.slice(lookupsAtFinalCheck ?? 0)).toEqual([{ searchTransactionHistory: true }]);
+      expect(error.mock.calls).toContainEqual([
+        "⛔ Transaction DROPPEDLATE expired before confirmation (last valid block height 100, current 105)",
+      ]);
     } finally {
       error.mockRestore();
       log.mockRestore();

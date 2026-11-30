@@ -92,10 +92,15 @@ export const solConversionToast = (
   conversion:
     | { kind: "wrap"; status: WrapFlowResult["status"] }
     | { kind: "unwrap"; status: UnwrapFlowResult["status"] },
-): string =>
-  conversion.kind === "wrap"
-    ? SOL_CONVERSION_TOASTS.wrap[conversion.status]
-    : SOL_CONVERSION_TOASTS.unwrap[conversion.status];
+): string => {
+  // A switch with no default: an unknown kind gives no toast text, so a test sees it.
+  switch (conversion.kind) {
+    case "wrap":
+      return SOL_CONVERSION_TOASTS.wrap[conversion.status];
+    case "unwrap":
+      return SOL_CONVERSION_TOASTS.unwrap[conversion.status];
+  }
+};
 
 export type PendingTransactionValidationResult<T> =
   { status: "success"; transaction: T } | { status: "expired" } | { status: "unauthorized" };
