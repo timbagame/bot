@@ -2830,15 +2830,15 @@ export class GameDatabase extends BaseDatabase {
       // Step 2: Get GLOBAL stats for these players (no chat_id filter on games). The queries
       // bind each member id 3 times, so they read the ids in parts that stay below SQLite's
       // default limit of 32,766 variables. A player's rows depend only on that player's id.
-      const partRows = Array.from(
-        { length: Math.ceil(chatMemberIds.length / LEADERBOARD_MEMBER_ID_PART) },
-        (_, index) =>
-          this.getLeaderboardRowsForMembers(
-            chatMemberIds.slice(
-              index * LEADERBOARD_MEMBER_ID_PART,
-              (index + 1) * LEADERBOARD_MEMBER_ID_PART,
-            ),
-          ),
+      // A part starts at every LEADERBOARD_MEMBER_ID_PART-th id.
+      const partRows = chatMemberIds.flatMap((_, index) =>
+        index % LEADERBOARD_MEMBER_ID_PART === 0
+          ? [
+              this.getLeaderboardRowsForMembers(
+                chatMemberIds.slice(index, index + LEADERBOARD_MEMBER_ID_PART),
+              ),
+            ]
+          : [],
       );
       const aggregateRows = partRows.flatMap((rows) => rows.aggregateRows);
       const netAmountRows = partRows.flatMap((rows) => rows.netAmountRows);
