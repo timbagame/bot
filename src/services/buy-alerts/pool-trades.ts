@@ -333,8 +333,8 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       const event = parseGeckoPoolTrade(mint, trade, pair.dexId, pair.quoteSymbol);
       if (!event) continue;
       if (!rememberSignature(known, event.signature)) continue;
-      const tradeTimestamp = Date.parse(trade.attributes.block_timestamp ?? "");
-      // An undated trade parses to NaN, and NaN >= since is false.
+      // An undated trade parses "undefined" to NaN, and NaN >= since is false.
+      const tradeTimestamp = Date.parse(String(trade.attributes.block_timestamp));
       const occurredAfterWatchStarted = tradeTimestamp >= watch.since;
       if (!isFirstPass || occurredAfterWatchStarted) {
         emit(event);
@@ -397,7 +397,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       const targetsByMint = await Promise.all(
         mints.map(async (mint) => {
           const watch = watches.get(mint);
-          // Stryker disable next-line ConditionalExpression,ArrayDeclaration: setMints stores a watch for every mint, so this check only narrows the type.
+          // Stryker disable next-line ArrayDeclaration: setMints stores a watch for every mint, so this empty list is never returned.
           if (!watch) return [];
           return discoverMintPools(mint, watch);
         }),
@@ -410,7 +410,6 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
         if (!queuedTarget) break;
         const key = targetKey(queuedTarget.mint, queuedTarget.pairAddress);
         const target = targetByKey.get(key);
-        // Stryker disable next-line ConditionalExpression: refreshPoolQueue queues only pools with a target and setMints only removes entries, so this check only narrows the type.
         if (!target) continue;
         poolQueue.push(queuedTarget);
         await pollPool(target);

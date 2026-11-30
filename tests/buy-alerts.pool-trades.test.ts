@@ -218,6 +218,112 @@ test("pool trade poller seeds existing trades then emits only new buys", async (
   poller.stop();
 });
 
+const singlePool = (pairAddress: string) => async () => ({
+  priceUsd: 1,
+  marketCapUsd: 1,
+  priceChangeH24: 1,
+  url: null,
+  dexId: "raydium",
+  quoteSymbol: "SOL",
+  pairAddress,
+  tokenName: "TOKEN",
+});
+
+test("pool trade poller skips a trade it cannot parse and keeps the rest of the snapshot", async () => {
+  const received: string[] = [];
+  let payload: { data: unknown[] } = { data: [geckoBuy] };
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 0,
+    fetchPairStats: singlePool("pair-unparsed"),
+    fetchTrades: async () => payload,
+  });
+  poller.onTrade((event) => received.push(event.signature));
+  poller.setMints([mint]);
+  await poller.pollNow();
+
+  // Newest first: a new buy, then a sell that does not parse as a buy of this mint.
+  payload = {
+    data: [
+      { attributes: { ...geckoBuy.attributes, tx_hash: "buy-after-sell" } },
+      { attributes: { ...geckoBuy.attributes, tx_hash: "sell", to_token_address: WSOL_MINT } },
+    ],
+  };
+  await poller.pollNow();
+
+  expect(received).toEqual(["buy-after-sell"]);
+  poller.stop();
+});
+
+test("pool trade poller backs off after each malformed trades response", async () => {
+  const errors: unknown[] = [];
+  const delays: number[] = [];
+  let now = 0;
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 1_000,
+    fetchPairStats: singlePool("pair-malformed"),
+    fetchTrades: async () => ({ malformed: true }),
+    onError: (error) => errors.push(error),
+    now: () => now,
+    wait: async (delayMs) => {
+      delays.push(delayMs);
+      now += delayMs;
+    },
+  });
+
+  // setMints starts one poll, and the test adds three more.
+  poller.setMints([mint]);
+  await poller.pollNow();
+  await poller.pollNow();
+  await poller.pollNow();
+
+  // Each failure doubles the wait before the next request.
+  expect(delays).toEqual([1_000, 2_000, 4_000]);
+  expect(errors.map((error) => (error instanceof Error ? error.message : error))).toEqual(
+    Array(4).fill("GeckoTerminal trades response was malformed"),
+  );
+  poller.stop();
+});
+
+test("pool trade poller drops a response that arrives after stop", async () => {
+  const received: string[] = [];
+  let release: (payload: unknown) => void = () => {};
+  let fetches = 0;
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 0,
+    fetchPairStats: singlePool("pair-stopped"),
+    fetchTrades: () => {
+      fetches += 1;
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  poller.onTrade((event) => received.push(event.signature));
+  poller.setMints([mint]);
+  const poll = poller.pollNow();
+  for (let step = 0; step < 50 && fetches === 0; step += 1) await Promise.resolve();
+  expect(fetches).toBe(1);
+
+  poller.stop();
+  release({
+    data: [
+      {
+        attributes: {
+          ...geckoBuy.attributes,
+          tx_hash: "after-stop",
+          block_timestamp: "2100-01-01T00:00:00Z",
+        },
+      },
+    ],
+  });
+  await poll;
+
+  expect(received).toEqual([]);
+});
+
 test("rememberSignature evicts the oldest hashes once the per-mint cap is hit", () => {
   const known = new Set<string>();
   expect(rememberSignature(known, "a", 2)).toBe(true);
