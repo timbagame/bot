@@ -23,9 +23,9 @@ afterEach(() => {
 });
 
 /** What the bot answers to `text` from a new user in a private chat: method and text of each call. */
-const answerTo = async (text: string) => {
+const answerTo = async (text: string, options: { caption?: boolean } = {}) => {
   resetCalls();
-  await sendText(text, { userId: USER });
+  await sendText(text, { userId: USER, ...options });
   return calls.map((call) => ({
     method: call.method,
     text: (call.payload?.text ?? call.payload?.caption) as unknown,
@@ -48,6 +48,23 @@ describe("command aliases answer like their main command", () => {
     expect(expected.length).toBeGreaterThan(0);
     expect(await answerTo("/config BONK")).toEqual(expected);
   });
+});
+
+describe("commands sent as a photo caption", () => {
+  // A caption has no message text, so the command gets no arguments.
+  test.each(["/withdraw", "/settings", "/public"])(
+    "%s in a caption answers like the command with no arguments",
+    async (command) => {
+      const errors = () => errorSpy.mock.calls.map((call: unknown[]) => call[0]);
+      const expected = await answerTo(command);
+      const expectedErrors = errors();
+      expect(expected.length).toBeGreaterThan(0);
+
+      expect(await answerTo(command, { caption: true })).toEqual(expected);
+      // The caption logs the same errors as the text command, and no others.
+      expect(errors()).toEqual([...expectedErrors, ...expectedErrors]);
+    },
+  );
 });
 
 describe("/help", () => {

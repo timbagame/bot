@@ -241,9 +241,10 @@ bot.catch((err) => {
 // all local state together so the public feed does not treat the migrated chat
 // as a second destination for the same game.
 bot.on("message:migrate_to_chat_id", async (ctx) => {
-  const oldChatId = ctx.chat?.id;
-  const newChatId = Number((ctx.message as any)?.migrate_to_chat_id);
-  if (typeof oldChatId !== "number" || !Number.isFinite(newChatId) || newChatId === 0) {
+  // The filter makes sure the message exists, and every Telegram message has a chat.
+  const oldChatId = ctx.chat.id;
+  const newChatId = Number(ctx.message.migrate_to_chat_id);
+  if (!Number.isFinite(newChatId) || newChatId === 0) {
     return;
   }
 
@@ -1282,11 +1283,6 @@ const isPrivateChat = (ctx: Context): boolean => {
   return ctx.chat?.type === "private";
 };
 
-/**
- * Track chats that have had their first interaction
- */
-const initiatedChats = new Set<number>();
-
 type ActiveGameListing = {
   messageText: string;
   keyboard: InlineKeyboardButton[][];
@@ -1661,8 +1657,6 @@ export const __test_clampLamportsForFees = clampLamportsForFees;
 export const __test_isPrivateChat = isPrivateChat;
 export const __test_createApiContext = createApiContext;
 export const __test_validateGameTokenData = validateGameTokenData;
-export const __test_resetInitiatedChats = () => initiatedChats.clear();
-export const __test_getInitiatedChats = () => new Set(initiatedChats);
 export const __test_presentSpendAmount = presentSpendAmount;
 export const __test_buildQuickAmountKeyboard = buildQuickAmountKeyboard;
 export const __test_formatTradeConfirmationSummary = formatTradeConfirmationSummary;
@@ -3581,6 +3575,7 @@ const resolveEvmSolanaToken = async (token: string | undefined, chatId: number) 
 
 /** Hand a game command the EVM bot did not take back to the Solana handlers. */
 const dispatchSolanaGameCommand = async (ctx: Context) => {
+  // Stryker disable next-line OptionalChaining: the EVM bot passes only a rebuilt command message with text, and a split has a first item
   const command = ctx.message?.text?.split(/\s+/)[0]?.toLowerCase().split("@")[0];
   if (command === "/cf" || command === "/coinflip")
     await handleCoinflipCommand(ctx as Context & { message?: any }, createCoinflipDeps());
@@ -3610,11 +3605,9 @@ const evmRuntime = createEvmRuntime(bot);
 bot.use(caseInsensitiveCommands);
 
 const openWallet = async (ctx: Context) => {
-  if (ctx.chat?.id) {
-    initiatedChats.add(ctx.chat.id);
-  }
-
+  // Stryker disable next-line OptionalChaining: only Telegram messages are fetched, so a command always has a message
   const buyMint = parseBuyAlertStartText(ctx.message?.text);
+  // Stryker disable next-line OptionalChaining: a message always has a chat
   if (buyMint && ctx.chat?.type === "private") {
     await handleBuyAlertDeepLink(buyMint, {
       resolveSwapToken: (mint) => tokenManager.resolveSwapToken(mint),
@@ -3707,7 +3700,6 @@ registerCaseInsensitiveCommand(
   if (telegramId == null) {
     return;
   }
-  // Stryker disable next-line OptionalChaining: a command always has a message with text
   const args = ctx.message?.text?.split(" ");
 
   if (!args || args.length < 3) {
@@ -4027,7 +4019,6 @@ registerCaseInsensitiveCommand(
 )(async (ctx: Context) => {
   if (!ctx.from || !ctx.chat) return;
 
-  // Stryker disable next-line OptionalChaining: a command always has a message with text
   const args = ctx.message?.text?.split(" ");
   await chatDefaultsModule.handleDefaultCommand(ctx, args);
 });
@@ -4112,7 +4103,6 @@ const handlePublicCommand = async (ctx: Context) => {
     return;
   }
 
-  // Stryker disable next-line OptionalChaining,ArrayDeclaration: a command always has a message with text
   const args = ctx.message?.text?.trim().split(/\s+/).slice(1) ?? [];
   const filter = parsePublicGamesFilter(args);
   if (filter === null) {

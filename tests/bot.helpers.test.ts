@@ -264,17 +264,6 @@ describe("Bot helper utilities", () => {
     ).toEqual({ isValid: true });
   });
 
-  test("chat initialization helpers work correctly", async () => {
-    // Test that chat initialization helpers are accessible and work
-    botModule.__test_resetInitiatedChats();
-    expect(botModule.__test_getInitiatedChats().size).toBe(0);
-
-    // showBotInfoScreen was removed as part of cleanup
-    // This test now focuses on the remaining helper functions
-    expect(botModule.__test_resetInitiatedChats).toBeDefined();
-    expect(botModule.__test_getInitiatedChats).toBeDefined();
-  });
-
   test("presentSpendAmount handles percentage-based SOL spend", () => {
     const buffer = Math.ceil(MIN_SOL_FOR_TX * LAMPORTS_PER_SOL);
     const solBalance = buffer * 5;

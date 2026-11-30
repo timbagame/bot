@@ -44,6 +44,20 @@ describe("global error boundary", () => {
     await report(update);
     expect(errorSpy).toHaveBeenCalledWith(`Bot error while handling ${path}:`, expect.any(Error));
   });
+
+  test("logs the error the handler threw, or the whole report when it threw nothing", async () => {
+    const thrown = new Error("handler exploded");
+    const withError = new BotError(thrown, { update: { message: {} } } as any);
+    const withoutError = new BotError(undefined, { update: { message: {} } } as any);
+
+    await bot.errorHandler(withError);
+    await bot.errorHandler(withoutError);
+
+    expect(errorSpy.mock.calls).toEqual([
+      ["Bot error while handling message:", thrown],
+      ["Bot error while handling message:", withoutError],
+    ]);
+  });
 });
 
 describe("group to supergroup migration", () => {
@@ -86,6 +100,7 @@ describe("group to supergroup migration", () => {
     });
     try {
       await migrate(-11, 0);
+      await migrate(-11, "not a chat");
       expect(spy).not.toHaveBeenCalled();
 
       await migrate(-11, -1_000_000_011);
@@ -106,6 +121,17 @@ describe("username priming", () => {
     botModule.__test_setGameManager({ clearTelegramUsernames } as any);
     await sendText("hello", { userId: 4242 });
     expect(clearTelegramUsernames).toHaveBeenCalledWith("4242");
+  });
+
+  test("a username of only spaces counts as no username", async () => {
+    const clearTelegramUsernames = mock((_telegramId: string) => {});
+    const primeUsernameCache = mock(() => {});
+    botModule.__test_setGameManager({ clearTelegramUsernames, primeUsernameCache } as any);
+
+    await sendText("hello", { userId: 4244, username: "  " });
+
+    expect(clearTelegramUsernames.mock.calls).toEqual([["4244"]]);
+    expect(primeUsernameCache).not.toHaveBeenCalled();
   });
 
   test("a failed removal is logged and does not block the update", async () => {

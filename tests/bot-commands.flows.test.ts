@@ -390,6 +390,25 @@ describe("/start buy-alert deep links", () => {
     expect(lastText()).toContain("<b>To:</b> BONK");
   });
 
+  test("in a group chat the link only opens the wallet", async () => {
+    stub(wallet, "getAllWalletTokenBalances", async () => []);
+
+    await sendText("/start", { userId: USER, chatId: -USER });
+    const walletScreen = texts();
+    expect(walletScreen.length).toBeGreaterThan(0);
+    resetCalls();
+
+    await sendText(
+      `/start ${buyAlertStartPayload("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263")}`,
+      {
+        userId: USER,
+        chatId: -USER,
+      },
+    );
+
+    expect(texts()).toEqual(walletScreen);
+  });
+
   test("explains when the token cannot be bought", async () => {
     await sendText(`/start ${buyAlertStartPayload(WSOL_MINT)}`, { userId: USER });
     expect(lastText()).toBe("This token isn't available to buy here.");
@@ -438,20 +457,23 @@ describe("EVM integration hooks", () => {
   });
 
   test("dispatches game commands back to the Solana handlers", async () => {
-    const coinflip = { message: { text: "/coinflip@bot 5" } } as any;
-    const giveaway = { message: { text: "/ga 5" } } as any;
     const handled: string[] = [];
     const game = await import("../src/handlers/game");
-    const spy = spyOn(game, "handleCoinflipCommand").mockImplementation((async () => {
-      handled.push("coinflip");
+    const spy = spyOn(game, "handleCoinflipCommand").mockImplementation((async (ctx: any) => {
+      handled.push(ctx.message.text);
     }) as any);
     try {
-      await botModule.__test_dispatchSolanaGameCommand(coinflip);
+      for (const text of ["/coinflip@bot 5", "/cf 5", "/CF"]) {
+        await botModule.__test_dispatchSolanaGameCommand({ message: { text } } as any);
+      }
+      // Other game commands go to the giveaway handler, not to the coinflip one.
+      await botModule
+        .__test_dispatchSolanaGameCommand({ message: { text: "/ga 5" } } as any)
+        .catch(() => {});
     } finally {
       spy.mockRestore();
     }
-    expect(handled).toEqual(["coinflip"]);
-    await botModule.__test_dispatchSolanaGameCommand(giveaway).catch(() => {});
+    expect(handled).toEqual(["/coinflip@bot 5", "/cf 5", "/CF"]);
   });
 
   test("the EVM runtime is only created when configured", () => {
