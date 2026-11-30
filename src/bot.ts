@@ -1124,22 +1124,19 @@ const prepareTokenTradeQuote = async ({
 
   const userKeypair = await wallet.getKeyPair(telegramId);
 
-  // A SOL input reserves its own fee buffer. Any other input must leave the Jupiter minimum of SOL.
+  // Without a buffer (any other input, or an admin payer), the integrator fee helpers use the
+  // Jupiter minimum of SOL as the deficit.
   let solFeeBufferLamports: number | undefined;
-  if (shouldApplySolFeeBuffer) {
-    solFeeBufferLamports = await resolveSolInputFeeBufferLamports(
-      userKeypair.publicKey,
-      snapshot.solBalance,
-    );
-  } else if (!inputIsSol) {
-    solFeeBufferLamports = JUPITER_MIN_SOL_BALANCE_LAMPORTS;
-  }
-
   let gaslessOverride: ReturnType<typeof presentSpendAmount> | null = null;
   let gaslessInsufficientMessage: string | undefined;
 
   // Only a SOL input with a fee buffer can go gasless.
   if (shouldApplySolFeeBuffer) {
+    solFeeBufferLamports = await resolveSolInputFeeBufferLamports(
+      userKeypair.publicKey,
+      snapshot.solBalance,
+    );
+
     const probe = presentSpendAmount({
       amount: amountInput,
       assetTicker: inputAsset.ticker,

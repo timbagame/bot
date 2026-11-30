@@ -480,3 +480,101 @@ describe("confirming a stored swap", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("quote fees and gas payer near the SOL minimum", () => {
+  const REFERRAL = "GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U";
+  const OPERATOR = "Operator1111111111111111111111111111111111";
+
+  beforeEach(() => {
+    stub(wallet, "getOperatorKeypair", async () => ({ publicKey: { toBase58: () => OPERATOR } }));
+    stub(wallet.getConnection(), "getBalance", async () => 5 * LAMPORTS);
+  });
+
+  const request = () => {
+    expect(prepareSwap).toHaveBeenCalledTimes(1);
+    const [params, integrator] = prepareSwap.mock.calls[0] as [{ amount: string }, unknown];
+    return { amount: params.amount, integrator };
+  };
+  const userWallet = async () => (await wallet.getKeyPair(BigInt(USER))).publicKey.toBase58();
+  const adminPayer = (referralFee: number) => ({
+    referralAccount: REFERRAL,
+    referralFee,
+    payer: OPERATOR,
+    closeAuthority: OPERATOR,
+    payerKind: "admin",
+    adminBalanceLamports: 5 * LAMPORTS,
+    adminRequiredLamports: 16_078_560,
+  });
+
+  test.each([
+    ["50%", "10000000", 110],
+    ["100%", "20000000", 105],
+  ])(
+    "a token swap into SOL with %s from a wallet short on SOL charges the admin surcharge",
+    async (amount, raw, fee) => {
+      stub(wallet, "getBalance", async () => 0.005 * LAMPORTS);
+
+      await at(`swap_amount_USDC_SOL_${amount}`);
+
+      expect(request()).toEqual({ amount: raw, integrator: adminPayer(fee) });
+    },
+  );
+
+  test("a SOL to SOL max request spends all but the user buffer and pays gas with the admin", async () => {
+    await at("swap_amount_SOL_SOL_max");
+
+    expect(request()).toEqual({ amount: "4999500000", integrator: adminPayer(121) });
+    expect(lastText()).toContain("<b>You Pay:</b> 4.9995 SOL");
+  });
+
+  test("MAX from SOL into a token keeps the user as payer", async () => {
+    stub(wallet, "getBalance", async () => 1 * LAMPORTS);
+
+    await at("swap_amount_SOL_USDC_MAX");
+
+    const payer = await userWallet();
+    expect(request()).toEqual({
+      amount: "999500000",
+      integrator: {
+        referralAccount: REFERRAL,
+        referralFee: 100,
+        payer,
+        closeAuthority: payer,
+        payerKind: "user",
+      },
+    });
+  });
+
+  test("a token to token swap from a wallet short on SOL keeps the user as payer", async () => {
+    stub(wallet, "getBalance", async () => 0.005 * LAMPORTS);
+
+    await at("swap_amount_USDC_BONK_50%");
+
+    const payer = await userWallet();
+    expect(request()).toEqual({
+      amount: "10000000",
+      integrator: {
+        referralAccount: REFERRAL,
+        referralFee: 100,
+        payer,
+        closeAuthority: payer,
+        payerKind: "user",
+      },
+    });
+  });
+
+  test("an empty quote shows a generic error and logs the pair", async () => {
+    prepareSwap.mockResolvedValue(null);
+
+    await at("swap_amount_SOL_USDC_50%");
+
+    expect(lastText()).toBe(
+      "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+    );
+    expect(buttons(lastMessage())).toEqual([{ text: "← Try Again", data: "swap_to_SOL_USDC" }]);
+    const logged = (spies[2]?.mock.calls ?? []).find(
+      (call: unknown[]) => call[0] === "Error getting swap quote:",
+    );
+    expect(String(logged?.[1])).toBe("Error: Cannot get quote for SOL → USDC");
+  });
+});
