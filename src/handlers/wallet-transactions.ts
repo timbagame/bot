@@ -3,6 +3,7 @@ import { PublicKey } from "#solana";
 
 import {
   createSolConversionUtilities,
+  solConversionToast,
   type PendingSendTransaction,
 } from "../bot/flows/sol-conversion";
 import { MIN_SOL_FOR_TX, WSOL_MINT, INPUT_TIMEOUT_HINT } from "../utils/constants";
@@ -907,13 +908,10 @@ export const createWalletTransactionsModule = (
           },
         });
 
-        if (result.status === "success") {
-          await safeAnswerCallbackQuery(ctx, "✅ WSOL unwrapped");
-        } else if (result.status === "empty") {
-          await safeAnswerCallbackQuery(ctx, "ℹ️ No WSOL to unwrap");
-        } else {
-          await safeAnswerCallbackQuery(ctx, "❌ Unwrap failed");
-        }
+        await safeAnswerCallbackQuery(
+          ctx,
+          solConversionToast({ kind: "unwrap", status: result.status }),
+        );
       } catch (error) {
         console.error("Error in unwrap confirmation:", error);
         const userFriendlyError = await formatUserFriendlyError(error, wallet);
@@ -921,7 +919,7 @@ export const createWalletTransactionsModule = (
           text: userFriendlyError,
           keyboard: createBackToWalletKeyboard(),
         });
-        await safeAnswerCallbackQuery(ctx, "❌ Unwrap failed");
+        await safeAnswerCallbackQuery(ctx, solConversionToast({ kind: "unwrap", status: "error" }));
       }
     });
 
@@ -935,7 +933,6 @@ export const createWalletTransactionsModule = (
           throw new Error("Invalid wrap amount");
         }
 
-        const formattedAmount = wallet.formatSolBalance(lamportsToWrap);
         const telegramId = await resolveTelegramIdOrRespond(ctx, "wrap confirmation");
         if (telegramId == null) {
           return;
@@ -978,13 +975,10 @@ export const createWalletTransactionsModule = (
           },
         });
 
-        if (result.status === "success") {
-          await safeAnswerCallbackQuery(ctx, `✅ Wrap ${formattedAmount} SOL submitted`);
-        } else if (result.status === "insufficient") {
-          await safeAnswerCallbackQuery(ctx, "❌ Not enough SOL");
-        } else {
-          await safeAnswerCallbackQuery(ctx, "❌ Wrap failed");
-        }
+        await safeAnswerCallbackQuery(
+          ctx,
+          solConversionToast({ kind: "wrap", status: result.status }),
+        );
       } catch (error) {
         console.error("Error in wrap confirmation:", error);
         const userFriendlyError = await formatUserFriendlyError(error, wallet);
@@ -992,7 +986,7 @@ export const createWalletTransactionsModule = (
           text: userFriendlyError,
           keyboard: createBackToWalletKeyboard(),
         });
-        await safeAnswerCallbackQuery(ctx, "❌ Wrap failed");
+        await safeAnswerCallbackQuery(ctx, solConversionToast({ kind: "wrap", status: "error" }));
       }
     });
 

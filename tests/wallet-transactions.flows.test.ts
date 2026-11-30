@@ -21,6 +21,7 @@ import {
 } from "./helpers/bot-harness";
 import * as amountModule from "../src/utils/amount";
 import { WSOL_MINT } from "../src/utils/constants";
+import { TransactionOutcomeUnknownError } from "../src/utils/wallet";
 import {
   __test_listInputSessions,
   clearAllInputSessions,
@@ -412,7 +413,7 @@ describe("wrap and unwrap flows", () => {
     expect(wraps).toHaveLength(1);
     expect(texts().some((text) => text.includes("Wrapping"))).toBe(true);
     expect(lastText()).toContain("Wrap Completed");
-    expect(answers().at(-1)).toContain("submitted");
+    expect(answers().at(-1)).toBe("✅ Wrapped SOL to WSOL");
   });
 
   test("wrapping more than the balance allows is refused", async () => {
@@ -519,7 +520,7 @@ describe("wrap and unwrap flows", () => {
       "⏳ <b>Unwrapping…</b>\n\nUnwrapping all WSOL to SOL...\n\n<i>This usually takes a few seconds.</i>",
     );
     expect(lastText()).toContain("Unwrap Completed");
-    expect(answers().at(-1)).toBe("✅ WSOL unwrapped");
+    expect(answers().at(-1)).toBe("✅ Unwrapped WSOL to SOL");
 
     stub(wallet, "unwrapSol", async () => {
       throw new Error("No WSOL account found");
@@ -533,6 +534,50 @@ describe("wrap and unwrap flows", () => {
     });
     await press("unwrap_confirm", { userId: USER });
     expect(answers().at(-1)).toBe("❌ Unwrap failed");
+  });
+
+  // Review of PR #465: a confirmation timeout said "❌ Wrap failed", and a send whose result was
+  // unknown also said "That didn't go through", but both transactions may still land.
+  test.each([
+    [
+      "a confirmation timeout",
+      "confirm",
+      "Transaction confirmation timeout after 45000ms. Transaction may still succeed - check signature SIG-SLOW",
+    ],
+    [
+      "a send with an unknown result",
+      "send",
+      "Transaction submission outcome is unknown for SIG-SLOW",
+    ],
+  ] as const)("wrap and unwrap say %s may still go through", async (_label, stage, message) => {
+    const unknown = () => new TransactionOutcomeUnknownError("SIG-SLOW", message);
+    stub(wallet, "wrapSol", async () => {
+      if (stage === "send") throw unknown();
+      return "SIG-SLOW";
+    });
+    stub(wallet, "unwrapSol", async () => {
+      if (stage === "send") throw unknown();
+      return { signature: "SIG-SLOW", amountLamports: LAMPORTS };
+    });
+    stub(wallet, "confirmTransaction", async () => {
+      throw unknown();
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const [button, toast] of [
+        [`confirm_wrap_${LAMPORTS}`, "⏳ Wrap still confirming. It may still go through."],
+        ["unwrap_confirm", "⏳ Unwrap still confirming. It may still go through."],
+      ] as const) {
+        await press(button, { userId: USER });
+        expect(answers().at(-1)).toBe(toast);
+        expect(lastText()).toBe(
+          "⏳ Still confirming\nThe network is slow, so this may still go through.\n" +
+            "Signature: SIG-SLOW\nCheck it on Solscan before you retry.",
+        );
+      }
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 

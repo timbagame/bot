@@ -88,6 +88,7 @@ import {
 import { formatAmount } from "./format-amount";
 import { isMissingAccountError } from "./account-errors";
 import { stringifyErrorDetail, transactionErrorText } from "./errors/parser";
+import { TransactionOutcomeUnknownError } from "./errors/transaction-outcome";
 import { WSOL_MINT } from "./token-registry";
 import { resolveTokenMetadata } from "./token-metadata";
 import { isMintDecimals } from "./token-decimals";
@@ -134,16 +135,7 @@ export type KeypairCacheOptions = {
 
 export type PreparedTransactionCallback = (signature: string) => void;
 
-export class TransactionOutcomeUnknownError extends Error {
-  constructor(
-    public readonly signature: string,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = "TransactionOutcomeUnknownError";
-  }
-}
+export { TransactionOutcomeUnknownError };
 
 class KeypairCache {
   private readonly cache = new Map<string, KeypairCacheEntry>();
