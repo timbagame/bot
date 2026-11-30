@@ -8,6 +8,7 @@ import {
   clearApiOverride,
   lastCall,
   lastText,
+  messageIdOf,
   overrideApiMethod,
   resetCalls,
   restoreStubs,
@@ -722,5 +723,54 @@ describe("/tip inputs that reach the handler", () => {
       text: `💸 <a href="tg://user?id=${SENDER}">User ${SENDER}</a> sent you <b>2 SOL ($300)</b>.`,
       parse_mode: "HTML",
     });
+  });
+});
+
+describe("the tip confirmation", () => {
+  const MAINNET = "https://api.mainnet-beta.solana.com";
+  const onMainnet = async (run: () => Promise<unknown>) => {
+    const original = process.env["RPC_URL"];
+    process.env["RPC_URL"] = MAINNET;
+    try {
+      await run();
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(process.env, "RPC_URL");
+      else process.env["RPC_URL"] = original;
+    }
+  };
+  const replyFrom = { id: TARGET, is_bot: false, first_name: "Target", username: "target" };
+
+  test("the progress reply becomes the confirmation, with no transaction link on mainnet", async () => {
+    await onMainnet(() => tip("/tip 2", { replyFrom }));
+
+    const progress = callsTo("sendMessage").find(
+      (call) => call.payload.text === "⏳ Tip of 2 SOL ($300) to @target…",
+    );
+    expect(progress?.payload).toMatchObject({ chat_id: CHAT, reply_to_message_id: updateId });
+    expect(lastCall("editMessageText")?.payload).toEqual({
+      chat_id: CHAT,
+      message_id: messageIdOf(progress),
+      text: "✅ Tip of 2 SOL ($300) to @target sent",
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: false },
+    });
+  });
+
+  test("a recipient who cannot get the message is logged, and the tip still counts", async () => {
+    overrideApiMethod("sendMessage", (payload) =>
+      payload.chat_id === TARGET
+        ? { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }
+        : { message_id: 77, date: 0, chat: { id: payload.chat_id, type: "supergroup" } },
+    );
+
+    await tip("/tip 2", { replyFrom });
+
+    expect(lastCall("editMessageText")?.payload.text).toBe(
+      "✅ Tip of 2 SOL ($300) to @target sent",
+    );
+    expect(warnSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Post-transaction action failed:",
+    ]);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });

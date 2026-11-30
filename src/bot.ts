@@ -3230,49 +3230,33 @@ const validateAndProcessTransaction = async (
 ): Promise<void> => {
   const { showSolscanLink = false, tokenMint, balanceLabel, onSuccess } = options ?? {};
   const playerData = await getPlayerData(telegramId, isSol ? undefined : tokenMint);
-  // Validate balance
-  const totalBalance = isSol
-    ? playerData.solBalance
-    : playerData.tokenBalance + playerData.gameBalance;
+  // Validate balance. Funds in games are not part of the wallet balance.
+  const totalBalance = isSol ? playerData.solBalance : playerData.tokenBalance;
   if (totalBalance < amount) {
     const shortageLabel = balanceLabel ?? (isSol ? "SOL" : DEFAULT_TOKEN_TICKER);
     const shortageMessage = `❌ Not enough ${shortageLabel}. Deposit more with /deposit or lower the amount.`;
     await replyEphemeralToSender(ctx, shortageMessage, {
+      // Stryker disable next-line OptionalChaining: only the /tip and /withdraw commands call this, and a command always has a message
       reply_to_message_id: ctx.message?.message_id,
     });
     return;
   }
 
-  // Process transaction with loading state
-  const processingMsg = await ctx.reply(`⏳ ${description}…`, {
-    reply_to_message_id: ctx.message?.message_id,
-  });
+  // Process transaction with loading state. The reply patch makes it answer the command.
+  const processingMsg = await ctx.reply(`⏳ ${description}…`);
 
   try {
     const txResult = await transactionFn(playerData);
-    let txString = "";
-    let overrideMessage: string | undefined;
-
-    if (typeof txResult === "string") {
-      txString = txResult.toString().trim();
-    } else if (txResult && typeof txResult === "object" && typeof txResult.signature === "string") {
-      txString = txResult.signature.trim();
-      overrideMessage = txResult.message;
-    }
-
-    // Debug: Log transaction details when creating Solscan link
-    if (showSolscanLink) {
-      console.log(
-        `🔗 Solscan link requested. txString: "${txString}", length: ${txString?.length || 0}`,
-      );
-    }
+    const { signature, message: overrideMessage } =
+      typeof txResult === "string" ? { signature: txResult, message: undefined } : txResult;
+    const txString = signature.trim();
 
     const baseMessage = `✅ ${description} sent`;
     let successMessage = overrideMessage ?? baseMessage;
 
     let disablePreview = false;
-    // Add Solscan link if requested and we have a transaction signature
-    if (showSolscanLink && txString) {
+    // Add a Solscan link if requested. An empty signature gives no link.
+    if (showSolscanLink) {
       const { message: linkMessage, solscanUrl } = buildTransactionLinkMessage({
         signature: txString,
         networkOverride: process.env["RPC_URL"],
@@ -3280,11 +3264,9 @@ const validateAndProcessTransaction = async (
         format: "html",
       });
 
-      if (solscanUrl) {
-        console.log(`🔗 Generated Solscan URL: ${solscanUrl}`);
-      }
-
+      // The link and its URL are always given together.
       if (linkMessage) {
+        console.log(`🔗 Generated Solscan URL: ${solscanUrl}`);
         successMessage += `\n\n${linkMessage}`;
         disablePreview = true;
       }

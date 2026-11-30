@@ -7,9 +7,11 @@ import { Keypair } from "#solana";
 import {
   bot,
   botModule,
+  callsTo,
   lastCall,
   lastText,
   messageCalls,
+  messageIdOf,
   messageText,
   resetCalls,
   restoreStubs,
@@ -150,20 +152,70 @@ describe("/withdraw", () => {
     expect(lastText()).toContain("✅ Withdrawal of 2 SOL sent");
   });
 
-  test("mainnet withdrawals link to the transaction on Solscan", async () => {
+  const onMainnet = async (run: () => Promise<unknown>) => {
     const original = process.env["RPC_URL"];
     process.env["RPC_URL"] = "https://api.mainnet-beta.solana.com";
-    stub(wallet, "transferSol", async () => "mainnet-sig");
     try {
-      await withdraw(`${recipient} 2 SOL`);
+      await run();
     } finally {
       if (original === undefined) Reflect.deleteProperty(process.env, "RPC_URL");
       else process.env["RPC_URL"] = original;
     }
+  };
+  const confirmation = (text: string, linked: boolean) => {
+    const progress = callsTo("sendMessage").at(0);
+    return {
+      chat_id: USER,
+      message_id: messageIdOf(progress),
+      text,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: linked },
+    };
+  };
 
-    expect(lastText()).toContain("✅ Withdrawal of 2 SOL sent");
-    expect(lastText()).toContain("🔗 View transaction");
-    expect(lastText()).toContain("mainnet-sig");
+  test("mainnet withdrawals link to the transaction on Solscan", async () => {
+    // The signature is trimmed before it goes into the link.
+    stub(wallet, "transferSol", async () => " mainnet-sig\n");
+
+    await onMainnet(() => withdraw(`${recipient} 2 SOL`));
+
+    expect(lastCall("editMessageText")?.payload).toEqual(
+      confirmation(
+        '✅ Withdrawal of 2 SOL sent\n\n<a href="https://solscan.io/tx/mainnet-sig">🔗 View transaction</a>',
+        true,
+      ),
+    );
+  });
+
+  test("a withdrawal on a network Solscan cannot show is confirmed without a link", async () => {
+    stub(wallet, "transferSol", async () => "local-sig");
+
+    const command = await withdraw(`${recipient} 2 SOL`);
+
+    expect(callsTo("sendMessage").at(0)?.payload).toMatchObject({
+      text: "⏳ Withdrawal of 2 SOL…",
+      reply_to_message_id: command,
+    });
+    expect(lastCall("editMessageText")?.payload).toEqual(
+      confirmation("✅ Withdrawal of 2 SOL sent", false),
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("a full withdrawal on mainnet shows its own message and the link", async () => {
+    stub(wallet, "withdrawAllSol", async () => ({
+      signature: " all-sig ",
+      totalLamportsSent: 4 * LAMPORTS,
+    }));
+
+    await onMainnet(() => withdraw(`${recipient} all`));
+
+    expect(lastCall("editMessageText")?.payload).toEqual(
+      confirmation(
+        '✅ <b>Withdrawal sent</b>\n\n4 SOL is on its way.\n\n<a href="https://solscan.io/tx/all-sig">🔗 View transaction</a>',
+        true,
+      ),
+    );
   });
 
   test("sends token amounts and reports shortfalls by ticker", async () => {
