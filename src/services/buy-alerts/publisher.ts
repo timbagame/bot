@@ -105,6 +105,7 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
   };
 
   const belowMinimum = (chatId: number, solAmount: number | null): boolean => {
+    // Stryker disable next-line OptionalChaining: publish calls this only after matchesMint read an enabled row for this chat in the same synchronous filter chain, so the row is never null here.
     const minLamports = deps.chatDb.getChatBuyAlerts(chatId)?.min_sol_lamports ?? 0;
     if (minLamports <= 0) {
       return false;
