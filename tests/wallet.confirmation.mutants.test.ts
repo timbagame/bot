@@ -151,6 +151,10 @@ test("a processed status from another RPC blocks the proof that the transaction 
     ]);
     // The final read's fallback, then the first read of the proof, which stops it.
     expect(requests).toHaveLength(2);
+    // A status from another RPC that is not confirmed is not a seen status for this RPC.
+    expect(error.mock.calls.map((call) => call[0])).toContainEqual(
+      expect.stringContaining("history=not-used, firstStatus=none,"),
+    );
   } finally {
     error.mockRestore();
     warn.mockRestore();
@@ -666,6 +670,10 @@ test("when no other RPC answers, the drop is not proven and nothing is resent", 
   );
   expect(result.warnings).toContain(`⚠️ No other RPC answered the history search for ${signature}`);
   expect(requests).toBe(1);
+  // An unproven drop is not a seen status, so the timeout log reports none.
+  expect(result.errors).toContainEqual(
+    expect.stringContaining("(0 polls, history=not-used, firstStatus=none,"),
+  );
 });
 
 test("an RPC that rejects every history search ends as an unknown outcome, not a hard error", async () => {
