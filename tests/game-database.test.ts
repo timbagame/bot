@@ -248,6 +248,25 @@ test("reserves each game message destination exactly once", () => {
   expect(db.getGameMessages("delivery-game")).toEqual([{ chatId: -1001, messageId: 42 }]);
 });
 
+test.each([
+  ["default age minus one millisecond", undefined, 299_999, false],
+  ["exact default age", undefined, 300_000, true],
+  ["default age plus one millisecond", undefined, 300_001, true],
+  ["exact custom age", 250, 250, true],
+  ["zero age", 0, 0, true],
+  ["negative age", -25, 0, true],
+] as const)("reserves a game message again at %s", (_label, age, elapsed, acquired) => {
+  const db = GameDatabase.getInstance();
+  db.saveGame("retry-delivery", "creator", 100, "coinflip");
+  expect(db.reserveGameMessageDelivery("retry-delivery", -1001, 1_000, age)).toEqual({
+    acquired: true,
+  });
+  expect(db.reserveGameMessageDelivery("retry-delivery", -1001, 1_000 + elapsed, age)).toEqual(
+    acquired ? { acquired: true } : { acquired: false, reason: "in-flight" },
+  );
+  expect(db.getGameMessages("retry-delivery")).toEqual([]);
+});
+
 test("persists and retries confirmed game setup records", () => {
   const db = GameDatabase.getInstance();
   db.savePendingGameCreation({
@@ -771,6 +790,26 @@ test("getGamesExpiringBefore honors excludes and fills with oldest non-expiring"
   const results = db.getGamesExpiringBefore(now + 1_000, 3, ["exp-1"]);
 
   expect(results.map((g) => g.game_address)).toEqual(["exp-2", "no-exp-1", "no-exp-2"]);
+});
+
+test("expiration pages retain exact cutoff, zero limit, and unbounded SQLite behavior", () => {
+  const db = GameDatabase.getInstance();
+  const save = (name: string, expiry?: number) =>
+    db.saveGame(name, "creator", 50, "coinflip", undefined, undefined, 2, 2, 1, 1, expiry);
+  save("before", 999);
+  save("exact", 1_000);
+  save("after", 1_001);
+  save("fallback");
+  save("completed", 998);
+  db.completeGame("completed", "winner");
+
+  const addresses = (limit: number) =>
+    db.getGamesExpiringBefore(1_000, limit).map((game) => game.game_address);
+  expect(addresses(0)).toEqual([]);
+  expect(addresses(1)).toEqual(["before"]);
+  expect(addresses(2)).toEqual(["before", "exact"]);
+  expect(addresses(3)).toEqual(["before", "exact", "fallback"]);
+  expect(addresses(-1)).toEqual(["before", "exact"]);
 });
 
 test("keeps positive and negative membership results until the exact 30-minute boundary", () => {
