@@ -6,9 +6,11 @@ import {
   lastMessage,
   lastText,
   messageCalls,
+  calls,
   press,
   resetCalls,
   restoreStubs,
+  sendText,
   stub,
   texts,
   useBotHarness,
@@ -268,5 +270,137 @@ describe("swap screens", () => {
     ]);
     expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
     expect(answers().at(-1)).toBe("✅ Swap submitted");
+  });
+});
+
+describe("swapping to a token typed by the user", () => {
+  type ResolvedSwapToken = Awaited<ReturnType<TokenManager["resolveSwapToken"]>>;
+  let resolve: (input: string) => ResolvedSwapToken;
+
+  beforeEach(() => {
+    resolve = () => null;
+    stub(botModule.__test_getTokenManager(), "resolveSwapToken", async (input: string) =>
+      resolve(input),
+    );
+  });
+
+  const bonk = (overrides: Record<string, unknown> = {}): ResolvedSwapToken => ({
+    token_mint: BONK,
+    token_ticker: "bonk",
+    decimals: 5,
+    newlyDiscovered: true,
+    ...overrides,
+  });
+
+  const openPrompt = async () => {
+    await at("swap_to_SOL_OTHER");
+    return lastMessage()?.result?.message_id as number;
+  };
+
+  const notFound = (input: string) =>
+    [
+      "❌ <b>Token Not Found</b>",
+      "",
+      `<b>Input:</b> ${input}`,
+      "",
+      "Please enter a valid token symbol or paste a contract address.",
+      "",
+      "<b>Examples:</b>",
+      "• <code>USDC</code>",
+      "• <code>EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v</code>",
+      "",
+      "<b>Contract format:</b>",
+      "• <code>F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump</code>",
+      "• <code>So11111111111111111111111111111111111111112</code>",
+      "",
+      "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>",
+    ].join("\n");
+
+  test("an unknown token explains the formats and keeps the prompt open", async () => {
+    resolve = (input) => (input === "bonk" ? bonk() : null);
+    const prompt = await openPrompt();
+    resetCalls();
+
+    await sendText("nothing<b>", { userId: USER, replyTo: prompt });
+
+    expect(texts()).toEqual([
+      [
+        "🔍 <b>Looking up token…</b>",
+        "",
+        "<b>Input:</b> nothing&lt;b&gt;",
+        "",
+        "<i>This usually takes a few seconds.</i>",
+      ].join("\n"),
+      notFound("nothing&lt;b&gt;"),
+    ]);
+    expect(messageCalls().map((call) => call.payload.parse_mode)).toEqual(["HTML", "HTML"]);
+    for (const call of messageCalls()) {
+      expect(buttons(call)).toEqual([{ text: "❌ Cancel", data: "swap_to_SOL_OTHER" }]);
+    }
+
+    resetCalls();
+    await sendText("bonk", { userId: USER, replyTo: prompt });
+    expect(lastText()).toContain("<b>To:</b> BONK");
+  });
+
+  test("a found token opens its amounts, quotes its mint, and closes the prompt", async () => {
+    resolve = (input) => (input === "bonk" ? bonk() : null);
+    const prompt = await openPrompt();
+
+    await sendText("bonk", { userId: USER, replyTo: prompt });
+
+    expect(lastText()).toBe(
+      [
+        "💱 <b>Swap Amount</b>",
+        "",
+        "<b>From:</b> SOL (5)",
+        "<b>To:</b> BONK",
+        "",
+        "<b>Select amount to swap:</b>",
+      ].join("\n"),
+    );
+    const half = buttons(lastMessage()).find((button) => button.text === "50%");
+    if (!half) throw new Error("No 50% button");
+
+    resetCalls();
+    await sendText("bonk", { userId: USER, replyTo: prompt });
+    expect(calls).toEqual([]);
+
+    prepareSwap.mockImplementation(async () =>
+      quote({ outputMint: BONK, outputAmount: "1234500", outputDecimals: 5 }),
+    );
+    await at(half.data);
+
+    expect(prepareSwap.mock.calls[0]?.[0]).toMatchObject({
+      inputMint: WSOL_MINT,
+      outputMint: BONK,
+      outputDecimals: 5,
+      outputTicker: "BONK",
+    });
+    expect(lastText()).toContain("<b>You Receive:</b> ~12.345 BONK");
+  });
+
+  test("a token with zero decimals is accepted", async () => {
+    resolve = () => bonk({ decimals: 0 });
+    await sendText("bonk", { userId: USER, replyTo: await openPrompt() });
+
+    expect(lastText()).toContain("<b>To:</b> BONK");
+  });
+
+  test.each([[-1], [Number.NaN], [Number.POSITIVE_INFINITY]])(
+    "a token with %p decimals is not offered",
+    async (decimals) => {
+      resolve = () => bonk({ decimals });
+      await sendText("bonk", { userId: USER, replyTo: await openPrompt() });
+
+      expect(lastText()).toBe(notFound("bonk"));
+    },
+  );
+
+  test("native SOL is shown as SOL", async () => {
+    resolve = () => bonk({ token_ticker: "wsol", isNativeSol: true });
+    await sendText("sol", { userId: USER, replyTo: await openPrompt() });
+
+    expect(lastText()).toContain("<b>To:</b> SOL");
   });
 });
