@@ -2637,8 +2637,9 @@ export class GameManager {
             this.setCachedUsername(cacheKey, resolved);
             return resolved;
           } catch (fetchError) {
+            // The fallback is already a remembered hint: either it came from the
+            // hints or it was remembered when it was read from the database above.
             if (fallbackCandidate) {
-              this.rememberTelegramUsername(trimmedId, fallbackCandidate);
               this.setCachedUsername(cacheKey, fallbackCandidate);
               return fallbackCandidate;
             }
