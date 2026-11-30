@@ -7432,23 +7432,11 @@ export class GameManager {
     ctx: Context,
     pending: PendingGameCreationRecord,
   ): Promise<boolean> {
-    const getGame = (this.gameDb as any)?.getGame;
-    const clearPending = (this.gameDb as any)?.clearPendingGameCreation;
-    const clearPendingIfState = (this.gameDb as any)?.clearPendingGameCreationIfState;
-    const setPendingState = (this.gameDb as any)?.setPendingGameCreationState;
-    const setPendingStateIfCurrent = (this.gameDb as any)?.setPendingGameCreationStateIfCurrent;
-    const failPreparedIfCurrent = (this.gameDb as any)?.failPreparedGameCreationIfCurrent;
-    const getPending = (this.gameDb as any)?.getPendingGameCreation;
-    const currentPending =
-      typeof getPending === "function"
-        ? getPending.call(this.gameDb, pending.game_address)
-        : pending;
-    if (!currentPending && typeof getPending === "function") return true;
-    if (currentPending) {
-      // Recovery callers receive a retry snapshot. Replace it with the
-      // authoritative row before making any expiry or lifecycle decision.
-      pending = currentPending;
-    }
+    const currentPending = this.gameDb.getPendingGameCreation(pending.game_address);
+    if (!currentPending) return true;
+    // Recovery callers receive a retry snapshot. Replace it with the
+    // authoritative row before making any expiry or lifecycle decision.
+    pending = currentPending;
     if (pending.state === "failed") {
       await this.finishCreationPlaceholder(ctx, pending, true);
       if (pending.creation_message_id)
@@ -7456,48 +7444,46 @@ export class GameManager {
       return true;
     }
 
-    const setGameOriginChat = (this.gameDb as any)?.setGameOriginChat;
     const persistOriginChat = (): void => {
-      if (typeof setGameOriginChat === "function") {
-        setGameOriginChat.call(this.gameDb, pending.game_address, pending.chat_id);
-      }
+      this.gameDb.setGameOriginChat(pending.game_address, pending.chat_id);
+    };
+    /** Removes a failed record, unless its creation message still needs the failure notice. */
+    const clearFailed = (): void => {
+      // Keep terminal notification durable until Telegram accepts it.
+      if (pending.creation_message_id) return;
+      this.gameDb.clearPendingGameCreationIfState(pending.game_address, ["failed"]);
     };
     const clearAsFailed = (error: string): boolean => {
-      const now = Date.now();
-      let transitioned = false;
-      if (typeof setPendingStateIfCurrent === "function") {
-        transitioned =
-          setPendingStateIfCurrent.call(
-            this.gameDb,
-            pending.game_address,
-            ["prepared", "submitted", "unknown"],
-            "failed",
-            {
-              error,
-              now,
-              clearSubmissionLease: true,
-              expectedSignature: pending.transaction_signature,
-            },
-          ) === true;
-      } else if (typeof setPendingState === "function") {
-        // Compatibility for focused test doubles; production uses the
-        // compare-and-set method above.
-        setPendingState.call(this.gameDb, pending.game_address, "failed", { error, now });
-        transitioned = true;
-      }
-      if (!transitioned) return false;
-      // Keep terminal notification durable until Telegram accepts it.
-      if (pending.creation_message_id) return true;
-
-      if (typeof clearPendingIfState === "function") {
-        clearPendingIfState.call(this.gameDb, pending.game_address, ["failed"]);
-      } else if (typeof clearPending === "function") {
-        clearPending.call(this.gameDb, pending.game_address);
-      }
-      return true;
+      const transitioned = this.gameDb.setPendingGameCreationStateIfCurrent(
+        pending.game_address,
+        ["prepared", "submitted", "unknown"],
+        "failed",
+        {
+          error,
+          now: Date.now(),
+          clearSubmissionLease: true,
+          expectedSignature: pending.transaction_signature,
+        },
+      );
+      if (transitioned) clearFailed();
+      return transitioned;
     };
-    const localGame =
-      typeof getGame === "function" ? getGame.call(this.gameDb, pending.game_address) : null;
+    /**
+     * Marks the creation delivered if its state is still one of `expectedStates`, then removes
+     * the record. False means another worker changed the record first.
+     */
+    const markDelivered = (expectedStates: PendingGameCreationState[]): boolean => {
+      const delivered = this.gameDb.setPendingGameCreationStateIfCurrent(
+        pending.game_address,
+        expectedStates,
+        "delivered",
+        { now: Date.now(), clearSubmissionLease: true },
+      );
+      if (delivered)
+        this.gameDb.clearPendingGameCreationIfState(pending.game_address, ["delivered"]);
+      return delivered;
+    };
+    const localGame = this.gameDb.getGame(pending.game_address);
     const localTerminal =
       localGame &&
       (String(localGame.status).toLowerCase() === "completed" ||
@@ -7508,29 +7494,8 @@ export class GameManager {
       // A locally terminal game can still be missing its Telegram card. Finish
       // that delivery before deleting the durable creation intent.
       persistOriginChat();
-      await this.deliverPendingGameCreation(ctx, pending, localGame as GameData);
-      let markedDelivered = false;
-      if (typeof setPendingStateIfCurrent === "function") {
-        markedDelivered =
-          setPendingStateIfCurrent.call(
-            this.gameDb,
-            pending.game_address,
-            ["submitted", "unknown", "confirmed", "delivered"],
-            "delivered",
-            { now: Date.now(), clearSubmissionLease: true },
-          ) === true;
-      } else if (typeof setPendingState === "function") {
-        setPendingState.call(this.gameDb, pending.game_address, "delivered", {
-          now: Date.now(),
-        });
-        markedDelivered = true;
-      }
-      if (markedDelivered && typeof clearPendingIfState === "function") {
-        clearPendingIfState.call(this.gameDb, pending.game_address, ["delivered"]);
-      } else if (markedDelivered && typeof clearPending === "function") {
-        clearPending.call(this.gameDb, pending.game_address);
-      }
-      if (!markedDelivered) {
+      await this.deliverPendingGameCreation(ctx, pending, localGame);
+      if (!markDelivered(["submitted", "unknown", "confirmed", "delivered"])) {
         throw new Error(
           "Pending game creation state changed while finalizing local delivery; keeping the current record",
         );
@@ -7540,12 +7505,10 @@ export class GameManager {
 
     const gameAccount = await this.fetchGameAccountForRecovery(pending.game_address);
     if (!gameAccount) {
-      const getTransactionOutcome = (this.wallet as any)?.getTransactionOutcome;
       let transactionOutcome: "confirmed" | "failed" | "unknown" | undefined;
-      if (typeof getTransactionOutcome === "function" && pending.transaction_signature) {
+      if (pending.transaction_signature) {
         try {
-          transactionOutcome = await getTransactionOutcome.call(
-            this.wallet,
+          transactionOutcome = await this.wallet.getTransactionOutcome(
             pending.transaction_signature,
             { requireFinalizedFailure: true },
           );
@@ -7582,28 +7545,15 @@ export class GameManager {
         // resolve as never broadcast, but only if the authoritative row is
         // still prepared at the conditional database write.
         const error = "Prepared game creation transaction expired before broadcast";
-        if (typeof failPreparedIfCurrent === "function") {
-          const resolved =
-            failPreparedIfCurrent.call(this.gameDb, pending.game_address, error, Date.now()) ===
-            true;
-          if (resolved) {
-            if (pending.creation_message_id) return true;
-            if (typeof clearPendingIfState === "function") {
-              clearPendingIfState.call(this.gameDb, pending.game_address, ["failed"]);
-            } else if (typeof clearPending === "function") {
-              clearPending.call(this.gameDb, pending.game_address);
-            }
-            return true;
-          }
-
-          const latest =
-            typeof getPending === "function"
-              ? getPending.call(this.gameDb, pending.game_address)
-              : null;
-          if (latest) pending = latest;
-        } else if (clearAsFailed(error)) {
+        if (
+          this.gameDb.failPreparedGameCreationIfCurrent(pending.game_address, error, Date.now())
+        ) {
+          clearFailed();
           return true;
         }
+
+        const latest = this.gameDb.getPendingGameCreation(pending.game_address);
+        if (latest) pending = latest;
 
         // Another worker may have admitted the submission between the read
         // and the expiry check. Retain that authoritative state.
@@ -7633,7 +7583,6 @@ export class GameManager {
         if (
           pending.transaction_blockhash &&
           pending.signed_transaction_base64 &&
-          typeof this.wallet.proveGameCreationAbsent === "function" &&
           (await this.wallet.proveGameCreationAbsent(
             {
               signature: pending.transaction_signature,
@@ -7703,26 +7652,17 @@ export class GameManager {
       );
     }
 
-    const accountAddress = (value: unknown): string =>
-      typeof (value as { toBase58?: unknown })?.toBase58 === "function"
-        ? (value as { toBase58: () => string }).toBase58()
-        : String(value ?? "");
+    // A PublicKey prints as its base58 address, and an address string stays as it is.
+    const accountAddress = (value: unknown): string => String(value ?? "");
     const accountCreator = accountAddress(gameAccount.creator);
-    const getKeyPair = (this.wallet as any)?.getKeyPair;
-    if (typeof getKeyPair === "function" && pending.creator_telegram_id) {
-      const creatorKeypair = await getKeyPair.call(
-        this.wallet,
-        BigInt(pending.creator_telegram_id),
-      );
+    if (pending.creator_telegram_id) {
+      const creatorKeypair = await this.wallet.getKeyPair(BigInt(pending.creator_telegram_id));
       if (accountCreator && !creatorKeypair.publicKey.equals(new PublicKey(accountCreator))) {
         throw new Error("Pending game creator does not match the confirmed game account");
       }
     }
     if (accountCreator && pending.creator_telegram_id) {
-      const savePlayerMapping = (this.gameDb as any)?.savePlayerMapping;
-      if (typeof savePlayerMapping === "function") {
-        savePlayerMapping.call(this.gameDb, accountCreator, pending.creator_telegram_id);
-      }
+      this.gameDb.savePlayerMapping(accountCreator, pending.creator_telegram_id);
     }
 
     const accountTokenMint = accountAddress(gameAccount.tokenMint);
@@ -7786,46 +7726,29 @@ export class GameManager {
     // evidence-bearing transition. Persist it before local hydration or
     // Telegram work so either of those failures leaves a confirmed intent for
     // the next sweep.
-    let markedConfirmed = false;
-    if (typeof setPendingStateIfCurrent === "function") {
-      markedConfirmed =
-        setPendingStateIfCurrent.call(
-          this.gameDb,
-          pending.game_address,
-          ["prepared", "submitted", "unknown", "confirmed"],
-          "confirmed",
-          { now: Date.now(), clearSubmissionLease: true },
-        ) === true;
-    } else if (typeof setPendingState === "function") {
-      setPendingState.call(this.gameDb, pending.game_address, "confirmed", { now: Date.now() });
-      markedConfirmed = true;
-    }
+    const markedConfirmed = this.gameDb.setPendingGameCreationStateIfCurrent(
+      pending.game_address,
+      ["prepared", "submitted", "unknown", "confirmed"],
+      "confirmed",
+      { now: Date.now(), clearSubmissionLease: true },
+    );
     if (!markedConfirmed) {
       throw new Error(
         "Confirmed game could not be durably marked confirmed; retaining the pending creation",
       );
     }
 
-    const setPendingChainTiming = (this.gameDb as any)?.setPendingGameCreationChainTiming;
-    if (typeof setPendingChainTiming === "function") {
-      setPendingChainTiming.call(
-        this.gameDb,
-        pending.game_address,
-        authoritativeCreatedAtMs,
-        authoritativeExpiresAtMs,
-        Date.now(),
-      );
-    }
-
-    const setGameChainTiming = (this.gameDb as any)?.setGameChainTiming;
-    if (typeof setGameChainTiming === "function") {
-      setGameChainTiming.call(
-        this.gameDb,
-        pending.game_address,
-        authoritativeCreatedAtMs,
-        authoritativeExpiresAtMs,
-      );
-    }
+    this.gameDb.setPendingGameCreationChainTiming(
+      pending.game_address,
+      authoritativeCreatedAtMs,
+      authoritativeExpiresAtMs,
+      Date.now(),
+    );
+    this.gameDb.setGameChainTiming(
+      pending.game_address,
+      authoritativeCreatedAtMs,
+      authoritativeExpiresAtMs,
+    );
 
     const hydratedGameData = await this.hydrateGameDataFromChain(pending.game_address, {
       allowExpired: true,
@@ -7861,17 +7784,13 @@ export class GameManager {
         new PublicKey(pending.game_address),
         gameAccount,
       );
-      if (cancellation && typeof cancellation === "object" && cancellation.cancelled) {
-        const completeGame = (this.gameDb as any)?.completeGame;
-        if (typeof completeGame === "function") {
-          completeGame.call(
-            this.gameDb,
-            pending.game_address,
-            "cancelled",
-            Date.now(),
-            Number(cancellation.amount) || undefined,
-          );
-        }
+      if (cancellation && cancellation.cancelled) {
+        this.gameDb.completeGame(
+          pending.game_address,
+          "cancelled",
+          Date.now(),
+          Number(cancellation.amount) || undefined,
+        );
         persistOriginChat();
         const terminalGameData: GameData = {
           ...gameData,
@@ -7880,28 +7799,7 @@ export class GameManager {
           total_amount: Number(cancellation.amount) || gameData.total_amount,
         };
         await this.deliverPendingGameCreation(ctx, pending, terminalGameData);
-        let markedDelivered = false;
-        if (typeof setPendingStateIfCurrent === "function") {
-          markedDelivered =
-            setPendingStateIfCurrent.call(
-              this.gameDb,
-              pending.game_address,
-              ["prepared", "submitted", "unknown", "confirmed", "delivered"],
-              "delivered",
-              { now: Date.now(), clearSubmissionLease: true },
-            ) === true;
-        } else if (typeof setPendingState === "function") {
-          setPendingState.call(this.gameDb, pending.game_address, "delivered", {
-            now: Date.now(),
-          });
-          markedDelivered = true;
-        }
-        if (markedDelivered && typeof clearPendingIfState === "function") {
-          clearPendingIfState.call(this.gameDb, pending.game_address, ["delivered"]);
-        } else if (markedDelivered && typeof clearPending === "function") {
-          clearPending.call(this.gameDb, pending.game_address);
-        }
-        if (!markedDelivered) {
+        if (!markDelivered(["prepared", "submitted", "unknown", "confirmed", "delivered"])) {
           throw new Error(
             "Pending game creation state changed while finalizing expired-game delivery; keeping the current record",
           );
@@ -7919,26 +7817,7 @@ export class GameManager {
     persistOriginChat();
     await this.deliverPendingGameCreation(ctx, pending, gameData);
 
-    let markedDelivered = false;
-    if (typeof setPendingStateIfCurrent === "function") {
-      markedDelivered =
-        setPendingStateIfCurrent.call(
-          this.gameDb,
-          pending.game_address,
-          ["confirmed", "delivered"],
-          "delivered",
-          { now: Date.now(), clearSubmissionLease: true },
-        ) === true;
-    } else if (typeof setPendingState === "function") {
-      setPendingState.call(this.gameDb, pending.game_address, "delivered", { now: Date.now() });
-      markedDelivered = true;
-    }
-    if (markedDelivered && typeof clearPendingIfState === "function") {
-      clearPendingIfState.call(this.gameDb, pending.game_address, ["delivered"]);
-    } else if (markedDelivered && typeof clearPending === "function") {
-      clearPending.call(this.gameDb, pending.game_address);
-    }
-    if (!markedDelivered) {
+    if (!markDelivered(["confirmed", "delivered"])) {
       throw new Error(
         "Pending game creation state changed while finalizing delivery; keeping the current record",
       );

@@ -1290,12 +1290,15 @@ describe("GameManager.createGame", () => {
     const setPendingGameCreationState = vi.fn();
     const claimPendingGameCreationSubmission = vi.fn(() => ({ acquired: true }));
     const finishPendingGameCreationSubmission = vi.fn(() => true);
+    let pendingRow: unknown = null;
     const db = {
       savePlayerMapping: () => {},
       savePendingGameCreation,
       setPendingGameCreationState,
       claimPendingGameCreationSubmission,
       finishPendingGameCreationSubmission,
+      getGame: () => null,
+      getPendingGameCreation: () => pendingRow,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
     } as any;
@@ -1391,6 +1394,7 @@ describe("GameManager.createGame", () => {
         created_at: Date.now(),
         updated_at: Date.now(),
       };
+      pendingRow = pending;
       await expect(
         gm.recoverPendingGameCreation({ chat: { id: 8200 } } as any, pending),
       ).rejects.toThrow("not available yet");
@@ -1429,17 +1433,21 @@ describe("GameManager.createGame", () => {
     });
     const program = makeProgram(wallet.connection);
     program.account.game.fetch = vi.fn(async () => gameAccount);
-    const clearPendingGameCreation = vi.fn();
+    const clearPendingGameCreationIfState = vi.fn(() => true);
     const completeGame = vi.fn();
-    const setPendingGameCreationState = vi.fn();
+    let pendingRow: unknown = null;
     const db = {
       getGame: () => null,
+      getPendingGameCreation: () => pendingRow,
       saveGame: vi.fn(),
       savePlayerMapping: vi.fn(),
       getPlayerTelegramId: () => null,
       getGameMessages: () => [],
-      clearPendingGameCreation,
-      setPendingGameCreationState,
+      clearPendingGameCreationIfState,
+      setPendingGameCreationStateIfCurrent: () => true,
+      setPendingGameCreationChainTiming: vi.fn(),
+      setGameChainTiming: vi.fn(),
+      setGameOriginChat: vi.fn(),
       completeGame,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
@@ -1478,6 +1486,7 @@ describe("GameManager.createGame", () => {
       created_at: Date.now(),
       updated_at: Date.now(),
     };
+    pendingRow = pending;
 
     try {
       await expect(
@@ -1485,7 +1494,7 @@ describe("GameManager.createGame", () => {
       ).resolves.toBe(true);
       expect(handleExpiredGame).toHaveBeenCalledWith(expect.any(PublicKey), gameAccount);
       expect(completeGame).toHaveBeenCalledWith(gameAddress, "cancelled", expect.any(Number), 100);
-      expect(clearPendingGameCreation).toHaveBeenCalledWith(gameAddress);
+      expect(clearPendingGameCreationIfState).toHaveBeenCalledWith(gameAddress, ["delivered"]);
     } finally {
       resetGM();
     }
@@ -1502,6 +1511,7 @@ describe("GameManager.createGame", () => {
     const clearPendingGameCreation = vi.fn();
     const db = {
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       clearPendingGameCreation,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
@@ -1555,6 +1565,7 @@ describe("GameManager.createGame", () => {
     program.account.game.fetch = vi.fn(async () => null);
     const db = {
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       clearPendingGameCreation,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
@@ -1620,21 +1631,26 @@ describe("GameManager.createGame", () => {
     const program = makeProgram(wallet.connection);
     program.account.game.fetch = vi.fn(async () => gameAccount);
     let state = "submitted";
-    const setPendingGameCreationState = vi.fn((_address: string, nextState: string) => {
-      state = nextState;
-    });
+    const setPendingGameCreationStateIfCurrent = vi.fn(
+      (_address: string, _from: string[], nextState: string) => {
+        state = nextState;
+        return true;
+      },
+    );
     const recordPendingGameCreationAttempt = vi.fn();
     const db = {
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       getGameMessages: () => [],
       saveGame: vi.fn(),
       savePlayerMapping: vi.fn(),
       getPlayerTelegramId: () => null,
       setPendingGameCreationChainTiming: vi.fn(),
       setGameChainTiming: vi.fn(),
-      setPendingGameCreationState,
+      setGameOriginChat: vi.fn(),
+      setPendingGameCreationStateIfCurrent,
       recordPendingGameCreationAttempt,
-      clearPendingGameCreation: vi.fn(),
+      clearPendingGameCreationIfState: vi.fn(),
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
     } as any;
@@ -1708,10 +1724,10 @@ describe("GameManager.createGame", () => {
     const setPendingGameCreationChainTiming = vi.fn();
     const setGameChainTiming = vi.fn();
     const setGameOriginChat = vi.fn();
-    const setPendingGameCreationState = vi.fn();
-    const clearPendingGameCreation = vi.fn();
+    const clearPendingGameCreationIfState = vi.fn(() => true);
     const db = {
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       getGameMessages: () => [],
       saveGame: vi.fn(),
       savePlayerMapping: vi.fn(),
@@ -1719,8 +1735,8 @@ describe("GameManager.createGame", () => {
       setPendingGameCreationChainTiming,
       setGameChainTiming,
       setGameOriginChat,
-      setPendingGameCreationState,
-      clearPendingGameCreation,
+      setPendingGameCreationStateIfCurrent: () => true,
+      clearPendingGameCreationIfState,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
     } as any;
@@ -1784,7 +1800,7 @@ describe("GameManager.createGame", () => {
       77,
       { reserveDelivery: true, winnerAddress: undefined, totalPot: undefined },
     );
-    expect(clearPendingGameCreation).toHaveBeenCalledWith(gameAddress);
+    expect(clearPendingGameCreationIfState).toHaveBeenCalledWith(gameAddress, ["delivered"]);
   });
 
   test("creates game after SOL swap refreshes cached balance", async () => {
