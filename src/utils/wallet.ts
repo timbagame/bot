@@ -33,7 +33,6 @@ import {
   asBlockhash,
   TransactionMessage,
   LAMPORTS_PER_SOL,
-  SolanaJSONRPCError,
   SystemProgram,
   SendTransactionError,
   type SendOptions,
@@ -243,7 +242,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 
@@ -327,6 +326,9 @@ type MetadataLoader = {
 // UTILITY FUNCTIONS
 // ================================
 
+/** Resolves after `ms` milliseconds. */
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 function statusConfirmationCount(value: unknown): number | bigint | null {
   return typeof value === "bigint" || typeof value === "number" ? value : null;
 }
@@ -337,14 +339,13 @@ const retryWithBackoff = async <T>(
   baseDelay: number = 1000,
 ): Promise<T> => {
   let lastError: any;
-  for (let i = 0; i < maxRetries; i++) {
+  for (const i of Array(maxRetries).keys()) {
     try {
       return await operation();
     } catch (error) {
       lastError = error;
       if (i < maxRetries - 1) {
-        const delay = baseDelay * Math.pow(2, i);
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        await wait(baseDelay * Math.pow(2, i));
       }
     }
   }
@@ -427,14 +428,8 @@ export class WalletManager {
   private async probeTransactionAfterTimeout(
     signature: string,
   ): Promise<"found" | "failed" | "missing"> {
-    const tryDelay = async () => {
-      if (this.postTimeoutProbeRetryDelayMs > 0) {
-        await this.sleep(this.postTimeoutProbeRetryDelayMs);
-      }
-    };
-
     const isRetryableProbeError = (error: unknown): boolean => {
-      const message = error instanceof Error ? error.message : String(error ?? "");
+      const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
       return (
         normalized.includes("429") ||
@@ -443,8 +438,13 @@ export class WalletManager {
         normalized.includes("timeout")
       );
     };
+    // Attempt numbers 1..max. A bounded list keeps every loop finite.
+    const probeAttempts = Array.from(
+      { length: this.postTimeoutProbeMaxAttempts },
+      (_, index) => index + 1,
+    );
 
-    for (let attempt = 1; attempt <= this.postTimeoutProbeMaxAttempts; attempt++) {
+    for (const attempt of probeAttempts) {
       try {
         const tx = await this.connection.getTransaction(signature, {
           commitment: "confirmed",
@@ -475,11 +475,11 @@ export class WalletManager {
         console.warn(
           `⚠️ getTransaction probe for ${signature} failed (attempt ${attempt}): ${message}; retrying`,
         );
-        await tryDelay();
+        await this.sleep(this.postTimeoutProbeRetryDelayMs);
       }
     }
 
-    for (let attempt = 1; attempt <= this.postTimeoutProbeMaxAttempts; attempt++) {
+    for (const attempt of probeAttempts) {
       try {
         const status = await this.connection.getSignatureStatus(signature, {
           searchTransactionHistory: true,
@@ -516,7 +516,7 @@ export class WalletManager {
         console.warn(
           `⚠️ getSignatureStatus probe for ${signature} failed (attempt ${attempt}): ${message}; retrying`,
         );
-        await tryDelay();
+        await this.sleep(this.postTimeoutProbeRetryDelayMs);
       }
     }
 
@@ -605,6 +605,7 @@ export class WalletManager {
     const now = this.currentTimeMs();
     const lastCallTime = this.lastCallTimeByKey.get(key) ?? 0;
     const timeToWait = WALLET_RATE_LIMIT_MS - (now - lastCallTime);
+    // Without a wait, record the call before any await, so a concurrent call sees it.
     if (timeToWait > 0) {
       await this.sleep(timeToWait);
     }
@@ -621,14 +622,15 @@ export class WalletManager {
   }
 
   private walletThrottleKey(address: PublicKey | string): string {
-    return `wallet:${typeof address === "string" ? address : address.toBase58()}`;
+    // PublicKey.toString() returns the base58 address.
+    return `wallet:${address.toString()}`;
   }
 
   private async sleep(ms: number): Promise<void> {
     if (ms <= 0) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await wait(ms);
   }
 
   private resolveOperatorKeypairPath(): string {
@@ -652,7 +654,7 @@ export class WalletManager {
   }
 
   private getUserCacheKey(telegramId: bigint | number | string): string {
-    return typeof telegramId === "bigint" ? telegramId.toString() : String(telegramId);
+    return String(telegramId);
   }
 
   private cloneWalletTokenBalances(balances: WalletTokenBalance[]): WalletTokenBalance[] {
@@ -683,10 +685,7 @@ export class WalletManager {
     }
   }
 
-  private async resolveTokenProgram(
-    mint: PublicKey | string,
-  ): Promise<TokenProgramDetection | null> {
-    const mintKey = typeof mint === "string" ? new PublicKey(mint) : mint;
+  private async resolveTokenProgram(mintKey: PublicKey): Promise<TokenProgramDetection | null> {
     const cacheKey = mintKey.toBase58();
     const cached = this.mintProgramCache.get(cacheKey);
     if (cached) {
@@ -726,10 +725,6 @@ export class WalletManager {
       return true;
     }
 
-    if (error instanceof SolanaJSONRPCError) {
-      return typeof error.message === "string" && error.message.includes("could not find account");
-    }
-
     if (error && typeof error === "object" && "message" in error) {
       const message = (error as { message?: unknown }).message;
       return typeof message === "string" && message.includes("could not find account");
@@ -739,7 +734,8 @@ export class WalletManager {
   }
 
   private isAtaAlreadyExistsError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    if (!(error instanceof Error) && typeof error !== "string") return false;
+    const message = error instanceof Error ? error.message : error;
     const normalized = message.toLowerCase();
     // SendTransactionError includes its program logs in the message.
     return normalized.includes("already in use") || normalized.includes("account exists");
@@ -992,16 +988,15 @@ export class WalletManager {
       );
       discoveryResult.metadataPrefetchMints.forEach((mint) => metadataPrefetchMints.add(mint));
       parsedAccounts.push(...discoveryResult.accounts);
-      if (discoveryResult.ran) {
-        for (const account of discoveryResult.accounts) {
-          scannedMints.add(account.mint);
-        }
+      // Discovery returns no accounts when it did not run.
+      for (const account of discoveryResult.accounts) {
+        scannedMints.add(account.mint);
       }
 
       const heldMints: string[] = [];
       for (const account of parsedAccounts) {
-        const lamports = this.parseLamports(account.tokenAmount.amount, account.mint);
-        if (lamports != null && lamports > 0n) {
+        const lamports = this.parseLamports(account.tokenAmount.amount, account.mint) ?? 0n;
+        if (lamports > 0n) {
           heldMints.push(account.mint);
         }
       }
