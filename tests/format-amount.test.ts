@@ -85,6 +85,27 @@ test("formatAmount rounds fractional carry when integer part is empty", () => {
   expect(formatAmount(5, 3, { maxFractionDigits: 2 })).toBe("0.01");
 });
 
+test.each([
+  [15n, 2, 1, "0.2"],
+  [-15n, 2, 1, "-0.2"],
+  [105n, 3, 2, "0.11"],
+  [-105n, 3, 2, "-0.11"],
+] as const)(
+  "formatAmount keeps a leading zero when rounding %p below one unit",
+  (raw, decimals, maxFractionDigits, expected) => {
+    expect(formatAmount(raw, decimals, { maxFractionDigits })).toBe(expected);
+  },
+);
+
+test.each([
+  ["unknown scale", 5n, NaN, "0"],
+  ["negative amount and unknown scale", -5n, NaN, "-0"],
+  ["fractional positive scale", 5n, 0.5, "0"],
+  ["fractional negative scale", -5n, -0.5, "-1"],
+] as const)("formatAmount preserves the fallback amount for %s", (_label, raw, scale, expected) => {
+  expect(formatAmount(raw, scale)).toBe(expected);
+});
+
 test("formatAmount shows tiny non-zero values with full precision by default", () => {
   expect(formatAmount(1, 9)).toBe("0.000000001");
   expect(formatAmount(5, 9)).toBe("0.000000005");
