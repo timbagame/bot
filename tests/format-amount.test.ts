@@ -270,6 +270,14 @@ test("formatCompactTokenDisplay scales to large suffixes", () => {
   expect(formatCompactTokenDisplay(1_000_000_000_000_000)).toBe("1P");
 });
 
+test.each<[string | number, string]>([
+  [1.02e40, "1.02e+22E"],
+  [-1.02e40, "-1.02e+22E"],
+  [" 1.02e+40 ", "1.02e+22E"],
+])("formatCompactTokenDisplay keeps the exponent mantissa for %p", (value, expected) => {
+  expect(formatCompactTokenDisplay(value)).toBe(expected);
+});
+
 test.each<[number | string, string]>([
   [999, "999"],
   [1_000, "1k"],
