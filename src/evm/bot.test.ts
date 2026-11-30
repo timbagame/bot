@@ -720,6 +720,52 @@ describe("EVM game commands", () => {
     expect(h.replies().at(-1)).toContain("Insufficient TEST");
   });
 
+  test("the setup can retry creation when its balance reaches the exact stake", async () => {
+    const account = h.runtime.service.account("1").address;
+    h.balances.set(account, 0n);
+    const button = (label: string): string => {
+      const menu = h.calls.findLast(
+        (call) => call.method === "editMessageText" && call.payload.reply_markup,
+      );
+      const data: unknown = menu?.payload.reply_markup.inline_keyboard
+        .flat()
+        .find((entry: { text: string }) => entry.text === label)?.callback_data;
+      if (typeof data !== "string") throw new Error(`Missing setup button ${label}`);
+      return data;
+    };
+    await h.text("/ecf TEST");
+    await h.click(button("0.000000000000000001"));
+    await h.click(button("👥 2"));
+    const create = button("✅ Create Game");
+
+    await h.click(create);
+    expect(h.answers().at(-1)).toBe(
+      "Unable to continue. Check the amount, players and wallet balance.",
+    );
+    expect(h.store.pending()).toEqual([]);
+
+    h.balances.set(account, 1n);
+    await h.click(create);
+    expect(h.store.pending()).toHaveLength(1);
+    expect(JSON.parse(h.store.pending()[0]!.body)).toMatchObject({
+      token: tokenAddress,
+      amount: "1",
+      maxPlayers: 2,
+    });
+  });
+
+  test.each([
+    ["unknown token", "/egiveaway 1 TKN"],
+    ["too many players", "/egiveaway 1 TEST 101"],
+  ] as const)("gives the giveaway usage and creates nothing for %s", async (_case, text) => {
+    await h.text(text);
+    expect(h.replies()).toEqual([
+      "Use /ga AMOUNT [TOKEN] [PLAYERS] [private]. Check the token minimum and your wallet balance.",
+    ]);
+    expect(h.store.pending()).toEqual([]);
+    expect(h.readContract).not.toHaveBeenCalled();
+  });
+
   test("giveaways record players, visibility and the chat default token", async () => {
     useEvm();
     h.store.setToken("1", usdcAddress);
