@@ -359,9 +359,10 @@ export class FeeBudgetManager implements FeeBudgetProvider {
       }).compileToV0Message();
       const fee = await this.connection.getFeeForMessage(message);
       const rawLamports = typeof fee === "number" ? fee : (fee?.value ?? null);
-      const lamports = rawLamports === null ? null : Number(rawLamports);
+      // Number(null) is 0, which the positive check rejects like a missing fee.
+      const lamports = Number(rawLamports);
 
-      if (lamports !== null && Number.isSafeInteger(lamports) && lamports > 0) {
+      if (Number.isSafeInteger(lamports) && lamports > 0) {
         return lamports;
       }
     } catch (error) {
