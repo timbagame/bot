@@ -428,8 +428,9 @@ const getCachedTokenMetadata = async (mint: string) => {
 
   const fetchPromise = (async () => {
     try {
+      // getTokenMetadata always resolves to an object or throws.
       const metadata = await wallet.getTokenMetadata(normalizedMint);
-      if (!isMintDecimals(metadata?.decimals)) {
+      if (!isMintDecimals(metadata.decimals)) {
         throw new Error("Token metadata missing decimals");
       }
       const entry: CachedTokenMetadata = {
