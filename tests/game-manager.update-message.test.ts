@@ -511,13 +511,23 @@ describe("GameManager.updateGameMessage routing", () => {
   });
 
   const deleteGone = { description: "Bad Request: message to delete not found" };
+  const editGone = { description: "Bad Request: message to edit not found" };
   const notModified = { description: "Bad Request: message is not modified" };
-  for (const [label, failDelete, strandReplacement, originalAlreadyCleared] of [
-    ["", undefined, false, false],
-    [" (delete fails)", new Error("synthetic delete unavailable"), false, false],
-    [" (replacement already gone)", deleteGone, false, false],
-    [" (replacement stranded)", new Error("synthetic delete unavailable"), true, false],
-    [" (original keyboard already cleared)", undefined, false, true],
+  const deleteUnavailable = new Error("synthetic delete unavailable");
+  for (const [
+    label,
+    failDelete,
+    strandReplacement,
+    originalAlreadyCleared,
+    replacementRetireError,
+  ] of [
+    ["", undefined, false, false, undefined],
+    [" (delete fails)", deleteUnavailable, false, false, undefined],
+    [" (replacement already gone)", deleteGone, false, false, editGone],
+    [" (replacement removed before editing)", deleteUnavailable, false, false, editGone],
+    [" (replacement keyboard already cleared)", deleteUnavailable, false, false, notModified],
+    [" (replacement stranded)", deleteUnavailable, true, false, undefined],
+    [" (original keyboard already cleared)", undefined, false, true, undefined],
   ] as const) {
     test(`coinflip retires the replacement card when persisting it fails${label}`, async () => {
       resetGM();
@@ -548,8 +558,8 @@ describe("GameManager.updateGameMessage routing", () => {
         failRetireMessageIds: strandReplacement ? [777] : undefined,
         retireErrorsOnce: originalAlreadyCleared
           ? new Map([[46, notModified]])
-          : failDelete === deleteGone
-            ? new Map([[777, { description: "Bad Request: message to edit not found" }]])
+          : replacementRetireError
+            ? new Map([[777, replacementRetireError]])
             : undefined,
       });
       const addr = new PublicKey("11111111111111111111111111111115").toBase58();
