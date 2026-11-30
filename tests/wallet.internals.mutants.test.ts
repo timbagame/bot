@@ -197,8 +197,17 @@ test("a missing mint warning repeats only after the cooldown on the injected clo
   }
 });
 
-describe("wrapping SOL after an ATA creation race", () => {
-  const sendResults = async (firstFailure: unknown) => {
+// The WSOL account is created with CreateIdempotent, so no failure means "send the wrap again".
+describe("a failed wrap send", () => {
+  test.each([
+    [
+      "an Error that reports an existing account",
+      new Error("Allocate: account Address already in use"),
+    ],
+    ["a thrown string", "Account exists already"],
+    ["an Error", new Error("insufficient lamports")],
+    ["an empty value", undefined],
+  ])("%s is rethrown without a second send", async (_name, failure) => {
     const wallet = walletWith();
     const payer = await Keypair.generate();
     spyOn(wallet, "findOrCreateAssociatedTokenAccount").mockResolvedValue({
@@ -208,37 +217,13 @@ describe("wrapping SOL after an ATA creation race", () => {
     let sends = 0;
     spyOn(wallet, "sendAndConfirmWithResubmits").mockImplementation(async () => {
       sends++;
-      if (sends === 1) throw firstFailure;
-      if (sends > 2) throw new Error("Unexpected third wrap send");
-      return "wrap-signature";
+      throw failure;
     });
-    const result = wallet.wrapSolWithKeypair({
-      owner: payer.publicKey,
-      payer,
-      amountLamports: 1_000,
-    });
-    return { result, sends: () => sends };
-  };
 
-  test.each([
-    ["an Error", new Error("Allocate: account Address already in use")],
-    ["a thrown string", "Account exists already"],
-  ])("%s that reports an existing account sends the wrap again", async (_name, failure) => {
-    const { result, sends } = await sendResults(failure);
-
-    await expect(result).resolves.toBe("wrap-signature");
-    expect(sends()).toBe(2);
-  });
-
-  test.each([
-    ["an Error", new Error("insufficient lamports")],
-    ["an object with an ATA message", { message: "already in use" }],
-    ["an empty value", undefined],
-  ])("%s that does not report an existing account is rethrown", async (_name, failure) => {
-    const { result, sends } = await sendResults(failure);
-
-    await expect(result).rejects.toBe(failure);
-    expect(sends()).toBe(1);
+    await expect(
+      wallet.wrapSolWithKeypair({ owner: payer.publicKey, payer, amountLamports: 1_000 }),
+    ).rejects.toBe(failure);
+    expect(sends).toBe(1);
   });
 });
 

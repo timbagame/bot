@@ -726,14 +726,6 @@ export class WalletManager {
     return false;
   }
 
-  private isAtaAlreadyExistsError(error: unknown): boolean {
-    if (!(error instanceof Error) && typeof error !== "string") return false;
-    const message = error instanceof Error ? error.message : error;
-    const normalized = message.toLowerCase();
-    // SendTransactionError includes its program logs in the message.
-    return normalized.includes("already in use") || normalized.includes("account exists");
-  }
-
   // ================================
   // PUBLIC METHODS
   // ================================
@@ -1978,41 +1970,28 @@ export class WalletManager {
       throw new Error("Wrap amount must be a safe integer in lamports.");
     }
 
-    const wsolMint = new PublicKey(WSOL_MINT);
+    // The account is created with CreateIdempotent, so an account that another transaction
+    // created first does not fail the wrap.
+    const plan = await this.findOrCreateAssociatedTokenAccount(
+      owner,
+      new PublicKey(WSOL_MINT),
+      payer,
+      TOKEN_PROGRAM_ID,
+    );
 
-    const sendWrap = async (): Promise<string> => {
-      const plan = await this.findOrCreateAssociatedTokenAccount(
-        owner,
-        wsolMint,
-        payer,
-        TOKEN_PROGRAM_ID,
-      );
-
-      const transferInstructions = [
+    return await this.sendAndConfirmWithResubmits(
+      [
+        ...plan.instructions,
         SystemProgram.transfer({
           fromPubkey: payer.publicKey,
           toPubkey: plan.address,
           lamports: amountLamports,
         }),
         createSyncNativeInstruction(plan.address),
-      ];
-
-      return await this.sendAndConfirmWithResubmits(
-        [...plan.instructions, ...transferInstructions],
-        [payer],
-        { operationLabel: "Wrap SOL" },
-      );
-    };
-
-    try {
-      return await sendWrap();
-    } catch (error) {
-      if (this.isAtaAlreadyExistsError(error)) {
-        return await sendWrap();
-      }
-
-      throw error;
-    }
+      ],
+      [payer],
+      { operationLabel: "Wrap SOL" },
+    );
   }
 
   public async unwrapSolWithKeypair({
