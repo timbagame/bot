@@ -541,6 +541,15 @@ describe("createGame confirmed-account verification", () => {
     mismatch("Confirmed game account does not match the requested configuration", {
       maxTickets: 9,
     }),
+    mismatch("Confirmed game account does not match the requested configuration", {
+      gameType: { giveaway: {} },
+    }),
+    mismatch("Confirmed game account does not match the requested configuration", {
+      ticketAmount: AMOUNT + 1,
+    }),
+    mismatch("Confirmed game account does not match the requested configuration", {
+      minTickets: 3,
+    }),
     mismatch("Confirmed game timeout does not match the requested configuration", {
       timeout: 61,
     }),
@@ -567,6 +576,18 @@ describe("createGame confirmed-account verification", () => {
       expect.anything(),
       expect.objectContaining({ message }),
     );
+  });
+
+  test.each([
+    ["no timeout or visibility", { timeout: null, isPrivate: null }],
+    ["the requested timeout and visibility", { timeout: 60, isPrivate: false }],
+    ["limits stored as text", { maxTickets: "2", minTickets: "2", timeout: "60" }],
+  ])("accepts a confirmed account with %s", async (_label, account) => {
+    const db = durableDb();
+    const { gm } = await setup({ db, account });
+    const result = await create(gm);
+    expect(result.success).toBe(true);
+    expect(db.saveGame).toHaveBeenCalledTimes(1);
   });
 
   test("stores the on-chain creation timing and forwards it to the pending record", async () => {
