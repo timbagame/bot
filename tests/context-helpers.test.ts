@@ -174,6 +174,37 @@ test("safeAnswerCallbackQuery falls back to ctx.api.answerCallbackQuery when no 
   expect(answered).toBe(true);
 });
 
+test("safeAnswerCallbackQuery sends an alert only with text and showAlert", async () => {
+  const direct: unknown[][] = [];
+  const fallback: unknown[][] = [];
+  const directCtx = {
+    callbackQuery: { id: "cb-direct" },
+    answerCallbackQuery: async (...args: unknown[]) => {
+      direct.push(args);
+    },
+  };
+  const fallbackCtx = {
+    callbackQuery: { id: "cb-api" },
+    api: {
+      answerCallbackQuery: async (...args: unknown[]) => {
+        fallback.push(args);
+      },
+    },
+  };
+  for (const ctx of [directCtx, fallbackCtx]) {
+    await safeAnswerCallbackQuery(ctx, "refused", { showAlert: true });
+    await safeAnswerCallbackQuery(ctx, "done", { showAlert: false });
+    await safeAnswerCallbackQuery(ctx, "", { showAlert: true });
+  }
+
+  expect(direct).toStrictEqual([[{ text: "refused", show_alert: true }], ["done"], []]);
+  expect(fallback).toStrictEqual([
+    ["cb-api", { text: "refused", show_alert: true }],
+    ["cb-api", { text: "done" }],
+    ["cb-api", {}],
+  ]);
+});
+
 test("safeAnswerCallbackQuery exits early when callback id missing", async () => {
   let called = false;
   const ctx: any = {
