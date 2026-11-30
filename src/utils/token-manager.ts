@@ -42,6 +42,9 @@ type ResolvedTokenMetadata = {
 };
 
 type MetadataFailure = { reason: "invalid_decimals"; mint: string };
+// Each lookup gets its own sink, so lookups that overlap never share a failure.
+type MetadataFailureSink = { value: MetadataFailure | null };
+const emptyMetadataFailureSink = (): MetadataFailureSink => ({ value: null });
 
 const MAX_SUPPORTED_TOKEN_DECIMALS = 18;
 // Registry mints and the trimmed DEFAULT_TOKEN_MINT have no surrounding whitespace.
@@ -72,7 +75,6 @@ export class TokenManager {
   private knownTokensCacheVersion: number | null = null;
   private readonly knownTokensCacheTtlMs = TOKEN_MANAGER_KNOWN_CACHE_TTL_MS;
   private readonly maxSupportedDecimals = MAX_SUPPORTED_TOKEN_DECIMALS;
-  private lastMetadataFailure: { reason: "invalid_decimals"; mint: string } | null = null;
 
   private constructor(wallet: WalletManager, defaultTokenMint: string, defaultTokenTicker: string) {
     this.chatDb = ChatDatabase.getInstance();
@@ -196,15 +198,10 @@ export class TokenManager {
     }: {
       tickerHint?: string;
       metadataResolvers?: TokenMetadataResolver[];
-      metadataFailureSink?: { value: MetadataFailure | null };
+      metadataFailureSink?: MetadataFailureSink;
     } = {},
   ): Promise<ResolvedTokenMetadata | null> {
-    // The sink belongs to one call, so it keeps this call's failure when other lookups overlap
-    // and change lastMetadataFailure.
-    this.lastMetadataFailure = null;
-    if (metadataFailureSink) {
-      metadataFailureSink.value = null;
-    }
+    // Each caller passes its own empty sink.
     const builtinMetadata = getBuiltinTokenMetadataByMint(mint);
     let resolvedTicker = tickerHint?.trim().toUpperCase();
     // A hint is only a fallback, so the on-chain metadata is still read to confirm the ticker.
@@ -230,10 +227,8 @@ export class TokenManager {
     const applyDecimals = (value: number | null | undefined) => {
       const normalized = this.normalizeDecimals(value);
       if (normalized === null) {
-        const failure: MetadataFailure = { reason: "invalid_decimals", mint };
-        this.lastMetadataFailure = failure;
         if (metadataFailureSink) {
-          metadataFailureSink.value = failure;
+          metadataFailureSink.value = { reason: "invalid_decimals", mint };
         }
         return;
       }
@@ -296,7 +291,7 @@ export class TokenManager {
       return null;
     }
 
-    this.lastMetadataFailure = null;
+    // A later source gave valid decimals, so an earlier invalid value is not a failure.
     if (metadataFailureSink) {
       metadataFailureSink.value = null;
     }
@@ -329,7 +324,6 @@ export class TokenManager {
         unknownToken?: string;
       }
   > {
-    this.lastMetadataFailure = null;
     const base = await this.resolveTokenForChat(chatId);
     let resolvedTokenMint = base.tokenMint;
     let resolvedTokenTicker = base.tokenTicker;
@@ -343,10 +337,7 @@ export class TokenManager {
       const numericCandidate = /^[0-9]+(?:\.[0-9]+)?$/.test(candidate);
       if (!numericCandidate) {
         const candidateUpper = candidate.toUpperCase();
-        // Stryker disable next-line ObjectLiteral: resolveSwapToken reads a missing value as null (`?? null`), and Boolean() below reads it as no failure.
-        const metadataFailureSink: { value: MetadataFailure | null } = {
-          value: null,
-        };
+        const metadataFailureSink = emptyMetadataFailureSink();
 
         try {
           const resolvedToken = await this.resolveSwapToken(candidate, {
@@ -376,7 +367,6 @@ export class TokenManager {
               }
             }
           } else if (hadInvalidDecimals) {
-            this.lastMetadataFailure = metadataFailureSink.value;
             return {
               success: false,
               error: "unsupported_token",
@@ -427,8 +417,6 @@ export class TokenManager {
     chatId?: number,
     context: "game" | "tip" = "game",
   ): Promise<ParseAmountResult> {
-    this.lastMetadataFailure = null;
-
     const amountArg = args?.[argIndex];
     if (!amountArg) {
       return { success: false, error: "invalid_amount" };
@@ -915,8 +903,9 @@ export class TokenManager {
 
   public async autoDiscoverTokenInfo(
     tokenMint: string,
+    { metadataFailureSink }: { metadataFailureSink?: MetadataFailureSink } = {},
   ): Promise<{ ticker: string; decimals: number } | null> {
-    const metadata = await this.resolveMetadataForMint(tokenMint);
+    const metadata = await this.resolveMetadataForMint(tokenMint, { metadataFailureSink });
     if (!metadata) {
       return null;
     }
@@ -934,7 +923,7 @@ export class TokenManager {
     options: {
       allowAutoDiscover?: boolean;
       persistDiscovered?: boolean;
-      metadataFailureSink?: { value: MetadataFailure | null };
+      metadataFailureSink?: MetadataFailureSink;
     } = {},
   ): Promise<
     | (KnownToken & {
@@ -995,11 +984,12 @@ export class TokenManager {
       }) ?? getTokenByMint(normalizedMint);
 
     if (registryMint) {
+      const registryFailure = emptyMetadataFailureSink();
       const metadata = await this.resolveMetadataForMint(registryMint.mint, {
         tickerHint: registryMint.ticker,
-        metadataFailureSink,
+        metadataFailureSink: registryFailure,
       });
-      metadataFailure = metadataFailureSink?.value ?? this.lastMetadataFailure ?? metadataFailure;
+      metadataFailure = registryFailure.value ?? metadataFailure;
       if (metadataFailureSink) {
         metadataFailureSink.value = metadataFailure;
       }
@@ -1030,19 +1020,20 @@ export class TokenManager {
     }
 
     if (!allowAutoDiscover) {
-      // The sink already holds metadataFailure: it starts with it, and the registry lookup updates
-      // both with no await in between.
-      this.lastMetadataFailure = metadataFailure;
+      // The sink already holds metadataFailure: it starts with it, and the registry lookup updates both.
       return null;
     }
 
-    const discovered = await this.autoDiscoverTokenInfo(normalizedMint);
-    metadataFailure = metadataFailureSink?.value ?? this.lastMetadataFailure ?? metadataFailure;
+    const discoveryFailure = emptyMetadataFailureSink();
+    const discovered = await this.autoDiscoverTokenInfo(normalizedMint, {
+      metadataFailureSink: discoveryFailure,
+    });
+    // An earlier failure stays: the registry lookup and auto-discovery read the same mint.
+    metadataFailure = metadataFailure ?? discoveryFailure.value;
     if (metadataFailureSink) {
       metadataFailureSink.value = metadataFailure;
     }
     if (!discovered) {
-      this.lastMetadataFailure = metadataFailure;
       return null;
     }
 

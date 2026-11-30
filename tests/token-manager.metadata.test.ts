@@ -143,8 +143,10 @@ describe("autoDiscoverTokenInfo metadata resolution", () => {
       },
     });
 
-    expect(await tm.autoDiscoverTokenInfo(UNKNOWN_MINT)).toBeNull();
-    expect((tm as unknown as { lastMetadataFailure: unknown }).lastMetadataFailure).toEqual({
+    const sink: { value: { reason: "invalid_decimals"; mint: string } | null } = { value: null };
+
+    expect(await tm.autoDiscoverTokenInfo(UNKNOWN_MINT, { metadataFailureSink: sink })).toBeNull();
+    expect(sink.value).toEqual({
       reason: "invalid_decimals",
       mint: UNKNOWN_MINT,
     });
@@ -400,9 +402,6 @@ describe("resolveSwapToken edge cases", () => {
 
     expect(resolved).toBeNull();
     expect(sink.value).toEqual({ reason: "invalid_decimals", mint: TIMBA_MINT });
-    expect((tm as unknown as { lastMetadataFailure: unknown }).lastMetadataFailure).toEqual(
-      sink.value,
-    );
     expect(tm.getTokenCount()).toBe(0);
   });
 

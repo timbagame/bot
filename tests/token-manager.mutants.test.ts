@@ -615,13 +615,88 @@ describe("resolveSwapToken", () => {
       metadataFailureSink: sink,
     });
     await reached;
-    // This lookup succeeds and clears the manager's shared failure field.
+    // This lookup succeeds while the first one waits.
     expect(await tm.resolveSwapToken(USDC_MINT)).toMatchObject({ token_mint: USDC_MINT });
     failDecimals(new Error("rpc down"));
 
     expect(await first).toBeNull();
     expect(sink.value).toEqual(timbaFailure);
-    expect(tm["lastMetadataFailure"]).toEqual(timbaFailure);
+  });
+
+  // Holds the TIMBA lookups at full metadata until `release`, so a second lookup can run in
+  // between. TIMBA has no valid metadata anywhere; every other mint has 99 decimals.
+  const overlappingLookups = () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reachedGate: () => void = () => {};
+    const reached = new Promise<void>((resolve) => {
+      reachedGate = resolve;
+    });
+    const tm = makeManager({
+      getFullTokenMetadata: async (mint: string) => {
+        if (mint !== TIMBA_MINT) {
+          return full({ decimals: 99, symbol: "BAD" });
+        }
+        reachedGate();
+        await gate;
+        throw new Error("rpc down");
+      },
+      getTokenMetadata: async (mint: string) => {
+        if (mint === TIMBA_MINT) {
+          throw new Error("rpc down");
+        }
+        return { decimals: 99 };
+      },
+    });
+    return { tm, reached, release };
+  };
+
+  test("an overlapping lookup's decimals failure does not change this lookup's error", async () => {
+    const { tm, reached, release } = overlappingLookups();
+    const unknown = {
+      success: false as const,
+      error: "unknown_token" as const,
+      unknownToken: TIMBA_MINT.toUpperCase(),
+    };
+
+    const first = tm.parseAmount(["1", TIMBA_MINT], 0, undefined, "tip");
+    await reached;
+    expect(await tm.parseAmount(["1", OTHER_MINT], 0, undefined, "tip")).toEqual({
+      success: false,
+      error: "unsupported_token",
+      unknownToken: OTHER_MINT.toUpperCase(),
+    });
+    release();
+
+    expect(await first).toEqual(unknown);
+    // The same lookup alone gives the same error.
+    expect(await tm.parseAmount(["1", TIMBA_MINT], 0, undefined, "tip")).toEqual(unknown);
+  });
+
+  test("an overlapping lookup's failure does not replace the failure in the caller's sink", async () => {
+    const { tm, reached, release } = overlappingLookups();
+    const earlier: Failure = { reason: "invalid_decimals", mint: USDC_MINT };
+    const sink: { value: Failure | null } = { value: earlier };
+
+    const first = tm.resolveSwapToken(TIMBA_MINT, { metadataFailureSink: sink });
+    await reached;
+    const otherSink: { value: Failure | null } = { value: null };
+    expect(await tm.resolveSwapToken(OTHER_MINT, { metadataFailureSink: otherSink })).toBeNull();
+    expect(otherSink.value).toEqual({ reason: "invalid_decimals", mint: OTHER_MINT });
+    release();
+
+    expect(await first).toBeNull();
+    expect(sink.value).toBe(earlier);
+  });
+
+  test("leaves the caller's sink empty when auto-discovery fails without a decimals failure", async () => {
+    const tm = makeManager({ getFullTokenMetadata: rpcDown, getTokenMetadata: rpcDown });
+    const sink: { value: Failure | null } = { value: null };
+
+    expect(await tm.resolveSwapToken(UNKNOWN_MINT, { metadataFailureSink: sink })).toBeNull();
+    expect(sink.value).toBeNull();
   });
 
   test("clears the caller's sink when a later source gives valid decimals", async () => {
@@ -639,16 +714,6 @@ describe("resolveSwapToken", () => {
     expect(sink.value).toBeNull();
   });
 
-  test("records a registry decimals failure without a sink", async () => {
-    const tm = makeManager({
-      getFullTokenMetadata: async () => full({ decimals: 99, symbol: "TIMBA" }),
-      getTokenMetadata: rpcDown,
-    });
-
-    expect(await tm.resolveSwapToken(TIMBA_MINT, { allowAutoDiscover: false })).toBeNull();
-    expect(tm["lastMetadataFailure"]).toEqual(timbaFailure);
-  });
-
   test("keeps a failure already in the caller's sink after a registry lookup adds none", async () => {
     const tm = makeManager({ getFullTokenMetadata: rpcDown, getTokenMetadata: rpcDown });
     const earlier: Failure = { reason: "invalid_decimals", mint: OTHER_MINT };
@@ -661,7 +726,6 @@ describe("resolveSwapToken", () => {
       }),
     ).toBeNull();
     expect(sink.value).toBe(earlier);
-    expect(tm["lastMetadataFailure"]).toBe(earlier);
   });
 
   test("keeps the sink's earlier failure over a new one from auto-discovery", async () => {
@@ -683,7 +747,6 @@ describe("resolveSwapToken", () => {
     // The registry lookup and auto-discovery each read full metadata once.
     expect(fullCalls).toBe(2);
     expect(sink.value).toBe(earlier);
-    expect(tm["lastMetadataFailure"]).toBe(earlier);
   });
 
   test("keeps a failure already in the caller's sink when the lookup adds none", async () => {
@@ -698,6 +761,5 @@ describe("resolveSwapToken", () => {
       }),
     ).toBeNull();
     expect(sink.value).toBe(earlier);
-    expect(tm["lastMetadataFailure"]).toBe(earlier);
   });
 });
