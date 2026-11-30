@@ -366,16 +366,14 @@ export class GameDatabase extends BaseDatabase {
     expiresAtMs?: number,
     createdAtMsOverride?: number,
   ): void {
-    const normalizedTimeoutSeconds =
-      typeof timeoutSeconds === "number" && Number.isFinite(timeoutSeconds) ? timeoutSeconds : null;
-
-    const normalizedExpiresAtMs =
-      typeof expiresAtMs === "number" && Number.isFinite(expiresAtMs) ? expiresAtMs : null;
-
-    const normalizedCreatedAtMs =
-      typeof createdAtMsOverride === "number" && Number.isFinite(createdAtMsOverride)
-        ? createdAtMsOverride
-        : Date.now();
+    // Number.isFinite is false for every non-number, and Number keeps a finite number as is.
+    const normalizedTimeoutSeconds = Number.isFinite(timeoutSeconds)
+      ? Number(timeoutSeconds)
+      : null;
+    const normalizedExpiresAtMs = Number.isFinite(expiresAtMs) ? Number(expiresAtMs) : null;
+    const normalizedCreatedAtMs = Number.isFinite(createdAtMsOverride)
+      ? Number(createdAtMsOverride)
+      : Date.now();
 
     this.run(
       `INSERT INTO games (
@@ -652,7 +650,8 @@ export class GameDatabase extends BaseDatabase {
 
     const { gamesDeleted, participantsDeleted } = removeExpired();
 
-    if (gamesDeleted > 0 || participantsDeleted > 0) {
+    // Participants are deleted only together with their game, so a cleanup always deletes a game.
+    if (gamesDeleted > 0) {
       console.log(
         `🧹 Cleaned up ${gamesDeleted} games and ${participantsDeleted} participants older than ${daysOld} days`,
       );
