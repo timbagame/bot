@@ -693,6 +693,27 @@ describe("typed setup input", () => {
     expect(getGameSetupSession(oldKey)).toMatchObject({ waitingFor: "setup", players: 20 });
   });
 
+  test.each([
+    ["1", null],
+    ["2", 2],
+  ] as const)(
+    "a coinflip checks the typed player count %p against two players",
+    async (text, players) => {
+      seedSession();
+      upsertGameSetupSession(oldKey, { waitingFor: "players_input", maxPlayersLimit: 20 });
+      const { editMessageText } = await typeInto(text, undefined, false);
+      if (players === null) {
+        expect(editMessageText.mock.calls[0]?.[2]).toBe(
+          "❌ Invalid number of players. Please enter a number between 2 and 20.",
+        );
+        expect(getGameSetupSession(oldKey)).toMatchObject({ waitingFor: "players_input" });
+      } else {
+        expect(editMessageText.mock.calls[0]?.[2]).toContain("Confirm Coinflip");
+        expect(getGameSetupSession(oldKey)).toMatchObject({ waitingFor: "setup", players });
+      }
+    },
+  );
+
   test("a message without a chat uses chat 0 for the stored setup", async () => {
     upsertGameSetupSession(`0_${OLD}`, {
       waitingFor: "players_input",

@@ -722,7 +722,6 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           `🔍 Custom players input: "${inputText}" -> ${players} (gameType: ${userSession.gameType}, min: ${minPlayers}, max: ${maxPlayers})`,
         );
 
-        // Stryker disable next-line ConditionalExpression: null is below every player minimum, so the range check also rejects it.
         if (players === null || players < minPlayers || players > maxPlayers) {
           await retryAtPrompt(
             `❌ Invalid number of players. Please enter a number between ${minPlayers} and ${maxPlayers}.`,
