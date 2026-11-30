@@ -513,6 +513,32 @@ test("custom player counts are validated and applied", async () => {
   expect(f.submitted[0]).toMatchObject({ players: 7, minPlayers: 2 });
 });
 
+test.each([
+  ["coinflip", "1", null],
+  ["coinflip", "2", 2],
+  ["coinflip", "100", 100],
+  ["giveaway", "0", null],
+  ["giveaway", "1", 1],
+  ["giveaway", "100", 100],
+] as const)(
+  "a %s accepts a typed player count of %p only inside its limits",
+  async (type, typed, players) => {
+    const f = fixture(false, type, 1);
+    await f.open();
+    await f.click(f.button(() => true));
+    await f.click(f.button((text) => text.includes("Custom Players")));
+
+    await f.reply(typed);
+
+    if (players === null) {
+      expect(f.sent.at(-1)).toBe("Invalid value. Reply to the prompt again.");
+      expect(storedSetup(f).input).toBe("players");
+    } else {
+      expect(storedSetup(f)).toMatchObject({ screen: "confirm", players });
+    }
+  },
+);
+
 test("custom amounts below the token minimum are rejected", async () => {
   const f = fixture();
   await f.open();

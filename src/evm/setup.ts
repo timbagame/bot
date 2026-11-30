@@ -231,8 +231,9 @@ export function registerEvmSetup(
         s.amount = formatTokenAmount(raw, s.token.decimals);
         s.screen = "players";
       } else {
-        const value = parseDecimalInteger(ctx.message.text);
-        if (value === null || value < (s.type === "coinflip" ? 2 : 1) || value > 100)
+        // A reply that is not an integer becomes 0, which every game type rejects.
+        const value = parseDecimalInteger(ctx.message.text) ?? 0;
+        if (value < (s.type === "coinflip" ? 2 : 1) || value > 100)
           // Stryker disable next-line StringLiteral: The catch sends the same invalid-value reply.
           throw new Error("players");
         s.players = value;
