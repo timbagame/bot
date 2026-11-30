@@ -285,6 +285,38 @@ describe("namedReplyRefusal", () => {
     ).toBe("To challenge someone, reply to their message or name them without replying.");
   });
 
+  test("a reply picking someone else from the mention list is refused", () => {
+    const rival = { id: 5150, is_bot: false, first_name: "Ana" };
+    const bo = { id: 6262, is_bot: false, first_name: "Bo" };
+    expect(
+      namedReplyRefusal(
+        {
+          text: "/cf 5 Bo",
+          entities: [{ type: "text_mention", offset: 6, length: 2, user: bo }],
+          ...reply({ from: rival }),
+        },
+        CREATOR,
+      ),
+    ).toBe("To challenge someone, reply to their message or name them without replying.");
+  });
+
+  test.each([
+    ["no username", {}],
+    ["an empty username", { username: "" }],
+    ["a bare @ username", { username: " @ " }],
+  ])("a bare @ mention never names a replied user with %s", (_case, username) => {
+    expect(
+      namedReplyRefusal(
+        {
+          text: "/cf 5 @",
+          entities: [{ type: "mention", offset: 6, length: 1 }],
+          ...reply({ from: { id: 5150, is_bot: false, first_name: "Ana", ...username } }),
+        },
+        CREATOR,
+      ),
+    ).toBe("To challenge someone, reply to their message or name them without replying.");
+  });
+
   test("a reply without a name is not refused", () => {
     expect(
       namedReplyRefusal(
