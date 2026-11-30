@@ -201,7 +201,10 @@ export class TokenManager {
       metadataFailureSink?: MetadataFailureSink;
     } = {},
   ): Promise<ResolvedTokenMetadata | null> {
-    // Each caller passes its own empty sink.
+    // A sink holds only this call's failure. Lookups that overlap use separate sinks.
+    if (metadataFailureSink) {
+      metadataFailureSink.value = null;
+    }
     const builtinMetadata = getBuiltinTokenMetadataByMint(mint);
     let resolvedTicker = tickerHint?.trim().toUpperCase();
     // A hint is only a fallback, so the on-chain metadata is still read to confirm the ticker.

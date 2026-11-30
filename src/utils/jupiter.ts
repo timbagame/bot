@@ -544,7 +544,9 @@ export class JupiterClient {
         }
       }
 
-      // A required fee that reaches this point is confirmed: the checks above threw otherwise.
+      // This equals `appliedFeeBps >= requiredReferralFeeBps` only because of the two throws
+      // above: they refuse a missing fee and a fee below the requirement. If either check changes,
+      // compare the applied fee here again.
       const referralApplied = data.referralApplied === true || requiredReferralFeeBps > 0;
       const payerApplied = Boolean(data.payerApplied);
       const normalized = {

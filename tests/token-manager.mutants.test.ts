@@ -699,6 +699,17 @@ describe("resolveSwapToken", () => {
     expect(sink.value).toBeNull();
   });
 
+  test("autoDiscoverTokenInfo clears an old failure from the caller's sink", async () => {
+    const tm = makeManager({ getFullTokenMetadata: rpcDown, getTokenMetadata: rpcDown });
+    const sink: { value: Failure | null } = {
+      value: { reason: "invalid_decimals", mint: OTHER_MINT },
+    };
+
+    expect(await tm.autoDiscoverTokenInfo(UNKNOWN_MINT, { metadataFailureSink: sink })).toBeNull();
+    // The sink reports only this lookup, which had no decimals failure.
+    expect(sink.value).toBeNull();
+  });
+
   test("clears the caller's sink when a later source gives valid decimals", async () => {
     const tm = makeManager({
       getFullTokenMetadata: async () => full({ decimals: 99, symbol: "TIMBA" }),
