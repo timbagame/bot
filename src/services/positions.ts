@@ -150,10 +150,7 @@ export function rawAmountToNumber(raw: string | undefined, decimals: number): nu
 }
 
 export function quoteAmountToSol(quoteMint: string, quoteAmount: number): number {
-  if (!Number.isFinite(quoteAmount) || quoteAmount <= 0 || quoteMint !== WSOL_MINT) {
-    return 0;
-  }
-  return quoteAmount;
+  return quoteMint === WSOL_MINT && Number.isFinite(quoteAmount) ? Math.max(quoteAmount, 0) : 0;
 }
 
 export function fillsFromSwaps(
@@ -695,16 +692,19 @@ async function resolvePositionWork(
   const now = Date.now();
   const cacheFresh = Boolean(cached && cached.expiresAt > now);
 
-  let fills = cached?.fills;
-  if (
-    !cacheFresh ||
-    !cached ||
-    cached.swapFingerprint !== swapFingerprint ||
-    !fills ||
-    knownMintsGrew(cached.fillKnownMints, fillKnownMints)
-  ) {
-    fills = buildFillsForHoldings(swaps, args.knownTokens, holdings);
-  }
+  // Reuse fills only when they were built from the same swaps and at least these mints.
+  const reusable =
+    cacheFresh &&
+    cached?.swapFingerprint === swapFingerprint &&
+    !knownMintsGrew(cached.fillKnownMints, fillKnownMints)
+      ? cached
+      : undefined;
+  // Fills stay paired with the mints they were built with: a rebuild knows only the current ones.
+  const fillWork = reusable ?? {
+    fills: buildFillsForHoldings(swaps, args.knownTokens, holdings),
+    fillKnownMints,
+  };
+  const { fills } = fillWork;
 
   const neededPrices = collectPositionPriceMints(fills, holdings);
 
@@ -724,10 +724,7 @@ async function resolvePositionWork(
     expiresAt: now + POSITION_SNAPSHOT_TTL_MS,
     fills,
     swapFingerprint,
-    fillKnownMints:
-      cacheFresh && cached
-        ? new Set([...cached.fillKnownMints, ...fillKnownMints])
-        : fillKnownMints,
+    fillKnownMints: fillWork.fillKnownMints,
     pricesUsd,
     pricedMints,
   };
