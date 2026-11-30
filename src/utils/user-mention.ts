@@ -221,7 +221,8 @@ export const findNamedUsers = (
     // Someone who cannot be placed goes last and keeps every word.
     found.push({ person, position: first === -1 ? words.length : first });
     if (range) {
-      for (let index = range.start; index < Math.min(range.end, text.length); index += 1) {
+      const end = Math.min(range.end, text.length);
+      for (let index = range.start; index >= range.start && index < end; index += 1) {
         marked.add(index);
       }
     }
@@ -231,7 +232,7 @@ export const findNamedUsers = (
   spans.forEach((span, position) => {
     const word = words[position]!;
     let unmarked = "";
-    for (let index = span.start; index < span.end; index += 1) {
+    for (let index = span.start; index >= span.start && index < span.end; index += 1) {
       unmarked += marked.has(index) ? " " : text.charAt(index);
     }
     const mentioned = unmarked !== word;
