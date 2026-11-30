@@ -608,11 +608,6 @@ export class GameManager {
     return this.gameDb;
   }
 
-  /** Test doubles can leave out wallet methods, so optional calls look them up first. */
-  private get optionalWallet(): Partial<WalletManager> {
-    return this.wallet;
-  }
-
   private getInFlightCreations(telegramId: string): number {
     return this.inFlightGameCreations.get(telegramId) ?? 0;
   }
@@ -7089,14 +7084,12 @@ export class GameManager {
     if (!tokenMint) return null;
 
     let tokenTicker = DEFAULT_TOKEN_TICKER;
-    const getTokenMetadata = this.optionalWallet.getTokenMetadata;
-    if (typeof getTokenMetadata === "function") {
-      try {
-        const metadata = await getTokenMetadata.call(this.wallet, tokenMint);
-        if (metadata?.symbol) tokenTicker = metadata.symbol;
-      } catch {
-        // Ignore metadata errors; the mint remains the source of truth.
-      }
+    try {
+      // A wallet without the lookup, or a lookup without metadata, throws here.
+      const { symbol } = await this.wallet.getTokenMetadata(tokenMint);
+      if (symbol) tokenTicker = symbol;
+    } catch {
+      // Ignore metadata errors; the mint remains the source of truth.
     }
 
     const creatorPubkey =
@@ -7129,7 +7122,7 @@ export class GameManager {
     const hydrated: GameData = {
       game_address: gameAddress,
       creator_telegram_id: creatorTelegramId || "unknown",
-      amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+      amount: toNonNegativeAmount(amount),
       created_at: createdAtMs,
       status: "active",
       game_type: gameType,
@@ -7147,7 +7140,7 @@ export class GameManager {
         saveGame.call(
           this.gameDb,
           gameAddress,
-          creatorTelegramId || "unknown",
+          hydrated.creator_telegram_id,
           hydrated.amount,
           gameType,
           tokenMint,
@@ -7155,7 +7148,7 @@ export class GameManager {
           maxPlayers,
           minPlayers,
           undefined,
-          hasTiming ? timeoutSeconds : undefined,
+          hydrated.timeout_seconds,
           expiresAtMs,
           createdAtMs,
         );
@@ -7171,14 +7164,12 @@ export class GameManager {
       console.warn(`Failed to hydrate game ${gameAddress} into local DB:`, error);
     }
 
-    if (typeof getGame === "function") {
-      try {
-        return getGame.call(this.gameDb, gameAddress) ?? hydrated;
-      } catch {
-        return hydrated;
-      }
+    try {
+      // A database without getGame throws here, and the catch returns the same data.
+      return this.gameDb.getGame(gameAddress) ?? hydrated;
+    } catch {
+      return hydrated;
     }
-    return hydrated;
   }
 
   /**

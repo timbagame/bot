@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test";
 import { GameManager } from "../src/utils/game";
+import { DEFAULT_TOKEN_TICKER } from "../src/utils/constants";
+import type { GameData } from "../src/types";
+import { fake } from "./helpers/fakes";
 
 const GAME = "BPFLoader1111111111111111111111111111111111";
 const CREATOR = "11111111111111111111111111111112";
@@ -225,6 +228,130 @@ describe("hydrateGameDataFromChain fallbacks", () => {
     await gm.ensureGameDataFromChain(GAME);
 
     expect(timings).toEqual([]);
+  });
+});
+
+describe("hydrateGameDataFromChain inputs", () => {
+  const account = (overrides: Record<string, unknown> = {}) => ({
+    tokenMint: MINT,
+    creator: CREATOR,
+    createdAt: Math.floor(Date.now() / 1000),
+    timeout: 3600,
+    ticketAmount: 250,
+    gameType: { coinflip: {} },
+    ...overrides,
+  });
+
+  test("a stored game is returned without a chain read or a save", async () => {
+    const stored = fake<GameData>({ game_address: GAME, status: "active" });
+    const saveGame = vi.fn();
+    const { gm } = makeManager({ db: { getGame: () => stored, saveGame } });
+    const fetchSpy = mock<GameManager["fetchGameAccountForRecovery"]>(async () => null);
+    gm["fetchGameAccountForRecovery"] = fetchSpy;
+
+    expect(await gm.ensureGameDataFromChain(GAME)).toBe(stored);
+    expect(saveGame).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("allowing an expired game skips the stored row and keeps the expired account", async () => {
+    const stored = fake<GameData>({ game_address: GAME, status: "active" });
+    const saveGame = vi.fn();
+    const { gm } = makeManager({
+      account: account({ createdAt: 1_000, timeout: 60 }),
+      db: { getGame: () => stored, saveGame },
+    });
+
+    expect(await gm["hydrateGameDataFromChain"](GAME, { allowExpired: true })).toBe(stored);
+    expect(saveGame).toHaveBeenCalledTimes(1);
+    expect(saveGame.mock.calls[0]?.slice(9, 11)).toEqual([60, 1_060_000]);
+  });
+
+  test.each([
+    ["a start time that is not finite", { createdAt: Number.POSITIVE_INFINITY }],
+    ["a zero start time", { createdAt: 0 }],
+    ["a timeout that is not finite", { timeout: Number.POSITIVE_INFINITY }],
+    ["a zero timeout", { timeout: 0, createdAt: 1_000 }],
+  ])("%s gives a game without chain timing", async (_name, timing) => {
+    const nowMs = 1_700_000_000_000;
+    const nowSpy = spyOn(Date, "now").mockReturnValue(nowMs);
+    try {
+      const { gm } = makeManager({ account: account(timing), db: {} });
+
+      const result = await gm.ensureGameDataFromChain(GAME);
+
+      expect(result).toMatchObject({ created_at: nowMs, game_address: GAME });
+      expect(result?.timeout_seconds).toBeUndefined();
+      expect(result?.expires_at).toBeUndefined();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  test.each([
+    ["a symbol", { symbol: "TIMBA" }, "TIMBA"],
+    ["no symbol", { decimals: 6 }, DEFAULT_TOKEN_TICKER],
+    ["no metadata", null, DEFAULT_TOKEN_TICKER],
+  ])("metadata with %s gives the ticker %s", async (_name, metadata, ticker) => {
+    const { gm } = makeManager({ db: {}, wallet: { getTokenMetadata: async () => metadata } });
+
+    expect((await gm.ensureGameDataFromChain(GAME))?.token_ticker).toBe(ticker);
+  });
+
+  test("a creator key object and a known creator give the creator's Telegram ID", async () => {
+    const savePlayerMapping = vi.fn();
+    const getPlayerTelegramId = vi.fn((_key: string) => "777");
+    const { gm } = makeManager({
+      account: account({ creator: { toBase58: () => "CreatorKey" } }),
+      db: { savePlayerMapping, getPlayerTelegramId },
+    });
+
+    expect((await gm.ensureGameDataFromChain(GAME))?.creator_telegram_id).toBe("777");
+    expect(getPlayerTelegramId).toHaveBeenCalledWith("CreatorKey");
+    expect(savePlayerMapping).toHaveBeenCalledWith("CreatorKey", "777");
+  });
+
+  test("an empty Telegram ID saves no creator mapping and stores an unknown creator", async () => {
+    const savePlayerMapping = vi.fn();
+    const saveGame = vi.fn();
+    const { gm } = makeManager({
+      db: { savePlayerMapping, saveGame, getPlayerTelegramId: () => "" },
+    });
+
+    expect((await gm.ensureGameDataFromChain(GAME))?.creator_telegram_id).toBe("unknown");
+    expect(savePlayerMapping).not.toHaveBeenCalled();
+    expect(saveGame.mock.calls[0]?.[1]).toBe("unknown");
+  });
+
+  test("a game without a creator saves no creator mapping", async () => {
+    const savePlayerMapping = vi.fn();
+    const saveGame = vi.fn();
+    const { gm } = makeManager({
+      account: account({ creator: undefined }),
+      db: { savePlayerMapping, saveGame },
+    });
+
+    await gm.ensureGameDataFromChain(GAME);
+
+    expect(savePlayerMapping).not.toHaveBeenCalled();
+    expect(saveGame.mock.calls[0]?.[1]).toBe("unknown");
+  });
+
+  test.each([
+    ["a negative amount", -5, 0],
+    ["an amount that is not finite", Number.POSITIVE_INFINITY, 0],
+    ["a positive amount", 7, 7],
+  ])("%s is stored as %d", async (_name, ticketAmount, expected) => {
+    const { gm } = makeManager({ account: account({ ticketAmount }), db: {} });
+
+    expect((await gm.ensureGameDataFromChain(GAME))?.amount).toBe(expected);
+  });
+
+  test("a database that cannot save games hydrates without a warning", async () => {
+    const { gm } = makeManager({ db: {} });
+
+    expect((await gm.ensureGameDataFromChain(GAME))?.game_address).toBe(GAME);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
 
