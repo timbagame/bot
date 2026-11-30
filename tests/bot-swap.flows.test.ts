@@ -273,6 +273,14 @@ describe("quoting and confirming a swap", () => {
     await at("confirm_swap_noquote");
 
     expect(execute).not.toHaveBeenCalled();
+    expect(lastText()).toBe(
+      "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+    );
+    // The log names the missing quote for whoever reads it.
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Swap transaction failed:",
+      new Error("Quote not found for this transaction"),
+    );
     expect(answers().at(-1)).toBe("✅ Swap submitted");
   });
 
@@ -778,5 +786,104 @@ describe("typed swap input guards", () => {
     expect(String(errorSpy.mock.calls[0]?.[1])).toContain(
       "Token metadata missing decimals for BONK",
     );
+  });
+});
+
+describe("confirming a stored swap", () => {
+  const MAINNET = "https://api.mainnet-beta.solana.com";
+  const originalRpcUrl = process.env["RPC_URL"];
+  let ingest: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    ingest = spyOn(botModule.__test_buyAlertService, "ingest").mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    ingest.mockRestore();
+    if (originalRpcUrl === undefined) Reflect.deleteProperty(process.env, "RPC_URL");
+    else process.env["RPC_URL"] = originalRpcUrl;
+  });
+
+  /** Stores a USDC swap into `toToken` that the user can confirm. */
+  const storeSwap = (id: string, toToken: string, quoteOverrides: Record<string, unknown> = {}) =>
+    storePendingTransaction(id, {
+      type: "swap",
+      fromToken: "USDC",
+      toToken,
+      amount: "10",
+      rawAmount: "10000000",
+      userId: String(USER),
+      quote: quote({
+        inputMint: USDC,
+        outputMint: WSOL_MINT,
+        inputAmountRaw: "10000000",
+        outputAmount: "1234567891",
+        inputDecimals: 6,
+        outputDecimals: 9,
+        inputTicker: "USDC",
+        ...quoteOverrides,
+      }),
+    });
+
+  const edits = () =>
+    callsTo("editMessageText").map((call) => ({
+      text: call.payload.text,
+      parse_mode: call.payload.parse_mode,
+    }));
+
+  test.each(["SOL", "WSOL"])(
+    "a token to %s swap goes through the swap service and shows the full amount",
+    async (toToken) => {
+      const unwrap = mock(async () => "unwrap-sig");
+      stub(wallet, "unwrapSol", unwrap);
+      stub(wallet, "wrapSol", unwrap);
+      storeSwap("to-sol", toToken);
+
+      await at("confirm_swap_to-sol");
+
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(unwrap).not.toHaveBeenCalled();
+      expect(edits()).toEqual([
+        { text: expect.stringContaining("10 USDC"), parse_mode: "HTML" },
+        {
+          text: `✅ <b>Swap Completed</b>\n\nSwapped 10 USDC\nReceived ~1.234567891 ${toToken}`,
+          parse_mode: "HTML",
+        },
+      ]);
+      expect(answers().at(-1)).toBe("✅ Swap submitted");
+    },
+  );
+
+  test("on mainnet the confirmation links to the transaction", async () => {
+    process.env["RPC_URL"] = MAINNET;
+    storeSwap("linked", "SOL");
+
+    await at("confirm_swap_linked");
+
+    expect(lastText()).toBe(
+      "✅ <b>Swap Completed</b>\n\nSwapped 10 USDC\nReceived ~1.234567891 SOL\n\n" +
+        'Jupiter: <a href="https://solscan.io/tx/swap-signature">🔗 View transaction</a>',
+    );
+  });
+
+  test("a buy alert names the source token when the quote has no ticker", async () => {
+    storeSwap("no-ticker", "SOL", { inputTicker: undefined });
+
+    await at("confirm_swap_no-ticker");
+
+    expect(ingest).toHaveBeenCalledTimes(1);
+    expect(ingest.mock.calls[0]?.[0]).toMatchObject({
+      inputSymbol: "USDC",
+      signature: "swap-signature",
+    });
+  });
+
+  test("a swap that received nothing posts no buy alert", async () => {
+    storeSwap("nothing", "SOL", { outputAmount: "0" });
+
+    await at("confirm_swap_nothing");
+
+    expect(ingest).not.toHaveBeenCalled();
+    expect(lastText()).toBe("✅ <b>Swap Completed</b>\n\nSwapped 10 USDC\nReceived ~0 SOL");
   });
 });

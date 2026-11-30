@@ -5101,10 +5101,10 @@ const handleSolWsolSwap = async (
 export const __test_handleSolWsolSwap = handleSolWsolSwap;
 
 // Handle swap confirmation
+// Stryker disable next-line Regex: an earlier callback handler answers other data that contains confirm_swap_, so only data that starts with it gets here
 bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
   try {
-    const callbackData = ctx.callbackQuery?.data || "";
-    const txId = callbackData.replace("confirm_swap_", "");
+    const txId = ctx.callbackQuery.data.replace("confirm_swap_", "");
 
     const validation = validatePendingTransaction<PendingSwapTransaction>(ctx, txId, "swap");
 
@@ -5185,10 +5185,8 @@ bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
         });
       }
 
-      const receivedDisplay = formatAmount(quote.outputAmount ?? "0", outputDecimals, {
-        maxFractionDigits: outputDecimals,
-        trim: true,
-      });
+      // By default this shows every decimal and trims trailing zeros.
+      const receivedDisplay = formatAmount(quote.outputAmount, outputDecimals);
 
       const successLines = [
         `✅ <b>Swap Completed</b>`,
