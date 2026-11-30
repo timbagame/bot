@@ -8,6 +8,7 @@ import {
   VersionedTransaction,
 } from "#solana";
 import { TransactionOutcomeUnknownError, WalletManager } from "../src/utils/wallet";
+import { fake } from "./helpers/fakes";
 import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
@@ -293,4 +294,77 @@ test("reports bigint confirmation counts while polling and on the final status c
     log.mockRestore();
     clock.restore();
   }
+});
+
+test("leaves the confirmation count out of the log when the status has none", async () => {
+  const statuses = [
+    { slot: 1n, err: null, confirmationStatus: "processed" },
+    { slot: 1n, confirmations: 3n, err: null, confirmationStatus: "confirmed" },
+  ];
+  let reads = 0;
+  const wallet = walletWith({
+    getSignatureStatuses: async () => {
+      const status = statuses[reads++];
+      if (!status) throw new Error("Unexpected third status lookup");
+      return fake<Awaited<ReturnType<Connection["getSignatureStatuses"]>>>({
+        context: { slot: 1n },
+        value: [status],
+      });
+    },
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "status without confirmations"),
+    ).resolves.toBeUndefined();
+    expect(log.mock.calls.filter(([line]) => String(line).includes("status update"))).toEqual([
+      [`📊 Transaction ${signature} status update (poll 1, 0ms): processed`],
+      [`📊 Transaction ${signature} status update (poll 2, 400ms): confirmed (3 confirmations)`],
+    ]);
+  } finally {
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test("rethrows a status lookup that rejects without an error object", async () => {
+  const wallet = walletWith({
+    getSignatureStatuses: async () => {
+      throw null;
+    },
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "null status error"),
+    ).rejects.toBeNull();
+  } finally {
+    error.mockRestore();
+    clock.restore();
+  }
+});
+
+test.each([4_321, 4_321n])("uses the RPC fee estimate %p", async (fee) => {
+  const payer = await Keypair.generate();
+  const wallet = walletWith({
+    getLatestBlockhash: async () =>
+      fake<Awaited<ReturnType<Connection["getLatestBlockhash"]>>>({
+        blockhash: PublicKey.default.toBase58(),
+        lastValidBlockHeight: 100n,
+      }),
+    getFeeForMessage: async () =>
+      fake<Awaited<ReturnType<Connection["getFeeForMessage"]>>>({
+        context: { slot: 1n },
+        value: fee,
+      }),
+  });
+  const instruction = SystemProgram.transfer({
+    fromPubkey: payer.publicKey,
+    toPubkey: PublicKey.default,
+    lamports: 1,
+  });
+
+  expect(await wallet["estimateFee"](payer.publicKey, [instruction])).toBe(4_321);
 });

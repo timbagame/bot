@@ -820,6 +820,12 @@ describe("confirmTransaction polling", () => {
           expect(messages(warnSpy)).toContain(
             `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
           );
+          // The failed final lookup counts as one network retry.
+          expect(
+            messages(errorSpy).filter((line) =>
+              line.startsWith("⏰ Transaction confirmation timeout"),
+            ),
+          ).toEqual([expect.stringContaining(", networkRetries=1, postTimeoutProbe=")]);
         } finally {
           history.mockRestore();
           clock.restore();

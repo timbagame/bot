@@ -186,7 +186,7 @@ class KeypairCache {
 
   private trim(): void {
     for (const oldestKey of this.cache.keys()) {
-      if (!(this.cache.size > this.capacity) || oldestKey === undefined) {
+      if (!(this.cache.size > this.capacity)) {
         break;
       }
       this.cache.delete(oldestKey);
@@ -691,8 +691,8 @@ export class WalletManager {
     const cached = this.mintProgramCache.get(cacheKey);
     if (cached) {
       if ("programId" in cached) return cached;
+      // An expired entry is replaced below with a new detection or a new missing marker.
       if ((this.timeNow?.() ?? Date.now()) < cached.missingUntil) return null;
-      this.mintProgramCache.delete(cacheKey);
     }
 
     const detection = await detectTokenProgram(this.connection, mintKey);
@@ -2530,6 +2530,7 @@ export class WalletManager {
           console.warn(
             `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
           );
+          // Stryker disable next-line ObjectLiteral: the checks below treat undefined like null and false.
           return { status: null, available: false };
         },
       );

@@ -11,6 +11,7 @@ import {
   type WalletTokenBalance,
   type WalletTokenCensus,
 } from "../src/utils/wallet";
+import { fake, itemAt } from "./helpers/fakes";
 import { stubInstantTimers } from "./helpers/timers";
 
 const MNEMONIC = process.env.MNEMONIC!;
@@ -645,6 +646,49 @@ describe("getAllWalletTokenBalances edge cases", () => {
       expect(censuses).toEqual([{ complete: false, heldMints: [], scannedMints: [] }]);
       expect(messages(errorSpy)[0]).toContain("Error getting all token balances for");
     });
+  });
+});
+
+describe("token program hints", () => {
+  test("a fresh cached snapshot copies only detected token programs to the known tokens", async () => {
+    const wallet = walletWith({});
+    const mints = fixtureMints(3).map((mint) => mint.toBase58());
+    const detected = itemAt(mints, 0);
+    const missing = itemAt(mints, 1);
+    const snapshot = fake<WalletTokenBalance>({
+      mint: detected,
+      ticker: "DET",
+      balance: 1,
+      decimals: 6,
+      decimalBalance: 1,
+    });
+    wallet.setCachedWalletTokenBalances(TELEGRAM_ID, [snapshot]);
+    wallet["mintProgramCache"].set(detected, {
+      programId: TOKEN_2022_PROGRAM_ID,
+      isToken2022: true,
+    });
+    wallet["mintProgramCache"].set(missing, { missingUntil: Date.now() + 60_000 });
+    // The third mint has no cache entry.
+    const tokens = mints.map((mint) => knownToken(mint, "TOK"));
+
+    expect(await wallet.getAllWalletTokenBalances(TELEGRAM_ID, tokens)).toEqual([snapshot]);
+    expect(tokens.map((token) => token.token_program_id)).toEqual([
+      TOKEN_2022_PROGRAM_ID.toBase58(),
+      TOKEN_PROGRAM_ID.toBase58(),
+      TOKEN_PROGRAM_ID.toBase58(),
+    ]);
+  });
+
+  test("a missing mint marker answers without a clock dependency or an RPC read", async () => {
+    const wallet = walletWith({
+      getAccountInfo: async () => {
+        throw new Error("The missing marker must answer first");
+      },
+    });
+    const mint = itemAt(fixtureMints(1), 0);
+    wallet["mintProgramCache"].set(mint.toBase58(), { missingUntil: Date.now() + 60_000 });
+
+    expect(await wallet["resolveTokenProgram"](mint)).toBeNull();
   });
 });
 

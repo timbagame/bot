@@ -30,6 +30,34 @@ class ResubmitConnection implements Partial<Connection> {
 }
 
 describe("WalletManager sendAndConfirmWithResubmits", () => {
+  test("does not resubmit after a failure that is not a confirmation timeout", async () => {
+    const connection = new ResubmitConnection();
+    const wallet = WalletManager.createForTest(MNEMONIC, {
+      connection: connection as unknown as Connection,
+    });
+    const failure = new Error("Transaction failed: insufficient funds");
+    const confirm = spyOn(wallet, "confirmTransaction").mockRejectedValue(failure);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const instruction = new TransactionInstruction({
+        programId: PublicKey.default,
+        keys: [],
+        data: Buffer.alloc(0),
+      });
+      await expect(
+        wallet.sendAndConfirmWithResubmits([instruction], [await Keypair.generate()], {
+          operationLabel: "Test claim",
+          maxResubmits: 2,
+        }),
+      ).rejects.toBe(failure);
+      expect(connection.sendCalls).toBe(1);
+      expect(confirm).toHaveBeenCalledTimes(1);
+    } finally {
+      confirm.mockRestore();
+      log.mockRestore();
+    }
+  });
+
   test.each([0, 1, 2] as const)(
     "reports the confirmed signature after %i resubmits",
     async (retries) => {
