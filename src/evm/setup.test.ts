@@ -9,7 +9,7 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.db.close();
 });
 
-function fixture() {
+function fixture(group = false) {
   const store = new EvmBotStore(":memory:", "setup-test");
   stores.push(store);
   const submitted: Setup[] = [];
@@ -17,9 +17,12 @@ function fixture() {
   let visible: any;
   const answers: string[] = [];
   let sends = 0;
+  let edits = 0;
   const sent: string[] = [];
   let updateId = 1;
-  const chat = { id: 1, type: "private" as const, first_name: "Test" };
+  const chat = group
+    ? { id: -10001, type: "supergroup" as const, title: "Setup Test Group" }
+    : { id: 1, type: "private" as const, first_name: "Test" };
   const from = { id: 1, is_bot: false, first_name: "Test" };
   function createBot() {
     const bot = new Bot<Context>("123:test", {
@@ -35,6 +38,7 @@ function fixture() {
     });
     bot.api.config.use(async (_previous, method, payload) => {
       if (method === "editMessageText") {
+        edits++;
         if (mode === "fail") throw new Error("Telegram unavailable");
         if (JSON.stringify(visible) === JSON.stringify(payload))
           return {
@@ -86,6 +90,7 @@ function fixture() {
     },
     visible: () => visible,
     sends: () => sends,
+    edits: () => edits,
     sent,
     labels: () => visible.reply_markup?.inline_keyboard.flat().map((b: any) => b.text) ?? [],
     buttonAt: (index: number) =>
@@ -111,15 +116,27 @@ function fixture() {
         },
       });
     },
-    click: (data: string) =>
+    click: (
+      data: string,
+      location: { userId?: number; chatId?: number; messageId?: number; inline?: boolean } = {},
+    ) =>
       bot.handleUpdate({
         update_id: ++updateId,
         callback_query: {
           id: String(updateId),
           chat_instance: "test",
-          from,
+          from: { ...from, id: location.userId ?? from.id },
           data,
-          message: { message_id: 100, date: 1, chat, text: "menu" },
+          ...(location.inline
+            ? { inline_message_id: "inline-setup" }
+            : {
+                message: {
+                  message_id: location.messageId ?? 100,
+                  date: 1,
+                  chat: { ...chat, id: location.chatId ?? chat.id },
+                  text: "menu",
+                },
+              }),
         },
       }),
     reply: (text: string) =>
@@ -167,6 +184,45 @@ test("requires a complete callback and supports multi-digit setup IDs and genera
     timeoutSeconds: 86_400,
     isPrivate: false,
   });
+});
+
+test.each([
+  ["other user", { userId: 2 }],
+  ["other chat", { chatId: -10002 }],
+  ["other message", { messageId: 101 }],
+  ["inline message", { inline: true }],
+] as const)("rejects a setup button from an %s", async (_case, location) => {
+  const f = fixture(true);
+  await toConfirm(f, "2");
+  const create = f.button((text) => text === "✅ Create Game");
+  const edits = f.edits();
+
+  await f.click(create, location);
+
+  expect(f.answers.at(-1)).toBe("This setup is unavailable.");
+  expect(f.edits()).toBe(edits);
+  expect(f.submitted).toEqual([]);
+  await f.click(create);
+  expect(f.submitted).toHaveLength(1);
+});
+
+test("opening the same update again only retries outstanding menu delivery", async () => {
+  const f = fixture();
+  await toConfirm(f, "2");
+  const create = f.button((text) => text === "✅ Create Game");
+  const edits = f.edits();
+  const sends = f.sends();
+
+  await f.open();
+  await f.click(create);
+  f.restart();
+  await f.open();
+  await f.click(create);
+
+  expect(f.sends()).toBe(sends);
+  expect(f.edits()).toBe(edits);
+  expect(f.answers.at(-1)).toBe("This setup is unavailable.");
+  expect(f.submitted).toHaveLength(1);
 });
 
 test("failed edits preserve visible buttons across restart and retire them after delivery", async () => {
