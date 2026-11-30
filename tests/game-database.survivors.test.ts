@@ -1,0 +1,406 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GameDatabase } from "../src/utils/game-database";
+
+const CHAT = 77;
+const NOW = 1_700_000_000_000;
+
+describe("GameDatabase stored values and lookups", () => {
+  let dir: string;
+  let originalDir: string | undefined;
+  let db: GameDatabase;
+  let logSpy: ReturnType<typeof spyOn>;
+
+  function sqlite(): Database {
+    return Reflect.get(db, "db");
+  }
+
+  function row(sql: string, ...values: Array<string | number>): Record<string, unknown> | null {
+    return sqlite()
+      .query<Record<string, unknown>, Array<string | number>>(sql)
+      .get(...values);
+  }
+
+  /** A completed coinflip in CHAT: the creator and one other player each stake the amount. */
+  function playedGame(
+    address: string,
+    creatorId: string,
+    joinerId: string,
+    winnerKey: string,
+    amount = 100,
+    tokenMint = "MINT_A",
+  ): void {
+    db.saveGame(address, creatorId, amount, "coinflip", tokenMint, "TKN", 2, 2, CHAT);
+    db.saveGameParticipant(address, creatorId, `PK${creatorId}`);
+    db.saveGameParticipant(address, joinerId, `PK${joinerId}`);
+    db.completeGame(address, winnerKey, NOW);
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "game-db-survivors-"));
+    originalDir = process.env["BOT_DB_DIR"];
+    process.env["BOT_DB_DIR"] = dir;
+    logSpy = spyOn(console, "log").mockImplementation(() => {});
+    const created: unknown = Reflect.construct(GameDatabase, []);
+    if (!(created instanceof GameDatabase)) throw new Error("GameDatabase was not constructed");
+    db = created;
+  });
+
+  afterEach(() => {
+    sqlite().close();
+    logSpy.mockRestore();
+    if (originalDir === undefined) delete process.env["BOT_DB_DIR"];
+    else process.env["BOT_DB_DIR"] = originalDir;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe("saveGame", () => {
+    test("stores no timeout or expiry for an infinite value and uses the current time for an infinite creation time", () => {
+      const before = Date.now();
+      db.saveGame(
+        "G_INF",
+        "1",
+        10,
+        "coinflip",
+        "MINT",
+        "TKN",
+        2,
+        2,
+        CHAT,
+        Number.POSITIVE_INFINITY,
+        Number.POSITIVE_INFINITY,
+        Number.POSITIVE_INFINITY,
+      );
+      const game = db.getGame("G_INF");
+
+      expect(game?.timeout_seconds ?? null).toBeNull();
+      expect(game?.expires_at ?? null).toBeNull();
+      expect(Number(game?.created_at)).toBeGreaterThanOrEqual(before);
+      expect(Number(game?.created_at)).toBeLessThanOrEqual(Date.now());
+    });
+
+    test("stores finite timing values as given", () => {
+      db.saveGame("G_FIN", "1", 10, "coinflip", "MINT", "TKN", 2, 2, CHAT, 90, NOW + 90_000, NOW);
+      const game = db.getGame("G_FIN");
+
+      expect(game?.timeout_seconds).toBe(90);
+      expect(game?.expires_at).toBe(NOW + 90_000);
+      expect(game?.created_at).toBe(NOW);
+    });
+  });
+
+  describe("participant addresses", () => {
+    test("drops entries that are not strings or are blank", () => {
+      db.saveGame("G_ADDR", "1", 10, "coinflip");
+      db.saveGameParticipantAddresses("G_ADDR", [
+        "PK_A",
+        5 as unknown as string,
+        "   ",
+        "PK_B",
+        "PK_A",
+      ]);
+
+      expect(db.getGameParticipantAddresses("G_ADDR")).toEqual(["PK_A", "PK_B"]);
+    });
+
+    test("a join keeps only as many addresses as there are tickets", () => {
+      db.saveGame("G_JOIN", "1", 10, "coinflip");
+      db.saveGameParticipantAddresses("G_JOIN", ["PK_A", "PK_B"]);
+
+      db.recordGameParticipantJoined("G_JOIN", "PK_C", 2, 2);
+
+      expect(db.getGameParticipantAddresses("G_JOIN")).toEqual(["PK_A", "PK_B"]);
+    });
+
+    test("an unjoin keeps only as many addresses as there are tickets", () => {
+      db.saveGame("G_UNJOIN", "1", 10, "coinflip");
+      db.saveGameParticipantAddresses("G_UNJOIN", ["PK_A", "PK_B", "PK_C", "PK_D"]);
+
+      db.recordGameParticipantUnjoined("G_UNJOIN", "PK_D", 3, 2);
+
+      expect(db.getGameParticipantAddresses("G_UNJOIN")).toEqual(["PK_A", "PK_B"]);
+    });
+  });
+
+  describe("recordGameCompletionFinance", () => {
+    function finance(): Record<string, unknown> | null {
+      return row(
+        "SELECT fee_amount_raw, completion_signature, completion_network_fee_lamports FROM games WHERE game_address = ?",
+        "G_FIN",
+      );
+    }
+
+    beforeEach(() => {
+      db.saveGame("G_FIN", "1", 10, "coinflip");
+      db.recordGameCompletionFinance("G_FIN", {
+        feeAmountRaw: "500",
+        signature: "SIG_FIRST",
+        networkFeeLamports: 5000,
+      });
+    });
+
+    test("an update of one field keeps the other fields", () => {
+      db.recordGameCompletionFinance("G_FIN", { signature: "SIG_SECOND" });
+      expect(finance()).toEqual({
+        fee_amount_raw: "500",
+        completion_signature: "SIG_SECOND",
+        completion_network_fee_lamports: "5000",
+      });
+
+      db.recordGameCompletionFinance("G_FIN", { feeAmountRaw: "700" });
+      expect(finance()).toMatchObject({
+        fee_amount_raw: "700",
+        completion_signature: "SIG_SECOND",
+      });
+
+      db.recordGameCompletionFinance("G_FIN", { networkFeeLamports: 6000 });
+      expect(finance()).toEqual({
+        fee_amount_raw: "700",
+        completion_signature: "SIG_SECOND",
+        completion_network_fee_lamports: "6000",
+      });
+    });
+
+    test("an empty update changes nothing and does not fail", () => {
+      expect(() => db.recordGameCompletionFinance("G_FIN", {})).not.toThrow();
+      expect(finance()).toEqual({
+        fee_amount_raw: "500",
+        completion_signature: "SIG_FIRST",
+        completion_network_fee_lamports: "5000",
+      });
+    });
+  });
+
+  describe("cleanupOldGames", () => {
+    test("reports a cleanup when only a game row was deleted", () => {
+      sqlite().run(
+        "INSERT INTO games (game_address, creator_telegram_id, amount, created_at, game_type) VALUES (?, ?, ?, ?, ?)",
+        ["G_OLD", "1", 10, 0, "coinflip"],
+      );
+      logSpy.mockClear();
+
+      const result = db.cleanupOldGames(1);
+
+      expect(result).toEqual({ gamesDeleted: 1, participantsDeleted: 0 });
+      expect(logSpy).toHaveBeenCalledWith(
+        "🧹 Cleaned up 1 games and 0 participants older than 1 days",
+      );
+    });
+  });
+
+  describe("lookups", () => {
+    test("getCreatorTelegramId gives null for an unknown game", () => {
+      db.saveGame("G_KNOWN", "42", 10, "coinflip");
+
+      expect(db.getCreatorTelegramId("G_KNOWN")).toBe("42");
+      expect(db.getCreatorTelegramId("G_MISSING")).toBeNull();
+    });
+
+    test("completeGameMessageDelivery stores the message id on the game", () => {
+      db.saveGame("G_MSG", "1", 10, "coinflip", undefined, undefined, 2, 2, CHAT);
+
+      db.completeGameMessageDelivery("G_MSG", CHAT, 321, NOW);
+
+      expect(db.getGame("G_MSG")?.message_id).toBe(321);
+      expect(db.getGameMessages("G_MSG")).toEqual([{ chatId: CHAT, messageId: 321 }]);
+    });
+
+    test("clearGameMessage removes the message id and every sent message", () => {
+      db.saveGame("G_CLEAR", "1", 10, "coinflip", undefined, undefined, 2, 2, CHAT);
+      db.completeGameMessageDelivery("G_CLEAR", CHAT, 321, NOW);
+      db.saveGameMessage("G_CLEAR", 654, CHAT + 1);
+
+      db.clearGameMessage("G_CLEAR");
+
+      expect(db.getGame("G_CLEAR")?.message_id ?? null).toBeNull();
+      expect(db.getGame("G_CLEAR")?.chat_id).toBe(CHAT);
+      expect(db.getGameMessages("G_CLEAR")).toEqual([]);
+    });
+
+    test("getGamesByCreator, getGamesByPlayer and getPlayer return stored rows", () => {
+      db.savePlayerMapping("PK1", "1", "Fictional One");
+      playedGame("G_ROWS", "1", "2", "PK1");
+
+      expect(db.getGamesByCreator(1n).map((game) => game.game_address)).toEqual(["G_ROWS"]);
+      expect(db.getGamesByPlayer(2n).map((game) => game.game_address)).toEqual(["G_ROWS"]);
+      expect(db.getPlayer("1")).toMatchObject({ public_key: "PK1", display_name: "Fictional One" });
+    });
+  });
+
+  describe("player and username mappings", () => {
+    test("ignores a player mapping whose key or id is not a string", () => {
+      db.savePlayerMapping(5 as unknown as string, "1");
+      db.savePlayerMapping("PK1", 5 as unknown as string);
+
+      expect(db.getAllPlayerMappings()).toEqual([]);
+    });
+
+    test("ignores a username mapping whose name or id is not a string", () => {
+      db.saveUsernameMapping(5 as unknown as string, "1");
+      db.saveUsernameMapping("name", 5 as unknown as string);
+
+      expect(row("SELECT COUNT(*) AS count FROM username_mappings")).toEqual({ count: 0 });
+    });
+
+    test("rejects a username mapping id that has letters before or after the digits", () => {
+      db.saveUsernameMapping("trailing", "12a");
+      db.saveUsernameMapping("leading", "a12");
+      db.saveUsernameMapping("digits", " 12 ");
+
+      expect(db.findTelegramIdByNormalizedUsername("trailing")).toBeNull();
+      expect(db.findTelegramIdByNormalizedUsername("leading")).toBeNull();
+      expect(db.findTelegramIdByNormalizedUsername("digits")).toBe("12");
+    });
+
+    test("deleteUsernameMapping removes only the matching row", () => {
+      db.saveUsernameMapping("first", "11");
+      db.saveUsernameMapping("second", "22");
+
+      db.deleteUsernameMapping("first", "22");
+      expect(db.findTelegramIdByNormalizedUsername("first")).toBe("11");
+
+      db.deleteUsernameMapping("first", "11");
+      expect(db.findTelegramIdByNormalizedUsername("first")).toBeNull();
+      expect(db.findTelegramIdByNormalizedUsername("second")).toBe("22");
+    });
+
+    test("a blank username matches no row, even a stored blank one", () => {
+      sqlite().run(
+        "INSERT INTO username_mappings (normalized_username, telegram_id, updated_at, trusted) VALUES (?, ?, ?, 1)",
+        ["", "33", NOW],
+      );
+
+      expect(db.findTelegramIdByNormalizedUsername("   ")).toBeNull();
+      expect(db.findTelegramIdByUsername(" @ ")).toBeNull();
+    });
+
+    test("a blank public key matches no row, even a stored blank one", () => {
+      sqlite().run("INSERT INTO player_mappings (public_key, telegram_id) VALUES (?, ?)", [
+        "",
+        "44",
+      ]);
+      db.saveGameParticipant("G_BLANK", "45", "");
+
+      expect(db.getPlayerTelegramId("   ")).toBeNull();
+      expect(db.getPlayerTelegramId("")).toBeNull();
+    });
+
+    test("an unknown public key gives null", () => {
+      db.savePlayerMapping("PK_KNOWN", "46");
+
+      expect(db.getPlayerTelegramId(" PK_KNOWN ")).toBe("46");
+      expect(db.getPlayerTelegramId("PK_UNKNOWN")).toBeNull();
+    });
+  });
+
+  describe("saveGameParticipant", () => {
+    function verifiedAt(telegramId: string): unknown {
+      return row(
+        "SELECT last_verified_at FROM game_participants WHERE game_address = ? AND telegram_id = ?",
+        "G_PART",
+        telegramId,
+      )?.["last_verified_at"];
+    }
+
+    test("stores an explicit verification time, and the current time for a confirmed join without one", () => {
+      const before = Date.now();
+      db.saveGameParticipant("G_PART", "1", "PK1", { status: "confirmed", lastVerifiedAt: NOW });
+      db.saveGameParticipant("G_PART", "2", "PK2", { status: "confirmed" });
+      db.saveGameParticipant("G_PART", "3", "PK3", { status: "pending" });
+      db.saveGameParticipant("G_PART", "4", "PK4", { status: "confirmed", lastVerifiedAt: null });
+
+      expect(verifiedAt("1")).toBe(NOW);
+      expect(Number(verifiedAt("2"))).toBeGreaterThanOrEqual(before);
+      expect(verifiedAt("3")).toBeNull();
+      expect(verifiedAt("4")).toBeNull();
+    });
+  });
+
+  describe("getRecentGames", () => {
+    test("without a wallet mapping, returns only completed games the player created", () => {
+      playedGame("G_CREATED", "1", "2", "PK2");
+      playedGame("G_JOINED", "2", "1", "PK2");
+
+      expect(db.getRecentGames("1").map((game) => game.game_address)).toEqual(["G_CREATED"]);
+    });
+  });
+
+  describe("chat leaderboard", () => {
+    test("gives no rows for a chat with only an active game", () => {
+      db.saveGame("G_ACTIVE", "1", 10, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
+
+      expect(db.getLeaderboardStats(CHAT)).toEqual([]);
+    });
+
+    test("adds no row for a game whose creator id is blank", () => {
+      playedGame("G_BLANK_CREATOR", "", "2", "PK2");
+
+      expect(db.getLeaderboardStats(CHAT).map((entry) => entry.telegramId)).toEqual(["2"]);
+    });
+
+    test("counts created and played games and keeps net amounts for each token", () => {
+      db.savePlayerMapping("PK1", "1");
+      db.savePlayerMapping("PK2", "2");
+      playedGame("G_ONE", "1", "2", "PK1", 100, "MINT_A");
+      playedGame("G_TWO", "2", "1", "PK1", 50, "MINT_B");
+      playedGame("G_THREE", "1", "2", "PK2", 30, "MINT_A");
+
+      const stats = db.getLeaderboardStats(CHAT);
+      const one = stats.find((entry) => entry.telegramId === "1");
+      const two = stats.find((entry) => entry.telegramId === "2");
+
+      expect(one).toMatchObject({
+        totalGames: 3,
+        gamesWon: 2,
+        gamesCreated: 2,
+        gamesJoined: 3,
+        netAmountByToken: { MINT_A: 70, MINT_B: 50 },
+      });
+      expect(two).toMatchObject({
+        totalGames: 3,
+        gamesWon: 1,
+        gamesCreated: 1,
+        gamesJoined: 3,
+        netAmountByToken: { MINT_A: -70, MINT_B: -50 },
+      });
+    });
+  });
+
+  describe("global leaderboard", () => {
+    test("counts created and played games, the win rate and net amounts for each token", () => {
+      db.savePlayerMapping("PK1", "1");
+      db.savePlayerMapping("PK2", "2");
+      playedGame("G_ONE", "1", "2", "PK1", 100, "MINT_A");
+      playedGame("G_TWO", "2", "1", "PK1", 50, "MINT_B");
+      playedGame("G_THREE", "1", "2", "PK2", 30, "MINT_A");
+
+      const stats = db.getGlobalLeaderboardStats();
+      const one = stats.find((entry) => entry.telegramId === "1");
+      const two = stats.find((entry) => entry.telegramId === "2");
+
+      expect(one).toMatchObject({
+        totalGames: 3,
+        gamesWon: 2,
+        gamesCreated: 2,
+        gamesJoined: 3,
+        winRate: 66.7,
+        netAmountByToken: { MINT_A: 70, MINT_B: 50 },
+      });
+      expect(two).toMatchObject({
+        gamesCreated: 1,
+        gamesJoined: 3,
+        winRate: 33.3,
+        netAmountByToken: { MINT_A: -70, MINT_B: -50 },
+      });
+    });
+
+    test("gives no rows when no game was played", () => {
+      db.saveGame("G_ACTIVE", "1", 10, "coinflip");
+
+      expect(db.getGlobalLeaderboardStats()).toEqual([]);
+    });
+  });
+});

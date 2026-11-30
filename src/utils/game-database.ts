@@ -1,3 +1,4 @@
+import type { Changes } from "bun:sqlite";
 import type { GameData, PlayerMapping } from "../types";
 import { BaseDatabase, initializeDatabaseSingleton } from "./base-database";
 
@@ -236,6 +237,16 @@ export class GameDatabase extends BaseDatabase {
     this.ensurePendingGameCreationSchema();
   }
 
+  /** Runs a statement that binds no values. SQLite ignores extra values, so none are passed. */
+  private runWithoutValues(sql: string, operation: string): Changes {
+    return this.run(sql, undefined, operation);
+  }
+
+  /** Reads rows with a query that binds no values. */
+  private allWithoutValues<T>(sql: string, operation: string): T[] {
+    return this.all<T>(sql, undefined, operation);
+  }
+
   private ensurePendingGameCreationSchema(): void {
     const columns = new Set(
       this.all<{ name: string }>("PRAGMA table_info(pending_game_creations)").map(
@@ -270,9 +281,8 @@ export class GameDatabase extends BaseDatabase {
     ] as const;
     for (const [column, type] of additions) {
       if (!columns.has(column)) {
-        this.run(
+        this.runWithoutValues(
           `ALTER TABLE pending_game_creations ADD COLUMN ${column} ${type}`,
-          [],
           `adding pending game creation ${column}`,
         );
       }
@@ -432,6 +442,7 @@ export class GameDatabase extends BaseDatabase {
       "getting game participant addresses",
     );
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: JSON.parse of a missing list throws or gives null, and the code below returns [] for both.
     if (!game?.participant_addresses) {
       return [];
     }
@@ -481,7 +492,8 @@ export class GameDatabase extends BaseDatabase {
     movedParticipant?: string | null,
   ): void {
     const addresses = this.getGameParticipantAddresses(gameAddress);
-    const index = Number.isInteger(ticketIndex) && ticketIndex >= 0 ? ticketIndex : -1;
+    // A negative index fails the range check below.
+    const index = Number.isInteger(ticketIndex) ? ticketIndex : -1;
 
     if (movedParticipant && index >= 0 && index < addresses.length) {
       addresses[index] = movedParticipant;
@@ -544,7 +556,7 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getAllGames(): GameData[] {
-    return this.all<GameData>("SELECT * FROM games", [], "getting all games");
+    return this.allWithoutValues<GameData>("SELECT * FROM games", "getting all games");
   }
 
   public getCompletedGameFinance(
@@ -652,6 +664,7 @@ export class GameDatabase extends BaseDatabase {
   public getGamesExpiringBefore(
     cutoffMs: number,
     limit = 25,
+    // Stryker disable next-line ArrayDeclaration: excluding a filler address that matches no game changes no result.
     excludeAddresses: string[] = [],
   ): GameData[] {
     const expireClause = `status != 'completed' AND expires_at IS NOT NULL AND expires_at <= ?`;
@@ -665,6 +678,7 @@ export class GameDatabase extends BaseDatabase {
       "getting expiring games",
     );
 
+    // Stryker disable next-line EqualityOperator: at exactly the limit, the fallback asks for LIMIT 0 and adds nothing.
     if (expiring.length >= limit) {
       return expiring;
     }
@@ -1013,10 +1027,9 @@ export class GameDatabase extends BaseDatabase {
       return record ? [record] : [];
     }
 
-    return this.all<PendingGameCreationRecord>(
+    return this.allWithoutValues<PendingGameCreationRecord>(
       `SELECT * FROM pending_game_creations
        ORDER BY updated_at DESC, created_at DESC`,
-      [],
       "loading pending game creation audit records",
     );
   }
@@ -1036,6 +1049,7 @@ export class GameDatabase extends BaseDatabase {
     const current = this.getPendingGameCreation(gameAddress);
     if (
       !current ||
+      // Stryker disable next-line ConditionalExpression: the UPDATE WHERE checks the signature again, so a mismatch still changes 0 rows and returns false.
       current.transaction_signature !== expectedSignature ||
       replacement.signature === expectedSignature
     )
@@ -1261,6 +1275,7 @@ export class GameDatabase extends BaseDatabase {
       expectedSignature?: string;
     } = {},
   ): boolean {
+    // Stryker disable next-line ConditionalExpression: SQLite treats an empty IN () as false, so the statement changes 0 rows and returns false anyway.
     if (expectedStates.length === 0) return false;
     const now = options.now ?? Date.now();
     const placeholders = expectedStates.map(() => "?").join(", ");
@@ -1301,6 +1316,7 @@ export class GameDatabase extends BaseDatabase {
     gameAddress: string,
     expectedStates: PendingGameCreationState[],
   ): boolean {
+    // Stryker disable next-line ConditionalExpression: SQLite treats an empty IN () as false, so the statement changes 0 rows and returns false anyway.
     if (expectedStates.length === 0) return false;
     const placeholders = expectedStates.map(() => "?").join(", ");
     const changes = this.run(
@@ -1329,7 +1345,11 @@ export class GameDatabase extends BaseDatabase {
     if (!trimmedReason || !trimmedResolvedBy) return false;
 
     const current = this.getPendingGameCreation(gameAddress);
-    if (!current || current.state !== expectedState) return false;
+    if (!current) return false;
+    // The state and lease checks fail fast. The UPDATE WHERE below makes the same
+    // checks on the same row, or stricter ones, so it refuses the same rows.
+    // Stryker disable ConditionalExpression,LogicalOperator,BlockStatement: the UPDATE WHERE repeats these state and lease checks.
+    if (current.state !== expectedState) return false;
     const currentLeaseExpiresAt =
       current.submission_lease_expires_at == null
         ? null
@@ -1340,6 +1360,7 @@ export class GameDatabase extends BaseDatabase {
     ) {
       return false;
     }
+    // Stryker restore ConditionalExpression,LogicalOperator,BlockStatement
     // A confirmed row with reusable transaction/account timing evidence is a
     // normal recovery case, not an ambiguous legacy intent. Keep it on the
     // automatic path; only evidence-poor legacy-confirmed rows are eligible
@@ -1676,8 +1697,9 @@ export class GameDatabase extends BaseDatabase {
       [telegramId],
       "getting player display name",
     );
+    // Stryker disable next-line OptionalChaining: the query returns only rows with a display name.
     const name = result?.display_name?.trim();
-    return name && name.length > 0 ? name : null;
+    return name || null;
   }
 
   public findTelegramIdByNormalizedUsername(normalizedUsername: string): string | null {
@@ -1705,25 +1727,17 @@ export class GameDatabase extends BaseDatabase {
     }
 
     const trimmed = username.trim();
-    if (trimmed.length === 0) {
-      return null;
-    }
-
     const withoutAt = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
-    const normalized = withoutAt.trim().toLowerCase();
-    if (normalized.length === 0) {
-      return null;
-    }
 
+    // The lookup trims and lowercases the name, and returns null for an empty one.
     // Display names are user-controlled, even when they start with "@".
     // Only mappings saved from Telegram's username field may resolve an account.
-    return this.findTelegramIdByNormalizedUsername(normalized);
+    return this.findTelegramIdByNormalizedUsername(withoutAt);
   }
 
   public getAllPlayerMappings(): PlayerMapping[] {
-    return this.all<PlayerMapping>(
+    return this.allWithoutValues<PlayerMapping>(
       "SELECT * FROM player_mappings",
-      [],
       "getting all player mappings",
     );
   }
@@ -1731,58 +1745,50 @@ export class GameDatabase extends BaseDatabase {
   // Game participant methods
   private ensureGameParticipantSchema(): void {
     try {
-      const columns = this.all<{ name: string }>(
+      const columns = this.allWithoutValues<{ name: string }>(
         "PRAGMA table_info(game_participants)",
-        [],
         "reading game_participants schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
 
       if (!columnNames.has("status")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE game_participants ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed'",
-          [],
           "adding status column to game_participants",
         );
       }
 
       if (!columnNames.has("join_signature")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE game_participants ADD COLUMN join_signature TEXT",
-          [],
           "adding join_signature column to game_participants",
         );
       }
 
       if (!columnNames.has("last_verified_at")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE game_participants ADD COLUMN last_verified_at INTEGER",
-          [],
           "adding last_verified_at column to game_participants",
         );
       }
 
-      this.run(
+      this.runWithoutValues(
         "UPDATE game_participants SET status = 'confirmed' WHERE status IS NULL",
-        [],
         "normalizing participant status defaults",
       );
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_game_participants_game_status ON game_participants (game_address, status)",
-        [],
         "ensuring game participants index on game and status",
       );
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_game_participants_game_status_joined ON game_participants (game_address, status, joined_at)",
-        [],
         "ensuring game participants index on game, status, joined_at",
       );
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_game_participants_telegram_status ON game_participants (telegram_id, status)",
-        [],
         "ensuring game participants index on telegram and status",
       );
     } catch (error) {
@@ -1792,23 +1798,20 @@ export class GameDatabase extends BaseDatabase {
 
   private ensurePlayerMappingSchema(): void {
     try {
-      const columns = this.all<{ name: string }>(
+      const columns = this.allWithoutValues<{ name: string }>(
         "PRAGMA table_info(player_mappings)",
-        [],
         "reading player_mappings schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
 
       if (!columnNames.has("display_name")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE player_mappings ADD COLUMN display_name TEXT",
-          [],
           "adding display_name column to player_mappings",
         );
       }
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_player_mappings_telegram_id ON player_mappings (telegram_id)",
-        [],
         "creating player_mappings telegram_id index",
       );
     } catch (error) {
@@ -1818,7 +1821,7 @@ export class GameDatabase extends BaseDatabase {
 
   private ensureUsernameMappingSchema(): void {
     try {
-      this.run(
+      this.runWithoutValues(
         `CREATE TABLE IF NOT EXISTS username_mappings (
           normalized_username TEXT PRIMARY KEY,
           telegram_id TEXT NOT NULL,
@@ -1826,7 +1829,6 @@ export class GameDatabase extends BaseDatabase {
           updated_at INTEGER NOT NULL,
           trusted INTEGER NOT NULL DEFAULT 0
         )`,
-        [],
         "ensuring username_mappings schema",
       );
       const columns = this.all<{ name: string }>("PRAGMA table_info(username_mappings)");
@@ -1835,9 +1837,8 @@ export class GameDatabase extends BaseDatabase {
         // them for recovery, but exclude them until Telegram reports a handle.
         this.run("ALTER TABLE username_mappings ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0");
       }
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_username_mappings_telegram_id ON username_mappings (telegram_id)",
-        [],
         "creating username_mappings telegram_id index",
       );
     } catch (error) {
@@ -1847,92 +1848,79 @@ export class GameDatabase extends BaseDatabase {
 
   private ensureGameSchema(): void {
     try {
-      const columns = this.all<{ name: string }>(
+      const columns = this.allWithoutValues<{ name: string }>(
         "PRAGMA table_info(games)",
-        [],
         "reading games schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
 
       if (!columnNames.has("timeout_seconds")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN timeout_seconds INTEGER",
-          [],
           "adding timeout_seconds column to games",
         );
       }
 
       if (!columnNames.has("expires_at")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN expires_at INTEGER",
-          [],
           "adding expires_at column to games",
         );
       }
 
       if (!columnNames.has("total_amount")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN total_amount INTEGER",
-          [],
           "adding total_amount column to games",
         );
       }
 
       if (!columnNames.has("participant_addresses")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN participant_addresses TEXT",
-          [],
           "adding participant_addresses column to games",
         );
       }
 
       if (!columnNames.has("fee_amount_raw")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN fee_amount_raw TEXT",
-          [],
           "adding fee_amount_raw column to games",
         );
       }
 
       if (!columnNames.has("completion_signature")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN completion_signature TEXT",
-          [],
           "adding completion_signature column to games",
         );
       }
 
       if (!columnNames.has("completion_network_fee_lamports")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN completion_network_fee_lamports TEXT",
-          [],
           "adding completion_network_fee_lamports column to games",
         );
       }
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_chat_id ON games (chat_id)",
-        [],
         "ensuring games chat_id index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_creator_id ON games (creator_telegram_id)",
-        [],
         "ensuring games creator index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_winner_address ON games (winner_address)",
-        [],
         "ensuring games winner address index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_expires_at ON games (expires_at)",
-        [],
         "ensuring games expires_at index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_status_expires_created ON games (status, expires_at, created_at)",
-        [],
         "ensuring games status/expires_at/created_at index",
       );
     } catch (error) {
@@ -2037,7 +2025,7 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getGameParticipantsCount(gameAddress: string): number {
-    const result = this.get<{ count: number }>(
+    return this.getCount(
       `
         SELECT COUNT(*) as count
         FROM game_participants
@@ -2046,14 +2034,11 @@ export class GameDatabase extends BaseDatabase {
       [gameAddress],
       "counting game participants",
     );
-    return result?.count ?? 0;
   }
 
   public getGameParticipantsPreview(gameAddress: string, limit: number): string[] {
+    // A limit of 0 gives LIMIT 0, which returns no rows.
     const normalizedLimit = Math.max(0, Math.trunc(limit));
-    if (normalizedLimit === 0) {
-      return [];
-    }
 
     const results = this.all<{ telegram_id: string }>(
       `
@@ -2155,7 +2140,7 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getAllActivePublicGames(): GameData[] {
-    return this.all<GameData>(
+    return this.allWithoutValues<GameData>(
       `
         SELECT g.* FROM games g
         WHERE g.status = 'active' AND g.chat_id < 0
@@ -2164,35 +2149,32 @@ export class GameDatabase extends BaseDatabase {
           g.expires_at ASC,
           g.created_at ASC
       `,
-      [],
       "getting all active public games",
     );
   }
 
   public countActiveGamesByCreator(telegramId: string): number {
-    const result = this.get<{ active_count: number }>(
+    return this.getCount(
       `
-        SELECT COUNT(*) as active_count
+        SELECT COUNT(*) as count
         FROM games
         WHERE creator_telegram_id = ? AND status = 'active'
       `,
       [telegramId],
       "counting active games by creator",
     );
-    return result?.active_count ?? 0;
   }
 
   public countRecentGamesByCreator(telegramId: string, createdAfter: number): number {
-    const result = this.get<{ recent_count: number }>(
+    return this.getCount(
       `
-        SELECT COUNT(*) as recent_count
+        SELECT COUNT(*) as count
         FROM games
         WHERE creator_telegram_id = ? AND created_at >= ?
       `,
       [telegramId, createdAfter],
       "counting recent games by creator",
     );
-    return result?.recent_count ?? 0;
   }
 
   // Get recent completed games for a player
@@ -2252,7 +2234,8 @@ export class GameDatabase extends BaseDatabase {
         "updating game last slot timestamp",
       );
 
-      const didUpdate = typeof result?.changes === "number" && result.changes > 0;
+      const didUpdate = result.changes > 0;
+      // Stryker disable next-line ConditionalExpression: this check only decides whether to print a debug log line.
       if (didUpdate && (process.env["TIMBA_DEBUG"] ?? "").toLowerCase() === "true") {
         console.log(
           `🕐 Updated lastSlot for game ${gameAddress} to ${lastSlot} (timestamp: ${timestamp})`,
@@ -2280,10 +2263,12 @@ export class GameDatabase extends BaseDatabase {
         [gameAddress],
         "getting game last slot with timestamp",
       );
+      // Stryker disable OptionalChaining: for a missing game the plain read throws, and the catch returns the same nulls.
       return {
         lastSlot: result?.last_slot ?? null,
         timestamp: result?.last_slot_timestamp ?? null,
       };
+      // Stryker restore OptionalChaining
     } catch {
       return { lastSlot: null, timestamp: null };
     }
@@ -2299,6 +2284,7 @@ export class GameDatabase extends BaseDatabase {
         [gameAddress],
         "getting game last slot",
       );
+      // Stryker disable next-line OptionalChaining: for a missing game the plain read throws, and the catch returns the same null.
       return result?.last_slot ?? null;
     } catch {
       return null;
@@ -2625,14 +2611,12 @@ export class GameDatabase extends BaseDatabase {
         "getting chat member telegram ids",
       );
 
-      if (chatMembersRows.length === 0) {
-        return [];
-      }
-
       const chatMemberIds = chatMembersRows
         .map((row: any) => String(row.telegram_id ?? "").trim())
         .filter((id: string) => id.length > 0);
 
+      // Without member ids, both queries below use IN () and return no rows.
+      // Stryker disable next-line ConditionalExpression,BlockStatement: the result is [] either way.
       if (chatMemberIds.length === 0) {
         return [];
       }
@@ -2737,13 +2721,14 @@ export class GameDatabase extends BaseDatabase {
         "getting leaderboard aggregate stats (global for chat members)",
       );
 
+      // Without rows, the net amount query uses IN () and the result is [].
+      // Stryker disable next-line ConditionalExpression,BlockStatement: the result is [] either way.
       if (aggregateRows.length === 0) {
         return [];
       }
 
-      const telegramIds = aggregateRows
-        .map((row: any) => String(row.telegram_id ?? "").trim())
-        .filter((id: string) => id.length > 0);
+      // The aggregate query keeps only the member ids above, which are trimmed and not empty.
+      const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
 
       // Step 3: Get per-token net amounts GLOBALLY for each player
       // Uses actual participant count instead of assuming 2 players for total_amount fallback
@@ -2843,21 +2828,19 @@ export class GameDatabase extends BaseDatabase {
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
-        const telegramId = String(row.telegram_id ?? "").trim();
+        // The net amount query keeps only the ids above, so each id is trimmed and not empty.
+        const telegramId = String(row.telegram_id);
         const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
-        if (!telegramId) continue;
-
-        if (!netAmountMap.has(telegramId)) {
-          netAmountMap.set(telegramId, {});
-        }
-        netAmountMap.get(telegramId)![tokenMint] = netAmount;
+        const amounts = netAmountMap.get(telegramId) ?? {};
+        amounts[tokenMint] = netAmount;
+        netAmountMap.set(telegramId, amounts);
       }
 
       return aggregateRows.map((row: any) => {
         // The query only returns rows for the non-empty member ids selected above.
-        const telegramId = String(row.telegram_id ?? "").trim();
+        const telegramId = String(row.telegram_id);
 
         return {
           telegramId,
@@ -2976,17 +2959,16 @@ export class GameDatabase extends BaseDatabase {
         "getting global leaderboard aggregate stats",
       );
 
+      // Without rows, the net amount query uses IN () and the result is [].
+      // Stryker disable next-line ConditionalExpression,BlockStatement: the result is [] either way.
       if (aggregateRows.length === 0) {
         return [];
       }
 
-      const telegramIds = aggregateRows
-        .map((row: any) => String(row.telegram_id ?? "").trim())
-        .filter((id: string) => id.length > 0);
-
-      if (telegramIds.length === 0) {
-        return [];
-      }
+      // A blank id can only match blank net rows, and the final map drops blank ids.
+      const telegramIds: string[] = aggregateRows.map((row: any) =>
+        String(row.telegram_id ?? "").trim(),
+      );
 
       // Second query: get per-token net amounts for each player (no chat_id filter)
       // Uses actual participant count instead of assuming 2 players for total_amount fallback
@@ -3086,16 +3068,14 @@ export class GameDatabase extends BaseDatabase {
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
-        const telegramId = String(row.telegram_id ?? "").trim();
+        // The net amount query keeps only the ids above, which are already trimmed.
+        const telegramId = String(row.telegram_id);
         const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
-        if (!telegramId) continue;
-
-        if (!netAmountMap.has(telegramId)) {
-          netAmountMap.set(telegramId, {});
-        }
-        netAmountMap.get(telegramId)![tokenMint] = netAmount;
+        const amounts = netAmountMap.get(telegramId) ?? {};
+        amounts[tokenMint] = netAmount;
+        netAmountMap.set(telegramId, amounts);
       }
 
       return aggregateRows
@@ -3128,7 +3108,7 @@ export class GameDatabase extends BaseDatabase {
 
   private ensureMembershipCacheSchema(): void {
     try {
-      this.run(
+      this.runWithoutValues(
         `CREATE TABLE IF NOT EXISTS chat_membership_cache (
           chat_id INTEGER NOT NULL,
           telegram_id TEXT NOT NULL,
@@ -3136,12 +3116,10 @@ export class GameDatabase extends BaseDatabase {
           checked_at INTEGER NOT NULL,
           PRIMARY KEY (chat_id, telegram_id)
         )`,
-        [],
         "ensuring membership cache schema",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_membership_cache_checked_at ON chat_membership_cache (checked_at)",
-        [],
         "creating membership cache index",
       );
     } catch (error) {

@@ -457,12 +457,12 @@ describe("GameDatabase error context", () => {
     ],
     [
       "counting active games by creator",
-      { parts: ["active_count"] },
+      { parts: ["COUNT(*) as count", "status = 'active'"] },
       () => db.countActiveGamesByCreator("7"),
     ],
     [
       "counting recent games by creator",
-      { parts: ["recent_count"] },
+      { parts: ["COUNT(*) as count", "created_at >= ?"] },
       () => db.countRecentGamesByCreator("7", 0),
     ],
     [
