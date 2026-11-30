@@ -5922,9 +5922,8 @@ const showSwapQuoteAndConfirmation = async (
         const balanceEntry =
           fromToken === "SOL"
             ? undefined
-            : tokenBalances.find(
-                (token) => token.mint === overrides.fromMint || token.ticker === fromToken,
-              );
+            : // Match the resolved mint only. Two tokens can share a ticker.
+              tokenBalances.find((token) => token.mint === inputMint);
         const decimals =
           overrides.fromDecimals ??
           (fromToken === "SOL"
