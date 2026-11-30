@@ -200,6 +200,75 @@ describe("GameDatabase pending game creation lifecycle", () => {
       expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("prepared");
     });
 
+    test.each([null, NOW + 1])(
+      "reports an active competing lease with expiry %p without a write",
+      (expiry) => {
+        db.savePendingGameCreation({ ...pendingInput(), state: "submitted" });
+        raw
+          .query(
+            "UPDATE pending_game_creations SET submission_lease_id = ?, submission_lease_expires_at = ? WHERE game_address = ?",
+          )
+          .run("lease-other", expiry, "PENDING_1");
+        raw.exec("PRAGMA query_only = ON");
+        try {
+          expect(
+            db.claimPendingGameCreationSubmission("PENDING_1", "lease-new", NOW + 2, NOW),
+          ).toEqual({
+            acquired: false,
+            reason: "in-flight",
+            state: "submitted",
+            leaseExpiresAt: expiry,
+          });
+        } finally {
+          raw.exec("PRAGMA query_only = OFF");
+        }
+      },
+    );
+
+    test.each([-1, 0, 1] as const)(
+      "fences a competing worker at lease expiry offset %i",
+      (offset) => {
+        db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+        expect(
+          db.claimPendingGameCreationSubmission("PENDING_1", "lease-a", NOW + offset, NOW - 2),
+        ).toEqual({ acquired: true });
+
+        const result = db.claimPendingGameCreationSubmission("PENDING_1", "lease-b", NOW + 10, NOW);
+        if (offset <= 0) {
+          expect(result).toEqual({ acquired: true });
+          expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+            submission_lease_id: "lease-b",
+            submission_lease_expires_at: NOW + 10,
+          });
+        } else {
+          expect(result).toEqual({
+            acquired: false,
+            reason: "in-flight",
+            state: "submitted",
+            leaseExpiresAt: NOW + 1,
+          });
+          expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+            submission_lease_id: "lease-a",
+            submission_lease_expires_at: NOW + 1,
+          });
+        }
+      },
+    );
+
+    test("allows only the current owner to renew a lease without waiting for expiry", () => {
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission("PENDING_1", "lease-a", NOW + 10, NOW)).toEqual({
+        acquired: true,
+      });
+      expect(
+        db.claimPendingGameCreationSubmission("PENDING_1", "lease-a", NOW + 20, NOW + 1),
+      ).toEqual({ acquired: true });
+      expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+        submission_lease_id: "lease-a",
+        submission_lease_expires_at: NOW + 20,
+      });
+    });
+
     describe("when another writer wins the race after the pre-check", () => {
       let runSpy: ReturnType<typeof spyOn>;
 
