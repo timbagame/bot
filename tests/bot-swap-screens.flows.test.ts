@@ -19,7 +19,7 @@ import {
 import { fake } from "./helpers/fakes";
 import * as priceService from "../src/utils/price-service";
 import { WSOL_MINT } from "../src/utils/constants";
-import { clearAllInputSessions } from "../src/utils/user-state";
+import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
 import type { SwapQuote } from "../src/utils/swap/types";
 import type { SwapService } from "../src/utils/swap/service";
 import type { SwapManager } from "../src/utils/swap-manager";
@@ -403,5 +403,80 @@ describe("swapping to a token typed by the user", () => {
     await sendText("sol", { userId: USER, replyTo: await openPrompt() });
 
     expect(lastText()).toContain("<b>To:</b> SOL");
+  });
+});
+
+describe("confirming a stored swap", () => {
+  const store = (id: string, overrides: Record<string, unknown> = {}) =>
+    storePendingTransaction(id, {
+      type: "swap",
+      userId: String(USER),
+      fromToken: "SOL",
+      toToken: "USDC",
+      amount: "0.5",
+      rawAmount: String(LAMPORTS / 2),
+      inputDecimals: 9,
+      outputDecimals: 6,
+      cancelCallback: "swap_to_SOL_USDC",
+      quote: quote(),
+      ...overrides,
+    });
+
+  test("the received amount uses the stored output decimals when the quote has none", async () => {
+    store("decimals-from-transaction", {
+      outputDecimals: 3,
+      quote: quote({ outputAmount: "1234", outputDecimals: undefined }),
+    });
+
+    await at("confirm_swap_decimals-from-transaction");
+
+    expect(lastText()).toContain("Received ~1.234 USDC");
+  });
+
+  test("the received amount falls back to 9 decimals without any decimals", async () => {
+    store("decimals-default", {
+      outputDecimals: undefined,
+      quote: quote({ outputAmount: "1500000000", outputDecimals: undefined }),
+    });
+
+    await at("confirm_swap_decimals-default");
+
+    expect(lastText()).toContain("Received ~1.5 USDC");
+  });
+
+  test("a failed swap shows the reason as plain text and goes back to the wallet", async () => {
+    execute.mockImplementation(async () => {
+      throw new Error("Insufficient funds <b>");
+    });
+    store("failing");
+
+    await at("confirm_swap_failing");
+
+    expect(lastText()).not.toContain("<b>Insufficient");
+    expect(lastMessage()?.payload.parse_mode).toBe("HTML");
+    expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
+    expect(answers()).toEqual(["✅ Swap submitted"]);
+  });
+
+  test.each([
+    ["SOL", "WSOL", "0"],
+    ["WSOL", "SOL", "1.5"],
+    ["SOL", "WSOL", "abc"],
+  ])("a %s to %s swap of %s lamports goes through the swap provider", async (from, to, raw) => {
+    const wraps: unknown[] = [];
+    stub(wallet, "wrapSol", async (...args: unknown[]) => {
+      wraps.push(args);
+      return "wrap";
+    });
+    stub(wallet, "unwrapSol", async (...args: unknown[]) => {
+      wraps.push(args);
+      return "unwrap";
+    });
+    store("provider-route", { fromToken: from, toToken: to, rawAmount: raw });
+
+    await at("confirm_swap_provider-route");
+
+    expect(wraps).toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 });
