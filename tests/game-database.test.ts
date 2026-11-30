@@ -1374,6 +1374,7 @@ test("cleanupOldGames leaves games at the production thirty-day boundary", () =>
   const now = 1_800_000_000_000;
   const cutoff = now - 30 * 24 * 60 * 60 * 1_000;
   const clock = spyOn(Date, "now").mockReturnValue(now);
+  const log = spyOn(console, "log").mockImplementation(() => {});
 
   try {
     db.saveGame("at-cutoff", "creator", 100, "coinflip");
@@ -1389,7 +1390,44 @@ test("cleanupOldGames leaves games at the production thirty-day boundary", () =>
     expect(db.gameExists("before-cutoff")).toBe(false);
     expect(db.gameExists("at-cutoff")).toBe(true);
     expect(db.getGameParticipants("at-cutoff")).toEqual(["42"]);
+    expect(log.mock.calls).toEqual([
+      ["🧹 Cleaned up 1 games and 1 participants older than 30 days"],
+    ]);
   } finally {
+    log.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+test("cleanup reports a game with no players once and stays quiet when no rows remain", () => {
+  const db = GameDatabase.getInstance();
+  const now = 1_800_000_000_000;
+  const day = 86_400_000;
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    db.saveGame(
+      "expired-empty-game",
+      "creator",
+      50,
+      "coinflip",
+      undefined,
+      undefined,
+      2,
+      2,
+      1,
+      undefined,
+      undefined,
+      now - day - 1,
+    );
+
+    expect(db.cleanupOldGames(1)).toEqual({ gamesDeleted: 1, participantsDeleted: 0 });
+    expect(db.cleanupOldGames(1)).toEqual({ gamesDeleted: 0, participantsDeleted: 0 });
+    expect(log.mock.calls).toEqual([
+      ["🧹 Cleaned up 1 games and 0 participants older than 1 days"],
+    ]);
+  } finally {
+    log.mockRestore();
     clock.mockRestore();
   }
 });
