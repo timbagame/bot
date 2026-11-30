@@ -225,6 +225,21 @@ export const markInputSessionProcessing = (key: string, lockerId: string): boole
   return true;
 };
 
+/**
+ * Marks a prompt that refused a reply: from now on only a direct reply may fill it.
+ * The prompt keeps its expiry time.
+ */
+export const markInputSessionReplyOnly = (key: string): void => {
+  const namespacedKey = getInputSessionNamespacedKey(key);
+  const existing = userStates.get(namespacedKey);
+  if (!existing) return;
+  userStates.set(namespacedKey, { ...existing, replyOnly: true });
+};
+
+/** True when a prompt accepts only a direct reply. See `markInputSessionReplyOnly`. */
+export const isInputSessionReplyOnly = (session: InputSessionState): boolean =>
+  session["replyOnly"] === true;
+
 export const clearInputSessionProcessing = (key: string, lockerId: string): void => {
   const namespacedKey = getInputSessionNamespacedKey(key);
   const existing = getUserState<InputSessionState>(namespacedKey);

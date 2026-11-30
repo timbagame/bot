@@ -23,7 +23,12 @@ import * as priceService from "../src/utils/price-service";
 import * as pricesModule from "../src/utils/prices";
 import * as holderModule from "../src/services/buy-alerts/holder";
 import { WSOL_MINT } from "../src/utils/constants";
-import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
+import { ZERO_PERCENTAGE_TEXT } from "../src/utils/errors/formatter";
+import {
+  __test_listInputSessions,
+  clearAllInputSessions,
+  storePendingTransaction,
+} from "../src/utils/user-state";
 
 useBotHarness();
 
@@ -356,6 +361,53 @@ describe("refused custom swap amounts", () => {
     await replyToPrompt("0.5");
     expect(lastText()).toContain("Confirm this swap?");
   });
+});
+
+describe("custom swap amounts that end the prompt", () => {
+  const FORMAT = "Reply to the prompt with an amount such as 10, 0.5, 25% or max.";
+
+  test.each([
+    ["SOL", "USDC"],
+    ["USDC", "SOL"],
+  ])("a %s percentage that leaves nothing gives the friendly text", async (from, to) => {
+    stub(wallet, "getBalance", async () => 50);
+    stub(wallet, "getAllWalletTokenBalances", async () => [
+      { mint: USDC, ticker: "USDC", balance: 50, decimals: 6, rawBalance: "50" },
+    ]);
+    await at(`swap_amount_${from}_${to}_CUSTOM`);
+
+    await replyToPrompt("1%");
+
+    expect(lastText()).toBe(`${ZERO_PERCENTAGE_TEXT}\n\n${FORMAT}`);
+    expect(__test_listInputSessions()).toHaveLength(1);
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["SOL", "USDC", "formatSolBalance"],
+    ["USDC", "SOL", "formatTokenBalance"],
+  ] as const)(
+    "a bug in the %s amount step is logged and ends the prompt with the generic error",
+    async (from, to, formatter) => {
+      await at(`swap_amount_${from}_${to}_CUSTOM`);
+      stub(wallet, formatter, () => {
+        throw new TypeError("format bug");
+      });
+
+      await replyToPrompt("max");
+
+      expect(lastText()).toContain("❌ Something went wrong");
+      expect(lastText()).not.toContain(FORMAT);
+      expect(
+        errorSpy.mock.calls.filter((call: unknown[]) => call[0] === "Error getting swap quote:"),
+      ).toEqual([
+        ["Error getting swap quote:", expect.objectContaining({ message: "format bug" })],
+      ]);
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Refused an amount reply"));
+      expect(__test_listInputSessions()).toHaveLength(0);
+      expect(prepareSwap).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("swap confirmation side effects", () => {

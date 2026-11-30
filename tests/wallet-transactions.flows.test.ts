@@ -19,6 +19,7 @@ import {
   useBotHarness,
   wallet,
 } from "./helpers/bot-harness";
+import * as amountModule from "../src/utils/amount";
 import { WSOL_MINT } from "../src/utils/constants";
 import {
   __test_listInputSessions,
@@ -288,6 +289,40 @@ describe("send flow", () => {
 
     await replyToPrompt("0.5");
     expect(lastText()).toContain("Enter destination address");
+  });
+
+  test("a custom SOL amount the balance refuses gives the send wording", async () => {
+    await press("send_amount_SOL_CUSTOM", { userId: USER });
+    await replyToPrompt("5");
+    expect(lastText()).toBe(
+      "❌ Insufficient SOL balance to send this amount and pay fees\n\nReply to the prompt with an amount such as 0.5, 25% or max.",
+    );
+
+    seedWallet({ solBalance: 1_000 });
+    stub(wallet, "getBalance", async () => 1_000);
+    await replyToPrompt("10%");
+    expect(lastText()).toStartWith("❌ Not enough SOL to send this amount and pay fees (keep ~");
+    expect(lastText()).not.toContain("purchase");
+  });
+
+  test("a bug in the custom send amount step ends the prompt with the generic error", async () => {
+    await press("send_amount_SOL_CUSTOM", { userId: USER });
+    stub(wallet, "formatSolBalance", () => {
+      throw new TypeError("format bug");
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await replyToPrompt("max");
+
+      expect(lastText()).toContain("Error processing input");
+      expect(errors).toHaveBeenCalledWith(
+        "Error handling user input:",
+        expect.objectContaining({ message: "format bug" }),
+      );
+    } finally {
+      errors.mockRestore();
+    }
+    expect(__test_listInputSessions()).toHaveLength(0);
   });
 
   test.each([
@@ -591,6 +626,27 @@ describe("custom wrap input edge cases", () => {
     expect(lastText()).toBe(
       "❌ Amount must be greater than zero\n\nReply to the prompt with a SOL amount such as 0.5 or 1.25.",
     );
+  });
+
+  test("a bug in the custom wrap amount step ends the prompt with the generic error", async () => {
+    await press("wrap_custom", { userId: USER });
+    const parse = spyOn(amountModule, "parseDecimalAmount").mockImplementation(() => {
+      throw new TypeError("parse bug");
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await replyToPrompt("0.25");
+
+      expect(lastText()).toContain("Error processing input");
+      expect(errors).toHaveBeenCalledWith(
+        "Error handling user input:",
+        expect.objectContaining({ message: "parse bug" }),
+      );
+    } finally {
+      parse.mockRestore();
+      errors.mockRestore();
+    }
+    expect(__test_listInputSessions()).toHaveLength(0);
   });
 
   test("the confirmation is still shown when balances cannot be loaded", async () => {

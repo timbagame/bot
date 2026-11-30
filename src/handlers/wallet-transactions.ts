@@ -34,6 +34,7 @@ import {
 import {
   presentTradeAmount,
   parseDecimalAmount,
+  AmountInputError,
   type TradeTokenBalanceSnapshot,
 } from "../utils/amount";
 import { escapeHtml } from "../utils/format-amount";
@@ -364,6 +365,8 @@ export const createWalletTransactionsModule = (
       formatToken,
       applySolFeeBuffer: true,
       solFeeBufferLamports,
+      insufficientSolForFeesMessage: "Not enough SOL to send this amount and pay fees",
+      insufficientSolBalanceMessage: "Insufficient SOL balance to send this amount and pay fees",
     });
 
     const normalized = rawAmount.trim();
@@ -471,6 +474,7 @@ export const createWalletTransactionsModule = (
         solFeeBufferLamports: getSolFeeBufferLamports(),
       });
     } catch (error) {
+      if (!(error instanceof AmountInputError)) throw error;
       throw refuseAmountReply(error, "Reply to the prompt with an amount such as 0.5, 25% or max.");
     }
 
@@ -591,6 +595,7 @@ export const createWalletTransactionsModule = (
       // Throws unless the amount is a positive safe integer of lamports.
       lamportsToWrap = toRawAmount(trimmedAmount, 9);
     } catch (error) {
+      if (!(error instanceof AmountInputError)) throw error;
       throw refuseAmountReply(error, "Reply to the prompt with a SOL amount such as 0.5 or 1.25.");
     }
 

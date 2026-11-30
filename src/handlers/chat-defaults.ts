@@ -46,6 +46,10 @@ import type { GameManager } from "../utils/game";
 import type { WrapCallbackHandler } from "../utils/callback-registry";
 import { PromptInputError } from "../utils/errors/prompt-input";
 
+/** Refuses a reply to a settings prompt. The prompt stays open for a reply with a valid value. */
+const refuseSettingReply = (reason: string): PromptInputError =>
+  new PromptInputError(`${reason}\n\nReply to the prompt to try again.`);
+
 const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string) => {
   const safeTicker = escapeHtml(tokenTicker);
   const safeMint = escapeHtml(tokenMint);
@@ -525,7 +529,7 @@ const handlePlayersUpdate = async (
   // clampChatPlayers returns null for a null candidate.
   const clamped = clampChatPlayers(parsed, target, maxLimit);
   if (clamped === null) {
-    throw new PromptInputError(
+    throw refuseSettingReply(
       `❌ Invalid number. Please enter a value between ${minValue}-${maxLimit}.`,
     );
   }
@@ -569,7 +573,7 @@ const handleTimeoutUpdate = async (
 
   const parsed = parseDecimalInteger(input);
   if (parsed === null) {
-    throw new PromptInputError("❌ Please enter a valid number of seconds.");
+    throw refuseSettingReply("❌ Please enter a valid number of seconds.");
   }
 
   const clamped = clampGameTimeout(parsed);
@@ -619,7 +623,7 @@ const handleVideoIdUpdate = async (
 
   const videoId = input.trim();
   if (!videoId || videoId.length < 5) {
-    throw new PromptInputError("❌ Invalid file ID. Please send a valid Telegram file ID.");
+    throw refuseSettingReply("❌ Invalid file ID. Please send a valid Telegram file ID.");
   }
 
   const message = (ctx as any).message;
@@ -1241,7 +1245,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       const parsed = parseMinSolInput(userMessage);
       if (!parsed.ok) {
-        throw new PromptInputError(
+        throw refuseSettingReply(
           `❌ Invalid amount. Enter a number between ${MIN_BUY_ALERT_SOL} and ${MAX_BUY_ALERT_SOL} SOL, or 0 / off.`,
         );
       }
@@ -1270,7 +1274,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       const rate = parseDecimalInteger(userMessage);
       if (rate === null || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
-        throw new PromptInputError(
+        throw refuseSettingReply(
           `❌ Invalid rate. Please enter a number between 0 and ${MAX_JOIN_NOTIFICATIONS_PER_MINUTE}.`,
         );
       }
@@ -1310,7 +1314,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       await handleVideoIdUpdate(ctx, deps, videoIdInput, setting);
     } else if (setting === "token") {
       const refusal = await handleTokenChange(ctx, userMessage, deps);
-      if (refusal) throw new PromptInputError(refusal);
+      if (refusal) throw refuseSettingReply(refusal);
     } else if (setting === "timeout") {
       await handleTimeoutUpdate(ctx, deps, userMessage);
     } else if (setting === "coinflip" || setting === "giveaway") {

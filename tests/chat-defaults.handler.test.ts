@@ -17,6 +17,8 @@ import {
   type InputSessionState,
 } from "../src/utils/user-state";
 
+const RETRY_HINT = "\n\nReply to the prompt to try again.";
+
 const bot = new Bot("test-token");
 
 const createMockBot = () => {
@@ -1862,7 +1864,7 @@ describe("chat defaults menus and inputs", () => {
     expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
     const session = promptSession()!;
     expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session, "31"))).toBe(
-      "❌ Invalid rate. Please enter a number between 0 and 30.",
+      `❌ Invalid rate. Please enter a number between 0 and 30.${RETRY_HINT}`,
     );
     await h.module.handleSettingsInput(h.ctxFor(), session, "0");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to disabled");
@@ -2030,7 +2032,7 @@ describe("chat defaults menus and inputs", () => {
 
     expect(
       await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("video_giveaway"), "abc")),
-    ).toBe("❌ Invalid file ID. Please send a valid Telegram file ID.");
+    ).toBe(`❌ Invalid file ID. Please send a valid Telegram file ID.${RETRY_HINT}`);
   });
 
   test("replying clear resets media settings", async () => {
@@ -2060,7 +2062,7 @@ describe("chat defaults menus and inputs", () => {
 
     expect(
       await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "many")),
-    ).toBe("❌ Invalid number. Please enter a value between 1-50.");
+    ).toBe(`❌ Invalid number. Please enter a value between 1-50.${RETRY_HINT}`);
     await h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "15");
     expect(h.replies.at(-1)).toBe("✅ Default giveaway players set to 15.");
     await h.module.handleSettingsInput(h.ctxFor(), session("coinflip"), "clear");
@@ -2069,7 +2071,7 @@ describe("chat defaults menus and inputs", () => {
 
     expect(
       await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "soon")),
-    ).toBe("❌ Please enter a valid number of seconds.");
+    ).toBe(`❌ Please enter a valid number of seconds.${RETRY_HINT}`);
     await h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "remove");
     expect(h.replies.at(-1)).toBe("✅ Reset timeout to bot default.");
     expect(chatDb.getChatGameSettings(99)?.timeout_seconds).toBeNull();

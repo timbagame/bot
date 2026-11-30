@@ -80,6 +80,8 @@ import {
   setInputSession,
   getInputSession,
   findInputSession,
+  markInputSessionReplyOnly,
+  isInputSessionReplyOnly,
   clearInputSession,
   markInputSessionProcessing,
   clearInputSessionProcessing,
@@ -186,7 +188,7 @@ import { getContractCapitalLamports } from "./services/contract-capital";
 import { TransactionHistory } from "./utils/transaction-history";
 import { getConfirmedTransactionFeeLamports } from "./utils/transaction-fee";
 import { generateTransactionId } from "./utils/transaction-id";
-import type { TradeTokenBalanceSnapshot } from "./utils/amount";
+import { AmountInputError, type TradeTokenBalanceSnapshot } from "./utils/amount";
 import { refreshDynamicFeeBudgets } from "./utils/fee-budget-refresh";
 import { SlidingWindowRateLimiter } from "./utils/rate-limiter";
 import { sweepFees } from "./services/fee-sweeper";
@@ -1093,7 +1095,7 @@ type PrepareTokenTradeQuoteParams = {
     context: PreparedTradeQuoteContext,
   ) => InlineKeyboard;
   onError: (error: unknown) => Promise<void> | void;
-  /** Handles an amount the balance or the format refuses. Defaults to `onError`. */
+  /** Handles an error from the amount step (format, balance, or a bug). Defaults to `onError`. */
   onAmountError?: (error: unknown) => Promise<void> | void;
   summaryExtras?: (
     context: PreparedTradeQuoteContext,
@@ -5892,7 +5894,7 @@ const showSwapQuoteAndConfirmation = async (
     toMint?: string;
     toDecimals?: number;
   },
-  options: { onInvalidAmount?: (error: unknown) => void } = {},
+  options: { onInvalidAmount?: (error: AmountInputError) => void } = {},
 ) => {
   const source = resolveCachedTokenIdentifier(fromTokenIdentifier);
   const fromToken = source.ticker;
@@ -5989,7 +5991,14 @@ const showSwapQuoteAndConfirmation = async (
       onError: async (error) => {
         await respondWithMenu(ctx, await renderSwapQuoteError(error));
       },
-      onAmountError: options.onInvalidAmount,
+      onAmountError: async (error) => {
+        if (error instanceof AmountInputError && options.onInvalidAmount) {
+          options.onInvalidAmount(error);
+          return;
+        }
+        console.error("Error getting swap quote:", error);
+        await respondWithMenu(ctx, await renderSwapQuoteError(error));
+      },
       quoteErrorMessage: `Cannot get quote for ${fromToken} → ${toToken}`,
     });
   } catch (error) {
@@ -6045,10 +6054,16 @@ registerCallbackPrefixHandler(
 
 /**
  * Answers a reply that its prompt refused, and keeps the prompt open for the next reply.
- * Returns false for other errors, which end the prompt.
+ * After a refusal the prompt takes only a direct reply. Returns false for other errors,
+ * which end the prompt.
  */
-const answerRefusedPromptReply = async (ctx: Context, error: unknown): Promise<boolean> => {
+const answerRefusedPromptReply = async (
+  ctx: Context,
+  error: unknown,
+  sessionKey: string,
+): Promise<boolean> => {
   if (!(error instanceof PromptInputError)) return false;
+  markInputSessionReplyOnly(sessionKey);
   await replyErrorToMessage(ctx, error.message);
   return true;
 };
@@ -6117,7 +6132,7 @@ bot.on("message:text", async (ctx, next) => {
 
     clearInputSession(sessionKey, lockerId);
   } catch (error) {
-    if (await answerRefusedPromptReply(ctx, error)) return;
+    if (await answerRefusedPromptReply(ctx, error, sessionKey)) return;
     // Clear session even on error to prevent stuck states
     clearInputSession(sessionKey, lockerId);
     console.error("Error handling user input:", error);
@@ -6161,6 +6176,8 @@ const handleMediaForChatDefaults = async (
         session.type === "chat_defaults" &&
         session.chatId === chatId &&
         session.initiatorId === userId &&
+        // A prompt that refused a reply takes only a direct reply, not any later media.
+        !isInputSessionReplyOnly(session) &&
         isChatDefaultsMediaSetting(session["setting"] as string | undefined),
     );
     if (!fallback) {
@@ -6206,10 +6223,12 @@ const handleMediaForChatDefaults = async (
         ctx,
         "❌ <b>Please send media directly</b>\n\n" +
           "Only <b>photos</b>, <b>videos</b>, or <b>GIFs</b> sent directly are accepted.\n\n" +
-          "Files sent as documents are not supported.",
+          "Files sent as documents are not supported.\n\n" +
+          "Reply to the prompt to try again.",
         { parse_mode: "HTML" },
       );
-      // The prompt stays open for the media sent the right way.
+      // The prompt stays open for a direct reply with media sent the right way.
+      markInputSessionReplyOnly(sessionKey);
       return;
     }
 
@@ -6219,7 +6238,7 @@ const handleMediaForChatDefaults = async (
 
     clearInputSession(sessionKey, lockerId);
   } catch (error) {
-    if (await answerRefusedPromptReply(ctx, error)) return;
+    if (await answerRefusedPromptReply(ctx, error, sessionKey)) return;
     clearInputSession(sessionKey, lockerId);
     console.error("Error handling media input for chat defaults:", error);
     await replyEphemeralToSender(ctx, "❌ <b>Error processing media</b>\n\nPlease try again.", {
