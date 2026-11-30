@@ -149,9 +149,10 @@ const validateSolPriceData = (
       ? priceData.resolvedAt
       : typeof priceData?.timestamp === "number"
         ? priceData.timestamp
-        : null;
+        : Number.NaN;
 
-  if (timestamp === null || !Number.isFinite(timestamp)) {
+  // A missing timestamp is NaN here, so one finite check rejects it.
+  if (!Number.isFinite(timestamp)) {
     return { isValid: false, reason: "missing timestamp" };
   }
 
