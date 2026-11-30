@@ -19,6 +19,7 @@ import {
   useBotHarness,
   wallet,
 } from "./helpers/bot-harness";
+import * as amountModule from "../src/utils/amount";
 import { WSOL_MINT } from "../src/utils/constants";
 import {
   __test_listInputSessions,
@@ -260,15 +261,83 @@ describe("send flow", () => {
     expect(answers()).toContain("❌ Send failed");
   });
 
-  test("invalid addresses are rejected", async () => {
+  test("invalid addresses are refused and the prompt takes the next reply", async () => {
     await press("send_amount_SOL_25%", { userId: USER });
-    await replyToPrompt("short");
-    expect(lastText()).toContain("Error processing input");
+    for (const invalid of ["short", "0".repeat(44)]) {
+      await replyToPrompt(invalid);
+      expect(lastText()).toBe(
+        "❌ Invalid wallet address format\n\nReply to the prompt with a Solana wallet address.",
+      );
+    }
 
-    await press("send_amount_SOL_25%", { userId: USER });
-    await replyToPrompt("0".repeat(44));
-    expect(lastText()).toContain("Error processing input");
+    await replyToPrompt(recipient);
+    expect(lastText()).toContain("Send Confirmation");
   });
+
+  test("an invalid custom send amount is refused and the prompt takes the next reply", async () => {
+    await press("send_amount_SOL_CUSTOM", { userId: USER });
+    for (const [invalid, reason] of [
+      ["abc", "Invalid amount format"],
+      ["150%", "Invalid percentage format"],
+      ["0", "Amount must be greater than zero"],
+    ] as const) {
+      await replyToPrompt(invalid);
+      expect(lastText()).toBe(
+        `❌ ${reason}\n\nReply to the prompt with an amount such as 0.5, 25% or max.`,
+      );
+    }
+
+    await replyToPrompt("0.5");
+    expect(lastText()).toContain("Enter destination address");
+  });
+
+  test("a custom SOL amount the balance refuses gives the send wording", async () => {
+    await press("send_amount_SOL_CUSTOM", { userId: USER });
+    await replyToPrompt("5");
+    expect(lastText()).toBe(
+      "❌ Insufficient SOL balance to send this amount and pay fees\n\nReply to the prompt with an amount such as 0.5, 25% or max.",
+    );
+
+    seedWallet({ solBalance: 1_000 });
+    stub(wallet, "getBalance", async () => 1_000);
+    await replyToPrompt("10%");
+    expect(lastText()).toMatch(
+      /^❌ Not enough SOL to send this amount and pay fees \(keep ~[\d.]+ SOL for fees\)\n\n/,
+    );
+    expect(lastText()).not.toContain("purchase");
+  });
+
+  test("a bug in the custom send amount step ends the prompt with the generic error", async () => {
+    await press("send_amount_SOL_CUSTOM", { userId: USER });
+    stub(wallet, "formatSolBalance", () => {
+      throw new TypeError("format bug");
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await replyToPrompt("max");
+
+      expect(lastText()).toContain("Error processing input");
+      expect(errors).toHaveBeenCalledWith(
+        "Error handling user input:",
+        expect.objectContaining({ message: "format bug" }),
+      );
+    } finally {
+      errors.mockRestore();
+    }
+    expect(__test_listInputSessions()).toHaveLength(0);
+  });
+
+  test.each([
+    ["SOL", "SOL", "4.99996"],
+    [TOKEN_MINT, "USDT", "2.5"],
+  ])(
+    "a custom max of %s shows the formatted balance it sends",
+    async (selection, ticker, expected) => {
+      await press(`send_amount_${selection}_CUSTOM`, { userId: USER });
+      await replyToPrompt("max");
+      expect(lastText()).toContain(`Send MAX (~${expected} ${ticker})`);
+    },
+  );
 
   test("prompts are locked to the user who opened them", async () => {
     await press("send_amount_SOL_25%", { userId: USER });
@@ -412,8 +481,21 @@ describe("wrap and unwrap flows", () => {
     expect(lastText()).toContain("0.25");
 
     await press("wrap_custom", { userId: USER });
-    await replyToPrompt("nope");
-    expect(lastText()).toContain("Error processing input");
+    for (const [invalid, reason] of [
+      ["nope", "Invalid amount format"],
+      ["50%", "Invalid amount format"],
+      ["1e2", "Invalid amount format"],
+      ["-1", "Invalid amount format"],
+      ["0.0000000001", "This token supports 9 decimal places"],
+    ] as const) {
+      await replyToPrompt(invalid);
+      expect(lastText()).toBe(
+        `❌ ${reason}\n\nReply to the prompt with a SOL amount such as 0.5 or 1.25.`,
+      );
+    }
+
+    await replyToPrompt("0.5");
+    expect(lastText()).toContain("Wrap Confirmation");
   });
 
   test("the unwrap menu reflects the WSOL balance", async () => {
@@ -551,7 +633,30 @@ describe("custom wrap input edge cases", () => {
   test("a zero amount is rejected", async () => {
     await press("wrap_custom", { userId: USER });
     await replyToPrompt("0");
-    expect(lastText()).toContain("Error processing input");
+    expect(lastText()).toBe(
+      "❌ Amount must be greater than zero\n\nReply to the prompt with a SOL amount such as 0.5 or 1.25.",
+    );
+  });
+
+  test("a bug in the custom wrap amount step ends the prompt with the generic error", async () => {
+    await press("wrap_custom", { userId: USER });
+    const parse = spyOn(amountModule, "parseDecimalAmount").mockImplementation(() => {
+      throw new TypeError("parse bug");
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await replyToPrompt("0.25");
+
+      expect(lastText()).toContain("Error processing input");
+      expect(errors).toHaveBeenCalledWith(
+        "Error handling user input:",
+        expect.objectContaining({ message: "parse bug" }),
+      );
+    } finally {
+      parse.mockRestore();
+      errors.mockRestore();
+    }
+    expect(__test_listInputSessions()).toHaveLength(0);
   });
 
   test("the confirmation is still shown when balances cannot be loaded", async () => {

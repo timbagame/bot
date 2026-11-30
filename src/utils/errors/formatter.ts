@@ -96,6 +96,11 @@ const handleTransactionExpiredError = (errorMessage: string): string => {
   );
 };
 
+/** Shown for a percentage that leaves nothing after fees, in error cards and prompt refusals. */
+export const ZERO_PERCENTAGE_TEXT =
+  `⚠️ Amount too small\n` +
+  `That percentage leaves nothing after fees. Pick a larger one or type a custom amount.`;
+
 interface ErrorContext {
   lowerMessage: string;
   recommendedMinimum?: string;
@@ -132,9 +137,7 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
   },
   {
     matcher: (ctx) => ctx.lowerMessage.includes("percentage results in zero amount"),
-    handler: () =>
-      `⚠️ Amount too small\n` +
-      `That percentage leaves nothing after fees. Pick a larger one or type a custom amount.`,
+    handler: () => ZERO_PERCENTAGE_TEXT,
   },
   {
     matcher: (ctx) =>
