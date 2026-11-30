@@ -120,12 +120,8 @@ export class TokenManager {
     return integer;
   }
 
-  private isTokenSupportedForGames(
-    tokenMint: string,
-    isSol?: boolean,
-    // A chat's default token gets no special support, so the chat is not read.
-    _options?: { chatId?: number },
-  ): boolean {
+  // A chat's default token gets no special support, so the chat is not an input.
+  private isTokenSupportedForGames(tokenMint: string, isSol?: boolean): boolean {
     if (isSol) {
       return true;
     }
@@ -447,10 +443,7 @@ export class TokenManager {
       }
     }
 
-    if (
-      context === "game" &&
-      !this.isTokenSupportedForGames(resolvedTokenMint, isSol, { chatId })
-    ) {
+    if (context === "game" && !this.isTokenSupportedForGames(resolvedTokenMint, isSol)) {
       return {
         success: false,
         error: "unsupported_token",

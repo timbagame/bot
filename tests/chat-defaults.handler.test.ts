@@ -1823,7 +1823,9 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(250_000_000);
     expect(h.replies.at(-1)).toBe("✅ Min buy set to 0.25 SOL");
 
-    await h.module.handleSettingsInput(h.ctxFor(), { ...session, chatId: undefined } as any, "1");
+    const withoutChat = { ...session };
+    delete withoutChat.chatId;
+    await h.module.handleSettingsInput(h.ctxFor(), withoutChat, "1");
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
   });
 
@@ -1851,9 +1853,9 @@ describe("chat defaults menus and inputs", () => {
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to disabled");
     await h.module.handleSettingsInput(h.ctxFor(), session, "12");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to 12/min");
-    expect(
-      await h.module.handleSettingsInput(h.ctxFor(), { ...session, chatId: "x" } as any, "3"),
-    ).toBe(true);
+    const withoutChat = { ...session };
+    delete withoutChat.chatId;
+    expect(await h.module.handleSettingsInput(h.ctxFor(), withoutChat, "3")).toBe(true);
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
 
     await h.press("chat_defaults_clear_join_notifications");
