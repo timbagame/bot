@@ -443,6 +443,37 @@ describe("EVM wallet commands", () => {
     expect(h.store.action(confirmSecond.split(":")[2])!.phase).toBe("new");
   });
 
+  test.each([
+    ["eTh", "0.000000000000000001", "ETH", true],
+    ["uSdC", "0.000001", "USDC", false],
+  ] as const)(
+    "a mixed-case %s withdrawal keeps one exact base unit",
+    async (inputTicker, amount, ticker, native) => {
+      useEvm();
+      await h.text(`/withdraw ${recipient} ${amount} ${inputTicker}`);
+      expect(h.replies().at(-1)).toBe(
+        `Withdraw ${amount} ${ticker} on Anvil to ${recipient}? Network fees are paid from this wallet's ETH balance.`,
+      );
+      const markup = h.calls.filter(({ method }) => method === "editMessageReplyMarkup").at(-1);
+      const confirmation = markup?.payload.reply_markup.inline_keyboard[0][0].callback_data;
+      if (!confirmation) throw new Error("Expected a withdrawal confirmation button");
+      const proposal = h.store.action(confirmation.split(":")[2]);
+      if (!proposal) throw new Error("Expected a withdrawal proposal");
+      expect(proposal).toMatchObject({
+        kind: "withdraw",
+        phase: "proposal",
+        raw: null,
+        hash: null,
+      });
+      expect(JSON.parse(proposal.body)).toMatchObject({
+        recipient,
+        native,
+        amount: "1",
+        ...(native ? {} : { token: usdcAddress }),
+      });
+    },
+  );
+
   test("expired withdrawal proposals fail instead of sending", async () => {
     useEvm();
     await h.text(`/withdraw ${recipient} 1 ETH`);
@@ -502,6 +533,11 @@ describe("EVM wallet commands", () => {
     for (const command of [
       `/withdraw ${recipient} abc ETH`,
       `/withdraw ${recipient} 0 ETH`,
+      `/withdraw ${recipient} -1 ETH`,
+      `/withdraw ${recipient} +1 ETH`,
+      `/withdraw ${recipient} .1 ETH`,
+      `/withdraw ${recipient} 1. ETH`,
+      `/withdraw ${recipient} 1e-3 ETH`,
       `/withdraw ${recipient} 1.1234567 USDC`,
       `/withdraw not-an-address 1 ETH`,
     ]) {
