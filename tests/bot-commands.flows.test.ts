@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { fake } from "./helpers/fakes";
+import type { Context } from "grammy";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -459,16 +461,16 @@ describe("EVM integration hooks", () => {
   test("dispatches game commands back to the Solana handlers", async () => {
     const handled: string[] = [];
     const game = await import("../src/handlers/game");
-    const spy = spyOn(game, "handleCoinflipCommand").mockImplementation((async (ctx: any) => {
-      handled.push(ctx.message.text);
-    }) as any);
+    const spy = spyOn(game, "handleCoinflipCommand").mockImplementation(async (ctx) => {
+      handled.push(String(ctx.message?.text));
+    });
     try {
       for (const text of ["/coinflip@bot 5", "/cf 5", "/CF"]) {
-        await botModule.__test_dispatchSolanaGameCommand({ message: { text } } as any);
+        await botModule.__test_dispatchSolanaGameCommand(fake<Context>({ message: { text } }));
       }
       // Other game commands go to the giveaway handler, not to the coinflip one.
       await botModule
-        .__test_dispatchSolanaGameCommand({ message: { text: "/ga 5" } } as any)
+        .__test_dispatchSolanaGameCommand(fake<Context>({ message: { text: "/ga 5" } }))
         .catch(() => {});
     } finally {
       spy.mockRestore();

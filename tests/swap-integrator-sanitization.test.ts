@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
+import { fake } from "./helpers/fakes";
 import { Keypair, PublicKey, SystemProgram } from "#solana";
 import * as splToken from "#token";
 
@@ -946,7 +947,9 @@ describe("buildAdminIntegratorConfig", () => {
     priceSpy = vi
       .spyOn(priceService, "getUsdPrice")
       .mockImplementation(async ({ tokenMint = "" }) =>
-        tokenMint in prices ? ({ price: prices[tokenMint] } as any) : null,
+        tokenMint in prices
+          ? fake<priceService.CachedPriceLookup>({ price: prices[tokenMint] })
+          : null,
       );
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   });

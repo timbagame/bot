@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { fake } from "./helpers/fakes";
 import { Keypair } from "#solana";
 import {
   bot,
@@ -81,7 +82,9 @@ beforeEach(async () => {
       else loosePrimed.push([id, name]);
     },
   } as any);
-  priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue({ price: 150 } as any);
+  priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue(
+    fake<priceService.CachedPriceLookup>({ price: 150 }),
+  );
   recipientKey = (await Keypair.generate()).publicKey.toBase58();
   const keypair = await Keypair.generate();
   stub(wallet, "getKeyPair", async () => keypair);
@@ -378,13 +381,13 @@ describe("/tip recipients and amounts", () => {
   test("the USD suffix is omitted when the price is missing, non-positive or unavailable", async () => {
     const replyFrom = { id: TARGET, is_bot: false, first_name: "T" };
 
-    priceSpy.mockResolvedValue(null as any);
+    priceSpy.mockResolvedValue(null);
     await tip("/tip 2", { replyFrom });
-    priceSpy.mockResolvedValue({ price: -1 } as any);
+    priceSpy.mockResolvedValue({ price: -1 });
     await tip("/tip 2", { replyFrom });
-    priceSpy.mockResolvedValue({ price: 0 } as any);
+    priceSpy.mockResolvedValue({ price: 0 });
     await tip("/tip 2", { replyFrom });
-    priceSpy.mockResolvedValue({ price: Infinity } as any);
+    priceSpy.mockResolvedValue({ price: Infinity });
     await tip("/tip 2", { replyFrom });
     priceSpy.mockRejectedValue(new Error("price api down"));
     await tip("/tip 2", { replyFrom });

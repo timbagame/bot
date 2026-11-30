@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { Context } from "grammy";
+import type { Update } from "grammy/types";
+import type { ActiveGameListRow, GameHistoryResult, GameManager } from "../src/utils/game";
+import type { TokenManager } from "../src/utils/token-manager";
 import {
   answers,
   bot,
@@ -16,27 +20,48 @@ import {
   texts,
   useBotHarness,
 } from "./helpers/bot-harness";
+import { fake, itemAt } from "./helpers/fakes";
 
 useBotHarness();
 
 let USER = 98_000;
 const GROUP = -9_800;
-let manager: any;
-let savedManager: any;
+let manager: ReturnType<typeof makeManager>;
+let savedManager: GameManager;
 let errorSpy: ReturnType<typeof spyOn>;
 let warnSpy: ReturnType<typeof spyOn>;
 let updateId = 94_000_000;
 
-const listing = (n: number) => ({
+const listing = (n: number): ActiveGameListRow => ({
   messageText: `Game ${n}`,
   keyboard: [[{ text: `Join ${n}`, callback_data: `join_${n}` }]],
   gameAddress: `Game${n}`,
 });
 const listings = (count: number) => Array.from({ length: count }, (_, i) => listing(i + 1));
-const history = (won = 0, lost = 0, cancelled = 0) => ({
-  won: { games: listings(won) },
-  lost: { games: listings(lost) },
-  cancelled: { games: listings(cancelled) },
+const history = (won = 0, lost = 0, cancelled = 0) =>
+  fake<GameHistoryResult>({
+    won: { games: listings(won) },
+    lost: { games: listings(lost) },
+    cancelled: { games: listings(cancelled) },
+  });
+
+/** The list methods that the commands call, with the real signatures. */
+const makeManager = () => ({
+  getChatActiveGames: mock<GameManager["getChatActiveGames"]>(async () => []),
+  getUserActiveGames: mock<GameManager["getUserActiveGames"]>(async () => []),
+  getActivePublicGamesPage: mock<GameManager["getActivePublicGamesPage"]>(async () => ({
+    games: [],
+    totalGames: 0,
+    page: 0,
+  })),
+  getUserGamesHistory: mock<GameManager["getUserGamesHistory"]>(async () => history()),
+  formatGamesMessage: mock<GameManager["formatGamesMessage"]>(
+    (name, _result, tab, page) => `${name}:${tab}:${page}`,
+  ),
+  buildGamesKeyboard: mock<GameManager["buildGamesKeyboard"]>((owner, _result, tab, page) => [
+    [{ text: "Won", callback_data: `games_tab:won:${page}:${owner}` }],
+    [{ text: `tab ${tab}`, callback_data: `games_refresh:${owner}` }],
+  ]),
 });
 
 beforeEach(() => {
@@ -45,20 +70,8 @@ beforeEach(() => {
   errorSpy = spyOn(console, "error").mockImplementation(() => {});
   warnSpy = spyOn(console, "warn").mockImplementation(() => {});
   savedManager = botModule.__test_getGameManager();
-  manager = {
-    getChatActiveGames: mock(async () => []),
-    getUserActiveGames: mock(async () => []),
-    getActivePublicGamesPage: mock(async () => ({ games: [], totalGames: 0, page: 0 })),
-    getUserGamesHistory: mock(async () => history()),
-    formatGamesMessage: mock(
-      (name: string, _result: unknown, tab: string, page: number) => `${name}:${tab}:${page}`,
-    ),
-    buildGamesKeyboard: mock((owner: string, _result: unknown, tab: string, page: number) => [
-      [{ text: "Won", callback_data: `games_tab:won:${page}:${owner}` }],
-      [{ text: `tab ${tab}`, callback_data: `games_refresh:${owner}` }],
-    ]),
-  };
-  botModule.__test_setGameManager(manager as any);
+  manager = makeManager();
+  botModule.__test_setGameManager(fake<GameManager>(manager));
 });
 
 afterEach(() => {
@@ -69,23 +82,25 @@ afterEach(() => {
 
 /** A command sent on behalf of a channel/anonymous admin (no `from`). */
 const sendAnonymous = (text: string) =>
-  bot.handleUpdate({
-    update_id: ++updateId,
-    message: {
-      message_id: updateId,
-      date: Math.floor(Date.now() / 1000),
-      chat: { id: GROUP, type: "supergroup", title: "Group" },
-      sender_chat: { id: GROUP, type: "supergroup", title: "Group" },
-      text,
-      entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]!.length }],
-    },
-  } as any);
+  bot.handleUpdate(
+    fake<Update>({
+      update_id: ++updateId,
+      message: {
+        message_id: updateId,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: GROUP, type: "supergroup", title: "Group" },
+        sender_chat: { id: GROUP, type: "supergroup", title: "Group" },
+        text,
+        entities: [{ type: "bot_command", offset: 0, length: itemAt(text.split(" "), 0).length }],
+      },
+    }),
+  );
 
 describe("/help", () => {
   test("says a coinflip can challenge one or more people", async () => {
     await sendText("/help", { userId: USER });
 
-    expect(lastCall("sendMessage")!.payload.text.split("\n")).toContain(
+    expect(itemAt(callsTo("sendMessage"), -1).payload.text.split("\n")).toContain(
       "/coinflip &lt;amount&gt; [token] [players]: Start a coinflip (or /cf); add one or more @users, or reply to someone, to challenge them",
     );
   });
@@ -93,7 +108,7 @@ describe("/help", () => {
   test("shows the whole guide", async () => {
     await sendText("/help", { userId: USER });
 
-    expect(lastCall("sendMessage")!.payload.text).toBe(
+    expect(itemAt(callsTo("sendMessage"), -1).payload.text).toBe(
       [
         "<b>🎲 How to use the bot</b>",
         "",
@@ -130,7 +145,7 @@ describe("/help", () => {
   test("lists games, wallet and chat commands", async () => {
     const id = await sendText("/help", { userId: USER });
 
-    const reply = lastCall("sendMessage")!;
+    const reply = itemAt(callsTo("sendMessage"), -1);
     expect(reply.payload.parse_mode).toBe("HTML");
     expect(reply.payload.reply_to_message_id).toBe(id);
     for (const command of ["/coinflip", "/active", "/public", "/withdraw", "/tip", "/settings"]) {
@@ -147,10 +162,12 @@ describe("/settings", () => {
     }));
 
     const savedTokens = botModule.__test_getTokenManager();
-    botModule.__test_setTokenManager({
-      getChatDefaultToken: () => null,
-      getDefaultToken: () => ({ tokenMint: "TimbaMint", tokenTicker: "TIMBA", decimals: 6 }),
-    } as any);
+    botModule.__test_setTokenManager(
+      fake<TokenManager>({
+        getChatDefaultToken: () => null,
+        getDefaultToken: () => ({ tokenMint: "TimbaMint", tokenTicker: "TIMBA", decimals: 6 }),
+      }),
+    );
     try {
       await sendText("/settings", { userId: USER, chatId: GROUP });
     } finally {
@@ -162,10 +179,12 @@ describe("/settings", () => {
 
   test("anonymous admins are ignored", async () => {
     const savedTokens = botModule.__test_getTokenManager();
-    botModule.__test_setTokenManager({
-      getChatDefaultToken: () => null,
-      getDefaultToken: () => ({ tokenMint: "TimbaMint", tokenTicker: "TIMBA", decimals: 6 }),
-    } as any);
+    botModule.__test_setTokenManager(
+      fake<TokenManager>({
+        getChatDefaultToken: () => null,
+        getDefaultToken: () => ({ tokenMint: "TimbaMint", tokenTicker: "TIMBA", decimals: 6 }),
+      }),
+    );
     try {
       await sendAnonymous("/settings");
     } finally {
@@ -178,11 +197,11 @@ describe("/settings", () => {
 
 describe("/active", () => {
   test("in a group lists that chat's games with pagination", async () => {
-    manager.getChatActiveGames!.mockImplementation(async () => listings(6));
+    manager.getChatActiveGames.mockImplementation(async () => listings(6));
 
     await sendText("/active", { userId: USER, chatId: GROUP });
 
-    expect(manager.getChatActiveGames!.mock.calls[0]?.[1]).toBe(GROUP);
+    expect(manager.getChatActiveGames.mock.calls[0]?.[1]).toBe(GROUP);
     expect(lastText()).toBe("🎮 Active games (6) • Page 1/2");
     expect(buttons(lastMessage()).map((button) => button.data)).toContain("active_page:1");
   });
@@ -193,13 +212,13 @@ describe("/active", () => {
   });
 
   test("in private lists the user's own games", async () => {
-    manager.getUserActiveGames!.mockImplementation(async () => [
-      { ...listing(1), keyboard: undefined },
+    manager.getUserActiveGames.mockImplementation(async () => [
+      fake<ActiveGameListRow>({ ...listing(1), keyboard: undefined }),
     ]);
 
     await sendText("/active", { userId: USER });
 
-    expect(manager.getUserActiveGames!.mock.calls[0]?.[1]).toBe(BigInt(USER));
+    expect(manager.getUserActiveGames.mock.calls[0]?.[1]).toBe(BigInt(USER));
     expect(lastText()).toBe("🎮 Active games (1)");
   });
 
@@ -209,7 +228,7 @@ describe("/active", () => {
   });
 
   test("lookup failures go through the command error handler", async () => {
-    manager.getUserActiveGames!.mockImplementation(async () => {
+    manager.getUserActiveGames.mockImplementation(async () => {
       throw new Error("db offline");
     });
 
@@ -237,7 +256,7 @@ describe("/public", () => {
 
     await sendText("/public ga $timba", { userId: USER });
     expect(lastText()).toBe("No active public games match Giveaway • TIMBA.");
-    expect(manager.getActivePublicGamesPage!.mock.calls.at(-1)?.[1]).toMatchObject({
+    expect(manager.getActivePublicGamesPage.mock.calls.at(-1)?.[1]).toMatchObject({
       page: 0,
       pageSize: 5,
       filter: { gameType: "giveaway", ticker: "TIMBA" },
@@ -245,7 +264,7 @@ describe("/public", () => {
   });
 
   test("a non-empty total with an empty page is still treated as empty", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => ({
+    manager.getActivePublicGamesPage.mockImplementation(async () => ({
       games: [],
       totalGames: 3,
       page: 0,
@@ -257,7 +276,7 @@ describe("/public", () => {
   });
 
   test("lists games with filter-aware page buttons", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => ({
+    manager.getActivePublicGamesPage.mockImplementation(async () => ({
       games: listings(5),
       totalGames: 7,
       page: 0,
@@ -266,7 +285,7 @@ describe("/public", () => {
     await sendText("/public cf", { userId: USER });
 
     expect(lastText()).toBe("🌐 Active Public Games (7) • Coinflip • Page 1/2");
-    expect(lastCall("sendMessage")!.payload.parse_mode).toBe("HTML");
+    expect(itemAt(callsTo("sendMessage"), -1).payload.parse_mode).toBe("HTML");
     expect(buttons(lastMessage()).map((button) => button.data)).toContain(
       "public_page:1:coinflip:*",
     );
@@ -276,13 +295,14 @@ describe("/public", () => {
     await sendText("/public cf ", { userId: USER });
     await sendText("/public  cf", { userId: USER });
 
-    expect(
-      manager.getActivePublicGamesPage!.mock.calls.map((call: any[]) => call[1].filter),
-    ).toEqual([{ gameType: "coinflip" }, { gameType: "coinflip" }]);
+    expect(manager.getActivePublicGamesPage.mock.calls.map((call) => call[1].filter)).toEqual([
+      { gameType: "coinflip" },
+      { gameType: "coinflip" },
+    ]);
   });
 
   test("an empty total with games is still treated as empty", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => ({
+    manager.getActivePublicGamesPage.mockImplementation(async () => ({
       games: listings(1),
       totalGames: 0,
       page: 0,
@@ -294,7 +314,7 @@ describe("/public", () => {
   });
 
   test("lookup failures go through the command error handler", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => {
+    manager.getActivePublicGamesPage.mockImplementation(async () => {
       throw new Error("db offline");
     });
 
@@ -311,13 +331,13 @@ describe("/public", () => {
 
 describe("/games", () => {
   test("shows the full history on the 'all' tab using the username", async () => {
-    manager.getUserGamesHistory!.mockImplementation(async () => history(1, 1, 0));
+    manager.getUserGamesHistory.mockImplementation(async () => history(1, 1, 0));
 
     await sendText("/games", { userId: USER, username: "neo" });
 
     expect(lastText()).toBe("@neo:all:0");
-    expect(manager.buildGamesKeyboard!.mock.calls[0]?.[0]).toBe(String(USER));
-    expect(lastCall("sendMessage")!.payload).toMatchObject({
+    expect(manager.buildGamesKeyboard.mock.calls[0]?.[0]).toBe(String(USER));
+    expect(itemAt(callsTo("sendMessage"), -1).payload).toMatchObject({
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
@@ -330,7 +350,7 @@ describe("/games", () => {
   });
 
   test("falls back to the first name when there is no username", async () => {
-    manager.getUserGamesHistory!.mockImplementation(async () => history(0, 1, 1));
+    manager.getUserGamesHistory.mockImplementation(async () => history(0, 1, 1));
 
     await sendText("/games", { userId: USER });
 
@@ -343,7 +363,7 @@ describe("/games", () => {
   });
 
   test("history failures go through the command error handler", async () => {
-    manager.getUserGamesHistory!.mockImplementation(async () => {
+    manager.getUserGamesHistory.mockImplementation(async () => {
       throw new Error("db offline");
     });
 
@@ -374,7 +394,7 @@ describe("games list callbacks", () => {
   test("switching tabs re-renders the owner's list", async () => {
     await press(`games_tab:won:12:${USER}`, { userId: USER });
 
-    expect(lastCall("editMessageText")!.payload).toMatchObject(listEdit("won", 12));
+    expect(itemAt(callsTo("editMessageText"), -1).payload).toMatchObject(listEdit("won", 12));
     expect(answers()).toEqual([undefined]);
   });
 
@@ -422,17 +442,19 @@ describe("games list callbacks", () => {
 
   test("the tab handler rejects malformed data", async () => {
     const answer = mock(async () => true);
-    await botModule.__test_handleGamesTabCallback({
-      callbackQuery: { id: "cb", data: "games_tab:bogus" },
-      api: { answerCallbackQuery: answer },
-    } as any);
+    await botModule.__test_handleGamesTabCallback(
+      fake<Context>({
+        callbackQuery: { id: "cb", data: "games_tab:bogus" },
+        api: { answerCallbackQuery: answer },
+      }),
+    );
     expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid request.");
   });
 
   test("refreshing reloads the first page of the 'all' tab", async () => {
     await press(`games_refresh:${USER}`, { userId: USER });
 
-    expect(lastCall("editMessageText")!.payload).toMatchObject(listEdit("all", 0));
+    expect(itemAt(callsTo("editMessageText"), -1).payload).toMatchObject(listEdit("all", 0));
     expect(answers()).toEqual(["Refreshed!"]);
   });
 
@@ -468,10 +490,10 @@ describe("active and public page callbacks", () => {
   });
 
   test("active pages show the requested slice for groups and private chats", async () => {
-    manager.getChatActiveGames!.mockImplementation(async () => listings(7));
+    manager.getChatActiveGames.mockImplementation(async () => listings(7));
     await press("active_page:1", { userId: USER, chatId: GROUP });
     expect(lastText()).toBe("🎮 <b>Active games (7)</b> • Page 2/2");
-    expect(lastCall("editMessageText")!.payload.parse_mode).toBe("HTML");
+    expect(itemAt(callsTo("editMessageText"), -1).payload.parse_mode).toBe("HTML");
     expect(
       buttons(lastCall("editMessageText"))
         .map((button) => button.data)
@@ -479,15 +501,15 @@ describe("active and public page callbacks", () => {
     ).toEqual(["join_6", "join_7"]);
     expect(answers().at(-1)).toBe("Page 2");
 
-    manager.getUserActiveGames!.mockImplementation(async () => [
-      { ...listing(1), keyboard: undefined },
+    manager.getUserActiveGames.mockImplementation(async () => [
+      fake<ActiveGameListRow>({ ...listing(1), keyboard: undefined }),
     ]);
     await press("active_page:0", { userId: USER });
     expect(lastText()).toBe("🎮 <b>Active games (1)</b>");
   });
 
   test("active pages outside the range are refused", async () => {
-    manager.getUserActiveGames!.mockImplementation(async () => listings(2));
+    manager.getUserActiveGames.mockImplementation(async () => listings(2));
 
     await press("active_page:3", { userId: USER });
     await press("active_page:1", { userId: USER });
@@ -496,7 +518,7 @@ describe("active and public page callbacks", () => {
   });
 
   test("an active page past the ninth opens", async () => {
-    manager.getUserActiveGames!.mockImplementation(async () => listings(61));
+    manager.getUserActiveGames.mockImplementation(async () => listings(61));
 
     await press("active_page:12", { userId: USER });
 
@@ -512,7 +534,7 @@ describe("active and public page callbacks", () => {
   });
 
   test("active page failures are handled as callback errors", async () => {
-    manager.getUserActiveGames!.mockImplementation(async () => {
+    manager.getUserActiveGames.mockImplementation(async () => {
       throw new Error("db offline");
     });
 
@@ -527,20 +549,26 @@ describe("active and public page callbacks", () => {
 
   test("the active page handler validates its input", async () => {
     const answer = mock(async () => true);
-    await botModule.__test_handleActivePageCallback({
-      callbackQuery: { id: "cb1", data: "active_page:x" },
-      api: { answerCallbackQuery: answer },
-    } as any);
-    await botModule.__test_handleActivePageCallback({
-      callbackQuery: { id: "cb2", data: "active_page:0" },
-      api: { answerCallbackQuery: answer },
-    } as any);
+    await botModule.__test_handleActivePageCallback(
+      fake<Context>({
+        callbackQuery: { id: "cb1", data: "active_page:x" },
+        api: { answerCallbackQuery: answer },
+      }),
+    );
+    await botModule.__test_handleActivePageCallback(
+      fake<Context>({
+        callbackQuery: { id: "cb2", data: "active_page:0" },
+        api: { answerCallbackQuery: answer },
+      }),
+    );
 
-    await botModule.__test_handleActivePageCallback({
-      callbackQuery: { id: "cb3", data: "active_page:0" },
-      chat: { id: GROUP, type: "supergroup" },
-      api: { answerCallbackQuery: answer },
-    } as any);
+    await botModule.__test_handleActivePageCallback(
+      fake<Context>({
+        callbackQuery: { id: "cb3", data: "active_page:0" },
+        chat: { id: GROUP, type: "supergroup" },
+        api: { answerCallbackQuery: answer },
+      }),
+    );
 
     expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid page request.");
     expect(JSON.stringify(answer.mock.calls[1])).toContain(
@@ -552,7 +580,7 @@ describe("active and public page callbacks", () => {
   });
 
   test("public pages keep their filter and show the page", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => ({
+    manager.getActivePublicGamesPage.mockImplementation(async () => ({
       games: listings(2),
       totalGames: 7,
       page: 1,
@@ -560,13 +588,13 @@ describe("active and public page callbacks", () => {
 
     await press("public_page:1:*:TIMBA", { userId: USER });
 
-    expect(manager.getActivePublicGamesPage!.mock.calls[0]?.[1]).toMatchObject({
+    expect(manager.getActivePublicGamesPage.mock.calls[0]?.[1]).toMatchObject({
       page: 1,
       filter: { ticker: "TIMBA" },
     });
     expect(answers().at(-1)).toBe("Page 2");
     expect(lastText()).toBe("🌐 <b>Active Public Games (7)</b> • TIMBA • Page 2/2");
-    expect(lastCall("editMessageText")!.payload.parse_mode).toBe("HTML");
+    expect(itemAt(callsTo("editMessageText"), -1).payload.parse_mode).toBe("HTML");
   });
 
   test("an emptied public list says so, with or without a filter", async () => {
@@ -578,7 +606,7 @@ describe("active and public page callbacks", () => {
   });
 
   test("a public page with games but no total, or a total but no games, is empty", async () => {
-    manager.getActivePublicGamesPage!.mockImplementationOnce(async () => ({
+    manager.getActivePublicGamesPage.mockImplementationOnce(async () => ({
       games: listings(1),
       totalGames: 0,
       page: 0,
@@ -586,7 +614,7 @@ describe("active and public page callbacks", () => {
     await press("public_page:0", { userId: USER });
     expect(lastText()).toBe("No active public games found.");
 
-    manager.getActivePublicGamesPage!.mockImplementationOnce(async () => ({
+    manager.getActivePublicGamesPage.mockImplementationOnce(async () => ({
       games: [],
       totalGames: 3,
       page: 0,
@@ -596,7 +624,7 @@ describe("active and public page callbacks", () => {
   });
 
   test("an unchanged public page is not an error", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => ({
+    manager.getActivePublicGamesPage.mockImplementation(async () => ({
       games: listings(1),
       totalGames: 1,
       page: 0,
@@ -609,7 +637,7 @@ describe("active and public page callbacks", () => {
   });
 
   test("public page failures are handled as callback errors", async () => {
-    manager.getActivePublicGamesPage!.mockImplementation(async () => {
+    manager.getActivePublicGamesPage.mockImplementation(async () => {
       throw new Error("db offline");
     });
 
@@ -624,10 +652,12 @@ describe("active and public page callbacks", () => {
 
   test("the public page handler rejects malformed data", async () => {
     const answer = mock(async () => true);
-    await botModule.__test_handlePublicPageCallback({
-      callbackQuery: { id: "cb", data: "public_page:x" },
-      api: { answerCallbackQuery: answer },
-    } as any);
+    await botModule.__test_handlePublicPageCallback(
+      fake<Context>({
+        callbackQuery: { id: "cb", data: "public_page:x" },
+        api: { answerCallbackQuery: answer },
+      }),
+    );
     expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid page request.");
   });
 });

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
+import type { TokenPolicy } from "@timbagame/protocol/oracle";
 import {
   answers,
   botModule,
   callsTo,
   failApiMethod,
-  lastCall,
   overrideApiMethod,
   press,
   resetCalls,
@@ -15,7 +15,16 @@ import {
   useBotHarness,
   wallet,
 } from "./helpers/bot-harness";
-import { FinanceLedgerService } from "../src/services/finance-ledger";
+import { fake, itemAt } from "./helpers/fakes";
+import {
+  FinanceLedgerService,
+  type FinanceBackfillBatchResult,
+  type FinanceLedgerSnapshot,
+} from "../src/services/finance-ledger";
+import type { GameData } from "../src/types";
+import type { PendingGameCreationRecord } from "../src/utils/game-database";
+import type { TimbaProgram } from "../src/utils/timba-program";
+import type { TokenManager } from "../src/utils/token-manager";
 import * as contractCapital from "../src/services/contract-capital";
 import * as priceService from "../src/utils/price-service";
 import { OracleClient } from "../src/utils/oracle";
@@ -26,7 +35,7 @@ useBotHarness();
 const ADMIN = 5_162_530;
 const TIMBA = "TimbaMint1111111111111111111111111111111111";
 
-let savedTokenManager: any;
+let savedTokenManager: TokenManager;
 let snapshotSpy: ReturnType<typeof spyOn>;
 let backfillSpy: ReturnType<typeof spyOn>;
 let capitalSpy: ReturnType<typeof spyOn>;
@@ -37,6 +46,10 @@ let logSpy: ReturnType<typeof spyOn>;
 let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
 
+/** A fetch stub that answers every request with a new `response()`. */
+const answerFetch = (response: () => Response): typeof fetch =>
+  Object.assign(async () => response(), { preconnect: fetch.preconnect });
+
 beforeEach(async () => {
   resetCalls();
   logSpy = spyOn(console, "log").mockImplementation(() => {});
@@ -44,25 +57,31 @@ beforeEach(async () => {
   errorSpy = spyOn(console, "error").mockImplementation(() => {});
   const operator = await Keypair.generate();
   stub(wallet, "getOperatorKeypair", async () => operator);
-  snapshotSpy = spyOn(FinanceLedgerService.prototype, "getSnapshot").mockResolvedValue({
-    gameClaimable: [{ mint: TIMBA, amountRaw: 2_000_000n }],
-    swapClaimable: [],
-    coverage: "complete",
-    backfill: { totalSources: 1, completedSources: 1, processedTransactions: 3, lastError: null },
-  } as any);
-  backfillSpy = spyOn(FinanceLedgerService.prototype, "backfillNextBatch").mockResolvedValue({
-    done: true,
-  } as any);
+  snapshotSpy = spyOn(FinanceLedgerService.prototype, "getSnapshot").mockResolvedValue(
+    fake<FinanceLedgerSnapshot>({
+      gameClaimable: [{ mint: TIMBA, amountRaw: 2_000_000n }],
+      swapClaimable: [],
+      coverage: "complete",
+      backfill: { totalSources: 1, completedSources: 1, processedTransactions: 3, lastError: null },
+    }),
+  );
+  backfillSpy = spyOn(FinanceLedgerService.prototype, "backfillNextBatch").mockResolvedValue(
+    fake<FinanceBackfillBatchResult>({ complete: true }),
+  );
   capitalSpy = spyOn(contractCapital, "getContractCapitalLamports").mockResolvedValue(5_000_000n);
   policiesSpy = spyOn(OracleClient.prototype, "getTokenPolicies").mockResolvedValue([
-    { mint: TIMBA } as any,
+    fake<TokenPolicy>({ mint: TIMBA }),
   ]);
-  priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue({ price: 0.5 } as any);
+  priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue(
+    fake<priceService.CachedPriceLookup>({ price: 0.5 }),
+  );
   savedTokenManager = botModule.__test_getTokenManager();
-  botModule.__test_setTokenManager({
-    autoDiscoverTokenInfo: async (mint: string) =>
-      mint === TIMBA ? { ticker: "TIMBA", decimals: 6 } : null,
-  } as any);
+  botModule.__test_setTokenManager(
+    fake<TokenManager>({
+      autoDiscoverTokenInfo: async (mint: string) =>
+        mint === TIMBA ? { ticker: "TIMBA", decimals: 6 } : null,
+    }),
+  );
 });
 
 afterEach(() => {
@@ -95,7 +114,7 @@ describe("/finance", () => {
     expect(callsTo("sendMessage")[0]?.payload.text).toBe(
       "⏳ Building the finance report. You can continue using the bot.",
     );
-    const report = lastCall("editMessageText")!.payload.text as string;
+    const report = itemAt(callsTo("editMessageText"), -1).payload.text as string;
     expect(report).toContain("📊 <b>Timba Finance: Last 30 days</b>");
     expect(report.split("\n")).toContain("2 TIMBA ≈ $1.00");
     expect(priceSpy).toHaveBeenCalledWith({ tokenMint: TIMBA });
@@ -105,8 +124,10 @@ describe("/finance", () => {
   });
 
   test("tokens without metadata or price are still reported", async () => {
-    botModule.__test_setTokenManager({ autoDiscoverTokenInfo: async () => null } as any);
-    priceSpy.mockResolvedValue(null as any);
+    botModule.__test_setTokenManager(
+      fake<TokenManager>({ autoDiscoverTokenInfo: async () => null }),
+    );
+    priceSpy.mockResolvedValue(null);
 
     await sendText("/finance", { userId: ADMIN });
     await settle();
@@ -116,12 +137,14 @@ describe("/finance", () => {
   });
 
   test("a token without a price is reported as unpriced", async () => {
-    priceSpy.mockResolvedValue(null as any);
+    priceSpy.mockResolvedValue(null);
 
     await sendText("/finance", { userId: ADMIN });
     await settle();
 
-    expect(lastCall("editMessageText")!.payload.text.split("\n")).toContain("2 TIMBA (unpriced)");
+    expect(itemAt(callsTo("editMessageText"), -1).payload.text.split("\n")).toContain(
+      "2 TIMBA (unpriced)",
+    );
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
@@ -138,14 +161,14 @@ describe("/finance", () => {
     await settle();
 
     expect(answers()).toContain("Refreshing finance report…");
-    expect(lastCall("editMessageText")!.payload.text).toContain("TIMBA");
+    expect(itemAt(callsTo("editMessageText"), -1).payload.text).toContain("TIMBA");
   });
 
   test.each(["7d", "30d", "90d"] as const)("the %s button shows that period", async (period) => {
     await press(`finance:${period}`, { userId: ADMIN });
     await settle();
 
-    expect(lastCall("editMessageText")!.payload.text).toStartWith(
+    expect(itemAt(callsTo("editMessageText"), -1).payload.text).toStartWith(
       `📊 <b>Timba Finance: Last ${period.slice(0, -1)} days</b>`,
     );
   });
@@ -184,7 +207,7 @@ describe("finance ledger wiring", () => {
   test("the reader uses its own confirmed connection that does not retry rate limits", async () => {
     // The connection reads globalThis.fetch when it is created.
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-      (async () => new Response("", { status: 429 })) as any,
+      answerFetch(() => new Response("", { status: 429 })),
     );
     botModule.__test_resetFinanceServices();
     const finance = botModule.__test_getFinanceReadContext();
@@ -230,8 +253,8 @@ describe("finance ledger wiring", () => {
   test("completed games resolve their token mint from the game database", async () => {
     const service: any = await botModule.__test_getFinanceLedgerService();
     const gameDb = botModule.__test_getGameDatabase();
-    stub(gameDb as any, "getGame", (address: string) =>
-      address === "KnownGame" ? { token_mint: TIMBA } : null,
+    stub(gameDb, "getGame", (address: string) =>
+      address === "KnownGame" ? fake<GameData>({ token_mint: TIMBA }) : null,
     );
 
     expect(service.resolveGameMint("KnownGame")).toBe(TIMBA);
@@ -246,11 +269,13 @@ describe("/status", () => {
 
   beforeEach(() => {
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-      (async () =>
-        new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 123 }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })) as any,
+      answerFetch(
+        () =>
+          new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 123 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
     );
   });
 
@@ -259,14 +284,14 @@ describe("/status", () => {
     else process.env["SOLANA_NETWORK"] = originalNetwork;
   });
 
-  const statusText = () => lastCall("sendMessage")?.payload.text as string | undefined;
+  const statusText = () => String(itemAt(callsTo("sendMessage"), -1).payload.text);
 
   test("admins get a health report probing the configured endpoints", async () => {
     process.env["SOLANA_NETWORK"] = "https://rpc-a.example,https://rpc-b.example";
 
     await sendText("/status", { userId: ADMIN });
 
-    const text = statusText()!;
+    const text = statusText();
     expect(text).toContain("rpc-a.example");
     expect(text).toContain("rpc-b.example");
     // The wallet's active endpoint is listed even when not configured.
@@ -292,7 +317,7 @@ describe("/status", () => {
     await sendText("/status", { userId: ADMIN });
 
     const host = new URL(wallet.getConnection().rpcEndpoint).host;
-    expect(statusText()!.split(host).length - 1).toBe(1);
+    expect(statusText().split(host).length - 1).toBe(1);
   });
 
   test("without SOLANA_NETWORK the default mainnet endpoint is probed", async () => {
@@ -300,7 +325,7 @@ describe("/status", () => {
 
     await sendText("/status", { userId: ADMIN });
 
-    const lines = statusText()!.split("\n");
+    const lines = statusText().split("\n");
     expect(lines.some((line) => line.startsWith("✅ 2. api.mainnet-beta.solana.com"))).toBe(true);
   });
 
@@ -309,7 +334,7 @@ describe("/status", () => {
 
     await sendText("/status", { userId: ADMIN });
 
-    const lines = statusText()!.split("\n");
+    const lines = statusText().split("\n");
     const host = new URL(wallet.getConnection().rpcEndpoint).host;
     expect(lines.filter((line) => /^\S+ \d+\. /u.test(line))).toEqual([
       expect.stringMatching(new RegExp(`^✅ 1\\. ${host.replaceAll(".", "\\.")}.* \\(active\\): `)),
@@ -322,7 +347,7 @@ describe("/status", () => {
 
     await sendText("/status", { userId: ADMIN });
 
-    const lines = statusText()!.split("\n");
+    const lines = statusText().split("\n");
     expect(lines.some((line) => line.startsWith("✅ 1. rpc-a.example:"))).toBe(true);
     expect(
       lines.some(
@@ -333,14 +358,14 @@ describe("/status", () => {
 
   test("shows game locks and pending game creations", async () => {
     const gameDb = botModule.__test_getGameDatabase();
-    stub(gameDb as any, "getPendingGameCreationAuditRecords", () => [
-      { state: "submitted", recovery_paused_at: null },
-      { state: "prepared", recovery_paused_at: 1 },
+    stub(gameDb, "getPendingGameCreationAuditRecords", () => [
+      fake<PendingGameCreationRecord>({ state: "submitted", recovery_paused_at: null }),
+      fake<PendingGameCreationRecord>({ state: "prepared", recovery_paused_at: 1 }),
     ]);
 
     await sendText("/status", { userId: ADMIN });
 
-    const lines = statusText()!.split("\n");
+    const lines = statusText().split("\n");
     expect(lines).toContain("Active game locks: 0");
     expect(lines).toContain("Pending game creations: 2 (1 prepared, 1 submitted, 1 paused)");
   });
@@ -367,28 +392,30 @@ describe("/oracle", () => {
   test("shows the fee, timeouts and player limits from the oracle account", async () => {
     const operator = (await Keypair.generate()).publicKey;
     const fetched: unknown[] = [];
-    botModule.__test_setProgram({
-      programId: (await Keypair.generate()).publicKey,
-      account: {
-        oracle: {
-          fetch: async (pda: unknown) => {
-            fetched.push(pda);
-            return {
-              feePercentage: 5,
-              minTimeout: 300,
-              maxTimeout: 86_400,
-              maxTickets: 50,
-              oracleBufferTime: 60,
-              operator,
-            };
+    botModule.__test_setProgram(
+      fake<TimbaProgram>({
+        programId: (await Keypair.generate()).publicKey,
+        account: {
+          oracle: {
+            fetch: async (pda: unknown) => {
+              fetched.push(pda);
+              return {
+                feePercentage: 5,
+                minTimeout: 300,
+                maxTimeout: 86_400,
+                maxTickets: 50,
+                oracleBufferTime: 60,
+                operator,
+              };
+            },
           },
         },
-      },
-    } as any);
+      }),
+    );
 
     const id = await sendText("/oracle", { userId: ADMIN + 7 });
 
-    const reply = lastCall("sendMessage")!;
+    const reply = itemAt(callsTo("sendMessage"), -1);
     expect(reply.payload).toMatchObject({ reply_to_message_id: id, parse_mode: "HTML" });
     expect(reply.payload.text).toBe(
       [
@@ -406,16 +433,18 @@ describe("/oracle", () => {
   });
 
   test("a failed oracle fetch is reported as a command error", async () => {
-    botModule.__test_setProgram({
-      programId: (await Keypair.generate()).publicKey,
-      account: {
-        oracle: {
-          fetch: async () => {
-            throw new Error("Account does not exist");
+    botModule.__test_setProgram(
+      fake<TimbaProgram>({
+        programId: (await Keypair.generate()).publicKey,
+        account: {
+          oracle: {
+            fetch: async () => {
+              throw new Error("Account does not exist");
+            },
           },
         },
-      },
-    } as any);
+      }),
+    );
 
     await sendText("/oracle", { userId: ADMIN + 7 });
 

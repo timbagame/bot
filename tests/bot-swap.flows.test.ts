@@ -8,6 +8,7 @@ import {
   spyOn,
   test,
 } from "bun:test";
+import type { Context } from "grammy";
 import { Keypair } from "#solana";
 import {
   answers,
@@ -39,6 +40,12 @@ import {
   WSOL_MINT,
 } from "../src/utils/constants";
 import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
+import type { CachedPriceLookup } from "../src/utils/price-service";
+import type { SwapManager } from "../src/utils/swap-manager";
+import type { SwapService } from "../src/utils/swap/service";
+import type { SwapQuote } from "../src/utils/swap/types";
+import type { TokenManager } from "../src/utils/token-manager";
+import { fake, findItem, itemAt, type FakeMembers } from "./helpers/fakes";
 
 useBotHarness();
 
@@ -47,27 +54,34 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 let USER = 83_000;
 
-let saved: { tokenManager: any; swaps: any; rent: number };
-let prepareSwap: ReturnType<typeof mock>;
-let execute: ReturnType<typeof mock>;
+let saved: {
+  tokenManager: TokenManager;
+  swaps: ReturnType<typeof botModule.__test_getSwapManagers>;
+  rent: number;
+};
+/** The quote call. It may return null, because the bot guards against a missing quote. */
+type PrepareSwap = (...args: Parameters<SwapService["prepareSwap"]>) => Promise<SwapQuote | null>;
+let prepareSwap: ReturnType<typeof mock<PrepareSwap>>;
+let execute: ReturnType<typeof mock<SwapService["execute"]>>;
+/** The token manager fake. A test can replace a member before it sends a command. */
+let tokens: FakeMembers<TokenManager>;
 let logSpy: ReturnType<typeof spyOn>;
 let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
 let priceSpy: ReturnType<typeof spyOn>;
 
-const quote = (overrides: Record<string, unknown> = {}) => ({
-  provider: "jupiter",
-  inputMint: WSOL_MINT,
-  outputMint: USDC,
-  inputAmountRaw: "500000000",
-  outputAmount: "75000000",
-  inputDecimals: 9,
-  outputDecimals: 6,
-  inputTicker: "SOL",
-  priceImpactPct: 0.1,
-  slippageBps: 50,
-  ...overrides,
-});
+const quote = (overrides: Partial<Record<keyof SwapQuote, unknown>> = {}) =>
+  fake<SwapQuote>({
+    provider: "jupiter",
+    inputMint: WSOL_MINT,
+    outputMint: USDC,
+    inputAmountRaw: "500000000",
+    outputAmount: "75000000",
+    inputDecimals: 9,
+    outputDecimals: 6,
+    inputTicker: "SOL",
+    ...overrides,
+  });
 
 beforeEach(() => {
   USER += 1;
@@ -84,13 +98,13 @@ beforeEach(() => {
   botModule.__test_setSolWrapRentReserveLamports(2_039_280);
   botModule.__test_resetPrepareTokenTradeQuote();
   botModule.__test_swapQuoteRetryStore.clear();
-  prepareSwap = mock(async (): Promise<any> => quote());
-  execute = mock(async (): Promise<any> => "swap-signature");
+  prepareSwap = mock<PrepareSwap>(async () => quote());
+  execute = mock<SwapService["execute"]>(async () => "swap-signature");
   botModule.__test_setSwapManagers({
-    swapManager: {} as any,
-    swapService: { prepareSwap, execute } as any,
+    swapManager: fake<SwapManager>(),
+    swapService: fake<SwapService>({ prepareSwap, execute }),
   });
-  botModule.__test_setTokenManager({
+  tokens = {
     resolveMintForTicker: async (ticker: string) =>
       ({ SOL: WSOL_MINT, USDC, BONK })[ticker.toUpperCase()] ?? null,
     getAllKnownTokensWithMetadata: () => [],
@@ -98,8 +112,11 @@ beforeEach(() => {
       input.toUpperCase() === "BONK"
         ? { token_mint: BONK, token_ticker: "bonk", decimals: 5, newlyDiscovered: true }
         : null,
-  } as any);
-  priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue({ price: 150 } as any);
+  };
+  botModule.__test_setTokenManager(fake<TokenManager>(tokens));
+  priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue(
+    fake<CachedPriceLookup>({ price: 150 }),
+  );
   stub(wallet, "getBalance", async () => 5 * LAMPORTS);
   stub(wallet, "getAllWalletTokenBalances", async () => [
     { mint: USDC, ticker: "USDC", balance: 20_000_000, decimals: 6, rawBalance: "20000000" },
@@ -123,15 +140,21 @@ afterEach(() => {
 
 const at = (data: string) => press(data, { userId: USER });
 const callbackStarting = (prefix: string) =>
-  buttons(
-    messageCalls()
-      .filter((call) => buttons(call).some((button) => button.data?.startsWith(prefix)))
-      .at(-1),
-  ).find((button) => button.data.startsWith(prefix))!.data;
+  findItem(
+    buttons(
+      messageCalls()
+        .filter((call) => buttons(call).some((button) => button.data?.startsWith(prefix)))
+        .at(-1),
+    ),
+    (button) => button.data.startsWith(prefix),
+  ).data;
 const replyToPrompt = async (text: string) => {
-  const prompt = messageCalls()
-    .filter((call) => /Reply to this message|Send the token|symbol/i.test(messageText(call)))
-    .at(-1)!;
+  const prompt = itemAt(
+    messageCalls().filter((call) =>
+      /Reply to this message|Send the token|symbol/i.test(messageText(call)),
+    ),
+    -1,
+  );
   await sendText(text, { userId: USER, replyTo: prompt.result?.message_id ?? 77 });
 };
 
@@ -188,7 +211,7 @@ describe("quoting and confirming a swap", () => {
 
     expect(texts().some((text) => text.includes("⏳ <b>Getting a quote…</b>"))).toBe(true);
     expect(lastText()).toContain("Confirm this swap?");
-    const request = (prepareSwap.mock.calls[0] as any[])[0];
+    const request = itemAt(prepareSwap.mock.calls, 0)[0];
     expect(request).toMatchObject({ inputMint: WSOL_MINT, outputMint: USDC, outputDecimals: 6 });
 
     await at(callbackStarting("confirm_swap_"));
@@ -253,7 +276,7 @@ describe("quoting and confirming a swap", () => {
       });
     });
     await at("swap_amount_SOL_USDC_25%");
-    const retry = buttons(lastMessage())[0]!.data;
+    const retry = itemAt(buttons(lastMessage()), 0).data;
 
     await press(retry, { userId: USER + 10_000 });
     expect(answers().at(-1)).toBe("❌ This quote belongs to someone else");
@@ -347,7 +370,7 @@ describe("custom swap inputs", () => {
     await replyToPrompt("0.5");
 
     expect(lastText()).toContain("Confirm this swap?");
-    expect((prepareSwap.mock.calls[0] as any[])[0].amount).toBe(String(LAMPORTS / 2));
+    expect(itemAt(prepareSwap.mock.calls, 0)[0].amount).toBe(String(LAMPORTS / 2));
   });
 });
 
@@ -366,9 +389,8 @@ describe("swap confirmation side effects", () => {
     fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
     pricesSpy = spyOn(pricesModule, "getPricesUSD").mockResolvedValue({ [WSOL_MINT]: 150 });
     holderSpy = spyOn(holderModule, "detectNewHolder").mockResolvedValue(true);
-    const tokenManager = botModule.__test_getTokenManager() as any;
-    tokenManager.getChatDefaultToken = () => null;
-    tokenManager.getDefaultToken = () => ({ tokenMint: BONK, tokenTicker: "BONK" });
+    tokens.getChatDefaultToken = () => null;
+    tokens.getDefaultToken = () => ({ tokenMint: BONK, tokenTicker: "BONK" });
   });
 
   afterEach(() => {
@@ -501,7 +523,7 @@ describe("swap menu", () => {
     expect(labels.join(" ")).not.toContain("EMPTY");
     expect(labels.join(" ")).not.toContain("ZRAW");
 
-    const usdc = buttons(lastMessage()).find((button) => button.text.includes("USDC"))!;
+    const usdc = findItem(buttons(lastMessage()), (button) => button.text.includes("USDC"));
     expect(usdc.data).toMatch(/^swap_from_/);
     await at(usdc.data);
     expect(lastText()).toContain("💱 <b>Swap USDC</b>");
@@ -541,7 +563,7 @@ describe("spending nearly all SOL", () => {
   test("a large enough trade may spend down to the gasless floor", async () => {
     await at("swap_amount_SOL_USDC_100%");
 
-    const request = (prepareSwap.mock.calls[0] as any[])[0];
+    const request = itemAt(prepareSwap.mock.calls, 0)[0];
     // Only the small user reserve is kept back, not the full fee buffer.
     expect(Number(request.amount)).toBeGreaterThan(4.99 * LAMPORTS);
     expect(lastText()).toContain("Confirm this swap?");
@@ -553,7 +575,7 @@ describe("spending nearly all SOL", () => {
 
     await at("swap_amount_SOL_USDC_100%");
 
-    const request = (prepareSwap.mock.calls[0] as any[])[0];
+    const request = itemAt(prepareSwap.mock.calls, 0)[0];
     expect(Number(request.amount)).toBeLessThanOrEqual(0.02 * LAMPORTS);
     expect(lastText()).toContain("<b>You Pay:</b> 0.02 SOL");
   });
@@ -585,7 +607,7 @@ describe("spending nearly all SOL", () => {
 
   test("a price without a value is treated the same way", async () => {
     stub(wallet, "getBalance", async () => 0.009 * LAMPORTS);
-    priceSpy.mockResolvedValue(null as any);
+    priceSpy.mockResolvedValue(null);
 
     await at("swap_amount_SOL_USDC_100%");
 
@@ -609,7 +631,7 @@ describe("admin gas payer for swaps into SOL", () => {
 
     await at("swap_amount_USDC_SOL_50%");
 
-    const integrator = (prepareSwap.mock.calls[0] as any[])[1];
+    const integrator = itemAt(prepareSwap.mock.calls, 0)[1];
     expect(integrator).toMatchObject({
       payerKind: "admin",
       payer: operator.publicKey.toBase58(),
@@ -634,9 +656,9 @@ describe("admin gas payer for swaps into SOL", () => {
     // Not offered by the menus; a crafted callback still gets a consistent quote request.
     await at("swap_amount_SOL_SOL_max");
 
-    const [request, integrator] = prepareSwap.mock.calls[0] as any[];
+    const [request, integrator] = itemAt(prepareSwap.mock.calls, 0);
     expect(Number(request.amount)).toBeGreaterThan(4.99 * LAMPORTS);
-    expect(integrator.payerKind).toBe("admin");
+    expect(integrator?.payerKind).toBe("admin");
   });
 
   test("a wallet with exactly the fee minimum pays its own gas", async () => {
@@ -644,7 +666,7 @@ describe("admin gas payer for swaps into SOL", () => {
 
     await at("swap_amount_USDC_SOL_50%");
 
-    expect((prepareSwap.mock.calls[0] as any[])[1]?.payerKind).not.toBe("admin");
+    expect(itemAt(prepareSwap.mock.calls, 0)[1]?.payerKind).not.toBe("admin");
   });
 
   test.each(["swap_amount_USDC_SOL_max", "swap_amount_SOL_SOL_50%"])(
@@ -652,7 +674,7 @@ describe("admin gas payer for swaps into SOL", () => {
     async (data) => {
       await at(data);
 
-      expect((prepareSwap.mock.calls[0] as any[])[1]?.payerKind).not.toBe("admin");
+      expect(itemAt(prepareSwap.mock.calls, 0)[1]?.payerKind).not.toBe("admin");
     },
   );
 
@@ -666,8 +688,8 @@ describe("admin gas payer for swaps into SOL", () => {
     };
     let integratorSpy: ReturnType<typeof spyOn>;
     const given = (config: Record<string, unknown> | null) =>
-      integratorSpy.mockResolvedValue(config as any);
-    const integrator = () => (prepareSwap.mock.calls[0] as any[])[1];
+      integratorSpy.mockResolvedValue(config);
+    const integrator = () => itemAt(prepareSwap.mock.calls, 0)[1];
 
     beforeEach(() => {
       integratorSpy = spyOn(integratorFees, "resolveIntegratorSwapParams");
@@ -719,15 +741,14 @@ describe("buy alert Buy button", () => {
   const lastAnswer = () => callsTo("answerCallbackQuery").at(-1)?.payload;
 
   beforeEach(() => {
-    const tokenManager = botModule.__test_getTokenManager() as any;
-    tokenManager.resolveSwapToken = async (mint: string) =>
+    tokens.resolveSwapToken = async (mint: string) =>
       mint === BONK ? { token_mint: BONK, token_ticker: "bonk", decimals: 5 } : null;
   });
 
   test("opens the SOL to token swap in the buyer's private chat", async () => {
     await buy(BONK);
 
-    const dm = callsTo("sendMessage").at(-1)!;
+    const dm = itemAt(callsTo("sendMessage"), -1);
     expect(dm.payload.chat_id).toBe(USER);
     expect(dm.payload.text).toContain("BONK");
     expect(lastAnswer()).toEqual({
@@ -761,13 +782,13 @@ describe("buy alert Buy button", () => {
 
 /** A private-chat message context for calling input handlers directly. */
 const directCtx = () =>
-  ({
+  fake<Context>({
     from: { id: USER },
     chat: { id: USER, type: "private" },
     api: botModule.bot.api,
     reply: (text: string, extra?: Record<string, unknown>) =>
       botModule.bot.api.sendMessage(USER, text, extra as never),
-  }) as any;
+  });
 
 describe("swap selection edge cases", () => {
   test("a pair without a source token is rejected", async () => {
@@ -819,14 +840,16 @@ describe("swap selection edge cases", () => {
 
 describe("swapping into a token picked from a buy alert", () => {
   const openFromAlert = async () => {
-    const tokenManager = botModule.__test_getTokenManager() as any;
-    tokenManager.resolveSwapToken = async (mint: string) =>
+    tokens.resolveSwapToken = async (mint: string) =>
       mint === BONK ? { token_mint: BONK, token_ticker: "bonk", decimals: 5 } : null;
     await press(`buy_alert_${BONK}`, { userId: USER, chatId: -5_551 });
-    const selection = messageCalls().at(-1)!;
-    const cacheId = buttons(selection)
-      .find((button) => button.data.startsWith("swap_amount_SOL_"))!
-      .data.split("_")[3]!;
+    const selection = itemAt(messageCalls(), -1);
+    const cacheId = itemAt(
+      findItem(buttons(selection), (button) =>
+        button.data.startsWith("swap_amount_SOL_"),
+      ).data.split("_"),
+      3,
+    );
     return cacheId;
   };
 
@@ -835,7 +858,7 @@ describe("swapping into a token picked from a buy alert", () => {
 
     await at(`swap_amount_SOL_${cacheId}_25%`);
 
-    const request = (prepareSwap.mock.calls[0] as any[])[0];
+    const request = itemAt(prepareSwap.mock.calls, 0)[0];
     expect(request).toMatchObject({ outputMint: BONK, outputDecimals: 5, outputTicker: "BONK" });
   });
 
@@ -879,8 +902,7 @@ describe("typed swap input guards", () => {
   });
 
   test("tokens without usable decimals are not offered", async () => {
-    const tokenManager = botModule.__test_getTokenManager() as any;
-    tokenManager.resolveSwapToken = async () => ({
+    tokens.resolveSwapToken = async () => ({
       token_mint: BONK,
       token_ticker: "BONK",
       decimals: Number.NaN,
@@ -1092,7 +1114,7 @@ describe("swap pair and amount buttons", () => {
 
     await at("swap_amount_SOL_pick2_25%");
 
-    expect((prepareSwap.mock.calls[0] as any[])[0]).toMatchObject({
+    expect(itemAt(prepareSwap.mock.calls, 0)[0]).toMatchObject({
       outputMint: ALT_MINT,
       outputDecimals: 3,
       outputTicker: "USDC",
@@ -1108,7 +1130,7 @@ describe("swap pair and amount buttons", () => {
 
     await at("swap_amount_SOL_pick3_25%");
 
-    expect((prepareSwap.mock.calls[0] as any[])[0]).toMatchObject({
+    expect(itemAt(prepareSwap.mock.calls, 0)[0]).toMatchObject({
       outputMint: ALT_MINT,
       outputTicker: "ZED",
     });
@@ -1132,7 +1154,7 @@ describe("swap pair and amount buttons", () => {
     pickAt("pick5", FIVE_MINUTES + 1);
     await at("swap_amount_SOL_pick5_25%");
 
-    expect(prepareSwap.mock.calls.map((call: any[]) => call[0].outputMint)).toEqual([ALT_MINT]);
+    expect(prepareSwap.mock.calls.map((call) => call[0].outputMint)).toEqual([ALT_MINT]);
   });
 
   test("a slow quote first answers that it is getting one", async () => {
@@ -1151,8 +1173,7 @@ describe("looking up another token", () => {
   const ALT_MINT = "So11111111111111111111111111111111111111113";
   const cancel = [{ text: "❌ Cancel", data: "swap_to_SOL_OTHER" }];
   const findToken = (found: Record<string, unknown> | null) => {
-    const tokenManager = botModule.__test_getTokenManager() as any;
-    tokenManager.resolveSwapToken = async () => found;
+    tokens.resolveSwapToken = async () => found;
   };
   const lookUp = async (text: string, from = "SOL") => {
     await at(`swap_to_${from}_OTHER`);
@@ -1194,7 +1215,7 @@ describe("looking up another token", () => {
     expect(amount?.data).not.toBe("swap_amount_SOL_USDC_25%");
     await at(amount?.data ?? "");
 
-    expect((prepareSwap.mock.calls[0] as any[])[0]).toMatchObject({
+    expect(itemAt(prepareSwap.mock.calls, 0)[0]).toMatchObject({
       outputMint: ALT_MINT,
       outputDecimals: 3,
       outputTicker: "USDC",

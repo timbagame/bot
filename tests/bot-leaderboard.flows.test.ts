@@ -8,9 +8,11 @@ import {
   restoreStubs,
   sendText,
   stub,
+  texts,
   useBotHarness,
   wallet,
 } from "./helpers/bot-harness";
+import { itemAt } from "./helpers/fakes";
 import * as priceService from "../src/utils/price-service";
 import {
   buildEmptyGlobalLeaderboardMessage,
@@ -82,7 +84,7 @@ afterEach(() => {
 });
 
 /** Names carry a word joiner after "@" so they never ping anyone. */
-const plain = () => lastText()!.replaceAll("\u2060", "");
+const plain = () => itemAt(texts(), -1).replaceAll("\u2060", "");
 
 const lb = () => sendText("/lb", { userId: 5, chatId: CHAT });
 const gb = () => sendText("/gb", { userId: 5, chatId: CHAT });
@@ -155,7 +157,7 @@ describe("/leaderboard", () => {
       // Ranked by net USD before the membership check.
       [CHAT, ["1", "3", "4", "5", "2", "999"], 30 * 60 * 1000],
     ]);
-    expectBoardReply(command, lastText()!);
+    expectBoardReply(command, itemAt(texts(), -1));
     const text = plain();
     expect(text).toContain("🏆 <b>Test Group</b> [30D]");
     expect(text).toContain("1. 🥇 <b>@user1</b>\n+$100.00");
@@ -280,7 +282,7 @@ describe("/globalboard", () => {
 
     const command = await gb();
 
-    expectBoardReply(command, lastText()!);
+    expectBoardReply(command, itemAt(texts(), -1));
     expect(plain()).toContain("5. <b>@user5</b>");
     expect(plain()).not.toContain("<b>@user6</b>");
   });

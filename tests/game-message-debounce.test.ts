@@ -20,6 +20,11 @@ import {
 } from "./helpers/bot-harness";
 import { MAX_TIMER_DELAY_MS } from "../src/utils/retry-delay";
 import { GAME_MESSAGE_UPDATE_DEBOUNCE_MS } from "../src/utils/constants";
+import type { PlayerJoinedEvent } from "../src/types";
+import type { ChatDatabase } from "../src/utils/chat-database";
+import type { GameManager } from "../src/utils/game";
+import type { GameDatabase } from "../src/utils/game-database";
+import { fake, itemAt } from "./helpers/fakes";
 
 useBotHarness();
 
@@ -28,8 +33,8 @@ let gameAddress: string;
 let game: Record<string, unknown> | null;
 let chatSettings: Record<string, unknown> | null;
 let creatorPublicKey: string | null;
-let updates: ReturnType<typeof mock>;
-let savedManager: any;
+let updates: ReturnType<typeof mock<GameManager["updateGameMessageFromData"]>>;
+let savedManager: GameManager;
 let logSpy: ReturnType<typeof spyOn>;
 let warnSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
@@ -49,22 +54,24 @@ beforeEach(async () => {
   creatorPublicKey = null;
   botModule.__test_clearJoinNotificationBuckets();
   botModule.__test_setGameMessageUpdateDebounceMs(1);
-  botModule.__test_setGameDatabase({
-    getGame: () => game,
-    getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
-    getCreatorInfo: () => ({ telegramId: null, publicKey: creatorPublicKey }),
-    getGameMessages: () => [],
-  } as any);
-  botModule.__test_setChatDatabase({
-    getChatGameSettings: () => chatSettings,
-  } as any);
+  botModule.__test_setGameDatabase(
+    fake<GameDatabase>({
+      getGame: () => game,
+      getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+      getCreatorInfo: () => ({ telegramId: null, publicKey: creatorPublicKey }),
+      getGameMessages: () => [],
+    }),
+  );
+  botModule.__test_setChatDatabase(fake<ChatDatabase>({ getChatGameSettings: () => chatSettings }));
   savedManager = botModule.__test_getGameManager();
-  updates = mock(async () => undefined);
-  botModule.__test_setGameManager({
-    updateGameMessageFromData: updates,
-    getPlayerUsername: async () => "<Alice>",
-    getActiveGameMessages: () => new Map(),
-  } as any);
+  updates = mock<GameManager["updateGameMessageFromData"]>(async () => undefined);
+  botModule.__test_setGameManager(
+    fake<GameManager>({
+      updateGameMessageFromData: updates,
+      getPlayerUsername: async () => "<Alice>",
+      getActiveGameMessages: () => new Map(),
+    }),
+  );
 });
 
 afterEach(() => {
@@ -78,15 +85,16 @@ afterEach(() => {
   for (const spy of [logSpy, warnSpy, errorSpy, debugSpy]) spy.mockRestore();
 });
 
-const joinEvent = async (totalAmount: unknown = new BN(2_500)) => ({
-  gameKey: new PublicKey(gameAddress),
-  player: (await Keypair.generate()).publicKey,
-  totalAmount,
-  ticketsCount: 1,
-  ticketIndex: 0,
-  lastSlot: new BN(1),
-  timestamp: new BN(1),
-});
+const joinEvent = async (totalAmount: unknown = new BN(2_500)) =>
+  fake<PlayerJoinedEvent>({
+    gameKey: new PublicKey(gameAddress),
+    player: (await Keypair.generate()).publicKey,
+    totalAmount,
+    ticketsCount: 1,
+    ticketIndex: 0,
+    lastSlot: new BN(1),
+    timestamp: new BN(1),
+  });
 
 const settle = () => Bun.sleep(15);
 
@@ -151,13 +159,11 @@ describe("debounced game message updates", () => {
   });
 
   test("an active game refreshes with the latest pot", async () => {
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
-      target,
-    ]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
     await settle();
 
     expect(updates).toHaveBeenCalledTimes(1);
-    expect((updates.mock.calls[0] as any[]).slice(1)).toEqual([
+    expect(itemAt(updates.mock.calls, 0).slice(1)).toEqual([
       gameAddress,
       "Active",
       undefined,
@@ -168,12 +174,10 @@ describe("debounced game message updates", () => {
   test("a game without a stored row refreshes as active", async () => {
     game = null;
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
-      target,
-    ]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
     await settle();
 
-    expect((updates.mock.calls[0] as any[]).slice(1)).toEqual([
+    expect(itemAt(updates.mock.calls, 0).slice(1)).toEqual([
       gameAddress,
       "Active",
       undefined,
@@ -185,12 +189,10 @@ describe("debounced game message updates", () => {
   test("a game completed meanwhile is rendered as completed with its winner", async () => {
     game = { status: "Completed", winner_address: "WinnerKey", total_amount: 9_000 };
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
-      target,
-    ]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
     await settle();
 
-    expect((updates.mock.calls[0] as any[]).slice(1)).toEqual([
+    expect(itemAt(updates.mock.calls, 0).slice(1)).toEqual([
       gameAddress,
       "Completed",
       "WinnerKey",
@@ -202,22 +204,18 @@ describe("debounced game message updates", () => {
     const unknownPot = { toString: () => "n/a" };
 
     game = { status: "active", winner_address: "WinnerKey", total_amount: 9_000 };
-    await botModule.__test_processPlayerEvent(
-      (await joinEvent(unknownPot)) as any,
-      "PlayerRefunded",
-      [target],
-    );
+    await botModule.__test_processPlayerEvent(await joinEvent(unknownPot), "PlayerRefunded", [
+      target,
+    ]);
     await settle();
 
     game = { status: "completed", amount: 3_000 };
-    await botModule.__test_processPlayerEvent(
-      (await joinEvent(unknownPot)) as any,
-      "PlayerRefunded",
-      [target],
-    );
+    await botModule.__test_processPlayerEvent(await joinEvent(unknownPot), "PlayerRefunded", [
+      target,
+    ]);
     await settle();
 
-    expect(updates.mock.calls.map((call: any[]) => [call[2], call[3], call[4]])).toEqual([
+    expect(updates.mock.calls.map((call) => [call[2], call[3], call[4]])).toEqual([
       ["Completed", "WinnerKey", 9_000],
       ["Completed", undefined, 3_000],
     ]);
@@ -225,9 +223,7 @@ describe("debounced game message updates", () => {
 
   test("nothing is rendered when the game manager goes away before the debounce fires", async () => {
     botModule.__test_setGameMessageUpdateDebounceMs(10);
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
-      target,
-    ]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
     botModule.__test_setGameManager(undefined as any);
     await Bun.sleep(25);
 
@@ -249,10 +245,10 @@ describe("game message update timing", () => {
     for (let step = 0; step < 8; step += 1) await Promise.resolve();
   };
   const unknownPot = { toString: () => "n/a" };
-  const event = async (pot: unknown) => (await joinEvent(pot)) as any;
+  const event = (pot: unknown) => joinEvent(pot);
   const refund = async (pot: unknown) =>
     botModule.__test_processPlayerEvent(await event(pot), "PlayerRefunded", [target]);
-  const pots = () => updates.mock.calls.map((call: any[]) => call[4]);
+  const pots = () => updates.mock.calls.map((call) => call[4]);
   /** Makes the next render wait until the returned function is called. */
   const holdNextRender = () => {
     let finish = () => {};
@@ -409,7 +405,7 @@ describe("processPlayerEvent guards", () => {
   test("events are dropped while the game manager is not ready", async () => {
     botModule.__test_setGameManager(undefined as any);
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(warnSpy.mock.calls[0]?.[0]).toBe(
       `Game manager not ready to process PlayerJoined event for ${gameAddress}`,
@@ -417,7 +413,7 @@ describe("processPlayerEvent guards", () => {
   });
 
   test("events without message targets are dropped", async () => {
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", []);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", []);
 
     expect(warnSpy).toHaveBeenCalledWith("No message targets for PlayerJoined event");
     await settle();
@@ -430,8 +426,8 @@ describe("join announcements", () => {
     callsTo("sendMessage").filter((call) => String(call.payload.text).includes("joined"));
 
   test("announcements are off unless the chat enables them", async () => {
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [
       { chatId: CHAT - 1, messageId: 7 },
     ]);
     expect(announcements()).toHaveLength(0);
@@ -441,7 +437,7 @@ describe("join announcements", () => {
   test("a chat allows its per-minute number of announcements, then again a minute later", async () => {
     chatSettings = { join_notifications_per_minute: 2 };
     const join = async () =>
-      botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+      botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
     const start = Date.now();
     try {
       setSystemTime(start);
@@ -460,7 +456,7 @@ describe("join announcements", () => {
 
   test("the origin chat gets an escaped announcement replying to the game card", async () => {
     chatSettings = { join_notifications_per_minute: 5 };
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(announcements()[0]?.payload).toEqual({
       chat_id: CHAT,
@@ -473,9 +469,7 @@ describe("join announcements", () => {
 
   test("a refund is not announced", async () => {
     chatSettings = { join_notifications_per_minute: 5 };
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
-      target,
-    ]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
     expect(announcements()).toHaveLength(0);
   });
 
@@ -483,21 +477,23 @@ describe("join announcements", () => {
     chatSettings = { join_notifications_per_minute: 5 };
     creatorPublicKey = (await Keypair.generate()).publicKey.toBase58();
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(announcements()).toHaveLength(1);
   });
 
   test("a game without stored rows is announced as a game where chats opt in", async () => {
     chatSettings = { join_notifications_per_minute: 5, join_notifications_external: true };
-    botModule.__test_setGameDatabase({
-      getGame: () => null,
-      getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
-      getCreatorInfo: () => null,
-      getGameMessages: () => [],
-    } as any);
+    botModule.__test_setGameDatabase(
+      fake<GameDatabase>({
+        getGame: () => null,
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+        getCreatorInfo: () => null,
+        getGameMessages: () => [],
+      }),
+    );
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(announcements().map((call) => call.payload.text)).toEqual([
       "👤 <b>&lt;Alice&gt;</b> joined the game!",
@@ -509,7 +505,7 @@ describe("join announcements", () => {
     const event = await joinEvent();
     creatorPublicKey = event.player.toBase58();
 
-    await botModule.__test_processPlayerEvent(event as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(event, "PlayerJoined", [target]);
 
     expect(announcements()).toHaveLength(0);
   });
@@ -517,8 +513,8 @@ describe("join announcements", () => {
   test("announcements stop once a chat's per-minute limit is reached", async () => {
     chatSettings = { join_notifications_per_minute: 1 };
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(announcements()).toHaveLength(1);
     expect(botModule.__test_getJoinNotificationBucket(CHAT)?.count).toBe(1);
@@ -528,7 +524,7 @@ describe("join announcements", () => {
     chatSettings = { join_notifications_per_minute: 5 };
     failApiMethod("sendMessage", "Bad Request: message to reply not found");
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(errorSpy).toHaveBeenCalledWith(
       "Error sending reply to game message:",
@@ -548,22 +544,24 @@ describe("join announcement edge cases", () => {
   test("other chats showing the game are only told when they opt in", async () => {
     const other = { chatId: CHAT - 1, messageId: 7 };
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [other]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [other]);
     expect(announcements()).toHaveLength(0);
 
     chatSettings = { join_notifications_per_minute: 5, join_notifications_external: true };
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [other]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [other]);
     expect(announcements().map((call) => call.payload.chat_id)).toEqual([CHAT - 1]);
   });
 
   test("events older than the recorded slot time are skipped", async () => {
-    botModule.__test_setGameDatabase({
-      getGame: () => game,
-      getGameLastSlotWithTimestamp: () => ({ lastSlot: "9", timestamp: 100 }),
-      getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
-    } as any);
+    botModule.__test_setGameDatabase(
+      fake<GameDatabase>({
+        getGame: () => game,
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: "9", timestamp: 100 }),
+        getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+      }),
+    );
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
     await settle();
 
     expect(updates).not.toHaveBeenCalled();
@@ -571,13 +569,15 @@ describe("join announcement edge cases", () => {
   });
 
   test("an event from the same time as the recorded one is still processed", async () => {
-    botModule.__test_setGameDatabase({
-      getGame: () => game,
-      getGameLastSlotWithTimestamp: () => ({ lastSlot: "1", timestamp: 1 }),
-      getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
-    } as any);
+    botModule.__test_setGameDatabase(
+      fake<GameDatabase>({
+        getGame: () => game,
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: "1", timestamp: 1 }),
+        getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+      }),
+    );
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
     await settle();
 
     expect(updates).toHaveBeenCalledTimes(1);
@@ -585,14 +585,16 @@ describe("join announcement edge cases", () => {
   });
 
   test("a failing name lookup only skips the announcement", async () => {
-    botModule.__test_setGameManager({
-      updateGameMessageFromData: updates,
-      getPlayerUsername: async () => {
-        throw new Error("rpc down");
-      },
-    } as any);
+    botModule.__test_setGameManager(
+      fake<GameManager>({
+        updateGameMessageFromData: updates,
+        getPlayerUsername: async () => {
+          throw new Error("rpc down");
+        },
+      }),
+    );
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
     await settle();
 
     expect(errorSpy.mock.calls[0]?.[0]).toBe(
@@ -602,15 +604,17 @@ describe("join announcement edge cases", () => {
   });
 
   test("a failing creator lookup is logged", async () => {
-    botModule.__test_setGameDatabase({
-      getGame: () => game,
-      getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
-      getCreatorInfo: () => {
-        throw new Error("db locked");
-      },
-    } as any);
+    botModule.__test_setGameDatabase(
+      fake<GameDatabase>({
+        getGame: () => game,
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+        getCreatorInfo: () => {
+          throw new Error("db locked");
+        },
+      }),
+    );
 
-    await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerJoined", [target]);
+    await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerJoined", [target]);
 
     expect(errorSpy.mock.calls[0]?.[0]).toBe(
       `Error processing PlayerJoined for game ${gameAddress}:`,
@@ -622,7 +626,7 @@ describe("pending player event flushing", () => {
   test("a notify with targets still missing keeps the events and retries later", async () => {
     const event = await joinEvent();
     botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
-      event: event as any,
+      event,
       eventName: "PlayerJoined",
       receivedAt: Date.now(),
     });
@@ -645,16 +649,18 @@ describe("pending player event flushing", () => {
 
   test("a queued event schedules a retry, and a notify replaces that retry", async () => {
     const lookups = mock(() => []);
-    botModule.__test_setGameDatabase({
-      getGame: () => game,
-      getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
-      getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
-      getGameMessages: lookups,
-    } as any);
+    botModule.__test_setGameDatabase(
+      fake<GameDatabase>({
+        getGame: () => game,
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+        getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+        getGameMessages: lookups,
+      }),
+    );
     vi.useFakeTimers();
     try {
       botModule.__test_enqueuePendingPlayerEvent(gameAddress, {
-        event: (await joinEvent()) as any,
+        event: await joinEvent(),
         eventName: "PlayerJoined",
         receivedAt: Date.now(),
       });

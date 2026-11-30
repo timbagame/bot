@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { fake } from "./helpers/fakes";
+import type { GameManager } from "../src/utils/game";
+import type { Context } from "grammy";
 import { BotError } from "grammy";
 import {
   bot,
@@ -47,8 +50,8 @@ describe("global error boundary", () => {
 
   test("logs the error the handler threw, or the whole report when it threw nothing", async () => {
     const thrown = new Error("handler exploded");
-    const withError = new BotError(thrown, { update: { message: {} } } as any);
-    const withoutError = new BotError(undefined, { update: { message: {} } } as any);
+    const withError = new BotError(thrown, fake<Context>({ update: { message: {} } }));
+    const withoutError = new BotError(undefined, fake<Context>({ update: { message: {} } }));
 
     await bot.errorHandler(withError);
     await bot.errorHandler(withoutError);
@@ -118,7 +121,7 @@ describe("group to supergroup migration", () => {
 describe("username priming", () => {
   test("an update without a username removes previously known handles", async () => {
     const clearTelegramUsernames = mock(() => {});
-    botModule.__test_setGameManager({ clearTelegramUsernames } as any);
+    botModule.__test_setGameManager(fake<GameManager>({ clearTelegramUsernames }));
     await sendText("hello", { userId: 4242 });
     expect(clearTelegramUsernames).toHaveBeenCalledWith("4242");
   });
@@ -126,7 +129,9 @@ describe("username priming", () => {
   test("a username of only spaces counts as no username", async () => {
     const clearTelegramUsernames = mock((_telegramId: string) => {});
     const primeUsernameCache = mock(() => {});
-    botModule.__test_setGameManager({ clearTelegramUsernames, primeUsernameCache } as any);
+    botModule.__test_setGameManager(
+      fake<GameManager>({ clearTelegramUsernames, primeUsernameCache }),
+    );
 
     await sendText("hello", { userId: 4244, username: "  " });
 

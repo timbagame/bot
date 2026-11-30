@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { TimbaProgram } from "../src/utils/timba-program";
+import { fake } from "./helpers/fakes";
 import { botModule, restoreStubs, stub, useBotHarness, wallet } from "./helpers/bot-harness";
 import * as feeBudgetRefresh from "../src/utils/fee-budget-refresh";
 
@@ -32,9 +34,9 @@ describe("getCachedTokenMetadata", () => {
 describe("refreshSolFeeBuffer", () => {
   test("adopts the refreshed single-transaction budget", async () => {
     const saved = botModule.__test_getSolFeeBufferLamports();
-    const refresh = spyOn(feeBudgetRefresh, "refreshDynamicFeeBudgets").mockResolvedValue({
-      singleTransactionLamports: 123_456,
-    } as any);
+    const refresh = spyOn(feeBudgetRefresh, "refreshDynamicFeeBudgets").mockResolvedValue(
+      fake<feeBudgetRefresh.DynamicFeeBudgetSnapshot>({ singleTransactionLamports: 123_456 }),
+    );
     try {
       await botModule.__test_refreshSolFeeBuffer();
       expect(botModule.__test_getSolFeeBufferLamports()).toBe(123_456);
@@ -131,18 +133,20 @@ describe("parseOracleNumeric", () => {
 describe("the oracle player limit", () => {
   const oracleWith = async (maxTickets: unknown) => {
     const { Keypair } = await import("#solana");
-    botModule.__test_setProgram({
-      programId: (await Keypair.generate()).publicKey,
-      account: {
-        oracle: {
-          fetch: async () => ({
-            maxTickets,
-            oracleBufferTime: 60,
-            operator: (await Keypair.generate()).publicKey,
-          }),
+    botModule.__test_setProgram(
+      fake<TimbaProgram>({
+        programId: (await Keypair.generate()).publicKey,
+        account: {
+          oracle: {
+            fetch: async () => ({
+              maxTickets,
+              oracleBufferTime: 60,
+              operator: (await Keypair.generate()).publicKey,
+            }),
+          },
         },
-      },
-    } as any);
+      }),
+    );
     await botModule.__test_checkOracleStatus();
   };
 
