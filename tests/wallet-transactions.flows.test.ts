@@ -20,7 +20,11 @@ import {
   wallet,
 } from "./helpers/bot-harness";
 import { WSOL_MINT } from "../src/utils/constants";
-import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
+import {
+  __test_listInputSessions,
+  clearAllInputSessions,
+  storePendingTransaction,
+} from "../src/utils/user-state";
 
 useBotHarness();
 
@@ -625,6 +629,47 @@ describe("input handlers guard their sessions", () => {
 });
 
 describe("Telegram failures while showing wallet transaction menus", () => {
+  test.each([
+    ["cmd_withdraw", "❌ Error loading send menu"],
+    ["cmd_wrap", "❌ Error loading wrap menu"],
+    ["cmd_unwrap", "❌ Error loading unwrap menu"],
+  ])("%s reports the failed menu without exposing wallet details", async (data, expectedAck) => {
+    const failure = new Error("private wallet lookup failed");
+    stub(wallet, "getKeyPair", async () => {
+      throw failure;
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(data, { userId: USER });
+
+      expect(answers()).toEqual([expectedAck]);
+      expect(messageCalls()).toEqual([]);
+      expect(transfers).toEqual([]);
+      expect(errors.mock.calls).toContainEqual([`Error in ${data}:`, failure]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("does not open a wrap input session when Telegram cannot show the prompt", async () => {
+    failApiMethod("editMessageText", "Bad Request: chat not found");
+    failApiMethod("sendMessage", "Forbidden: bot was blocked by the user", 403);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press("wrap_custom", { userId: USER });
+
+      expect(answers()).toEqual(["❌ Error processing custom amount"]);
+      expect(__test_listInputSessions()).toEqual([]);
+      expect(transfers).toEqual([]);
+      expect(errors.mock.calls).toContainEqual([
+        "Error in wrap_custom:",
+        expect.objectContaining({ error_code: 403 }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   test("unwrap reports failure when the progress message cannot be shown", async () => {
     const unwraps: unknown[] = [];
     stub(wallet, "unwrapSol", async (...args: unknown[]) => {
