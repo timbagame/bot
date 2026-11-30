@@ -1,0 +1,3 @@
+subjectAltName=DNS:api.jup.ag,DNS:lite-api.jup.ag,DNS:api.geckoterminal.com,DNS:api.dexscreener.com,DNS:ff.io
+basicConstraints=CA:FALSE
+extendedKeyUsage=serverAuth
