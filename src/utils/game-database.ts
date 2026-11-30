@@ -2349,7 +2349,8 @@ export class GameDatabase extends BaseDatabase {
    */
   public getPlayerGlobalStats(telegramId: string): LeaderboardStatsRecord | null {
     try {
-      const playerKey = this.getPlayerPublicKey(telegramId);
+      // A blank stored key is no wallet key: NULL matches no winner address, not even a blank one.
+      const playerKey = this.getPlayerPublicKey(telegramId) || null;
 
       // First query: get aggregate stats for this player
       const aggregateRow = this.get<any>(
@@ -2437,7 +2438,6 @@ export class GameDatabase extends BaseDatabase {
           ) AS win_rate
         FROM player_game_summary pgs
       `,
-        // Without a wallet key, NULL matches no winner address, not even a blank one.
         [telegramId, telegramId, telegramId, playerKey],
         "getting player global stats",
       );
@@ -2537,7 +2537,6 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY COALESCE(pgs.token_mint, 'SOL')
       `,
-        // Without a wallet key, NULL matches no winner address, not even a blank one.
         [telegramId, telegramId, telegramId, playerKey],
         "getting player won/lost amounts per token",
       );

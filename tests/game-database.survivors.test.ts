@@ -386,6 +386,27 @@ describe("GameDatabase stored values and lookups", () => {
         netAmountByToken: { MINT_A: -100 },
       });
     });
+
+    test("a blank stored wallet key does not win a game that has no winner address", () => {
+      sqlite().run("INSERT INTO player_mappings (public_key, telegram_id) VALUES (?, ?)", [
+        "",
+        "5",
+      ]);
+      db.saveGame("G_NO_WINNER", "5", 100, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
+      db.saveGameParticipant("G_NO_WINNER", "5", "PK5");
+      db.saveGameParticipant("G_NO_WINNER", "6", "PK6");
+      db.completeGame("G_NO_WINNER", "", NOW);
+
+      expect(db.getPlayerGlobalStats("5")).toMatchObject({
+        telegramId: "5",
+        totalGames: 1,
+        gamesWon: 0,
+        winRate: 0,
+        wonAmountByToken: { MINT_A: 0 },
+        lostAmountByToken: { MINT_A: 100 },
+        netAmountByToken: { MINT_A: -100 },
+      });
+    });
   });
 
   describe("global leaderboard", () => {
