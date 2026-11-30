@@ -429,6 +429,42 @@ describe("createGameViaCommand outcomes", () => {
     expect(replies).toEqual(["⏳ Creating game…"]);
   });
 
+  test.each([
+    ["owned receipt", true, true, true],
+    ["unowned receipt", false, true, true],
+    ["missing recovery hook", true, false, true],
+    ["missing chat", false, true, false],
+  ] as const)(
+    "recovers a confirmed game and keeps only durable receipts for %s",
+    async (_case, owned, hasHook, hasChat) => {
+      const ownsReceipt = mock((_game: string, _chat: number, _msg: number) => owned);
+      const recover = mock(async (_context: unknown, _game: string) => {});
+      const { module, gameManager } = setup({
+        gameManager: {
+          createGame: mock(async () => ({
+            success: false,
+            confirmedSignature: "SIG",
+            gameAddress: "GAME",
+          })),
+          ownsPendingCreationMessage: ownsReceipt,
+          recoverPendingGameCreationByAddress: hasHook ? recover : undefined,
+        },
+      });
+      const { ctx, replies, deleted } = makeCtx();
+      if (!hasChat) delete ctx.chat;
+
+      await module.createGameViaCommand(ctx, ["/cf", "5"], 1n, module.COINFLIP_COMMAND_OPTIONS);
+
+      expect(ownsReceipt.mock.calls).toEqual([["GAME", -100, 501]]);
+      expect(recover.mock.calls).toEqual(hasHook && hasChat ? [[ctx, "GAME"]] : []);
+      expect(deleted).toEqual(owned ? [] : [501]);
+      expect(replies).toEqual(["⏳ Creating game…"]);
+      expect(gameManager.clearPendingGameCreation).not.toHaveBeenCalled();
+      expect(gameManager.createGameMessage).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+    },
+  );
+
   test("reports an unexpected error with the command's error message", async () => {
     const { module } = setup({
       deps: {
