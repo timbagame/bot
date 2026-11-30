@@ -162,3 +162,47 @@ describe("ExpiringCache", () => {
     expect(cache.peek("key")).toBe(1);
   });
 });
+
+test("a fired timer is forgotten, and a cleared one is never cancelled again", () => {
+  vi.useFakeTimers({ now: 1_000 });
+  const cancel = spyOn(globalThis, "clearTimeout");
+  try {
+    const cache = createExpiringCache<number>(20);
+    cache.setWithTTL("fired", 1);
+    vi.advanceTimersByTime(20);
+    cache.setWithTTL("fired", 2);
+    expect(cancel).not.toHaveBeenCalled();
+
+    cache.setWithTTL("cleared", 3);
+    cache.clear();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    cache.setWithTTL("cleared", 4);
+    expect(cache.delete("fired")).toBe(false);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    cache.clear();
+  } finally {
+    cancel.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test("works with a clock whose timer handle has no unref method", () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const handles: ReturnType<typeof setTimeout>[] = [];
+  const schedule = spyOn(globalThis, "setTimeout").mockImplementation(() => {
+    const timer = realSetTimeout(() => undefined, 60_000);
+    // Some runtimes give a timer handle without unref, like a browser's number id.
+    Object.defineProperty(timer, "unref", { value: undefined });
+    handles.push(timer);
+    return timer;
+  });
+  try {
+    const cache = createExpiringCache<number>(60_000);
+    expect(() => cache.setWithTTL("key", 1)).not.toThrow();
+    expect(cache.get("key")).toBe(1);
+    expect(handles).toHaveLength(1);
+  } finally {
+    schedule.mockRestore();
+    for (const timer of handles) clearTimeout(timer);
+  }
+});
