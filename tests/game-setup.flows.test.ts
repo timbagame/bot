@@ -22,7 +22,13 @@ import { OracleClient } from "../src/utils/oracle";
 import { clearAllGameSetupSessions, getGameSetupSession } from "../src/utils/user-state";
 import * as prices from "../src/utils/prices";
 import { PublicKey } from "@solana/web3.js";
-import { encodeGameConfirmPayload } from "../src/utils/callback-data";
+import {
+  encodeGameConfirmPayload,
+  encodeMinPlayersChangePayload,
+  encodePlayersSelectionPayload,
+  encodeTimeoutChangePayload,
+  encodeVisibilityPayload,
+} from "../src/utils/callback-data";
 
 useBotHarness();
 
@@ -236,6 +242,72 @@ describe("interactive game setup", () => {
     expect(messageText(lastMessage())).toContain("Amount: <b>2");
     await press(`players_coinflip_2_3_${CREATOR}`, { ...group(), messageId: setupId });
     expect(messageText(lastMessage())).toContain("Players: <b>3</b>");
+  });
+
+  test("forged player counts outside the setup range are refused on every players button", async () => {
+    const setupId = await openSetup();
+    await clickLabel("5", setupId);
+    await clickLabel("👥 2", setupId);
+    const key = `${CHAT}_${setupId}`;
+    const before = structuredClone(getGameSetupSession(key));
+    expect(before).toMatchObject({ players: 2, waitingFor: "setup" });
+
+    const base = { gameType: "coinflip" as const, amount: "1", creatorId: String(CREATOR) };
+    const forged = (players: number) => [
+      encodePlayersSelectionPayload({ ...base, players }),
+      `players_coinflip_1_${players}_${CREATOR}`,
+      encodeVisibilityPayload({ ...base, players, isPrivate: true }),
+      encodeTimeoutChangePayload({ ...base, players, deltaMinutes: 30 }),
+      encodeMinPlayersChangePayload({ ...base, players, deltaPlayers: 1 }),
+      encodeGameConfirmPayload({
+        ...base,
+        players,
+        timeoutSeconds: 3600,
+        minPlayers: 2,
+        isPrivate: false,
+      }),
+    ];
+    // The issue's callback: "1e2" is 1802 in the compact base-36 encoding.
+    expect(forged(1802)[0]).toBe(`gp|c|0:1|1e2|${forged(1802)[0]!.split("|")[4]}`);
+
+    for (const players of [1802, 101, 1, 0]) {
+      for (const data of forged(players)) {
+        resetCalls();
+        await press(data!, { ...group(), messageId: setupId });
+        expect({ data, answers: answers() }).toEqual({
+          data,
+          answers: ["❌ Invalid number of players. Choose between 2 and 100."],
+        });
+        expect(messageCalls()).toHaveLength(0);
+        expect(callsTo("editMessageReplyMarkup")).toHaveLength(0);
+        expect(getGameSetupSession(key)).toEqual(before);
+      }
+    }
+    expect(createCalls).toHaveLength(0);
+
+    // The range ends are still accepted.
+    resetCalls();
+    await press(forged(100)[0]!, { ...group(), messageId: setupId });
+    expect(messageText(lastMessage())).toContain("Players: <b>100</b>");
+    await press(forged(100)[5]!, { ...group(), messageId: setupId });
+    expect(createCalls).toHaveLength(1);
+    expect(createCalls[0]).toMatchObject({ maxPlayers: 100, minPlayers: 2 });
+  });
+
+  test("a giveaway accepts one player and refuses more than the setup ceiling", async () => {
+    const setupId = await openSetup("/ga");
+    await clickLabel("5", setupId);
+    const base = { gameType: "giveaway" as const, amount: "1", creatorId: String(CREATOR) };
+    await press(encodePlayersSelectionPayload({ ...base, players: 101 })!, {
+      ...group(),
+      messageId: setupId,
+    });
+    expect(answers().at(-1)).toBe("❌ Invalid number of players. Choose between 1 and 100.");
+    await press(encodePlayersSelectionPayload({ ...base, players: 1 })!, {
+      ...group(),
+      messageId: setupId,
+    });
+    expect(messageText(lastMessage())).toContain("Players: <b>1</b>");
   });
 
   test("custom amounts are validated before choosing players", async () => {
