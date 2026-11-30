@@ -195,10 +195,10 @@ const getSolBalanceUsdValue = async (
     connection.getBalance(owner).then(Number),
     priceResolver({ tokenMint: WSOL_MINT }),
   ]);
-  const solPrice = solPriceData?.price ?? 0;
-  const usdValue =
-    lamports > 0 && solPrice > 0 ? finiteUsdValue(lamports / LAMPORTS_PER_SOL, solPrice) : 0;
-  return { lamports, usdValue, solPrice, solPriceData };
+  // The caller uses usdValue only after validateSolPriceData accepts a positive finite price,
+  // and an RPC balance is never negative.
+  const usdValue = finiteUsdValue(lamports / LAMPORTS_PER_SOL, solPriceData?.price);
+  return { lamports, usdValue, solPriceData };
 };
 
 const shouldSkipTokenToSolSweeps = async (options: {
@@ -541,10 +541,12 @@ async function runReferralSweep(
         commitment: "confirmed",
         maxSupportedTransactionVersion: 0,
       });
-      if (confirmed) {
+      // A delta needs the token balances in meta, so a claim without meta records nothing.
+      if (confirmed?.meta) {
         for (const tokenAccount of allTokenAccounts) {
           const address = tokenAccount.pubkey.toBase58();
           const delta = referralDeltaFromTransaction(confirmed, address);
+          // Stryker disable next-line EqualityOperator: referralDeltaFromTransaction returns null for a zero delta, so >= and > match.
           if (!delta || delta.delta >= 0n) continue;
           TransactionHistory.getInstance().recordFinanceEvent({
             eventId: `jupiter:${sig}:${address}:claimed`,
@@ -555,7 +557,7 @@ async function runReferralSweep(
             account: address,
             mint: delta.mint,
             amountRaw: (-delta.delta).toString(),
-            networkFeeLamports: String(confirmed.meta?.fee ?? 0),
+            networkFeeLamports: String(confirmed.meta.fee ?? 0),
             timestamp: Number(confirmed.blockTime ?? Math.floor(Date.now() / 1000)) * 1_000,
             slot: Number(confirmed.slot),
           });

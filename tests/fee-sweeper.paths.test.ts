@@ -162,7 +162,7 @@ describe("SOL price validation before swaps", () => {
     __test_clearPriceServiceCache();
   });
 
-  const run = async (solPrice: Record<string, unknown> | null) => {
+  const run = async (solPrice: Record<string, unknown> | null, lamports = 0) => {
     const admin = await Keypair.generate();
     const swaps: unknown[] = [];
     await __test_sweepTokensToSol(
@@ -171,7 +171,7 @@ describe("SOL price validation before swaps", () => {
         getTokenMetadata: async () => ({ decimals: 6 }),
         formatSolBalance: String,
       } as any,
-      { getBalance: async () => 0 } as any,
+      { getBalance: async () => lamports } as any,
       [{ mint: (await Keypair.generate()).publicKey.toBase58(), ticker: "AAA" }],
       () =>
         ({
@@ -188,6 +188,21 @@ describe("SOL price validation before swaps", () => {
     );
     return swaps.length;
   };
+
+  test.each([
+    [149_999_999, 1],
+    [150_000_000, 0],
+    [Number.MAX_SAFE_INTEGER, 0],
+  ])(
+    "a SOL balance of %p lamports at $100 gives %p swaps against the $15 limit",
+    async (lamports, swaps) => {
+      expect(await run({ price: 100, resolvedAt: Date.now() }, lamports)).toBe(swaps);
+    },
+  );
+
+  test("a SOL value too large to represent counts as zero and does not block swaps", async () => {
+    expect(await run({ price: Number.MAX_VALUE, resolvedAt: Date.now() }, 1e18)).toBe(1);
+  });
 
   test("accepts a price timestamped in seconds", async () => {
     expect(await run({ price: 100, timestamp: Math.floor(Date.now() / 1000) })).toBe(1);
@@ -432,13 +447,15 @@ describe("referral claims", () => {
     const sent: Uint8Array[] = [];
     const connection = {
       getParsedAccountInfo: async () => ({ value: { data: { program: "spl-token" } } }),
-      getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111" }),
+      getLatestBlockhash: async (_commitment?: string) => ({
+        blockhash: "11111111111111111111111111111111",
+      }),
       sendRawTransaction: async (raw: Uint8Array) => {
         sent.push(raw);
         return `claim-${sent.length}`;
       },
       confirmTransaction: async () => ({ value: { err: null } }),
-      getTransaction: async () => options.confirmed ?? null,
+      getTransaction: async (_signature?: string, _options?: unknown) => options.confirmed ?? null,
     };
     const provider = {
       getReferralTokenAccountsV2: async () => ({
@@ -602,21 +619,46 @@ describe("referral claims", () => {
     expect(logged(warnSpy, "Unable to record referral claim claim-1")).toBe(true);
   });
 
-  test("an unconfirmed claim records nothing", async () => {
-    const s = await claimSetup({ transactions: [fakeTx()] });
+  test.each([
+    ["an unconfirmed claim", null],
+    ["a claim without meta", { slot: 1, blockTime: 1, meta: null, transaction: { message: {} } }],
+  ])("%s records nothing and logs no ledger error", async (_label, confirmed) => {
+    const s = await claimSetup({ transactions: [fakeTx()], confirmed });
     const record = spyOn(TransactionHistory.getInstance(), "recordFinanceEvent");
     try {
-      await __test_runReferralSweep(
-        s.connection as any,
-        s.payer,
-        referral,
-        price(1),
-        () => s.provider as any,
-      );
+      expect(
+        await __test_runReferralSweep(
+          s.connection as unknown as SweepInputs[0],
+          s.payer,
+          referral,
+          price(1),
+          () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+        ),
+      ).toBe(1);
       expect(record).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([]);
     } finally {
       record.mockRestore();
     }
+  });
+
+  test("reads the blockhash and the claim at confirmed commitment", async () => {
+    const s = await claimSetup({ transactions: [fakeTx()] });
+    const blockhash = spyOn(s.connection, "getLatestBlockhash");
+    const transaction = spyOn(s.connection, "getTransaction");
+
+    await __test_runReferralSweep(
+      s.connection as unknown as SweepInputs[0],
+      s.payer,
+      referral,
+      price(1),
+      () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+    );
+
+    expect(blockhash.mock.calls).toEqual([["confirmed"]]);
+    expect(transaction.mock.calls).toEqual([
+      ["claim-1", { commitment: "confirmed", maxSupportedTransactionVersion: 0 }],
+    ]);
   });
 });
 

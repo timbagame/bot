@@ -183,6 +183,22 @@ describe("WSOL unwrap helper", async () => {
     expect(unwrapCalls).toEqual([6_000_000_000]);
   });
 
+  test("skips the unwrap when the WSOL price lookup returns nothing", async () => {
+    type UnwrapInputs = Parameters<typeof __test_unwrapWsolBalance>;
+    const unwrapCalls: number[] = [];
+
+    await __test_unwrapWsolBalance(
+      buildWallet((lamports) => unwrapCalls.push(lamports)) as unknown as UnwrapInputs[0],
+      {} as UnwrapInputs[1],
+      owner.publicKey,
+      payer,
+      async () => null,
+      async () => 6_000_000_000n,
+    );
+
+    expect(unwrapCalls).toEqual([]);
+  });
+
   test("skips unwrap when lamports exceed safe integer range", async () => {
     const unwrapCalls: number[] = [];
     const balanceFetcher = async () => BigInt(Number.MAX_SAFE_INTEGER) + 100n;

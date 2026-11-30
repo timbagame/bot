@@ -105,6 +105,35 @@ describe("referral sweep uses on-chain mint decimals", () => {
     expect(logged("Skipping referral claim: total value ≈ $0.01")).toBe(true);
   });
 
+  test.each([
+    ["no quote", null],
+    ["a zero quote", 0],
+  ] as const)("skips %s without reading that mint's decimals", async (_label, otherPrice) => {
+    const s = await setup(0, 5n);
+    const otherMint = (await Keypair.generate()).publicKey;
+    const otherAccount = (await Keypair.generate()).publicKey;
+    const provider = {
+      ...s.provider,
+      getReferralTokenAccountsV2: async () => ({
+        tokenAccounts: [
+          { pubkey: otherAccount, account: { mint: otherMint, amount: 10n } },
+          { pubkey: s.accountKey, account: { mint: s.mint, amount: 5n } },
+        ],
+        token2022Accounts: [],
+      }),
+    };
+    await s.sweep(async ({ tokenMint }) => {
+      if (tokenMint === s.mint.toBase58()) {
+        return { price: 1, identifier: tokenMint, resolvedAt: Date.now() };
+      }
+      return otherPrice === null
+        ? null
+        : { price: otherPrice, identifier: "other", resolvedAt: Date.now() };
+    }, provider);
+    expect(s.requestedMints).toEqual([s.mint.toBase58()]);
+    expect(s.claimCalls).toHaveLength(1);
+  });
+
   test("ignores a negative quote without reducing another mint below the claim threshold", async () => {
     const s = await setup(0, 5n);
     const invalidMint = (await Keypair.generate()).publicKey;
