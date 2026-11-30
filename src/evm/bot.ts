@@ -33,10 +33,10 @@ export function gameCallback(action: string, game: Hex) {
   return `evm:${action}:${Buffer.from(game.slice(2), "hex").toString("base64url")}`;
 }
 export function callbackGame(value: string): Hex {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("Invalid game callback");
+  // A 32-byte id has 43 unpadded base64url characters. Bound the input before decoding.
+  if (value.length !== 43) throw new Error("Invalid game callback");
   const bytes = Buffer.from(value, "base64url");
-  if (bytes.length !== 32 || bytes.toString("base64url") !== value)
-    throw new Error("Invalid game callback");
+  if (bytes.toString("base64url") !== value) throw new Error("Invalid game callback");
   return `0x${bytes.toString("hex")}`;
 }
 export function registerEvmBot(
@@ -456,12 +456,10 @@ export function registerEvmBot(
           return;
         }
         const inferred = inferMaxPlayers(
-          [
-            command,
-            amountText ?? "",
-            ...(symbol ? [symbol] : []),
-            ...(playersText ? [playersText] : []),
-          ],
+          // args never holds an empty string, so dropping undefined drops exactly the missing parts.
+          [command, amountText, symbol, playersText].filter(
+            (arg): arg is string => arg !== undefined,
+          ),
           1,
           Boolean(symbol),
           settings.maxPlayers,
@@ -474,7 +472,7 @@ export function registerEvmBot(
           {
             type,
             tokenMint: token.address,
-            amount: amountText ?? formatTokenAmount(BigInt(token.minimumAmount), token.decimals),
+            amount: amountText,
             minPlayers: Math.min(settings.minPlayers, players),
             maxPlayers: players,
             timeoutMinutes: settings.timeout / 60,

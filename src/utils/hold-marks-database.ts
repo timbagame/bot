@@ -38,7 +38,7 @@ export class HoldMarksDatabase extends BaseDatabase {
       [wallet, mint],
       "get hold mark",
     );
-    if (!row || !(row.price_usd > 0)) {
+    if (!row || !(row.price_usd > 0) || !Number.isFinite(row.price_usd)) {
       return undefined;
     }
     return row.price_usd;
@@ -49,9 +49,10 @@ export class HoldMarksDatabase extends BaseDatabase {
       return;
     }
     this.run(
-      `INSERT OR IGNORE INTO hold_marks (wallet, mint, price_usd, seen_at)
-       VALUES (?, ?, ?, ?)`,
-      [wallet, mint, priceUsd, Date.now()],
+      `INSERT INTO hold_marks (wallet, mint, price_usd, seen_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(wallet, mint) DO UPDATE SET price_usd = excluded.price_usd, seen_at = excluded.seen_at
+       WHERE hold_marks.price_usd <= 0 OR hold_marks.price_usd > ?`,
+      [wallet, mint, priceUsd, Date.now(), Number.MAX_VALUE],
       "set hold mark",
     );
   }

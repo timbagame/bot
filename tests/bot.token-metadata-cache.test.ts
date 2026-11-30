@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, spyOn } from "bun:test";
 import {
   wallet,
   __test_getCachedTokenMetadata,
@@ -41,6 +41,46 @@ describe("token metadata cache", () => {
     expect(callCount).toBe(2);
 
     wallet.getTokenMetadata = originalGetTokenMetadata;
+  });
+
+  test("uses the production five-minute expiry for the normalized mint", async () => {
+    let now = 1_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const fetch = spyOn(wallet, "getTokenMetadata").mockResolvedValue({ decimals: 2 });
+    const mint = "TestMint11111111111111111111111111111111";
+    try {
+      fetch.mockResolvedValueOnce({ decimals: 0 });
+      expect((await __test_getCachedTokenMetadata(`  ${mint} `)).decimals).toBe(0);
+      now += 299_999;
+      expect((await __test_getCachedTokenMetadata(mint)).decimals).toBe(0);
+      now += 1;
+      expect((await __test_getCachedTokenMetadata(mint)).decimals).toBe(2);
+      expect(fetch.mock.calls).toEqual([[mint], [mint]]);
+    } finally {
+      fetch.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  test.each([
+    ["negative", -1],
+    ["non-finite", Infinity],
+    ["fractional", 8.5],
+    ["outside the mint byte range", 256],
+  ] as const)("does not cache %s token decimals", async (_label, decimals) => {
+    const mint = "TestMint11111111111111111111111111111111";
+    const fetch = spyOn(wallet, "getTokenMetadata")
+      .mockResolvedValueOnce({ decimals })
+      .mockResolvedValue({ decimals: 255 });
+    try {
+      await expect(__test_getCachedTokenMetadata(mint)).rejects.toThrow(
+        "Token metadata unavailable",
+      );
+      expect((await __test_getCachedTokenMetadata(mint)).decimals).toBe(255);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   test("coalesces concurrent fetches for the same mint", async () => {
@@ -100,6 +140,30 @@ describe("token metadata cache", () => {
     expect(callCount).toBe(4);
 
     wallet.getTokenMetadata = originalGetTokenMetadata;
+  });
+
+  test("keeps exactly 200 recent mints at the production capacity", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const fetch = spyOn(wallet, "getTokenMetadata").mockResolvedValue({ decimals: 6 });
+    try {
+      for (let index = 0; index < 200; index++) {
+        expect((await __test_getCachedTokenMetadata(`Mint-${index}`)).decimals).toBe(6);
+      }
+      await __test_getCachedTokenMetadata("Mint-0");
+      expect(fetch).toHaveBeenCalledTimes(200);
+
+      await __test_getCachedTokenMetadata("Mint-200");
+      await __test_getCachedTokenMetadata("Mint-0");
+      await __test_getCachedTokenMetadata("Mint-2");
+      expect(fetch).toHaveBeenCalledTimes(201);
+
+      await __test_getCachedTokenMetadata("Mint-1");
+      expect(fetch).toHaveBeenCalledTimes(202);
+      expect(fetch).toHaveBeenLastCalledWith("Mint-1");
+    } finally {
+      fetch.mockRestore();
+      clock.mockRestore();
+    }
   });
 
   test("wraps metadata errors with context", async () => {

@@ -35,6 +35,11 @@ export type CreationProofProgress = {
   maxBlocks?: number;
 };
 
+function isFinalizedSlot(value: unknown): value is number {
+  // Number.isSafeInteger is true only for a number, so Number(value) is the value itself.
+  return Number.isSafeInteger(value) && Number(value) >= 0;
+}
+
 export async function proveExpiredCreationAbsent(
   input: ExpiredCreation,
   primary: RecoveryRpc,
@@ -61,11 +66,11 @@ export async function proveExpiredCreationAbsent(
     Number.isSafeInteger(saved.checkedBlocks) &&
     saved.checkedBlocks >= 0 &&
     saved.checkedBlocks < 256 &&
-    Number.isSafeInteger(saved.anchor?.slot) &&
-    Number.isSafeInteger(saved.cursor?.slot) &&
+    isFinalizedSlot(saved.anchor?.slot) &&
+    isFinalizedSlot(saved.cursor?.slot) &&
     saved.cursor.slot <= saved.anchor.slot &&
-    Number.isSafeInteger(saved.anchor?.height) &&
-    Number.isSafeInteger(saved.cursor?.height) &&
+    Number.isSafeInteger(saved.anchor.height) &&
+    Number.isSafeInteger(saved.cursor.height) &&
     saved.anchor.height > input.lastValidBlockHeight &&
     saved.cursor.height + saved.checkedBlocks === saved.anchor.height &&
     typeof saved.anchor.hash === "string" &&
@@ -85,6 +90,7 @@ export async function proveExpiredCreationAbsent(
       return false;
   } else {
     slot = await primary("getSlot", [{ commitment: "finalized" }]);
+    if (!isFinalizedSlot(slot)) return false;
     block = await primary("getBlock", [slot, config]);
     if (
       !block ||
@@ -104,18 +110,17 @@ export async function proveExpiredCreationAbsent(
       if (
         !Array.isArray(slots) ||
         !slots.length ||
-        slots.some(
-          (value: unknown, index: number) =>
-            !Number.isSafeInteger(value) ||
-            Number(value) > slot ||
-            (index > 0 && Number(value) <= slots[index - 1]),
-        )
+        slots.some((value: unknown) => !isFinalizedSlot(value)) ||
+        slots.some((value: number) => value > slot) ||
+        // Each slot must be above the one before it.
+        slots.slice(1).some((value: number, index: number) => value <= slots[index])
       )
         return false;
       let low = 0;
       let high = slots.length - 1;
       let candidate: { slot: number; block: any } | undefined;
-      while (low <= high) {
+      const maxProbes = Math.ceil(Math.log2(slots.length + 1));
+      for (let probes = 0; low <= high && probes < maxProbes; probes += 1) {
         const mid = Math.floor((low + high) / 2);
         const probe = await primary("getBlock", [slots[mid], config]);
         if (!probe || !Number.isSafeInteger(probe.blockHeight)) return false;
@@ -124,7 +129,7 @@ export async function proveExpiredCreationAbsent(
           high = mid - 1;
         } else low = mid + 1;
       }
-      if (!candidate) return false;
+      if (low <= high || !candidate) return false;
       slot = candidate.slot;
       block = candidate.block;
     }
@@ -189,7 +194,7 @@ export async function proveExpiredCreationAbsent(
       return false;
     if (block.signatures.includes(input.signature)) return false;
     if (block.blockhash === input.blockhash) return true;
-    if (!Number.isSafeInteger(block.parentSlot) || block.parentSlot >= currentSlot) return false;
+    if (!isFinalizedSlot(block.parentSlot) || block.parentSlot >= currentSlot) return false;
     const parent = await primary("getBlock", [block.parentSlot, config]);
     if (
       !parent ||

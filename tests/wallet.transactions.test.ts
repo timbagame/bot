@@ -28,6 +28,7 @@ import {
   SIGNATURE_HISTORY_SEARCH_DELAY_MS,
 } from "../src/utils/constants";
 import { stubInstantTimers } from "./helpers/timers";
+import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
 const MNEMONIC = process.env.MNEMONIC!;
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -60,20 +61,6 @@ const walletWith = (connection: Record<string, unknown>, deps: Record<string, un
     ...deps,
   });
 
-/** A fake clock: `sleep` only moves time forward, so polling loops run instantly. */
-const useFakeClock = (wallet: WalletManager) => {
-  const state = { now: 1_700_000_000_000 };
-  const start = state.now;
-  const nowSpy = spyOn(Date, "now").mockImplementation(() => state.now);
-  (wallet as any).sleep = async (ms: number) => {
-    state.now += ms;
-  };
-  return {
-    elapsed: () => state.now - start,
-    restore: () => nowSpy.mockRestore(),
-  };
-};
-
 const tokenAccountData = (options: {
   amount: bigint;
   owner: PublicKey;
@@ -98,7 +85,10 @@ const tokenAccountData = (options: {
 describe("getTokenBalance with createIfMissing", () => {
   test("reads the account that another request created in the meantime", async () => {
     const wallet = walletWith({});
-    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    // The recovery path does not sign anything. Use a fixed, on-curve public key.
+    const owner = new PublicKey(
+      Buffer.from("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "hex"),
+    );
     const ata = await getAssociatedTokenAddress(
       new PublicKey(USDC),
       owner,
@@ -124,15 +114,29 @@ describe("getTokenBalance with createIfMissing", () => {
       return "never";
     };
 
-    const balance = await wallet.getTokenBalance(TELEGRAM_ID, USDC, { createIfMissing: true });
+    const keys = spyOn(wallet, "getKeyPair").mockResolvedValue({
+      publicKey: owner,
+    } as unknown as Keypair);
+    try {
+      const balance = await wallet.getTokenBalance(TELEGRAM_ID, USDC, { createIfMissing: true });
 
-    expect(balance).toBe(777);
-    expect(ataReads).toBe(2);
-    expect(sent).toBe(0);
+      expect(balance).toBe(777);
+      expect(ataReads).toBe(2);
+      expect(sent).toBe(0);
+    } finally {
+      keys.mockRestore();
+    }
   });
 });
 
 describe("token metadata lookups", () => {
+  let mintId = 0;
+  const newMint = () => {
+    const bytes = new Uint8Array(32);
+    bytes[0] = 200;
+    bytes[1] = ++mintId;
+    return new PublicKey(bytes).toBase58();
+  };
   const mintAccount = (decimals: number) => ({
     owner: TOKEN_2022_PROGRAM_ID,
     data: Uint8Array.from(
@@ -149,7 +153,7 @@ describe("token metadata lookups", () => {
   const noNetwork = async () => ({ ok: false, status: 503, json: async () => ({}) });
 
   test("a failing local resolver falls back to the on-chain mint decimals", async () => {
-    const mint = (await Keypair.generate()).publicKey.toBase58();
+    const mint = newMint();
     const wallet = walletWith(
       {
         getAccountInfo: async (key: PublicKey) => (key.toBase58() === mint ? mintAccount(9) : null),
@@ -175,7 +179,7 @@ describe("token metadata lookups", () => {
       new Error("lookup exploded"),
     );
     try {
-      const mint = (await Keypair.generate()).publicKey.toBase58();
+      const mint = newMint();
       const failure = await wallet.getTokenMetadata(mint).catch((error) => error);
 
       expect(failure.message).toBe("Failed to get token metadata: lookup exploded");
@@ -190,7 +194,7 @@ describe("token metadata lookups", () => {
   });
 
   test("full metadata works without an injected fetch and memoizes decimals", async () => {
-    const mint = (await Keypair.generate()).publicKey.toBase58();
+    const mint = newMint();
     const wallet = walletWith(
       { getAccountInfo: async () => null },
       { tokenMetadataResolver: async () => ({ decimals: 7 }) },
@@ -217,23 +221,29 @@ describe("token metadata lookups", () => {
   describe("fetchMintDecimals", () => {
     const decimalsOf = (wallet: WalletManager, mint: string) =>
       (wallet as any).fetchMintDecimals(mint) as Promise<number>;
-    const newMint = async () => (await Keypair.generate()).publicKey.toBase58();
 
-    test("prefers the parsed account info when the RPC provides it", async () => {
-      const wallet = walletWith({
-        getParsedAccountInfo: async () => ({
-          value: { data: { parsed: { info: { decimals: 4 } } } },
-        }),
-        getAccountInfo: async () => {
-          throw new Error("must not be reached");
-        },
-      });
+    test.each([0, 4, 255])(
+      "prefers parsed mint precision %i without a raw read",
+      async (decimals) => {
+        const mint = newMint();
+        const parsedReads: string[] = [];
+        const wallet = walletWith({
+          getParsedAccountInfo: async (key: PublicKey) => {
+            parsedReads.push(key.toBase58());
+            return { value: { data: { parsed: { info: { decimals } } } } };
+          },
+          getAccountInfo: async () => {
+            throw new Error("must not be reached");
+          },
+        });
 
-      expect(await decimalsOf(wallet, await newMint())).toBe(4);
-    });
+        expect(await decimalsOf(wallet, mint)).toBe(decimals);
+        expect(parsedReads).toEqual([mint]);
+      },
+    );
 
-    test("falls back to the raw mint account when parsed info fails or lacks decimals", async () => {
-      const mint = await newMint();
+    test("falls back to the raw mint account when the parsed read fails", async () => {
+      const mint = newMint();
       const connection: Record<string, unknown> = {
         getParsedAccountInfo: async () => {
           throw new Error("parsed unavailable");
@@ -246,13 +256,44 @@ describe("token metadata lookups", () => {
       expect(
         messages(warnSpy).some((line) => line.includes("Parsed account metadata unavailable")),
       ).toBe(true);
-
-      connection["getParsedAccountInfo"] = async () => ({ value: null }) as any;
-      expect(await decimalsOf(wallet, mint)).toBe(9);
     });
 
+    const parsedMint = (decimals: unknown) => ({
+      value: { data: { parsed: { info: { decimals } } } },
+    });
+    test.each([
+      ["no response", null],
+      ["no value", { value: null }],
+      ["no data", { value: { data: null } }],
+      ["no parsed data", { value: { data: { parsed: null } } }],
+      ["no info", { value: { data: { parsed: { info: null } } } }],
+      ["no decimals", parsedMint(undefined)],
+      ["negative decimals", parsedMint(-1)],
+      ["fractional decimals", parsedMint(1.5)],
+      ["precision past the mint byte", parsedMint(256)],
+      ["numeric text", parsedMint("7")],
+      ["overflowed precision", parsedMint(Infinity)],
+    ])(
+      "reads the raw mint once for %s without treating it as an RPC exception",
+      async (_label, response) => {
+        const mint = newMint();
+        const rawReads: string[] = [];
+        const wallet = walletWith({
+          getParsedAccountInfo: async () => response,
+          getAccountInfo: async (key: PublicKey) => {
+            rawReads.push(key.toBase58());
+            return mintAccount(9);
+          },
+        });
+
+        expect(await decimalsOf(wallet, mint)).toBe(9);
+        expect(rawReads).toEqual([mint]);
+        expect(warnSpy).not.toHaveBeenCalled();
+      },
+    );
+
     test("reports connections that cannot read accounts", async () => {
-      await expect(decimalsOf(walletWith({}), await newMint())).rejects.toThrow(
+      await expect(decimalsOf(walletWith({}), newMint())).rejects.toThrow(
         "RPC connection does not support getAccountInfo for mint metadata",
       );
     });
@@ -260,28 +301,27 @@ describe("token metadata lookups", () => {
     test("reports a mint that does not exist", async () => {
       const wallet = walletWith({ getAccountInfo: async () => null });
 
-      await expect(decimalsOf(wallet, await newMint())).rejects.toThrow(
+      await expect(decimalsOf(wallet, newMint())).rejects.toThrow(
         "Token mint account not found or has no data",
       );
     });
 
-    test("reports a mint whose owner lookup says it is missing", async () => {
-      const mint = await newMint();
+    test("does not report a malformed mint owner as a missing mint", async () => {
+      const mint = newMint();
+      const ownerFailure = new Error("account not found");
       const wallet = walletWith({
         getAccountInfo: async () => ({
           owner: {
             equals: () => {
-              throw new Error("account not found");
+              throw ownerFailure;
             },
           },
           data: Buffer.alloc(0),
         }),
       });
 
-      await expect(decimalsOf(wallet, mint)).rejects.toThrow(
-        "Token mint account not found or has no data",
-      );
-      expect(messages(warnSpy)).toContain(`⚠️ Unsupported token mint detected: ${mint}`);
+      await expect(decimalsOf(wallet, mint)).rejects.toBe(ownerFailure);
+      expect(messages(warnSpy)).not.toContain(`⚠️ Unsupported token mint detected: ${mint}`);
     });
   });
 });
@@ -453,7 +493,7 @@ describe("confirmTransaction polling", () => {
         return calls < 25 ? { value: null } : { value: { confirmationStatus: "finalized" } };
       },
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     try {
       await wallet.confirmTransaction("SIG_SINGLE");
 
@@ -484,13 +524,13 @@ describe("confirmTransaction polling", () => {
         };
       },
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     elapsed = clock.elapsed;
     try {
       await wallet.confirmTransaction("SIG_HISTORY");
 
-      expect(history[0]).toBe(false);
-      expect(history.at(-1)).toBe(true);
+      expect(history).toEqual([...Array<boolean>(20).fill(false), ...Array<boolean>(4).fill(true)]);
+      expect(clock.elapsed()).toBe(9_200);
       expect(messages(logSpy).some((line) => line.includes("history lookup enabled after"))).toBe(
         true,
       );
@@ -513,7 +553,7 @@ describe("confirmTransaction polling", () => {
         };
       },
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     try {
       await wallet.confirmTransaction("SIG_PROCESSED");
 
@@ -527,22 +567,86 @@ describe("confirmTransaction polling", () => {
     }
   });
 
-  test("a non-network status error is logged and rethrown", async () => {
-    for (const thrown of [new Error("boom"), "plain failure"]) {
+  test.each([
+    [new Error("boom"), "boom"],
+    ["plain failure", "plain failure"],
+  ] as const)(
+    "logs and rethrows a non-network status error %p without polling again",
+    async (thrown, message) => {
+      const calls: string[][] = [];
       const wallet = walletWith({
-        getSignatureStatuses: async () => {
-          throw thrown;
+        getSignatureStatuses: async (signatures: string[]) => {
+          calls.push(signatures);
+          if (calls.length === 1) throw thrown;
+          // If a mutation retries a permanent error, resolve immediately so the assertion fails.
+          return { value: [{ confirmationStatus: "confirmed" }] };
         },
       });
+      const clock = useWalletConfirmationClock(wallet);
+      try {
+        await expect(wallet.confirmTransaction("SIG_ERR")).rejects.toBe(thrown);
+        expect(calls).toEqual([["SIG_ERR"]]);
+        expect(clock.delays).toEqual([]);
+        const logged = messages(errorSpy).filter((line) =>
+          line.includes("Error checking transaction status"),
+        );
+        expect(logged).toHaveLength(1);
+        expect(logged[0]).toContain(message);
+      } finally {
+        clock.restore();
+      }
+    },
+  );
 
-      await expect(wallet.confirmTransaction("SIG_ERR")).rejects.toBe(thrown);
+  test.each(["RPC timeout", "RPC request Timed Out", "RPC status 429"])(
+    "backs off the same signature after %s",
+    async (message) => {
+      const calls: string[][] = [];
+      const wallet = walletWith({
+        getSignatureStatuses: async (signatures: string[]) => {
+          calls.push(signatures);
+          if (calls.length === 1) throw new Error(message);
+          return { value: [{ confirmationStatus: "confirmed" }] };
+        },
+      });
+      const clock = useWalletConfirmationClock(wallet);
+      try {
+        await wallet.confirmTransaction("SIG_RPC_RETRY");
+        expect(calls).toEqual([["SIG_RPC_RETRY"], ["SIG_RPC_RETRY"]]);
+        expect(clock.delays).toEqual([800]);
+      } finally {
+        clock.restore();
+      }
+    },
+  );
+
+  test("allows two blocks of grace but rejects the next block if no status is found", async () => {
+    const heights: number[] = [];
+    let elapsed = () => 0;
+    const wallet = walletWith({
+      getSignatureStatuses: async () => ({ value: [null] }),
+      getBlockHeight: async () => {
+        heights.push(elapsed());
+        return heights.length === 1 ? 102 : 103;
+      },
+    });
+    const signature = "SIG_GRACE";
+    const clock = useWalletConfirmationClock(wallet);
+    elapsed = clock.elapsed;
+    wallet["pendingSignatures"].set(signature, {
+      blockhash: "BH",
+      lastValidBlockHeight: 100,
+      recordedAt: Date.now(),
+    });
+    try {
+      await expect(wallet.confirmTransaction(signature)).rejects.toThrow(
+        "expired before confirmation (last valid block height 100, current 103)",
+      );
+      expect(heights).toEqual([1_200, 2_400]);
+      expect(wallet["pendingSignatures"].has(signature)).toBe(false);
+    } finally {
+      clock.restore();
     }
-    const logged = messages(errorSpy).filter((line) =>
-      line.includes("Error checking transaction status"),
-    );
-    expect(logged).toHaveLength(2);
-    expect(logged[0]).toContain("boom");
-    expect(logged[1]).toContain("plain failure");
   });
 
   test("block height read failures never decide the outcome", async () => {
@@ -556,12 +660,12 @@ describe("confirmTransaction polling", () => {
     });
     fastProbe(wallet);
     (wallet as any).postTimeoutProbeBackoffMs = 5;
-    (wallet as any).pendingSignatures.set("SIG_HEIGHT", {
+    wallet["pendingSignatures"].set("SIG_HEIGHT", {
       blockhash: "BH",
       lastValidBlockHeight: 10,
       recordedAt: Date.now(),
     });
-    const clock = useFakeClock(wallet);
+    const clock = useWalletConfirmationClock(wallet);
     try {
       const failure = await wallet.confirmTransaction("SIG_HEIGHT").catch((error) => error);
 
@@ -572,7 +676,7 @@ describe("confirmTransaction polling", () => {
         ),
       ).toBe(true);
       expect(instantTimers.delays).toContain(5); // the post-timeout backoff
-      expect((wallet as any).pendingSignatures.has("SIG_HEIGHT")).toBe(false);
+      expect(wallet["pendingSignatures"].has("SIG_HEIGHT")).toBe(false);
     } finally {
       clock.restore();
     }
@@ -593,7 +697,7 @@ describe("confirmTransaction polling", () => {
       });
       fastProbe(wallet);
       (wallet as any).postTimeoutProbeBackoffMs = 0;
-      const clock = useFakeClock(wallet);
+      const clock = useWalletConfirmationClock(wallet);
       elapsed = clock.elapsed;
       return { wallet, clock };
     };
@@ -627,13 +731,50 @@ describe("confirmTransaction polling", () => {
       }
     });
 
+    test.each(["first poll", "final check"] as const)(
+      "looks up the original signature after a processed status on the %s",
+      async (observedAt) => {
+        const signature = "SIG_LATE_LANDED";
+        const readConfirmed = spyOn({ lookup: async () => ({ meta: { err: null } }) }, "lookup");
+        let elapsed = () => 0;
+        const { wallet, clock } = lateStatus(null, {
+          getSignatureStatuses: async () => ({
+            value: [
+              (observedAt === "first poll" && elapsed() === 0) ||
+              (observedAt === "final check" && elapsed() >= CONFIRMATION_TIMEOUT_MS)
+                ? { confirmationStatus: "processed", confirmations: 0 }
+                : null,
+            ],
+          }),
+          getBlockHeight: async () =>
+            observedAt === "first poll" || elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50,
+          getTransaction: readConfirmed,
+        });
+        elapsed = clock.elapsed;
+        wallet["pendingSignatures"].set(signature, {
+          blockhash: "BH",
+          lastValidBlockHeight: 100,
+          recordedAt: Date.now(),
+        });
+        try {
+          await expect(wallet.confirmTransaction(signature)).resolves.toBeUndefined();
+          expect(readConfirmed).toHaveBeenCalledWith(signature, { commitment: "confirmed" });
+          expect(readConfirmed).toHaveBeenCalledTimes(1);
+          expect(clock.elapsed()).toBeGreaterThanOrEqual(CONFIRMATION_TIMEOUT_MS);
+        } finally {
+          clock.restore();
+          readConfirmed.mockRestore();
+        }
+      },
+    );
+
     test("a blockhash that expired during the window is reported", async () => {
       let elapsed = () => 0;
       const { wallet, clock } = lateStatus(null, {
         getBlockHeight: async () => (elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
       });
       elapsed = clock.elapsed;
-      (wallet as any).pendingSignatures.set("SIG_LATE_EXPIRED", {
+      wallet["pendingSignatures"].set("SIG_LATE_EXPIRED", {
         blockhash: "BH",
         lastValidBlockHeight: 100,
         recordedAt: Date.now(),
@@ -643,6 +784,105 @@ describe("confirmTransaction polling", () => {
           "expired before confirmation (last valid block height 100, current 200)",
         );
       } finally {
+        clock.restore();
+      }
+    });
+
+    test.each([true, false])(
+      "checks history when the last RPC timed out and the signature is found=%p",
+      async (confirmed) => {
+        const signature = "SIG_LAST_READ_TIMEOUT";
+        const history = spyOn(
+          { lookup: async () => (confirmed ? { meta: { err: null } } : null) },
+          "lookup",
+        );
+        let elapsed = () => 0;
+        const { wallet, clock } = lateStatus(null, {
+          getSignatureStatuses: async () => {
+            if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw new Error("RPC request timed out");
+            return { value: [null] };
+          },
+          getBlockHeight: async () => (elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
+          getTransaction: history,
+        });
+        elapsed = clock.elapsed;
+        wallet["pendingSignatures"].set(signature, {
+          blockhash: "BH",
+          lastValidBlockHeight: 100,
+          recordedAt: Date.now(),
+        });
+        try {
+          const observation = wallet.confirmTransaction(signature);
+          if (confirmed) await expect(observation).resolves.toBeUndefined();
+          else await expect(observation).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+          expect(history).toHaveBeenCalledWith(signature, { commitment: "confirmed" });
+          expect(history).toHaveBeenCalledTimes(1);
+          expect(messages(warnSpy)).toContain(
+            `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
+          );
+          // The failed final lookup counts as one network retry.
+          expect(
+            messages(errorSpy).filter((line) =>
+              line.startsWith("⏰ Transaction confirmation timeout"),
+            ),
+          ).toEqual([expect.stringContaining(", networkRetries=1, postTimeoutProbe=")]);
+        } finally {
+          history.mockRestore();
+          clock.restore();
+        }
+      },
+    );
+
+    test("preserves a non-transient error from the final provider read", async () => {
+      const error = new TypeError("invalid provider result");
+      let elapsed = () => 0;
+      const { wallet, clock } = lateStatus(null, {
+        getSignatureStatuses: async () => {
+          if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw error;
+          return { value: [null] };
+        },
+      });
+      elapsed = clock.elapsed;
+      try {
+        await expect(wallet.confirmTransaction("SIG_INVALID_PROVIDER")).rejects.toBe(error);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    test("does not sign a replacement when the real confirmation path returns an unknown outcome", async () => {
+      const signature = "SIG_SUBMITTED_BEFORE_RPC_TIMEOUT";
+      const signer = await Keypair.generate();
+      const instruction = SystemProgram.transfer({
+        fromPubkey: signer.publicKey,
+        toPubkey: PublicKey.default,
+        lamports: 3,
+      });
+      let elapsed = () => 0;
+      const { wallet, clock } = lateStatus(null, {
+        getSignatureStatuses: async () => {
+          if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw new Error("RPC rate limit: 429");
+          return { value: [null] };
+        },
+      });
+      elapsed = clock.elapsed;
+      const send = spyOn(wallet, "sendTransaction").mockRejectedValue(
+        new Error("Unexpected replacement transaction"),
+      );
+      try {
+        await expect(
+          wallet.sendAndConfirmWithResubmits([instruction], [signer], {
+            initialSignature: signature,
+            maxResubmits: 2,
+          }),
+        ).rejects.toMatchObject({
+          name: "TransactionOutcomeUnknownError",
+          signature,
+          lastSignature: signature,
+        });
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        send.mockRestore();
         clock.restore();
       }
     });
@@ -923,7 +1163,7 @@ describe("game transaction submission", () => {
     await expect(wallet.sendFullySignedGameTransaction(tx, blockhash)).rejects.toThrow(
       `RPC returned an unexpected game transaction signature: expected ${signature}, received SomeOtherSignature`,
     );
-    expect((wallet as any).pendingSignatures.has(signature)).toBe(false);
+    expect(wallet["pendingSignatures"].has(signature)).toBe(false);
   });
 });
 

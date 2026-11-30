@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import type { Connection } from "#solana";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import type { Commitment, Connection } from "#solana";
 import {
   DEFAULT_MAINNET_ENDPOINT,
   RpcEndpointManager,
@@ -20,6 +20,36 @@ describe("isRetryableRpcError status codes", () => {
     expect(isRetryableRpcError({ code: 500, message: "internal" })).toBe(true);
     expect(isRetryableRpcError({ code: 599, message: "weird" })).toBe(true);
     expect(isRetryableRpcError({ code: 404, message: "missing" })).toBe(false);
+  });
+
+  test.each([
+    ["EcOnNrEsEt", true],
+    ["eTimedOutExtra", true],
+    ["prefixEconn", false],
+    ["prefixEtimedout", false],
+    ["UNRECOGNIZED_CODE", false],
+  ] as const)(
+    "classifies the provider code %s without relying on its message",
+    (code, expected) => {
+      expect(isRetryableRpcError(Object.assign(new Error("provider response"), { code }))).toBe(
+        expected,
+      );
+    },
+  );
+
+  test("follows nested causes and stops at a cycle", () => {
+    expect(isRetryableRpcError(null)).toBe(false);
+    expect(isRetryableRpcError({ cause: { code: "ETIMEDOUT" } })).toBe(true);
+    const nested: { cause?: unknown } = { cause: { message: "invalid input" } };
+    let reads = 0;
+    Object.defineProperty(nested, "cause", {
+      get() {
+        // Even an instrumented cycle guard must finish this fixture.
+        return ++reads === 1 ? nested : null;
+      },
+    });
+    expect(isRetryableRpcError(nested)).toBe(false);
+    expect(reads).toBe(1);
   });
 });
 
@@ -46,6 +76,30 @@ describe("RpcEndpointManager construction", () => {
     expect(connection.rpcEndpoint).toBe("http://127.0.0.1:1/test");
     expect(connection.commitment).toBe("finalized");
     expect(Object.prototype.toString.call(connection)).toBe("[object Connection]");
+  });
+
+  test("de-duplicates endpoints after whitespace normalization and defaults to confirmed", () => {
+    const calls: unknown[] = [];
+    const manager = new RpcEndpointManager(
+      [
+        " https://rpc-first.example ",
+        "",
+        "https://rpc-first.example",
+        "https://rpc-second.example",
+      ],
+      {
+        connectionFactory: (endpoint, commitment) => {
+          calls.push([endpoint, commitment]);
+          return asConnection({});
+        },
+      },
+    );
+    expect(manager.getAllEndpoints()).toEqual([
+      "https://rpc-first.example",
+      "https://rpc-second.example",
+    ]);
+    expect(manager.getConnection().commitment).toBe("confirmed");
+    expect(calls).toEqual([["https://rpc-first.example", "confirmed"]]);
   });
 });
 
@@ -77,6 +131,41 @@ describe("RpcEndpointManager listeners", () => {
     expect(errors).toEqual([["RPC endpoint change listener threw:", boom]]);
     expect(seen).toEqual(["https://rpc-secondary"]);
   });
+
+  test.each([undefined, {}])(
+    "isolates listener errors without an error logger %p",
+    async (logger) => {
+      const endpoints: [string, string] = [
+        "https://rpc-primary.example",
+        "https://rpc-secondary.example",
+      ];
+      const manager = new RpcEndpointManager(endpoints, {
+        connectionFactory: (endpoint) =>
+          asConnection({
+            getSlot: async () => {
+              if (endpoint === endpoints[0]) throw resetError();
+              return 7n;
+            },
+          }),
+        logger,
+      });
+      const survivor = mock(() => {});
+      const failure = new Error("listener failed");
+      manager.onActiveEndpointChange(() => {
+        throw failure;
+      });
+      manager.onActiveEndpointChange(async () => {
+        throw failure;
+      });
+      manager.onActiveEndpointChange(survivor);
+
+      const connection = manager.getConnection();
+      expect(await connection.getSlot()).toBe(7n);
+      expect(await connection.getSlot()).toBe(7n);
+      expect(survivor).toHaveBeenCalledTimes(1);
+      expect(connection.rpcEndpoint).toBe(endpoints[1]);
+    },
+  );
 });
 
 describe("RpcEndpointManager call handling", () => {
@@ -129,6 +218,203 @@ describe("RpcEndpointManager call handling", () => {
     ]);
   });
 
+  type WriteConnection = { sendRawTransaction: (transaction: Uint8Array) => Promise<string> };
+  const writeConnection = (manager: RpcEndpointManager) =>
+    manager.getConnection() as unknown as WriteConnection;
+
+  test("warns for each failed write endpoint and logs the last one without fallback", async () => {
+    const warnings: unknown[][] = [];
+    const errors: unknown[][] = [];
+    const failures = new Map([
+      ["https://rpc-a", resetError("first reset")],
+      ["https://rpc-b", resetError("second reset")],
+    ]);
+    const manager = new RpcEndpointManager([...failures.keys()], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          sendRawTransaction: async () => {
+            throw failures.get(endpoint);
+          },
+        }),
+      logger: {
+        warn: (...args: unknown[]) => warnings.push(args),
+        error: (...args: unknown[]) => errors.push(args),
+      },
+    });
+
+    await expect(writeConnection(manager).sendRawTransaction(new Uint8Array(1))).rejects.toBe(
+      failures.get("https://rpc-b"),
+    );
+    expect(warnings).toEqual([
+      ["RPC call sendRawTransaction failed on https://rpc-a; trying next endpoint (1/2)."],
+    ]);
+    expect(errors).toEqual([
+      [
+        "RPC call sendRawTransaction failed on https://rpc-b without fallback:",
+        failures.get("https://rpc-b"),
+      ],
+    ]);
+  });
+
+  test("names a symbol method in failover warnings", async () => {
+    const method = Symbol("rpc-test");
+    const warnings: unknown[][] = [];
+    const manager = new RpcEndpointManager(["https://rpc-a", "https://rpc-b"], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          [method]: async () => {
+            if (endpoint === "https://rpc-a") throw resetError();
+            return "second";
+          },
+        }),
+      logger: { warn: (...args: unknown[]) => warnings.push(args) },
+    });
+    const connection = manager.getConnection() as unknown as Record<symbol, () => Promise<string>>;
+
+    expect(await connection[method]?.()).toBe("second");
+    expect(warnings).toEqual([
+      ["RPC call Symbol(rpc-test) failed on https://rpc-a; trying next endpoint (1/2)."],
+    ]);
+  });
+
+  test.each([
+    ["no logger", undefined],
+    ["a logger without warn or error", {}],
+  ])("rethrows the provider error with %s", async (_label, logger) => {
+    const rejected = new Error("invalid transaction");
+    const reset = resetError();
+    const manager = (failure: Error) =>
+      new RpcEndpointManager(["https://rpc-only"], {
+        logger,
+        connectionFactory: () =>
+          asConnection({
+            sendRawTransaction: async () => {
+              throw failure;
+            },
+          }),
+      });
+
+    await expect(
+      writeConnection(manager(rejected)).sendRawTransaction(new Uint8Array(1)),
+    ).rejects.toBe(rejected);
+    await expect(
+      writeConnection(manager(reset)).sendRawTransaction(new Uint8Array(1)),
+    ).rejects.toBe(reset);
+  });
+
+  test("limits one read attempt to the time left before the read deadline", async () => {
+    const timeoutSpy = spyOn(globalThis, "setTimeout");
+    try {
+      const manager = new RpcEndpointManager(["https://rpc-only"], {
+        readTimeoutMs: 400,
+        connectionFactory: () => asConnection({ getSlot: async () => 7n }),
+      });
+      expect(await manager.getConnection().getSlot()).toBe(7n);
+      const delays = timeoutSpy.mock.calls.map(([, delay]) => delay);
+      expect(delays).toHaveLength(1);
+      expect(delays[0]).toBeGreaterThan(300);
+      expect(delays[0]).toBeLessThanOrEqual(400);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  test("does not start a read at the exact deadline", async () => {
+    const getSlot = mock(async () => 7n);
+    const manager = new RpcEndpointManager(["https://rpc-only"], {
+      readTimeoutMs: 0,
+      connectionFactory: () => asConnection({ getSlot }),
+    });
+    const now = spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      await expect(manager.getConnection().getSlot()).rejects.toThrow(
+        "RPC invocation failed without specific error",
+      );
+      expect(getSlot).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  test.each([
+    ["an unprintable object", Object.create(null), "Unknown error"],
+    ["a numeric Error message", Object.assign(new Error(), { message: 429 }), "429"],
+  ] as const)("preserves %s without trying another write", async (_label, failure, detail) => {
+    const primary = mock(async () => {
+      throw failure;
+    });
+    const secondary = mock(async () => "never-sent");
+    const warn = mock((..._args: unknown[]) => {});
+    const first = "https://rpc-primary.example/?token=fake";
+    const manager = new RpcEndpointManager([first, "https://rpc-secondary.example"], {
+      connectionFactory: (endpoint) =>
+        asConnection({ sendRawTransaction: endpoint === first ? primary : secondary }),
+      logger: { warn },
+    });
+
+    await expect(manager.getConnection().sendRawTransaction(new Uint8Array(1))).rejects.toBe(
+      failure,
+    );
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(secondary).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      ["RPC call sendRawTransaction rejected by https://rpc-primary.example/…: " + detail],
+    ]);
+  });
+
+  test.each(["after a failed read", "during cluster verification"] as const)(
+    "does not start a fallback or a repeat read at the exact deadline %s",
+    async (stage) => {
+      let clock = 10_000;
+      let primaryCalls = 0;
+      const readTimeoutMs = 90;
+      const deadline = clock + readTimeoutMs;
+      const failure = resetError("primary temporarily unavailable");
+      const primaryRead = mock(async () => {
+        if (++primaryCalls > 1) return 44n;
+        if (stage === "after a failed read") clock = deadline;
+        throw failure;
+      });
+      const fallbackRead = mock(async () => 37n);
+      const primaryGenesis = mock(async () => "same-cluster");
+      const fallbackGenesis = mock(async () => {
+        clock = deadline;
+        return "same-cluster";
+      });
+      const first = "https://rpc-primary.example";
+      const second = "https://rpc-fallback.example";
+      const connectionFactory = mock((endpoint: string, _commitment: Commitment) =>
+        endpoint === first
+          ? asConnection({ getSlot: primaryRead, getGenesisHash: primaryGenesis })
+          : asConnection({ getSlot: fallbackRead, getGenesisHash: fallbackGenesis }),
+      );
+      const manager = new RpcEndpointManager([first], {
+        readTimeoutMs,
+        fallbackEndpoint: second,
+        connectionFactory,
+      });
+      const now = spyOn(Date, "now").mockImplementation(() => clock);
+      try {
+        await expect(manager.getConnection().getSlot()).rejects.toBe(failure);
+        expect(primaryRead).toHaveBeenCalledTimes(1);
+        expect(fallbackRead).not.toHaveBeenCalled();
+        const verified = stage === "during cluster verification";
+        expect(primaryGenesis).toHaveBeenCalledTimes(verified ? 1 : 0);
+        expect(fallbackGenesis).toHaveBeenCalledTimes(verified ? 1 : 0);
+        expect(connectionFactory.mock.calls).toEqual(
+          verified
+            ? [
+                [first, "confirmed"],
+                [second, "confirmed"],
+              ]
+            : [[first, "confirmed"]],
+        );
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
   test("rethrows a non-retryable error raised while verifying the fallback provider", async () => {
     const fatal = new Error("invalid genesis response");
     const manager = new RpcEndpointManager(["https://rpc-only"], {
@@ -169,6 +455,72 @@ describe("RpcEndpointManager call handling", () => {
     expect(await manager.getConnection().getSlot()).toBe(55n);
     expect(primaryCalls).toBe(2);
   });
+
+  test.each([
+    ["different cluster", "different"],
+    ["empty genesis", ""],
+    ["unavailable genesis method", undefined],
+  ] as const)("never reads from the fallback with %s", async (_label, fallbackGenesis) => {
+    const primary = mock(async () => 19n).mockRejectedValueOnce(resetError());
+    const fromFallback = mock(async () => 28n);
+    const manager = new RpcEndpointManager(["https://rpc-primary"], {
+      fallbackEndpoint: "https://rpc-fallback",
+      connectionFactory: (endpoint) =>
+        asConnection(
+          endpoint.endsWith("primary")
+            ? {
+                getSlot: primary,
+                getGenesisHash: async () => "same-cluster",
+              }
+            : {
+                getSlot: fromFallback,
+                getGenesisHash:
+                  fallbackGenesis === undefined ? undefined : async () => fallbackGenesis,
+              },
+        ),
+    });
+    expect(await manager.getConnection().getSlot()).toBe(19n);
+    expect(primary).toHaveBeenCalledTimes(2);
+    expect(fromFallback).not.toHaveBeenCalled();
+    expect(manager.getActiveEndpoint()).toBe("https://rpc-primary");
+  });
+
+  test("verifies the same-cluster fallback only once and never promotes it", async () => {
+    const primary = mock(async () => {
+      throw resetError();
+    });
+    const primaryGenesis = mock(async () => "same-cluster");
+    const fallbackGenesis = mock(async () => "same-cluster");
+    const fromFallback = mock(async () => 20n).mockResolvedValueOnce(19n);
+    const factory = mock((endpoint: string, _commitment: Commitment) =>
+      asConnection(
+        endpoint.endsWith("primary")
+          ? {
+              getSlot: primary,
+              getGenesisHash: primaryGenesis,
+            }
+          : {
+              getSlot: fromFallback,
+              getGenesisHash: fallbackGenesis,
+            },
+      ),
+    );
+    const manager = new RpcEndpointManager(["https://rpc-primary"], {
+      fallbackEndpoint: "https://rpc-fallback",
+      connectionFactory: factory,
+    });
+    expect(await manager.getConnection().getSlot()).toBe(19n);
+    expect(await manager.getConnection().getSlot()).toBe(20n);
+    expect(primary).toHaveBeenCalledTimes(2);
+    expect(fromFallback).toHaveBeenCalledTimes(2);
+    expect(primaryGenesis).toHaveBeenCalledTimes(1);
+    expect(fallbackGenesis).toHaveBeenCalledTimes(1);
+    expect(factory.mock.calls).toEqual([
+      ["https://rpc-primary", "confirmed"],
+      ["https://rpc-fallback", "confirmed"],
+    ]);
+    expect(manager.getActiveEndpoint()).toBe("https://rpc-primary");
+  });
 });
 
 describe("parseRpcEndpointList edge cases", () => {
@@ -178,8 +530,39 @@ describe("parseRpcEndpointList edge cases", () => {
     ]);
   });
 
+  test.each(["", "  \t "])(
+    "rejects a blank scalar fallback %j just like an empty list",
+    (fallback) => {
+      expect(() => parseRpcEndpointList(undefined, { fallback })).toThrow(
+        "SOLANA_NETWORK is required",
+      );
+      expect(() => parseRpcEndpointList("[]", { fallback })).toThrow(
+        "SOLANA_NETWORK resolved to an empty list",
+      );
+    },
+  );
+
+  test("preserves the syntax error for a malformed JSON endpoint list", () => {
+    const parsingError: unknown = (() => {
+      try {
+        return parseRpcEndpointList('["https://rpc.example",]');
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(parsingError).toBeInstanceOf(Error);
+    expect(parsingError).toMatchObject({
+      message: expect.stringContaining("Failed to parse SOLANA_NETWORK JSON array:"),
+      cause: expect.any(SyntaxError),
+    });
+  });
+
   test("skips empty JSON array entries and keeps the remaining endpoints", () => {
     expect(parseRpcEndpointList('["", "https://a", "  "]')).toEqual(["https://a"]);
+  });
+
+  test("skips null JSON array entries", () => {
+    expect(parseRpcEndpointList('[null, "https://a"]')).toEqual(["https://a"]);
   });
 
   test("uses the fallback when every entry is blank", () => {

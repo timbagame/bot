@@ -35,9 +35,9 @@ export function copyableHtml(value: unknown): string {
 
 function toBigIntString(value: number | string | bigint): { sign: string; digits: string } {
   if (typeof value === "bigint") {
-    const sign = value < 0n ? "-" : "";
-    const digits = (value < 0n ? -value : value).toString();
-    return { sign, digits };
+    return value < 0n
+      ? { sign: "-", digits: (-value).toString() }
+      : { sign: "", digits: value.toString() };
   }
   if (typeof value === "number") {
     // value should represent an integer count of smallest units
@@ -76,56 +76,22 @@ export function formatAmount(
   const { maxFractionDigits = decimals, trim = true } = opts;
   const { sign, digits } = toBigIntString(raw);
 
-  // Pad digits so we can slice integer/fraction reliably
-  const needed = Math.max(decimals + 1 - digits.length, 0);
-  const padded = (needed > 0 ? "0".repeat(needed) : "") + digits;
-
+  // Always reserve at least one digit before the decimal point.
+  const leadingZeros = Math.max(decimals + 1 - digits.length, 0);
+  const padded = "0".repeat(leadingZeros) + digits;
   let integerPart = decimals === 0 ? padded : padded.slice(0, -decimals) || "0";
-  let fractionalFull = decimals === 0 ? "" : padded.slice(-decimals).padStart(decimals, "0");
-
+  const fractional = decimals === 0 ? "" : padded.slice(-decimals);
   const desired = Math.max(0, Math.min(maxFractionDigits, decimals));
-
-  // Rounding
-  if (decimals === 0 || desired === 0) {
-    // Round based on first fractional digit if any
-    const roundDigit = fractionalFull[0] || "0";
-    if (roundDigit >= "5") {
-      const inc = (BigInt(integerPart) + 1n).toString();
-      integerPart = inc;
-    }
-    fractionalFull = "";
+  let fractionalOut = fractional.slice(0, desired);
+  if ((fractional[desired] ?? "") >= "5") {
+    const width = fractionalOut.length;
+    const rounded = (BigInt(integerPart + fractionalOut) + 1n).toString().padStart(width + 1, "0");
+    const split = rounded.length - width;
+    integerPart = rounded.slice(0, split);
+    fractionalOut = rounded.slice(split);
   }
-
-  let fractionalOut = "";
-  if (decimals > 0 && desired > 0) {
-    const shown = fractionalFull.slice(0, desired);
-    const roundDigit = fractionalFull[desired] || "0";
-
-    if (roundDigit >= "5") {
-      const combinedVal = BigInt(integerPart + shown) + 1n;
-      const combinedStr = combinedVal.toString();
-      const intLen = combinedStr.length - shown.length;
-      if (intLen >= 0) {
-        integerPart = combinedStr.slice(0, intLen);
-        fractionalOut = combinedStr.slice(intLen).padStart(shown.length, "0");
-      } else {
-        // carry expanded only into fractional part
-        integerPart = "0";
-        fractionalOut = combinedStr.padStart(shown.length, "0");
-      }
-    } else {
-      fractionalOut = shown;
-    }
-  }
-
-  // Trim trailing zeros if requested
-  if (trim && fractionalOut) {
-    fractionalOut = fractionalOut.replace(/0+$/, "");
-  }
-
-  const intOut = integerPart === "" ? "0" : integerPart;
-  const signed = sign + intOut + (fractionalOut ? "." + fractionalOut : "");
-  return signed;
+  if (trim) fractionalOut = fractionalOut.replace(/0+$/, "");
+  return sign + integerPart + (fractionalOut ? "." + fractionalOut : "");
 }
 
 export function formatTokenDisplay(value: number, options: FormatTokenDisplayOptions = {}): string {
@@ -133,18 +99,13 @@ export function formatTokenDisplay(value: number, options: FormatTokenDisplayOpt
     return "0";
   }
 
-  const decimals =
-    typeof options.decimals === "number" && Number.isFinite(options.decimals)
-      ? Math.max(0, Math.min(Math.trunc(options.decimals), 6))
-      : undefined;
-
+  const decimals = options.decimals ?? NaN;
   let precision: number;
-  if (decimals !== undefined) {
-    precision = decimals;
+  if (Number.isFinite(decimals)) {
+    precision = Math.max(0, Math.min(Math.trunc(decimals), 6));
   } else {
     const [, fractional = ""] = value.toString().split(".");
-    const trimmed = fractional.replace(/0+$/, "");
-    precision = Math.min(trimmed.length, 6);
+    precision = Math.min(fractional.replace(/0+$/, "").length, 6);
   }
 
   const maximumFractionDigits = precision;
@@ -161,7 +122,7 @@ export function formatCompactTokenDisplay(value: string | number): string {
     return "0";
   }
 
-  const rawString = typeof value === "string" ? value : String(value);
+  const rawString = String(value);
   const normalized = rawString.replace(/,/g, "").trim();
   const numeric = Number(normalized);
 
@@ -172,19 +133,14 @@ export function formatCompactTokenDisplay(value: string | number): string {
   const sign = numeric < 0 ? "-" : "";
   let absValue = Math.abs(numeric);
 
-  const suffixes = ["", "k", "M", "B", "T", "P", "E"] as const;
-  let suffixIndex = 0;
-
-  while (absValue >= 1000 && suffixIndex < suffixes.length - 1) {
+  let suffix = "";
+  for (const nextSuffix of ["k", "M", "B", "T", "P", "E"]) {
+    if (absValue < 1000) break;
     absValue /= 1000;
-    suffixIndex += 1;
+    suffix = nextSuffix;
   }
 
-  if (suffixIndex === 0) {
-    if (normalized === "") {
-      return "0";
-    }
-
+  if (suffix === "") {
     const [, fractional = ""] = normalized.split(".");
     const trimmedFraction = fractional.replace(/0+$/, "");
     const precision = Math.min(trimmedFraction.length, 6);
@@ -197,10 +153,7 @@ export function formatCompactTokenDisplay(value: string | number): string {
   }
 
   const truncated = Math.floor(absValue * 10) / 10;
-  let formatted = truncated.toFixed(1);
-  formatted = formatted.replace(/\.0$/, "");
-
-  return `${sign}${formatted}${suffixes[suffixIndex]}`;
+  return `${sign}${trimFixed(truncated.toFixed(1))}${suffix}`;
 }
 
 export function formatUsdValue(value: number, options: FormatUsdValueOptions = {}): string {
@@ -231,42 +184,42 @@ export function formatUsdValue(value: number, options: FormatUsdValueOptions = {
   return approximate ? `≈ $${formatted}` : formatted;
 }
 
+export function trimFixed(value: string): string {
+  // Trim only a decimal fraction. Integer and exponent digits are significant.
+  return value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+}
+
 export function formatSignedPercent(value: number): string {
   if (!Number.isFinite(value) || value === 0) {
     return "0%";
   }
 
-  const abs = Math.abs(value) * 100;
-  const digits = abs >= 10 ? abs.toFixed(1) : abs.toFixed(2);
-  const trimmed = digits.replace(/0+$/, "").replace(/\.$/, "");
-  return `${value > 0 ? "+" : "-"}${trimmed}%`;
+  const magnitude = Math.abs(value);
+  const sign = Math.sign(value) === 1 ? "+" : "-";
+  const abs = magnitude * 100;
+  if (!Number.isFinite(abs)) {
+    // A finite ratio can overflow when converted to a percentage. Scale its exponent instead.
+    const [coefficient, exponent] = magnitude.toExponential().split("e+");
+    return `${sign}${coefficient}e+${Number(exponent) + 2}%`;
+  }
+  const wholePercent = Math.trunc(abs);
+  const digits = abs.toFixed(wholePercent >= 10 ? 1 : 2);
+  return `${sign}${trimFixed(digits)}%`;
 }
+
+const RATE_PRECISION = [
+  [0.01, 4],
+  [0.0001, 6],
+  [0.000001, 8],
+  [0.00000001, 10],
+  [0.000000000001, 12],
+] as const;
 
 export function formatRate(value: number): string {
   if (!Number.isFinite(value) || value <= 0) {
     return "0";
   }
 
-  let formatted: string;
-  if (value >= 1) {
-    formatted = value.toFixed(4);
-  } else if (value >= 0.01) {
-    formatted = value.toFixed(4);
-  } else if (value >= 0.0001) {
-    formatted = value.toFixed(6);
-  } else if (value >= 0.000001) {
-    formatted = value.toFixed(8);
-  } else if (value >= 0.00000001) {
-    formatted = value.toFixed(10);
-  } else if (value >= 0.000000000001) {
-    formatted = value.toFixed(12);
-  } else {
-    formatted = value.toExponential(2);
-  }
-
-  if (formatted.includes("e")) {
-    return formatted;
-  }
-
-  return formatted.replace(/0+$/, "").replace(/\.$/, "");
+  const precision = RATE_PRECISION.find(([minimum]) => value >= minimum)?.[1];
+  return precision === undefined ? value.toExponential(2) : trimFixed(value.toFixed(precision));
 }

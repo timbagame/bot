@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { Context } from "grammy";
 import {
   handleCommandError,
   handleTransactionError,
@@ -8,7 +9,7 @@ const NO_ROUTE = "Jupiter error: no route found";
 
 function makeCtx(messageId?: number) {
   const editMessageText = mock(async () => true);
-  const reply = mock(async () => ({ message_id: 99 }));
+  const reply = mock(async (..._args: Parameters<Context["reply"]>) => ({ message_id: 99 }));
   const ctx = {
     chat: { id: -100 },
     message: messageId === undefined ? undefined : { message_id: messageId },
@@ -121,5 +122,17 @@ describe("handleCommandError", () => {
     await handleCommandError(ctx, { __alreadyNotified: false }, "sell", undefined as any);
 
     expect(reply).toHaveBeenCalledTimes(1);
+  });
+
+  test("replies for primitive errors without looking for a notification flag", async () => {
+    const { ctx, reply } = makeCtx(1);
+
+    await handleCommandError(ctx, "plain failure", "sell");
+
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(reply.mock.calls[0]).toEqual([
+      expect.stringContaining("Something went wrong"),
+      expect.objectContaining({ reply_to_message_id: 1 }),
+    ]);
   });
 });

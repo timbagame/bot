@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   __test_reloadVerifiedTokenSnapshot,
   __test_setVerifiedTokenMints,
@@ -76,6 +77,132 @@ describe("verified token registry refresh", () => {
     expect(requests).toHaveLength(1);
   });
 
+  test("refreshes at six hours, makes one in-flight request, and trims the API key", async () => {
+    const start = 45_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const response = Promise.withResolvers<Response>();
+    const first = Response.json([{ id: BONK }]);
+    try {
+      process.env["JUPITER_API_KEY"] = "  test-key  ";
+      respondWith(() => (requests.length === 1 ? response.promise : Response.json([{ id: USDC }])));
+      getVerifiedTokenMints();
+      getVerifiedTokenMints();
+      expect(requests).toHaveLength(1);
+      expect((requests[0]?.init?.headers as Record<string, string>)["x-api-key"]).toBe("test-key");
+      response.resolve(first);
+      await __test_waitForVerifiedTokenRefresh();
+      clock.mockReturnValue(start + 21_600_000 - 1);
+      expect(getVerifiedTokenMints().has(BONK)).toBe(true);
+      expect(requests).toHaveLength(1);
+      clock.mockReturnValue(start + 21_600_000);
+      await refresh();
+      expect(requests).toHaveLength(2);
+    } finally {
+      response.resolve(first);
+      await __test_waitForVerifiedTokenRefresh();
+      clock.mockRestore();
+    }
+  });
+
+  test("aborts the provider request at the deadline and keeps local mints", async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Response>();
+    try {
+      respondWith(() => {
+        const signal = requests[0]?.init?.signal;
+        signal?.addEventListener("abort", () => answer.reject(signal.reason), { once: true });
+        return answer.promise;
+      });
+      getVerifiedTokenMints();
+      const signal = requests[0]?.init?.signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      vi.advanceTimersByTime(2_999);
+      expect(signal?.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal?.aborted).toBe(true);
+      await __test_waitForVerifiedTokenRefresh();
+      for (const mint of localMints()) expect(getVerifiedTokenMints().has(mint)).toBe(true);
+    } finally {
+      answer.resolve(Response.json([]));
+      await __test_waitForVerifiedTokenRefresh();
+      vi.useRealTimers();
+    }
+  });
+
+  test("stores snapshots under the configured database directory after trimming it", async () => {
+    const original = process.env["BOT_DB_DIR"];
+    const modulePath = "../src/utils/verified-token-registry.ts";
+    const directory = join(process.cwd(), "configured-snapshot-fixture");
+    try {
+      process.env["BOT_DB_DIR"] = `  ${directory}  `;
+      const registry: typeof import("../src/utils/verified-token-registry") = await import(
+        `${modulePath}?custom-database-directory`
+      );
+      expect(registry.__test_snapshotPath).toBe(join(directory, "verified-tokens.json"));
+    } finally {
+      if (original === undefined) delete process.env["BOT_DB_DIR"];
+      else process.env["BOT_DB_DIR"] = original;
+    }
+  });
+
+  test.each([
+    ["unset", undefined, ""],
+    ["blank", " \t ", ""],
+    ["relative", " ./verified-token-fixture ", "verified-token-fixture"],
+  ] as const)(
+    "resolves the snapshot path when BOT_DB_DIR is %s",
+    async (label, path, relativeDirectory) => {
+      const original = process.env["BOT_DB_DIR"];
+      const modulePath = "../src/utils/verified-token-registry.ts";
+      try {
+        if (path === undefined) delete process.env["BOT_DB_DIR"];
+        else process.env["BOT_DB_DIR"] = path;
+        const registry: typeof import("../src/utils/verified-token-registry") = await import(
+          `${modulePath}?snapshot-directory-${label}`
+        );
+        expect(registry.__test_snapshotPath).toBe(
+          join(process.cwd(), relativeDirectory, "verified-tokens.json"),
+        );
+      } finally {
+        if (original === undefined) delete process.env["BOT_DB_DIR"];
+        else process.env["BOT_DB_DIR"] = original;
+      }
+    },
+  );
+
+  test("clears the request deadline immediately after reading the current list", async () => {
+    vi.useFakeTimers();
+    try {
+      respondWith(() => Response.json([{ id: BONK }]));
+      expect((await refresh()).has(BONK)).toBe(true);
+      const signal = requests[0]?.init?.signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      vi.advanceTimersByTime(3_000);
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("an invalid provider entry preserves the last valid snapshot and does not admit other entries", async () => {
+    const unlistedMint = "11111111111111111111111111111112";
+    expect(localMints()).not.toContain(unlistedMint);
+    const now = spyOn(Date, "now").mockReturnValue(50_000);
+    try {
+      respondWith(() => Response.json([{ id: BONK }]));
+      expect((await refresh()).has(BONK)).toBe(true);
+      const saved = readFileSync(__test_snapshotPath, "utf8");
+      now.mockReturnValue(50_000 + 21_600_000);
+      respondWith(() => Response.json([{ id: unlistedMint }, { id: "not-a-mint" }]));
+      const verified = await refresh();
+      expect(verified).toEqual(new Set([...localMints(), BONK]));
+      expect(readFileSync(__test_snapshotPath, "utf8")).toBe(saved);
+      expect(requests).toHaveLength(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   test("a persisted snapshot is loaded on the next start", async () => {
     respondWith(() => Response.json([{ id: BONK }]));
     await refresh();
@@ -94,6 +221,18 @@ describe("verified token registry refresh", () => {
     expect([...reloaded].sort()).toEqual([...new Set(localMints())].sort());
   });
 
+  test("loads a Unicode snapshot without exposing non-address defaults", () => {
+    writeFileSync(__test_snapshotPath, JSON.stringify({ savedAt: 100, label: "Crème 🇦🇷" }));
+    expect(__test_reloadVerifiedTokenSnapshot()).toEqual(new Set(localMints()));
+    writeFileSync(
+      __test_snapshotPath,
+      JSON.stringify({ savedAt: 100, label: "Crème 🇦🇷", mints: [BONK] }),
+    );
+    expect(__test_reloadVerifiedTokenSnapshot()).toEqual(new Set([...localMints(), BONK]));
+    writeFileSync(__test_snapshotPath, `\ufeff${JSON.stringify({ mints: [BONK] })}`);
+    expect(__test_reloadVerifiedTokenSnapshot()).toEqual(new Set(localMints()));
+  });
+
   test("skips the request entirely without an API key", async () => {
     delete process.env["JUPITER_API_KEY"];
     respondWith(() => Response.json([{ id: BONK }]));
@@ -105,7 +244,7 @@ describe("verified token registry refresh", () => {
   });
 
   test.each([
-    ["an HTTP error", () => new Response("rate limited", { status: 429 })],
+    ["an HTTP error with valid-looking data", () => Response.json([{ id: BONK }], { status: 429 })],
     ["an invalid payload", () => Response.json([{ id: "not-a-mint" }])],
     [
       "a network failure",

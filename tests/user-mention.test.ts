@@ -5,6 +5,7 @@ import {
   findNamedUsers,
   replaceCommandWord,
   resolveNamedUser,
+  type NamedIdentity,
   type NamedUser,
 } from "../src/utils/user-mention";
 
@@ -283,6 +284,31 @@ describe("findNamedUsers", () => {
     });
   });
 
+  test("uses Telegram's UTF-16 offsets without consuming the adjacent typed name or token", () => {
+    const user = { id: 1, is_bot: false, first_name: "Ana", username: "ana" };
+    const text = "/cf 5 🧪Ana,@bob USDC @cora";
+
+    expect(findNamedUsers(command(text, [picked(text, "🧪Ana", user)]))).toEqual({
+      users: [{ user, username: "@ana", label: "🧪Ana" }, typed("@bob"), typed("@cora")],
+      args: ["/cf", "5", "USDC"],
+      positions: [0, 1, 3],
+    });
+  });
+
+  test("keeps the original argument when a malformed fractional range marks no character", () => {
+    const user = { id: 1, is_bot: false, first_name: "Zed" };
+
+    expect(
+      findNamedUsers(
+        command("/cf 5 Zed USDC", [{ type: "text_mention", offset: 6.5, length: 1, user }]),
+      ),
+    ).toEqual({
+      users: [{ user, username: null, label: "Z" }],
+      args: ["/cf", "5", "Zed", "USDC"],
+      positions: [0, 1, 2, 3],
+    });
+  });
+
   test("names Telegram did not mark, beside a mention in the same word, are typed", () => {
     const alice = { user: null, username: "@alice", label: "@alice" };
     for (const [text, users] of [
@@ -538,7 +564,7 @@ describe("findNamedUsers", () => {
     );
   });
 });
-const named = (overrides: Partial<NamedUser> = {}): NamedUser => ({
+const named = (overrides: NamedIdentity | { username?: string } = {}): NamedUser => ({
   user: null,
   username: "@rival",
   label: "@rival",
@@ -769,7 +795,12 @@ describe("resolveNamedUser", () => {
     });
     const user = { id: 5150, is_bot: false, first_name: "Rival" };
     expect(
-      await resolveNamedUser(context(error).ctx, named({ user }), SENDER, directory()),
+      await resolveNamedUser(
+        context(error).ctx,
+        named({ user, username: "@rival" }),
+        SENDER,
+        directory(),
+      ),
     ).toMatchObject({
       kind: "user",
       telegramId: 5150n,

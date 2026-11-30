@@ -57,7 +57,7 @@ type EditAttemptResult = {
 type EditTargetAttempt = {
   invoke: () => Promise<EditAttemptResult>;
   continueOnFailure?: boolean;
-  onFailure?: (result: EditAttemptResult) => void;
+  onFailure: (error: unknown) => void;
   shouldContinue?: (result: EditAttemptResult) => boolean;
 };
 
@@ -141,18 +141,17 @@ export const respondWithMenu = async (
               }),
             ),
           shouldContinue: shouldContinueOnMissingContent,
-          // onFailure only runs for results that carry an error.
-          onFailure: (result) => {
-            if (isMissingEditableContent(result.error)) {
+          onFailure: (error) => {
+            if (isMissingEditableContent(error)) {
               console.warn(
                 `${logLabel}: editMessageCaption failed (missing caption), attempting text edit:`,
-                result.error,
+                error,
               );
               return;
             }
             console.warn(
               `${logLabel}: editMessageCaption failed for explicit target, replying instead:`,
-              result.error,
+              error,
             );
           },
         });
@@ -169,13 +168,11 @@ export const respondWithMenu = async (
             ),
           ),
         continueOnFailure: false,
-        onFailure: (result) => {
-          if (result.error) {
-            console.warn(
-              `${logLabel}: editMessageText failed for explicit target, replying instead:`,
-              result.error,
-            );
-          }
+        onFailure: (error) => {
+          console.warn(
+            `${logLabel}: editMessageText failed for explicit target, replying instead:`,
+            error,
+          );
         },
       });
 
@@ -206,13 +203,11 @@ export const respondWithMenu = async (
       if (typeof (ctx as any).editMessageCaption === "function") {
         attempts.push({
           invoke: () => editMenuMessage(ctx, payload, "caption"),
-          onFailure: (result) => {
-            if (result.error) {
-              console.warn(
-                `${logLabel}: adapter editMessageCaption failed, attempting text edit:`,
-                result.error,
-              );
-            }
+          onFailure: (error) => {
+            console.warn(
+              `${logLabel}: adapter editMessageCaption failed, attempting text edit:`,
+              error,
+            );
           },
         });
       }
@@ -220,13 +215,8 @@ export const respondWithMenu = async (
       attempts.push({
         invoke: () => editMenuMessage(ctx, payload, "text"),
         continueOnFailure: false,
-        onFailure: (result) => {
-          if (result.error) {
-            console.warn(
-              `${logLabel}: adapter editMessageText failed, replying instead:`,
-              result.error,
-            );
-          }
+        onFailure: (error) => {
+          console.warn(`${logLabel}: adapter editMessageText failed, replying instead:`, error);
         },
       });
 
@@ -244,13 +234,8 @@ export const respondWithMenu = async (
       if (supportsCaption) {
         attempts.push({
           invoke: () => editMenuMessage(ctx, payload, "caption"),
-          onFailure: (result) => {
-            if (result.error) {
-              console.warn(
-                `${logLabel}: editMessageCaption failed, attempting text edit:`,
-                result.error,
-              );
-            }
+          onFailure: (error) => {
+            console.warn(`${logLabel}: editMessageCaption failed, attempting text edit:`, error);
           },
         });
       }
@@ -258,13 +243,11 @@ export const respondWithMenu = async (
       attempts.push({
         invoke: () => editMenuMessage(ctx, payload, "text"),
         continueOnFailure: false,
-        onFailure: (result) => {
-          if (result.error) {
-            const messageText = supportsCaption
-              ? `${logLabel}: editMessageText failed after caption fallback, replying instead:`
-              : `${logLabel}: editMessageText failed, falling back to reply:`;
-            console.warn(messageText, result.error);
-          }
+        onFailure: (error) => {
+          const messageText = supportsCaption
+            ? `${logLabel}: editMessageText failed after caption fallback, replying instead:`
+            : `${logLabel}: editMessageText failed, falling back to reply:`;
+          console.warn(messageText, error);
         },
       });
 
@@ -297,8 +280,8 @@ export const respondWithMenu = async (
           };
         }
 
-        if (attempt.onFailure && result.error) {
-          attempt.onFailure(result);
+        if (result.error) {
+          attempt.onFailure(result.error);
         }
 
         const shouldContinue = attempt.shouldContinue

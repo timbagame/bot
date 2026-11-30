@@ -21,6 +21,24 @@ type LeaderboardPlayerSeed = {
   gamesJoined: number;
 };
 
+const contender = (
+  id: string,
+  name: string,
+  wins: number,
+  losses: number,
+): LeaderboardPlayerDisplay => ({
+  telegramId: id,
+  displayName: name,
+  totalGames: wins + losses,
+  wins,
+  losses,
+  winRate: (wins / (wins + losses)) * 100,
+  gamesCreated: 0,
+  gamesJoined: wins + losses,
+  totalVolume: 0,
+  netWonUsd: 0,
+});
+
 describe("leaderboard UI rendering", () => {
   test("empty leaderboard message mirrors leaderboard layout", () => {
     const message = buildEmptyLeaderboardMessage();
@@ -80,6 +98,43 @@ describe("leaderboard UI rendering", () => {
     expect(output).toContain("Runner &amp; Up");
     expect(output).toContain("Most games played");
   });
+
+  test.each([
+    ["chat", buildLeaderboardMessage],
+    ["global", buildGlobalLeaderboardMessage],
+  ] as const)(
+    "%s highlights keep the displayed champion when another player ties",
+    (_label, build) => {
+      const champion = contender("1", "Champion", 3, 1);
+      const tied = contender("2", "Tied player", 3, 1);
+
+      const output = build({ players: [champion], allPlayers: [tied, champion] });
+
+      expect(output).toContain("🥇 <b>Champion</b>");
+      expect(output).not.toContain("Highlights");
+      expect(output).not.toContain("Tied player");
+    },
+  );
+
+  test.each([
+    ["chat", buildLeaderboardMessage],
+    ["global", buildGlobalLeaderboardMessage],
+  ] as const)(
+    "%s highlights consider hidden players independently for both measures",
+    (_label, build) => {
+      const champion = contender("1", "Champion", 3, 1);
+      const mostWins = contender("2", "Rate & Leader", 3, 0);
+      const mostGames = contender("3", "Count <Leader>", 4, 5);
+
+      const output = build({ players: [champion], allPlayers: [mostGames, champion, mostWins] });
+
+      expect(output.split("\n").slice(-3)).toEqual([
+        "<b>Highlights</b>",
+        "• Best win rate: <b>Rate &amp; Leader</b> (100%)",
+        "• Most games played: <b>Count &lt;Leader&gt;</b> (9)",
+      ]);
+    },
+  );
 
   test("win rate formatting clamps invalid inputs", () => {
     const players: LeaderboardPlayerDisplay[] = [
@@ -201,6 +256,18 @@ describe("formatNetUsd", () => {
 
   test("formats zero as $0", () => {
     expect(formatNetUsd(0)).toBe("$0");
+  });
+
+  test.each([
+    [-0, "$0"],
+    [0.9999, "+$0.9999"],
+    [1, "+$1.00"],
+    [-1, "-$1.00"],
+    [999.99, "+$999.99"],
+    [1000, "+$1.0k"],
+    [-1000, "-$1.0k"],
+  ] as const)("keeps exact net USD precision at %p", (value, expected) => {
+    expect(formatNetUsd(value)).toBe(expected);
   });
 
   test("handles non-finite values as $0", () => {

@@ -48,7 +48,7 @@ const describeProbeError = (error: unknown): string => {
   if (name === "TimeoutError" || name === "AbortError") return "timed out";
   const message = error instanceof Error ? error.message : String(error);
   // Keep it short and free of URLs, which may include credentials.
-  return message.replace(/https?:\/\/\S+/g, "[url]").slice(0, 80) || "error";
+  return message.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 80) || "error";
 };
 
 /** Times one getSlot JSON-RPC call against `endpoint`. Never throws. */
@@ -70,12 +70,18 @@ export const probeRpcEndpoint = async (
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" }),
       signal: AbortSignal.timeout(options.timeoutMs ?? RPC_PROBE_TIMEOUT_MS),
     });
-    const latencyMs = Math.round(now() - startedAt);
     if (!response.ok) {
-      return { endpoint, ok: false, latencyMs, error: `HTTP ${response.status}` };
+      return {
+        endpoint,
+        ok: false,
+        latencyMs: Math.round(now() - startedAt),
+        error: `HTTP ${response.status}`,
+      };
     }
     const payload = (await response.json()) as { result?: unknown; error?: { message?: string } };
-    if (typeof payload?.result !== "number") {
+    const latencyMs = Math.round(now() - startedAt);
+    const slot = payload?.result;
+    if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot < 0) {
       return {
         endpoint,
         ok: false,
@@ -83,7 +89,7 @@ export const probeRpcEndpoint = async (
         error: describeProbeError(payload?.error?.message ?? "unexpected response"),
       };
     }
-    return { endpoint, ok: true, latencyMs, slot: payload.result };
+    return { endpoint, ok: true, latencyMs, slot };
   } catch (error) {
     return {
       endpoint,

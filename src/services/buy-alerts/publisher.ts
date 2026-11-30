@@ -26,7 +26,7 @@ export type BuyAlertTokenSource = {
 };
 
 export type BuyAlertPublisherDeps = {
-  chatDb: ChatDatabase;
+  chatDb: Pick<ChatDatabase, "getChatBuyAlerts" | "getEnabledChatBuyAlerts">;
   tokenManager: BuyAlertTokenSource;
   sendHtml: (
     chatId: number,
@@ -90,32 +90,28 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
     const current = now();
     const windowStart = current - 60_000;
     const stamps = (chatWindows.get(chatId) ?? []).filter((stamp) => stamp > windowStart);
-    if (stamps.length >= maxAlertsPerMinute) {
-      chatWindows.set(chatId, stamps);
-      return false;
-    }
-    stamps.push(current);
+    const allowed = stamps.length < maxAlertsPerMinute;
+    if (allowed) stamps.push(current);
     chatWindows.set(chatId, stamps);
-    return true;
+    return allowed;
   };
 
-  const matchesMint = (chatId: number, mint: string, enabledOnly = true): boolean => {
+  const matchesMint = (chatId: number, mint: string): boolean => {
     const config = deps.chatDb.getChatBuyAlerts(chatId);
-    if (enabledOnly && !config?.enabled) {
+    if (!config?.enabled) {
       return false;
     }
     return resolveForChat(chatId).mint === mint;
   };
 
   const belowMinimum = (chatId: number, solAmount: number | null): boolean => {
-    const minLamports = deps.chatDb.getChatBuyAlerts(chatId)?.min_sol_lamports;
-    if (minLamports == null || minLamports <= 0) {
+    // Stryker disable next-line OptionalChaining: publish calls this only after matchesMint read an enabled row for this chat in the same synchronous filter chain, so the row is never null here.
+    const minLamports = deps.chatDb.getChatBuyAlerts(chatId)?.min_sol_lamports ?? 0;
+    if (minLamports <= 0) {
       return false;
     }
-    if (solAmount == null || solAmount <= 0) {
-      return true;
-    }
-    return solAmount * LAMPORTS_PER_SOL + 1e-9 < minLamports;
+    const lamports = (solAmount ?? 0) * LAMPORTS_PER_SOL;
+    return !Number.isFinite(lamports) || lamports + 1e-9 < minLamports;
   };
 
   const enrichEvent = async (event: BuyEvent): Promise<BuyEvent> => {
@@ -125,8 +121,7 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
     if (!deps.resolveNewHolder) {
       return event;
     }
-    const newHolder = await deps.resolveNewHolder(event);
-    return newHolder == null ? event : { ...event, newHolder };
+    return { ...event, newHolder: await deps.resolveNewHolder(event) };
   };
 
   const resolveMedia = (chatId: number): BuyAlertMedia | null => {
@@ -218,14 +213,14 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
 
         let posted = 0;
         for (const config of targets) {
-          if (await publishToChat(config.chat_id, enriched, pair, solPriceUsd ?? null)) {
+          if (await publishToChat(config.chat_id, enriched, pair, solPriceUsd)) {
             deliveredChats.add(config.chat_id);
             posted += 1;
           }
         }
-        if (deliveredChats.size > 0) {
+        if (deliveredChats.size) {
           deliveredSignatures.set(event.signature, {
-            chatIds: new Set(deliveredChats),
+            chatIds: deliveredChats,
             expiresAt: now() + SIGNATURE_TTL_MS,
           });
         }
@@ -248,7 +243,7 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
         dex: pair?.dexId?.toLowerCase().includes("raydium") ? "raydium" : "pump",
         newHolder: true,
       };
-      await publishToChat(chatId, event, pair, solPriceUsd ?? null);
+      await publishToChat(chatId, event, pair, solPriceUsd);
     },
   };
 }
@@ -256,13 +251,14 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
 export function resolveBuyAlertMedia(
   config: ChatBuyAlertConfig | null | undefined,
 ): BuyAlertMedia | null {
-  const fileId = config?.media_file_id?.trim();
+  if (!config) return null;
+  const fileId = config.media_file_id?.trim();
   if (!fileId || fileId === CHAT_MEDIA_DISABLED_SENTINEL) {
     return null;
   }
   return {
     fileId,
-    mediaType: config?.media_type ?? "video",
+    mediaType: config.media_type ?? "video",
   };
 }
 

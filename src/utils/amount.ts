@@ -66,8 +66,9 @@ export const parseTradeAmountInput = (amount: string): TradeAmountParseResult =>
   }
 
   if (trimmed.includes("%")) {
-    const percentage = Number.parseFloat(trimmed.replace(/%/g, ""));
-    if (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100) {
+    const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*%$/i.exec(trimmed);
+    const percentage = Number(match?.[1]);
+    if (!(percentage > 0 && percentage <= 100)) {
       throw new Error("Invalid percentage format");
     }
 
@@ -77,9 +78,9 @@ export const parseTradeAmountInput = (amount: string): TradeAmountParseResult =>
   return { kind: "absolute", normalized: trimmed };
 };
 
+/** The raw token balance. Its decimals are the trade's own `decimals`, so one value sets both. */
 export interface TradeTokenBalanceSnapshot {
   balance: number;
-  decimals: number;
 }
 
 export interface EvaluateTradeAmountParams {
@@ -127,20 +128,11 @@ export const evaluateTradeAmount = ({
   const parsed = parseTradeAmountInput(amount);
   const isSolAsset = assetTicker === "SOL";
 
-  const ensureTokenBalance = (): TradeTokenBalanceSnapshot => {
+  const getTokenSnapshot = (): TradeTokenBalanceSnapshot => {
     if (!tokenBalance || tokenBalance.balance <= 0) {
       throw new Error(`No ${assetTicker} balance found`);
     }
     return tokenBalance;
-  };
-
-  let cachedTokenBalance: TradeTokenBalanceSnapshot | null = null;
-  const getTokenSnapshot = (): TradeTokenBalanceSnapshot => {
-    if (cachedTokenBalance) {
-      return cachedTokenBalance;
-    }
-    cachedTokenBalance = ensureTokenBalance();
-    return cachedTokenBalance;
   };
 
   const resolveSolSpendable = (): number => {
@@ -166,17 +158,16 @@ export const evaluateTradeAmount = ({
       return formatSol ? formatSol(rawAmount) : undefined;
     }
 
-    const { decimals: tokenDecimals } = getTokenSnapshot();
-    return formatToken ? formatToken(rawAmount, tokenDecimals) : undefined;
+    return formatToken ? formatToken(rawAmount, decimals) : undefined;
   };
 
   if (parsed.kind === "max") {
     if (isSolAsset) {
       const spendableLamports = resolveSolSpendable();
       const bufferLamports = Math.max(0, userSolBufferLamports ?? 0);
-      const availableLamports = Math.max(0, spendableLamports - bufferLamports);
+      const availableLamports = spendableLamports - bufferLamports;
 
-      if (bufferLamports >= spendableLamports || availableLamports <= 0) {
+      if (availableLamports <= 0) {
         const formattedBuffer = formatSol?.(bufferLamports) ?? `${bufferLamports} lamports`;
         throw new Error(
           insufficientSolMaxBufferMessage ??
@@ -218,10 +209,7 @@ export const evaluateTradeAmount = ({
         throw new Error("Percentage results in zero amount");
       }
 
-      const formatted = formatAmount(rawAmount, decimals, {
-        maxFractionDigits: decimals,
-        trim: true,
-      });
+      const formatted = formatAmount(rawAmount, decimals);
 
       return {
         kind: "percentage",
@@ -238,10 +226,7 @@ export const evaluateTradeAmount = ({
       throw new Error("Percentage results in zero amount");
     }
 
-    const formatted = formatAmount(rawAmount, tokenSnapshot.decimals, {
-      maxFractionDigits: tokenSnapshot.decimals,
-      trim: true,
-    });
+    const formatted = formatAmount(rawAmount, decimals);
 
     const displayOverride = formatDisplayAmount(rawAmount);
     const displayAmount = displayOverride ?? formatted;
@@ -254,9 +239,7 @@ export const evaluateTradeAmount = ({
     };
   }
 
-  const rawAmount = parseDecimalAmount(parsed.normalized, decimals, {
-    returnType: "number",
-  });
+  const rawAmount = parseDecimalAmount(parsed.normalized, decimals);
 
   if (isSolAsset) {
     const feeBuffer = applySolFeeBuffer ? solFeeBufferLamports : 0;
@@ -296,31 +279,14 @@ export const presentTradeAmount = (
   params: EvaluateTradeAmountParams,
 ): PresentedTradeAmountResult => {
   const evaluation = evaluateTradeAmount(params);
-
-  const decimalsForFallback =
-    params.assetTicker === "SOL"
-      ? params.decimals
-      : (params.tokenBalance?.decimals ?? params.decimals);
-
-  const fallbackFormatted = formatAmount(evaluation.rawAmount, decimalsForFallback, {
-    maxFractionDigits: decimalsForFallback,
-    trim: true,
-  });
-
-  const { normalizedAmount } = evaluation;
-
   const displayAmount =
     evaluation.displayAmount ||
-    (evaluation.kind === "max" && normalizedAmount === "max"
-      ? "max"
-      : params.assetTicker === "SOL"
-        ? (params.formatSol?.(evaluation.rawAmount) ?? fallbackFormatted)
-        : (params.formatToken?.(evaluation.rawAmount, decimalsForFallback) ?? fallbackFormatted));
+    (evaluation.kind === "max" ? "max" : formatAmount(evaluation.rawAmount, params.decimals));
 
   return {
     kind: evaluation.kind,
     rawAmount: evaluation.rawAmount,
-    normalizedAmount,
+    normalizedAmount: evaluation.normalizedAmount,
     displayAmount,
   };
 };

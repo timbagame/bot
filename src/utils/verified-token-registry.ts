@@ -14,8 +14,9 @@ const verifiedTokenSnapshotSchema = z.object({
 const jupiterVerifiedTokensSchema = z.array(z.object({ id: SolanaAddressSchema }).passthrough());
 
 const localMints = () => getSupportedTokens().map((token) => token.mint);
+const configuredSnapshotDir = process.env["BOT_DB_DIR"]?.trim();
 const snapshotPath = join(
-  resolve(process.env["BOT_DB_DIR"]?.trim() || process.cwd()),
+  configuredSnapshotDir ? resolve(configuredSnapshotDir) : process.cwd(),
   "verified-tokens.json",
 );
 
@@ -23,7 +24,7 @@ function loadSnapshot(): { mints: Set<string>; savedAt: number } {
   const mints = new Set(localMints());
   try {
     const snapshot = verifiedTokenSnapshotSchema.parse(
-      JSON.parse(readFileSync(snapshotPath, "utf8")),
+      JSON.parse(readFileSync(snapshotPath).toString()),
     );
     for (const mint of snapshot.mints) mints.add(mint);
     return { mints, savedAt: snapshot.savedAt };
@@ -39,7 +40,7 @@ function saveSnapshot(mints: ReadonlySet<string>): void {
     writeFileSync(
       temporaryPath,
       JSON.stringify({ savedAt: Date.now(), mints: [...mints].sort() }),
-      { encoding: "utf8", mode: 0o600 },
+      { mode: 0o600 },
     );
     renameSync(temporaryPath, snapshotPath);
   } catch {
@@ -65,11 +66,9 @@ async function refreshVerifiedMints(): Promise<void> {
     });
     if (!response.ok) return;
 
-    const payload = jupiterVerifiedTokensSchema.safeParse(await response.json());
-    if (!payload.success) return;
-
+    const entries = jupiterVerifiedTokensSchema.parse(await response.json());
     const next = new Set(localMints());
-    for (const entry of payload.data) next.add(entry.id);
+    for (const entry of entries) next.add(entry.id);
     verifiedMints = next;
     saveSnapshot(next);
     refreshAfter = Date.now() + REFRESH_INTERVAL_MS;

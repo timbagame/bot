@@ -31,7 +31,11 @@ import {
   getTelegramId,
   getTelegramIdString,
 } from "../utils/context-helpers";
-import { presentTradeAmount, parseDecimalAmount } from "../utils/amount";
+import {
+  presentTradeAmount,
+  parseDecimalAmount,
+  type TradeTokenBalanceSnapshot,
+} from "../utils/amount";
 import { escapeHtml } from "../utils/format-amount";
 import { formatUserFriendlyError } from "../utils/errors";
 import { buildTransactionLinkMessage, NetworkDetector } from "../utils/network-detector";
@@ -50,7 +54,6 @@ import type {
   RegisterCallbackPrefixHandler,
   WrapCallbackHandler,
 } from "../utils/callback-registry";
-import type { TokenBalanceLike } from "../types/wallet";
 import { generateTransactionId } from "../utils/transaction-id";
 
 type PresentSpendAmountParams = {
@@ -58,7 +61,7 @@ type PresentSpendAmountParams = {
   assetTicker: string;
   decimals: number;
   solBalance: number;
-  tokenBalance?: TokenBalanceLike;
+  tokenBalance?: TradeTokenBalanceSnapshot;
   formatSol: (lamports: number) => string;
   formatToken: (amount: number, decimals: number) => string;
   applySolFeeBuffer?: boolean;
@@ -75,7 +78,7 @@ type SendAmountPromptParams = {
   rawAmount: string;
   decimals: number;
   solBalance: number;
-  tokenBalance?: TokenBalanceLike;
+  tokenBalance?: TradeTokenBalanceSnapshot;
   exampleAddress?: string;
   formatSol: (lamports: number) => string;
   formatToken: (amount: number, decimals: number) => string;
@@ -458,9 +461,7 @@ export const createWalletTransactionsModule = (
       rawAmount: amount,
       decimals: isSol ? 9 : selectedToken!.decimals,
       solBalance,
-      tokenBalance: selectedToken
-        ? { balance: selectedToken.balance, decimals: selectedToken.decimals }
-        : undefined,
+      tokenBalance: selectedToken ? { balance: selectedToken.balance } : undefined,
       exampleAddress,
       formatSol: (lamports) => wallet.formatSolBalance(lamports),
       formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
@@ -511,11 +512,10 @@ export const createWalletTransactionsModule = (
       const telegramId = requireTelegramId(ctx, "send confirmation");
       const { tokenBalances } = await getCachedWalletData(telegramId);
       const selectedToken = findWalletToken(tokenBalances, token);
-      if (selectedToken) {
-        const safety = await wallet.getTokenTransferSafety(selectedToken.mint);
-        if (safety.blockedReason) throw new Error(safety.blockedReason);
-        transferWarnings = safety.warnings;
-      }
+      if (!selectedToken) throw new Error(`Token ${token} not found in wallet`);
+      const safety = await wallet.getTokenTransferSafety(selectedToken.mint);
+      if (safety.blockedReason) throw new Error(safety.blockedReason);
+      transferWarnings = safety.warnings;
     }
 
     const txId = generateTransactionId();
@@ -906,11 +906,11 @@ export const createWalletTransactionsModule = (
 
     bot.callbackQuery(/^confirm_wrap_/, async (ctx) => {
       try {
-        const callbackData = ctx.callbackQuery?.data || "";
-        const lamportsRaw = callbackData.replace("confirm_wrap_", "");
-        const lamportsToWrap = Number.parseInt(lamportsRaw, 10);
+        // Stryker disable next-line OptionalChaining,StringLiteral: bot.callbackQuery(/^confirm_wrap_/) runs this handler only for a callback query whose data matches, so ctx.callbackQuery and its data are always set.
+        const match = /^confirm_wrap_(\d+)$/.exec(ctx.callbackQuery?.data ?? "");
+        const lamportsToWrap = Number(match?.[1]);
 
-        if (!Number.isFinite(lamportsToWrap) || lamportsToWrap <= 0) {
+        if (!Number.isSafeInteger(lamportsToWrap) || lamportsToWrap <= 0) {
           throw new Error("Invalid wrap amount");
         }
 
@@ -1066,9 +1066,7 @@ export const createWalletTransactionsModule = (
           rawAmount: amountChoice,
           decimals: isSol ? 9 : selectedToken!.decimals,
           solBalance,
-          tokenBalance: selectedToken
-            ? { balance: selectedToken.balance, decimals: selectedToken.decimals }
-            : undefined,
+          tokenBalance: selectedToken ? { balance: selectedToken.balance } : undefined,
           exampleAddress,
           formatSol: (lamports) => wallet.formatSolBalance(lamports),
           formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),

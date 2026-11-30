@@ -24,12 +24,6 @@ const priceEntrySchema = z
 const priceEntriesSchema = z.record(z.string(), priceEntrySchema);
 const wrappedJupiterPriceResponseSchema = z.object({ data: priceEntriesSchema }).passthrough();
 
-function isAbortError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const candidate = error as { name?: unknown; code?: unknown };
-  return candidate.name === "AbortError" || candidate.code === "ABORT_ERR";
-}
-
 function getPriceEntries(payload: unknown): Record<string, z.infer<typeof priceEntrySchema>> {
   const wrapped = wrappedJupiterPriceResponseSchema.safeParse(payload);
   return wrapped.success ? wrapped.data.data : priceEntriesSchema.parse(payload);
@@ -56,25 +50,6 @@ function isValidMintAddress(value: string): boolean {
     return new PublicKey(value).toBase58() === value;
   } catch {
     return false;
-  }
-}
-
-async function withTimeout<T>(
-  factory: (signal: AbortSignal) => Promise<T>,
-  timeoutMs: number,
-): Promise<T> {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-
-  try {
-    return await factory(ac.signal);
-  } catch (error) {
-    if (isAbortError(error)) {
-      throw new Error("timeout", { cause: error });
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -106,32 +81,41 @@ function pickUsdPrice(entry: z.infer<typeof priceEntrySchema>, mint?: string): n
   return price;
 }
 
-async function fetchFromJupiter(
-  id: string,
+async function fetchJupiterEntries(
+  ids: string,
   fetchImpl: FetchLike,
   timeoutMs: number,
-): Promise<number | null> {
+): Promise<ReturnType<typeof getPriceEntries> | null> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let entries: ReturnType<typeof getPriceEntries> | null = null;
   try {
     const url = new URL(JUPITER_PRICE_URL);
-    url.searchParams.set("ids", id);
+    url.searchParams.set("ids", ids);
     const apiKey = process.env.JUPITER_API_KEY;
 
-    const res = await withTimeout(
-      (signal) =>
-        fetchImpl(url.toString(), {
-          method: "GET",
-          headers: apiKey ? { "x-api-key": apiKey } : undefined,
-          signal,
-        }),
-      timeoutMs,
-    );
-    if (!res.ok) return null;
-    const entry = getPriceEntries(await res.json())[id];
-    if (!entry) return null;
-    return pickUsdPrice(entry, id);
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve(null);
+      }, timeoutMs);
+    });
+    const request = async () => {
+      const response = await fetchImpl(url.toString(), {
+        method: "GET",
+        headers: apiKey ? { "x-api-key": apiKey } : undefined,
+        signal: controller.signal,
+      });
+      return response.ok ? getPriceEntries(await response.json()) : null;
+    };
+    // Use one deadline for both headers and body, even when a transport ignores abort.
+    entries = await Promise.race([deadline, request()]);
   } catch {
-    return null;
+    // A failed request gives no entries.
+  } finally {
+    clearTimeout(timer);
   }
+  return entries;
 }
 
 async function fetchBatchFromJupiter(
@@ -139,33 +123,13 @@ async function fetchBatchFromJupiter(
   fetchImpl: FetchLike,
   timeoutMs: number,
 ): Promise<Record<string, number | null>> {
-  try {
-    const url = new URL(JUPITER_PRICE_URL);
-    url.searchParams.set("ids", ids.join(","));
-    const apiKey = process.env.JUPITER_API_KEY;
-
-    const res = await withTimeout(
-      (signal) =>
-        fetchImpl(url.toString(), {
-          method: "GET",
-          headers: apiKey ? { "x-api-key": apiKey } : undefined,
-          signal,
-        }),
-      timeoutMs,
-    );
-    if (!res.ok) {
-      return {};
-    }
-
-    const container = getPriceEntries(await res.json());
-    return ids.reduce<Record<string, number | null>>((acc, requestId) => {
-      const entry = container?.[requestId];
-      acc[requestId] = entry ? pickUsdPrice(entry, requestId) : null;
-      return acc;
-    }, {});
-  } catch {
-    return {};
-  }
+  const entries = await fetchJupiterEntries(ids.join(","), fetchImpl, timeoutMs);
+  if (!entries) return {};
+  return ids.reduce<Record<string, number | null>>((acc, id) => {
+    const entry = entries[id];
+    acc[id] = entry ? pickUsdPrice(entry, id) : null;
+    return acc;
+  }, {});
 }
 
 export async function getPriceUSD(
@@ -193,7 +157,9 @@ export async function getPriceUSD(
   const pendingPromise = (async () => {
     try {
       // 1) Jupiter price endpoint
-      const fromJup = await fetchFromJupiter(key, fetchImpl, PRICES_TIMEOUT_MS);
+      const entries = await fetchJupiterEntries(key, fetchImpl, PRICES_TIMEOUT_MS);
+      const entry = entries?.[key];
+      const fromJup = entry ? pickUsdPrice(entry, key) : null;
       if (fromJup && fromJup > 0) {
         priceCache.setWithTTL(key, { value: fromJup });
         return fromJup;
@@ -228,44 +194,25 @@ export async function getPricesUSD(
     return Object.fromEntries(ids.map((id) => [id, 0]));
   }
 
-  const batchTargets = new Map<string, { requestId: string; normalizedKeys: Set<string> }>();
-
+  const batchTargets = new Set<string>();
   for (const id of ids) {
     const normalizedKey = normalizeKey(id);
-    if (!normalizedKey || !isValidMintAddress(normalizedKey)) {
-      continue;
-    }
-
-    const target = batchTargets.get(normalizedKey);
-    if (target) {
-      target.normalizedKeys.add(normalizedKey);
-    } else {
-      batchTargets.set(normalizedKey, {
-        requestId: normalizedKey,
-        normalizedKeys: new Set([normalizedKey]),
-      });
+    if (normalizedKey && isValidMintAddress(normalizedKey)) {
+      batchTargets.add(normalizedKey);
     }
   }
 
-  if (batchTargets.size > 0) {
-    const requests = Array.from(batchTargets.values());
-    for (let offset = 0; offset < requests.length; offset += JUPITER_PRICE_BATCH_SIZE) {
-      const batch = requests.slice(offset, offset + JUPITER_PRICE_BATCH_SIZE);
-      const fetched = await fetchBatchFromJupiter(
-        batch.map((item) => item.requestId),
-        fetchImpl,
-        PRICES_TIMEOUT_MS,
-      );
+  const requests = Array.from(batchTargets);
+  for (const offset of requests.keys()) {
+    if (offset % JUPITER_PRICE_BATCH_SIZE !== 0) continue;
+    const batch = requests.slice(offset, offset + JUPITER_PRICE_BATCH_SIZE);
+    const fetched = await fetchBatchFromJupiter(batch, fetchImpl, PRICES_TIMEOUT_MS);
 
-      for (const target of batch) {
-        const price = fetched[target.requestId];
-        if (!price || !Number.isFinite(price) || price <= 0) {
-          continue;
-        }
-        for (const normalizedKey of target.normalizedKeys) {
-          priceCache.setWithTTL(normalizedKey, { value: price });
-        }
-      }
+    for (const mint of batch) {
+      const price = fetched[mint];
+      // pickUsdPrice returns null or a positive finite price.
+      if (!price) continue;
+      priceCache.setWithTTL(mint, { value: price });
     }
   }
 

@@ -7,6 +7,76 @@ import {
 
 describe("outbound Telegram error guard", () => {
   test.each([
+    ["stack location", "at async checkout (/workspace/checkout.js:38:2)"],
+    ["bare source location", "file:///workspace/context.ts:24:15"],
+    ["cause header", "Caused by: invalid response shape"],
+    ["bare validator token", "unrecognized_keys"],
+    ["network error code", "EHOSTUNREACH"],
+    ["HTTP status message", "status was 403"],
+    ["failing fetch", "fetch unexpected result"],
+    ["contract diagnostics", "custom program error"],
+    ["structured nested diagnostic", '{"nested":[{"cOdE":"REJECTED"}]}'],
+    ["structured validator", '[{"metadata":{"issues":[{"unexpected":"shape"}]}}]'],
+  ] as const)("filters a %s without the other diagnostic markers", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test.each([
+    ["first-line stack frame", "at   processReceipt"],
+    ["indented stack frame", "No confirmation\n    at async   processReceipt"],
+    ["stack frame without a location", "Payment stalled\n    at settle"],
+    ["cause header spacing", "Caused by   : no confirmation"],
+    ["compiled JavaScript location", "/workspace/generated/bot.cjs:44"],
+    ["plain Python location", "/workspace/tasks/run.py:28"],
+    ["nested TSX location", "/workspace/src/menus/wallet.tsx:309:2"],
+    ["Undici failure code", "UND_ERR_CONNECT_TIMEOUT"],
+    ["HTTP major version", "HTTP/2 503"],
+    ["HTTP minor version", "HTTP/1.1 503"],
+    ["HTTP status spacing", "HTTP   status   503"],
+    ["expanded status code", "status   code was   503"],
+    ["response context", "Unexpected upstream response"],
+    ["swap service context", "Failed while contacting Jupiter"],
+  ] as const)("replaces a standalone %s at the outbound boundary", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test.each([
+    ["empty text", ""],
+    ["whitespace-only text", " \n\t "],
+    ["normal channel count", "Status: waiting for 601 players"],
+    ["normal documentation link", "Read https://example.invalid/help/faq"],
+    ["normal JSON array", '  [{"title":"Round 2"}]  '],
+    ["plain heading", "Next steps before the request concludes"],
+    ["word that ends in at", "Great job, see you at noon"],
+    ["friendly non-JSON notice", "[Summary: prizes arrive after confirmation]"],
+  ] as const)("does not replace %s", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(text);
+  });
+
+  test("continues searching for a diagnostic after null and primitive values", () => {
+    const text = JSON.stringify([null, false, 2, "plain", { outer: { statusText: "Busy" } }]);
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test("preserves structured user text that only contains short strings and primitive values", () => {
+    const text = '[{"room":["a",["b"],1,null,false]}]';
+    expect(guardOutboundText(text)).toBe(text);
+  });
+
+  test.each([
+    [5, true],
+    [6, false],
+  ] as const)(
+    "inspects structured messages through object depth 5 (depth %i)",
+    (depth, blocked) => {
+      let value: object = { statusText: "Busy" };
+      for (let index = 0; index < depth; index++) value = { child: value };
+      const text = JSON.stringify(value);
+      expect(guardOutboundText(text)).toBe(blocked ? GENERIC_USER_ERROR_MESSAGE : text);
+    },
+  );
+
+  test.each([
     `Failed to request Jupiter order: [
       { "expected": "string", "code": "invalid_type", "path": ["routePlan"] }
     ]`,

@@ -1,5 +1,5 @@
 import "./setup-env";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { InlineKeyboard } from "grammy";
 import {
   WALLET_BACKGROUND_REFRESH_MIN_AGE_MS,
@@ -10,6 +10,7 @@ import {
   WALLET_UPDATED_JUST_NOW_MS,
   buildWalletCaption,
   formatWalletUpdatedLabel,
+  type WalletTokenBalance,
 } from "../src/utils/wallet-ui";
 import { RateLimitExceededError } from "../src/utils/rate-limiter";
 
@@ -19,9 +20,13 @@ const NOW = 5_000_000;
 const tgError = (description: string, code = 400) =>
   Object.assign(new Error(description), { description, error_code: code });
 
-const page = (solBalance: number, fetchedAt?: number) => ({
+const page = (
+  solBalance: number,
+  fetchedAt?: number,
+  tokenBalances: WalletTokenBalance[] = [],
+) => ({
   solBalance,
-  tokenBalances: [],
+  tokenBalances,
   page: 0,
   pageCount: 1,
   ...(fetchedAt === undefined ? {} : { fetchedAt }),
@@ -30,7 +35,9 @@ const page = (solBalance: number, fetchedAt?: number) => ({
 type Setup = {
   cached?: { data: ReturnType<typeof page>; fetchedAt: number };
   fresh?: () => Promise<ReturnType<typeof page>>;
+  callbackData?: string;
   callbackMessage?: Record<string, unknown> | null;
+  contextCanEditCaption?: boolean;
   editText?: (...args: any[]) => Promise<unknown>;
   editCaption?: (...args: any[]) => Promise<unknown>;
   isCurrent?: () => boolean;
@@ -38,6 +45,7 @@ type Setup = {
 
 const run = async (setup: Setup) => {
   const calls: any[] = [];
+  const requested: Array<[bigint, number, number]> = [];
   let fetches = 0;
   const callbackMessage =
     setup.callbackMessage === null
@@ -52,11 +60,21 @@ const run = async (setup: Setup) => {
     from: { id: 1 },
     me: { id: 42 },
     chat: { id: 99, type: "private" },
-    callbackQuery: callbackMessage ? { id: "cb", message: callbackMessage } : undefined,
+    callbackQuery: callbackMessage
+      ? { id: "cb", data: setup.callbackData, message: callbackMessage }
+      : undefined,
     editMessageText: async (...args: any[]) => {
       calls.push(["ctxEditText", ...args]);
       return true;
     },
+    ...(setup.contextCanEditCaption
+      ? {
+          editMessageCaption: async (...args: unknown[]) => {
+            calls.push(["ctxEditCaption", ...args]);
+            return true;
+          },
+        }
+      : {}),
     reply: async (...args: any[]) => {
       calls.push(["reply", ...args]);
       return { message_id: 500, chat: { id: 99 } };
@@ -81,8 +99,9 @@ const run = async (setup: Setup) => {
     getCachedWalletData: async () => {
       throw new Error("not used");
     },
-    getWalletPageData: async () => {
+    getWalletPageData: async (id, pageNumber, pageSize) => {
       fetches += 1;
+      requested.push([id, pageNumber, pageSize]);
       return setup.fresh ? setup.fresh() : page(2e9, NOW);
     },
     peekWalletPageData: () => setup.cached,
@@ -98,8 +117,19 @@ const run = async (setup: Setup) => {
     now: () => NOW,
   });
   await ctx.__walletBackgroundRefresh;
-  return { calls, captured, fetches: () => fetches };
+  return { calls, captured, requested, fetches: () => fetches };
 };
+
+test.each([
+  ["wallet_page_12", 12],
+  ["prefix_wallet_page_12", 0],
+  ["wallet_page_12_extra", 0],
+  ["wallet_page_-1", 0],
+  [undefined, 0],
+] as const)("fetches the intended wallet page for %p", async (callbackData, expectedPage) => {
+  const result = await run({ callbackData });
+  expect(result.requested).toEqual([[1n, expectedPage, 8]]);
+});
 
 describe("wallet updated label", () => {
   test("formats ages", () => {
@@ -161,6 +191,14 @@ describe("showWalletUI stale-while-revalidate", () => {
     expect(captured[0]).toContain("SOL: <code>1</code>");
   });
 
+  test("balances at the five-second cache limit get a fresh read", async () => {
+    const { fetches, calls } = await run({
+      cached: { data: page(1e9), fetchedAt: NOW - 5_000 },
+    });
+    expect(fetches()).toBe(1);
+    expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+  });
+
   test("older cached pages render at once, then the message is edited when balances changed", async () => {
     const { captured, fetches, calls } = await run({
       cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
@@ -186,6 +224,79 @@ describe("showWalletUI stale-while-revalidate", () => {
     expect(fetches()).toBe(1);
     expect(calls.some(([kind]) => kind.startsWith("api"))).toBe(false);
   });
+
+  const usdc: WalletTokenBalance = {
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    ticker: "USDC",
+    balance: 9_007_199_254_740_992,
+    decimals: 6,
+    rawBalance: "9007199254740992",
+  };
+
+  test.each([
+    ["mint", { ...usdc, mint: "So11111111111111111111111111111111111111112" }],
+    ["numeric-only balance", { ...usdc, rawBalance: undefined, balance: 1 }],
+  ])(
+    "a change in %s refreshes the original message before its label expires",
+    async (_name, token) => {
+      const { calls, captured } = await run({
+        cached: { data: page(1e9, undefined, [usdc]), fetchedAt: NOW - 12_000 },
+        fresh: async () => page(1e9, NOW, [token]),
+      });
+      expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+      expect(calls[1]?.slice(1, 4)).toEqual([99, 11, captured[1]]);
+      expect(captured[1]).not.toContain("Updated");
+    },
+  );
+
+  test("refreshes a one-unit raw change beyond the safe number range", async () => {
+    const { calls, captured } = await run({
+      cached: { data: page(1e9, undefined, [usdc]), fetchedAt: NOW - 12_000 },
+      fresh: async () => page(1e9, NOW, [{ ...usdc, rawBalance: "9007199254740993" }]),
+    });
+    expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+    expect(captured[0]).toContain("USDC: <code>9007199254.740992</code>");
+    expect(captured[1]).toContain("USDC: <code>9007199254.740993</code>");
+    const [, chatId, messageId, text, options] = calls[1];
+    expect([chatId, messageId, text]).toEqual([99, 11, captured[1]]);
+    expect(options).toMatchObject({
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  test("keeps an unchanged raw amount when only the rounded numeric copy changes", async () => {
+    const { calls, captured, fetches } = await run({
+      cached: { data: page(1e9, undefined, [usdc]), fetchedAt: NOW - 12_000 },
+      fresh: async () => page(1e9, NOW, [{ ...usdc, balance: 9_007_199_254_740_994 }]),
+    });
+    expect(fetches()).toBe(1);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toContain("USDC: <code>9007199254.740992</code>");
+    expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText"]);
+  });
+
+  test("refreshes a numeric-only balance even when cached and fresh SOL are equal", async () => {
+    const token = { ...usdc, rawBalance: undefined, balance: 1_000_000 };
+    const { calls, captured } = await run({
+      cached: { data: page(1e9, undefined, [token]), fetchedAt: NOW - 12_000 },
+      fresh: async () => page(1e9, NOW, [{ ...token, balance: 2_000_000 }]),
+    });
+    expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+    expect(captured[0]).toContain("USDC: <code>1</code>");
+    expect(captured[1]).toContain("USDC: <code>2</code>");
+  });
+
+  test.each(["page", "pageCount"] as const)(
+    "refreshes changed %s even when all balances match",
+    async (field) => {
+      const { calls } = await run({
+        cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
+        fresh: async () => ({ ...page(1e9, NOW), [field]: 2 }),
+      });
+      expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+    },
+  );
 
   test("unchanged balances still refresh a stale Updated label", async () => {
     const { calls } = await run({
@@ -218,30 +329,69 @@ describe("showWalletUI stale-while-revalidate", () => {
   });
 
   test.each([
+    ["photo", { photo: [{ file_id: "photo" }] }, "apiEditCaption"],
+    ["video", { video: { file_id: "video" } }, "apiEditCaption"],
+    ["animation", { animation: { file_id: "animation" } }, "apiEditCaption"],
+    ["document", { document: { file_id: "document" } }, "apiEditCaption"],
+    ["empty caption", { caption: "" }, "apiEditCaption"],
+    ["plain text", { text: "old" }, "apiEditText"],
+  ] as const)(
+    "refreshes a %s in the original message and mode",
+    async (_label, callbackMessage, mode) => {
+      const { calls } = await run({
+        cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
+        callbackMessage,
+        contextCanEditCaption: true,
+      });
+      const edits = calls
+        .filter(([kind]) => kind.startsWith("apiEdit"))
+        .map(([kind, chatId, messageId]) => [kind, chatId, messageId]);
+      expect(edits).toEqual([[mode, 99, 11]]);
+      expect(calls.some(([kind]) => kind === "reply")).toBe(false);
+    },
+  );
+
+  test.each([
     ["not modified", tgError("Bad Request: message is not modified")],
     ["rate limited", tgError("Too Many Requests: retry after 5", 429)],
     ["other", tgError("Bad Request: chat not found")],
   ])("edit errors (%s) are swallowed without replies", async (_label, error) => {
-    const { calls } = await run({
-      cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
-      editText: async () => {
-        throw error;
-      },
-    });
-    expect(calls.filter(([kind]) => kind === "apiEditText")).toHaveLength(1);
-    expect(calls.some(([kind]) => kind === "reply")).toBe(false);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { calls } = await run({
+        cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
+        editText: async () => {
+          throw error;
+        },
+      });
+      expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText", "apiEditText"]);
+      expect(warn.mock.calls).toEqual(
+        _label === "other"
+          ? [["Background wallet refresh could not edit the wallet message:", error]]
+          : [],
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("background fetch failures keep the cached view", async () => {
-    for (const failure of [new RateLimitExceededError("slow down", 1_000), new Error("rpc down")]) {
-      const { calls, fetches } = await run({
-        cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
-        fresh: async () => {
-          throw failure;
-        },
-      });
-      expect(fetches()).toBe(1);
-      expect(calls.some(([kind]) => kind.startsWith("api"))).toBe(false);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const rpcFailure = new Error("rpc down");
+    try {
+      for (const failure of [new RateLimitExceededError("slow down", 1_000), rpcFailure]) {
+        const { calls, fetches } = await run({
+          cached: { data: page(1e9), fetchedAt: NOW - 12_000 },
+          fresh: async () => {
+            throw failure;
+          },
+        });
+        expect(fetches()).toBe(1);
+        expect(calls.map(([kind]) => kind)).toEqual(["ctxEditText"]);
+      }
+      expect(warn.mock.calls).toEqual([["Background wallet refresh failed for 1:", rpcFailure]]);
+    } finally {
+      warn.mockRestore();
     }
   });
 

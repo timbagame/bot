@@ -57,6 +57,20 @@ describe("isNewHolderFromBalances edge cases", () => {
     ).toBe(false);
   });
 
+  test("does not take balances from a different owner or an incomplete row", () => {
+    expect(
+      isNewHolderFromBalances({
+        mint,
+        owner,
+        preTokenBalances: [
+          { owner, uiTokenAmount: { uiAmount: 3 } },
+          { mint, uiTokenAmount: { uiAmount: 3 } },
+          { mint, owner: "other", uiTokenAmount: { uiAmount: 3 } },
+        ],
+      }),
+    ).toBe(true);
+  });
+
   test("falls back to the raw amount when uiAmount is missing", () => {
     expect(withPre({ uiAmount: null, amount: "0" })).toBe(true);
     expect(withPre({ uiAmount: null, amount: " 1500 " })).toBe(false);
@@ -104,6 +118,7 @@ describe("detectNewHolder", () => {
     expect(
       await detectNewHolder({ getParsedTransaction: async () => ({ meta: null }) }, event),
     ).toBeNull();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("skips the lookup for blank and synthetic test signatures", async () => {

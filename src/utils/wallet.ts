@@ -87,8 +87,10 @@ import {
 } from "./constants";
 import { formatAmount } from "./format-amount";
 import { isMissingAccountError } from "./account-errors";
+import { stringifyErrorDetail } from "./errors/parser";
 import { WSOL_MINT } from "./token-registry";
 import { resolveTokenMetadata } from "./token-metadata";
+import { isMintDecimals } from "./token-decimals";
 import { detectTokenProgram, type TokenProgramDetection } from "./token-programs";
 import { createExpiringCache, type ExpiringCache } from "./expiring-cache";
 import { TokenDatabase } from "./token-database";
@@ -183,9 +185,8 @@ class KeypairCache {
   }
 
   private trim(): void {
-    while (this.cache.size > this.capacity) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey === undefined) {
+    for (const oldestKey of this.cache.keys()) {
+      if (!(this.cache.size > this.capacity)) {
         break;
       }
       this.cache.delete(oldestKey);
@@ -225,6 +226,12 @@ const hasRealTicker = (token: KnownTokenDefinition | undefined, mint: string): b
   return !ticker.startsWith("TOKEN_");
 };
 const TOKEN_METADATA_LOOKUP_TIMEOUT_MS = 5_000;
+
+function* walletBatches<T>(items: T[], size: number): Generator<T[]> {
+  for (const offset of items.keys()) {
+    if (offset % size === 0) yield items.slice(offset, offset + size);
+  }
+}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -320,6 +327,10 @@ type MetadataLoader = {
 // UTILITY FUNCTIONS
 // ================================
 
+function statusConfirmationCount(value: unknown): number | bigint | null {
+  return typeof value === "bigint" || typeof value === "number" ? value : null;
+}
+
 const retryWithBackoff = async <T>(
   operation: () => Promise<T>,
   maxRetries: number = MAX_RETRIES,
@@ -394,7 +405,7 @@ export class WalletManager {
   private confirmationTimeoutMs = CONFIRMATION_TIMEOUT_MS;
   private signaturePollIntervalMs = SIGNATURE_POLL_INTERVAL_MS;
   private rebroadcastIntervalMs = REBROADCAST_INTERVAL_MS;
-  private mintProgramCache = new Map<string, TokenProgramDetection | null>();
+  private mintProgramCache = new Map<string, TokenProgramDetection | { missingUntil: number }>();
   private missingMintWarnings = new Map<string, number>();
   private nativeBalanceCache = createExpiringCache<number>(WALLET_RPC_CACHE_TTL_MS);
   private walletTokenBalanceCache =
@@ -666,7 +677,7 @@ export class WalletManager {
   ): void {
     for (const token of knownTokens) {
       const detection = this.mintProgramCache.get(token.token_mint);
-      if (detection) {
+      if (detection && "programId" in detection) {
         token.token_program_id = detection.programId.toBase58();
       }
     }
@@ -678,14 +689,19 @@ export class WalletManager {
     const mintKey = typeof mint === "string" ? new PublicKey(mint) : mint;
     const cacheKey = mintKey.toBase58();
     const cached = this.mintProgramCache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached;
+    if (cached) {
+      if ("programId" in cached) return cached;
+      // An expired entry is replaced below with a new detection or a new missing marker.
+      if ((this.timeNow?.() ?? Date.now()) < cached.missingUntil) return null;
     }
 
     const detection = await detectTokenProgram(this.connection, mintKey);
     if (!detection) {
       this.logMissingMintWarning(cacheKey);
-      this.mintProgramCache.set(cacheKey, null);
+      // A missing mint may appear after the provider catches up or the mint is created.
+      this.mintProgramCache.set(cacheKey, {
+        missingUntil: (this.timeNow?.() ?? Date.now()) + WALLET_RPC_CACHE_TTL_MS,
+      });
       return null;
     }
     this.mintProgramCache.set(cacheKey, detection);
@@ -1255,8 +1271,7 @@ export class WalletManager {
     }
 
     const CHUNK_SIZE = 100;
-    for (let i = 0; i < ataEntries.length; i += CHUNK_SIZE) {
-      const chunk = ataEntries.slice(i, i + CHUNK_SIZE);
+    for (const chunk of walletBatches(ataEntries, CHUNK_SIZE)) {
       const infos = await this.connection.getMultipleAccountsInfo(
         chunk.map((item) => item.address),
       );
@@ -1430,8 +1445,8 @@ export class WalletManager {
 
     const prefetch = async (mints: Iterable<string>) => {
       const uniqueMints = Array.from(new Set(mints)).slice(0, 64);
-      for (let index = 0; index < uniqueMints.length; index += 8) {
-        await Promise.all(uniqueMints.slice(index, index + 8).map((mint) => load(mint)));
+      for (const batch of walletBatches(uniqueMints, 8)) {
+        await Promise.all(batch.map((mint) => load(mint)));
       }
     };
 
@@ -1725,7 +1740,7 @@ export class WalletManager {
       }
       try {
         const result = await this.tokenMetadataResolver(tokenMint);
-        if (result && typeof result.decimals === "number") {
+        if (result && isMintDecimals(result.decimals)) {
           this.tokenMetadataCache.setWithTTL(tokenMint, result);
           return result;
         }
@@ -1774,7 +1789,7 @@ export class WalletManager {
       try {
         const parsedInfo = await getParsedAccountInfo(mintPublicKey);
         const parsedDecimals = parsedInfo?.value?.data?.parsed?.info?.decimals ?? null;
-        if (typeof parsedDecimals === "number") {
+        if (isMintDecimals(parsedDecimals)) {
           decimals = parsedDecimals;
         }
       } catch (parsedError) {
@@ -1796,12 +1811,7 @@ export class WalletManager {
       throw new Error("Token mint account not found or has no data");
     }
 
-    const detection = await detectTokenProgram(this.connection, mintPublicKey, accountInfo as any);
-    if (!detection) {
-      this.logMissingMintWarning(tokenMint);
-      throw new Error("Token mint account not found or has no data");
-    }
-
+    const detection = await detectTokenProgram(this.connection, mintPublicKey, accountInfo);
     const mint = unpackMint(mintPublicKey, accountInfo, detection.programId);
     return mint.decimals;
   }
@@ -2308,7 +2318,7 @@ export class WalletManager {
     let pollCount = 0;
     let lastStatusLabel: "no-result" | null = null;
     let lastConfirmationStatus: string | null = null;
-    let lastConfirmations: number | null = null;
+    let lastConfirmations: number | bigint | null = null;
     let historySearchEnabled = false;
     let historyEnabledAt: number | null = null;
     let firstStatusObservedAt: number | null = null;
@@ -2330,6 +2340,15 @@ export class WalletManager {
       this.connection,
     );
     const hasStatusesMethod = typeof boundGetSignatureStatuses === "function";
+
+    const isTransientStatusLookupError = (error: unknown): boolean => {
+      const detail = (error as { message?: unknown } | null | undefined)?.message;
+      if (typeof detail !== "string") return false;
+      const message = detail.toLowerCase();
+      return (
+        message.includes("429") || message.includes("timeout") || message.includes("timed out")
+      );
+    };
 
     const fetchStatus = async (useHistory: boolean) => {
       if (hasStatusesMethod) {
@@ -2374,7 +2393,9 @@ export class WalletManager {
       now: number,
       force: boolean = false,
     ): Promise<string | null> => {
-      if (!trackedSignature) {
+      // The blockhash deadline only rules out a transaction that has not landed.
+      // A processed status can still confirm even when a later RPC read is empty.
+      if (!trackedSignature || firstStatusObservedAt !== null) {
         return null;
       }
 
@@ -2428,11 +2449,8 @@ export class WalletManager {
         let status: any = null;
         try {
           status = await fetchStatus(shouldUseHistory);
-        } catch (error: any) {
-          if (
-            typeof error?.message === "string" &&
-            (error.message.includes("429") || error.message.includes("timeout"))
-          ) {
+        } catch (error) {
+          if (isTransientStatusLookupError(error)) {
             networkRetryCount += 1;
             console.warn(
               `⚠️ Network issue checking ${signature} (poll ${pollCount}, ${elapsed}ms), retrying with longer delay`,
@@ -2450,14 +2468,10 @@ export class WalletManager {
         const now = Date.now();
         const elapsedAfterFetch = now - startTime;
 
-        if (status && firstStatusObservedAt === null) {
-          firstStatusObservedAt = elapsedAfterFetch;
-        }
-
         if (status) {
+          firstStatusObservedAt ??= elapsedAfterFetch;
           const currentStatus = status.confirmationStatus || "unknown";
-          const currentConfirmations =
-            typeof status.confirmations === "number" ? status.confirmations : null;
+          const currentConfirmations = statusConfirmationCount(status.confirmations);
 
           if (
             currentStatus !== lastConfirmationStatus ||
@@ -2482,9 +2496,7 @@ export class WalletManager {
             console.log(
               `✅ Transaction ${signature} confirmed in ${elapsedAfterFetch}ms (${pollCount} polls, history=${
                 historyEnabledAt !== null ? `enabled@${historyEnabledAt}ms` : "not-used"
-              }, firstStatus=${
-                firstStatusObservedAt !== null ? `${firstStatusObservedAt}ms` : "none"
-              }, networkRetries=${networkRetryCount})`,
+              }, firstStatus=${firstStatusObservedAt}ms, networkRetries=${networkRetryCount})`,
             );
             return;
           }
@@ -2510,7 +2522,18 @@ export class WalletManager {
       }
 
       console.log(`🔄 Performing final status check for ${signature} after ${pollCount} polls`);
-      const finalStatus = await fetchStatus(true);
+      const { status: finalStatus, available: finalStatusAvailable } = await fetchStatus(true).then(
+        (status) => ({ status, available: true }),
+        (error: unknown) => {
+          if (!isTransientStatusLookupError(error)) throw error;
+          networkRetryCount += 1;
+          console.warn(
+            `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
+          );
+          // Stryker disable next-line ObjectLiteral: the checks below treat undefined like null and false.
+          return { status: null, available: false };
+        },
+      );
       const finalNow = Date.now();
 
       if (finalStatus) {
@@ -2523,8 +2546,7 @@ export class WalletManager {
         }
 
         const finalStatusLabel = finalStatus.confirmationStatus || "unknown";
-        const finalConfirmations =
-          typeof finalStatus.confirmations === "number" ? finalStatus.confirmations : null;
+        const finalConfirmations = statusConfirmationCount(finalStatus.confirmations);
 
         if (finalStatusLabel === "confirmed" || finalStatusLabel === "finalized") {
           console.log(
@@ -2544,9 +2566,12 @@ export class WalletManager {
         );
       }
 
-      const finalExpirationMessage = await checkForExpiration(finalNow, true);
-      if (finalExpirationMessage) {
-        throw new Error(finalExpirationMessage);
+      // A failed RPC request is not an empty status. Verify from history first.
+      if (finalStatusAvailable) {
+        const finalExpirationMessage = await checkForExpiration(finalNow, true);
+        if (finalExpirationMessage) {
+          throw new Error(finalExpirationMessage);
+        }
       }
     } finally {
       this.pendingSignatures.delete(signature);
@@ -3007,6 +3032,9 @@ export class WalletManager {
       onPrepared,
       priorityFee,
     } = options;
+    const requestedResubmits = Math.ceil(Math.max(0, maxResubmits));
+    // A malformed limit must not authorize additional transactions.
+    const resubmitLimit = Number.isSafeInteger(requestedResubmits) ? requestedResubmits : 0;
 
     const startingSignature =
       typeof initialSignature === "string" && initialSignature.length > 0
@@ -3019,9 +3047,9 @@ export class WalletManager {
 
     let currentSignature = startingSignature;
 
-    let resubmitAttempts = 0;
+    let finalFailure: Error | undefined;
 
-    while (true) {
+    for (let resubmitAttempts = 0; resubmitAttempts <= resubmitLimit; resubmitAttempts += 1) {
       try {
         await this.confirmTransaction(currentSignature);
 
@@ -3034,30 +3062,36 @@ export class WalletManager {
         }
 
         return currentSignature;
-      } catch (error: any) {
-        const normalizedMessage = error?.message?.toLowerCase?.() ?? "";
-        const isRecoverable =
-          normalizedMessage.includes("timeout") ||
-          normalizedMessage.includes("timed out") ||
-          normalizedMessage.includes("not confirmed") ||
-          normalizedMessage.includes("expired before confirmation") ||
-          normalizedMessage.includes("last valid block height");
+      } catch (error) {
+        const detail = (error as { message?: unknown } | null | undefined)?.message;
+        const errorText = typeof detail === "string" ? detail : undefined;
+        const normalizedMessage = errorText?.toLowerCase();
+        const shouldResubmit =
+          !(error instanceof TransactionOutcomeUnknownError) &&
+          normalizedMessage !== undefined &&
+          (normalizedMessage.includes("timeout") ||
+            normalizedMessage.includes("timed out") ||
+            normalizedMessage.includes("not confirmed") ||
+            normalizedMessage.includes("expired before confirmation") ||
+            normalizedMessage.includes("last valid block height"));
 
-        if (!isRecoverable || resubmitAttempts >= maxResubmits) {
-          (error as any).lastSignature = currentSignature;
-          throw error;
+        if (!shouldResubmit || resubmitAttempts >= resubmitLimit) {
+          const failure =
+            error instanceof Error
+              ? error
+              : new Error(stringifyErrorDetail(detail ?? error), { cause: error });
+          finalFailure = Object.assign(failure, { lastSignature: currentSignature });
+          break;
         }
 
-        resubmitAttempts += 1;
         console.warn(
-          `♻️ ${operationLabel} resubmit ${resubmitAttempts}/${maxResubmits} after failure: ${
-            error?.message ?? error
-          }`,
+          `♻️ ${operationLabel} resubmit ${resubmitAttempts + 1}/${maxResubmits} after failure: ${errorText}`,
         );
 
         currentSignature = await this.sendTransaction(instructions, signers, { priorityFee });
       }
     }
+    throw finalFailure;
   }
 
   private async estimateFee(
@@ -3082,8 +3116,9 @@ export class WalletManager {
 
       const feeResponse = await this.connection.getFeeForMessage(message);
       const fee = feeResponse?.value;
-      if ((typeof fee === "number" || typeof fee === "bigint") && Number.isFinite(Number(fee))) {
-        return Number(fee);
+      const lamports = typeof fee === "number" || typeof fee === "bigint" ? Number(fee) : NaN;
+      if (Number.isSafeInteger(lamports) && lamports >= 0) {
+        return lamports;
       }
       throw new Error("RPC returned no transaction fee estimate.");
     } catch (error) {
@@ -3207,11 +3242,10 @@ export class WalletManager {
   private async fetchBlockchainTime(): Promise<number> {
     try {
       const slot = await this.connection.getSlot();
-      const blockTime = await this.connection.getBlockTime(slot);
-      if (!blockTime) {
+      const normalized = Number(await this.connection.getBlockTime(slot));
+      if (!Number.isSafeInteger(normalized) || normalized <= 0) {
         throw new Error("Could not get blockchain time");
       }
-      const normalized = Number(blockTime);
       this.blockchainTimeCache = { blockTime: normalized, fetchedAtMs: this.currentTimeMs() };
       return normalized;
     } catch (error) {
@@ -3225,15 +3259,12 @@ export class WalletManager {
     lastValidBlockHeight: number;
   }> {
     const now = Date.now();
-    if (
-      !forceFresh &&
-      this.blockhashCache &&
-      now - this.blockhashCache.timestamp < BLOCKHASH_CACHE_DURATION
-    ) {
-      return {
-        blockhash: this.blockhashCache.blockhash,
-        lastValidBlockHeight: this.blockhashCache.lastValidBlockHeight,
-      };
+    const cached = this.blockhashCache;
+    if (!forceFresh && cached) {
+      const age = now - cached.timestamp;
+      if (age >= 0 && age < BLOCKHASH_CACHE_DURATION) {
+        return { blockhash: cached.blockhash, lastValidBlockHeight: cached.lastValidBlockHeight };
+      }
     }
 
     await this.throttle("blockhash");

@@ -36,11 +36,11 @@ describe("global error boundary", () => {
     bot.errorHandler(new BotError(new Error("handler exploded"), { update } as any));
 
   test.each([
-    [{ callback_query: {} }, "callback_query"],
-    [{ message: {} }, "message"],
-    [{ edited_message: {} }, "update"],
-    [undefined, "update"],
-  ])("names the kind of update that failed: %p", async (update, path) => {
+    ["callback query", { callback_query: {} }, "callback_query"],
+    ["message", { message: {} }, "message"],
+    ["edited message", { edited_message: {} }, "update"],
+    ["missing update", undefined, "update"],
+  ])("names the kind of update that failed: %s", async (_label, update, path) => {
     await report(update);
     expect(errorSpy).toHaveBeenCalledWith(`Bot error while handling ${path}:`, expect.any(Error));
   });

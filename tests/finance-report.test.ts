@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { buildFinanceReport, resolveFinanceWindow } from "../src/services/finance-report";
+import {
+  buildFinanceReport,
+  resolveFinanceWindow,
+  type FinanceReportDependencies,
+} from "../src/services/finance-report";
 import {
   createFinanceHandlers,
   FINANCE_ADMIN_TELEGRAM_IDS,
@@ -8,6 +12,7 @@ import {
   formatFinanceReport,
 } from "../src/handlers/finance";
 import type { FinanceEventRecord } from "../src/utils/transaction-history";
+import { makeTestTelegramContext } from "./helpers/grammy";
 
 const TIMBA = "timba-mint";
 const USDC = "usdc-mint";
@@ -59,9 +64,302 @@ describe("finance configuration", () => {
       monthlyExpenseFactor: 3,
     });
   });
+
+  test.each([
+    ["7d", 7, 7 / 30],
+    ["30d", 30, 1],
+    ["90d", 90, 3],
+  ] as const)("pins the inclusive window and prorating for %s", (period, days, factor) => {
+    const clock = spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      expect(resolveFinanceWindow(period)).toEqual({
+        startTimeMs: NOW - days * 86_400_000,
+        endTimeMs: NOW + 1,
+        label: `Last ${days} days`,
+        monthlyExpenseFactor: factor,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });
 
 describe("finance report", () => {
+  const reportInputs = (
+    overrides: Partial<FinanceReportDependencies>,
+  ): FinanceReportDependencies => ({
+    now: NOW,
+    financeEvents: [],
+    sponsorRecords: [],
+    gameClaimable: [],
+    swapClaimable: [],
+    coverage: "complete",
+    backfill: COMPLETE_BACKFILL,
+    monthlyExpenses: [],
+    contractRentLamports: 0n,
+    resolveTokenMetadata: metadata,
+    resolveTokenPriceUsd: price,
+    ...overrides,
+  });
+
+  test("bills the largest fee for each signature without billing unrelated or outside-window transactions", async () => {
+    const start = NOW - 7 * 86_400_000;
+    const expenses = [
+      { category: "hosting", description: "VPS", amountUsd: 30 },
+      { category: "storage", description: "DB", amountUsd: 60 },
+    ];
+    const feeEvent = (
+      eventId: string,
+      signature: string,
+      fee: string,
+      rest: Partial<FinanceEventRecord> = {},
+    ) => event({ eventId, signature, networkFeeLamports: fee, ...rest });
+    const report = await buildFinanceReport(
+      "7d",
+      reportInputs({
+        financeEvents: [
+          feeEvent("early", "early", "99999999999", { timestamp: start - 1 }),
+          feeEvent("start", "same-game", "100000000", { timestamp: start }),
+          feeEvent("duplicate-game", "same-game", "300000000", { timestamp: start }),
+          feeEvent("other-game", "other-game", "200000000", { timestamp: NOW }),
+          feeEvent("late", "late", "99999999999", { timestamp: NOW + 1 }),
+          feeEvent("swap", "swap", "77777777777", { category: "swap_fee", mint: USDC }),
+          feeEvent("swap-repeat", "swap", "88888888888", { category: "swap_fee", mint: USDC }),
+          feeEvent("claim-game", "claim", "100000000", { kind: "claimed" }),
+          feeEvent("claim-swap", "claim", "400000000", {
+            kind: "claimed",
+            category: "swap_fee",
+            mint: USDC,
+          }),
+        ],
+        monthlyExpenses: expenses,
+        contractRentLamports: 2_000_000_000n,
+        contractRentEstimated: true,
+      }),
+    );
+
+    expect(report).toMatchObject({
+      period: "7d",
+      label: "Last 7 days",
+      expenseFactor: 7 / 30,
+      startTimeMs: start,
+      endTimeMs: NOW + 1,
+      completedGames: 3,
+      feeGeneratingSwaps: 1,
+      gameRevenue: [
+        { mint: TIMBA, ticker: "TIMBA", decimals: 6, rawAmount: 3_000_000n, usdValue: 0.03 },
+      ],
+      swapRevenue: [
+        { mint: USDC, ticker: "USDC", decimals: 6, rawAmount: 2_000_000n, usdValue: 2 },
+      ],
+      gameClaimed: [{ mint: TIMBA, rawAmount: 1_000_000n }],
+      swapClaimed: [{ mint: USDC, rawAmount: 1_000_000n }],
+      completionNetworkExpensesUsd: 50,
+      sponsorNetworkExpensesUsd: 0,
+      collectionNetworkExpensesUsd: 40,
+      networkExpensesUsd: 90,
+      recurringExpensesUsd: 21,
+      grossRevenueUsd: 2.03,
+      totalExpensesUsd: 111,
+      netProfitUsd: -108.97,
+      contractRentLamports: 2_000_000_000n,
+      contractRentUsd: 200,
+      contractRentEstimated: true,
+      hasEstimatedSponsorExpenses: false,
+      monthlyExpenses: expenses,
+    });
+  });
+
+  test("counts each earned swap signature and keeps the earlier larger fee", async () => {
+    const report = await buildFinanceReport(
+      "30d",
+      reportInputs({
+        financeEvents: [
+          event({ eventId: "largest", signature: "game-1", networkFeeLamports: "300000000" }),
+          event({ eventId: "smaller", signature: "game-1", networkFeeLamports: "100000000" }),
+          event({ eventId: "game-2", signature: "game-2", networkFeeLamports: "200000000" }),
+          event({ eventId: "swap-first", signature: "swap-1", category: "swap_fee" }),
+          event({ eventId: "swap-repeat", signature: "swap-1", category: "swap_fee" }),
+          event({ eventId: "swap-second", signature: "swap-2", category: "swap_fee" }),
+          event({
+            eventId: "swap-claim",
+            signature: "swap-claim",
+            category: "swap_fee",
+            kind: "claimed",
+            networkFeeLamports: "400000000",
+          }),
+        ],
+      }),
+    );
+
+    expect(report.feeGeneratingSwaps).toBe(2);
+    expect(report.completionNetworkExpensesUsd).toBe(50);
+    expect(report.collectionNetworkExpensesUsd).toBe(40);
+    expect(report.networkExpensesUsd).toBe(90);
+  });
+
+  test("renders exact priced and unpriced lines, prorated expense, and negative result", async () => {
+    const unknownMint = "unpriced-mint";
+    const report = await buildFinanceReport(
+      "7d",
+      reportInputs({
+        financeEvents: [
+          event({ eventId: "priced", amountRaw: "2000000" }),
+          event({ eventId: "unpriced", category: "swap_fee", mint: unknownMint }),
+        ],
+        monthlyExpenses: [{ category: "hosting", description: "VPS & DB", amountUsd: 30 }],
+        contractRentLamports: 1_250_000_000n,
+        coverage: "partial",
+        backfill: {
+          totalSources: 0,
+          completedSources: 0,
+          processedTransactions: 0,
+          lastError: null,
+        },
+        resolveTokenMetadata: async (mint) =>
+          mint === unknownMint ? { ticker: "UNKNOWN<&>", decimals: 6 } : metadata(mint),
+        resolveTokenPriceUsd: async (mint) =>
+          mint === unknownMint || mint === SOL ? null : price(mint),
+      }),
+    );
+    expect(formatFinanceReport(report)).toBe(
+      [
+        "📊 <b>Timba Finance: Last 7 days</b>",
+        "",
+        "<b>Revenue</b>",
+        "Game fees earned: $0.02",
+        "Swap fees earned: $0.00",
+        "<b>Total: $0.02</b>",
+        "",
+        "<b>Expenses</b>",
+        "Game completion transactions: $0.00",
+        "Sponsored swap transactions: $0.00",
+        "Fee collection transactions: $0.00",
+        "VPS &amp; DB: $7.00",
+        "<b>Total: $7.00</b>",
+        "",
+        "<b>Result: −$6.98</b>",
+        "",
+        "<b>Activity</b>",
+        "1 completed games",
+        "1 fee-generating swaps",
+        "",
+        "<b>Fee status</b>",
+        "",
+        "<b>Capital (not profit)</b>",
+        "Contract deposits: 1.25 SOL",
+        "",
+        "<b>Game revenue by token</b>",
+        "2 TIMBA ≈ $0.02",
+        "",
+        "<b>Swap revenue by token</b>",
+        "1 UNKNOWN&lt;&amp;&gt; (unpriced)",
+        "",
+        "<i>Data coverage: partial; historical backfill has not started.</i>",
+        "<i>Unpriced tokens are excluded from USD totals.</i>",
+        "<i>Token values use current market prices.</i>",
+      ].join("\n"),
+    );
+  });
+
+  test("combines claimable raw units and omits zero or negative totals before resolving metadata", async () => {
+    const unknown = "unpriced-mint";
+    const neverLookUp = "unused-mint";
+    const lookedUp: string[] = [];
+    const report = await buildFinanceReport(
+      "30d",
+      reportInputs({
+        gameClaimable: [
+          { mint: unknown, amountRaw: 40n },
+          { mint: unknown, amountRaw: -11n },
+          { mint: neverLookUp, amountRaw: 5n },
+          { mint: neverLookUp, amountRaw: -5n },
+        ],
+        swapClaimable: [
+          { mint: USDC, amountRaw: 1_250_000n },
+          { mint: TIMBA, amountRaw: -10n },
+        ],
+        coverage: "partial",
+        resolveTokenMetadata: async (mint) => {
+          lookedUp.push(mint);
+          return mint === unknown ? null : metadata(mint);
+        },
+        resolveTokenPriceUsd: async (mint) => (mint === unknown ? Infinity : price(mint)),
+      }),
+    );
+    expect(lookedUp).toEqual([unknown, USDC]);
+    expect(report.gameClaimable).toEqual([
+      { mint: unknown, ticker: unknown, decimals: 0, rawAmount: 29n, usdValue: null },
+    ]);
+    expect(report.swapClaimable).toEqual([
+      { mint: USDC, ticker: "USDC", decimals: 6, rawAmount: 1_250_000n, usdValue: 1.25 },
+    ]);
+    expect(report.hasUnpricedTokens).toBe(true);
+    expect(report.coverage).toBe("partial");
+    expect(report.backfill).toEqual(COMPLETE_BACKFILL);
+  });
+
+  test.each([null, NaN, Infinity])(
+    "keeps unpriced SOL expenses finite when the price is %p",
+    async (solPrice) => {
+      const report = await buildFinanceReport(
+        "90d",
+        reportInputs({
+          financeEvents: [event({})],
+          contractRentLamports: 2_000_000_000n,
+          resolveTokenPriceUsd: async (mint) => (mint === SOL ? solPrice : price(mint)),
+        }),
+      );
+      expect(report.completionNetworkExpensesUsd).toBe(0);
+      expect(report.networkExpensesUsd).toBe(0);
+      expect(report.contractRentUsd).toBeNull();
+      expect(report.netProfitUsd).toBe(0.01);
+    },
+  );
+
+  test("marks non-finite token values as unpriced without dropping the raw amount", async () => {
+    const overflow = "overflow-mint";
+    const zero = "zero-price-mint";
+    const rawAmount = 10n ** 305n;
+    const report = await buildFinanceReport(
+      "30d",
+      reportInputs({
+        financeEvents: [
+          event({ mint: overflow, amountRaw: rawAmount.toString() }),
+          event({ mint: zero }),
+        ],
+        resolveTokenMetadata: async (mint) => ({ ticker: mint, decimals: 0 }),
+        resolveTokenPriceUsd: async (mint) => (mint === overflow ? 1e5 : -0),
+      }),
+    );
+    expect(
+      report.gameRevenue.map(({ mint, rawAmount, usdValue }) => ({ mint, rawAmount, usdValue })),
+    ).toEqual([
+      { mint: overflow, rawAmount, usdValue: null },
+      { mint: zero, rawAmount: 1_000_000n, usdValue: 0 },
+    ]);
+    expect(report.hasUnpricedTokens).toBe(true);
+    expect(report.gameRevenueUsd).toBe(0);
+    expect(report.netProfitUsd).toBe(0);
+  });
+
+  test("does not value revenue, expenses or contract rent with a negative rate", async () => {
+    const report = await buildFinanceReport(
+      "30d",
+      reportInputs({
+        financeEvents: [event({})],
+        contractRentLamports: 2_000_000_000n,
+        resolveTokenPriceUsd: async () => -1,
+      }),
+    );
+    expect(report.gameRevenue[0]?.usdValue).toBeNull();
+    expect(report.hasUnpricedTokens).toBe(true);
+    expect(report.completedGames).toBe(1);
+    expect(report.contractRentUsd).toBeNull();
+    expect(report.completionNetworkExpensesUsd).toBe(0);
+    expect(report.netProfitUsd).toBe(0);
+  });
+
   test("separates earned, claimed, and currently claimable fees", async () => {
     const report = await buildFinanceReport("30d", {
       now: NOW,
@@ -106,18 +404,29 @@ describe("finance report", () => {
     expect(report.recurringExpensesUsd).toBe(6);
     expect(formatFinanceReport(report)).toContain("complete on-chain history");
     expect(formatFinanceReport(report)).toContain("Game revenue by token");
+    const partial = {
+      ...report,
+      coverage: "partial" as const,
+      backfill: {
+        totalSources: 4,
+        completedSources: 1,
+        processedTransactions: 30,
+        lastError: null,
+      },
+    };
+    expect(formatFinanceReport(partial).split("\n").at(-2)).toBe(
+      "<i>Data coverage: partial; backfill 1/4 sources, 30 transactions indexed.</i>",
+    );
     expect(
       formatFinanceReport({
-        ...report,
-        coverage: "partial",
-        backfill: {
-          totalSources: 4,
-          completedSources: 1,
-          processedTransactions: 30,
-          lastError: "429 Too Many Requests",
-        },
-      }),
-    ).toContain("backfill 1/4 sources, 30 transactions indexed; retrying after an RPC error");
+        ...partial,
+        backfill: { ...partial.backfill, lastError: "429 Too Many Requests" },
+      })
+        .split("\n")
+        .at(-2),
+    ).toBe(
+      "<i>Data coverage: partial; backfill 1/4 sources, 30 transactions indexed; retrying after an RPC error.</i>",
+    );
   });
 
   test("ignores malformed stored raw amounts instead of failing the report", async () => {
@@ -173,7 +482,57 @@ describe("finance report", () => {
 
     expect(report.sponsorNetworkExpensesUsd).toBeCloseTo(0.0005);
     expect(report.totalExpensesUsd).toBeCloseTo(0.0005);
+    expect(report.hasEstimatedSponsorExpenses).toBe(false);
   });
+
+  test.each([
+    ["partial", "600000000", "100000000", 40],
+    ["exact", "600000000", "500000000", 0],
+    ["excess", "600000000", "600000000", 0],
+  ] as const)(
+    "keeps the expected expense and estimate for %s reimbursement",
+    async (_label, cost, reimbursement, expected) => {
+      const swap = {
+        feeMint: USDC,
+        inputMint: USDC,
+        outputMint: TIMBA,
+        amountIn: "1000000",
+        amountOut: "1000000",
+        feeAmount: "10000",
+        feeBps: 100,
+      };
+      const report = await buildFinanceReport(
+        "30d",
+        reportInputs({
+          financeEvents: [event({ networkFeeLamports: "200000000" })],
+          sponsorRecords: [
+            {
+              ...swap,
+              sponsorCostLamports: cost,
+              sponsorReimbursementLamports: reimbursement,
+              sponsorCostEstimated: 1,
+            },
+            {
+              ...swap,
+              sponsorCostLamports: "100000000",
+              sponsorReimbursementLamports: "200000000",
+              sponsorCostEstimated: 0,
+            },
+          ],
+        }),
+      );
+      expect(report.hasEstimatedSponsorExpenses).toBe(true);
+      expect(report.hasUnpricedTokens).toBe(false);
+      expect(report.completionNetworkExpensesUsd).toBe(20);
+      expect(report.sponsorNetworkExpensesUsd).toBe(expected);
+      expect(report.networkExpensesUsd).toBe(expected + 20);
+      expect(
+        formatFinanceReport(report)
+          .split("\n")
+          .find((line) => line.startsWith("Sponsored swap transactions:")),
+      ).toBe(`Sponsored swap transactions: $${expected}.00 <i>estimated</i>`);
+    },
+  );
 });
 
 describe("finance authorization", () => {
@@ -209,6 +568,33 @@ describe("finance authorization", () => {
     expect(replies).toBe(0);
   });
 
+  test("requires both a private chat and a sender on the update", async () => {
+    const handlers = createFinanceHandlers(makeDependencies());
+    const admin = { id: 123, is_bot: false, first_name: "Admin" };
+    const noChat = makeTestTelegramContext({
+      update_id: 1,
+      inline_query: { id: "inline", from: admin, query: "finance", offset: "" },
+    });
+    const noSender = makeTestTelegramContext({
+      update_id: 2,
+      message: {
+        message_id: 15,
+        date: NOW / 1_000,
+        chat: { id: 123, type: "private", first_name: "Admin" },
+        from: admin,
+        text: "/finance",
+      },
+    });
+    // Non-channel messages must have a sender, but the guard also handles an incomplete context.
+    Object.defineProperty(noSender, "from", { value: undefined });
+    for (const ctx of [noChat, noSender]) {
+      expect(handlers.isAuthorized(ctx)).toBe(false);
+      const reply = spyOn(ctx, "reply");
+      await handlers.handleCommand(ctx);
+      expect(reply).not.toHaveBeenCalled();
+    }
+  });
+
   test("returns the report to an allowlisted private-chat admin", async () => {
     const backgroundTasks: Promise<void>[] = [];
     const handlers = createFinanceHandlers({
@@ -216,18 +602,37 @@ describe("finance authorization", () => {
       trackBackgroundTask: (task: Promise<void>) => backgroundTasks.push(task),
     });
     let message = "";
+    let deliveredOptions: unknown;
     await handlers.handleCommand({
       chat: { type: "private" },
       from: { id: 123 },
       reply: async () => ({ chat: { id: 123 }, message_id: 456 }),
       api: {
-        editMessageText: async (_chatId: number, _messageId: number, text: string) => {
+        editMessageText: async (
+          _chatId: number,
+          _messageId: number,
+          text: string,
+          options: unknown,
+        ) => {
           message = text;
+          deliveredOptions = options;
         },
       },
     } as any);
     await Promise.all(backgroundTasks);
     expect(message).toContain("Timba Finance");
+    expect(deliveredOptions).toMatchObject({
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "7 days", callback_data: "finance:7d" },
+            { text: "30 days", callback_data: "finance:30d" },
+            { text: "90 days", callback_data: "finance:90d" },
+          ],
+        ],
+      },
+    });
   });
 
   test("returns after acknowledging while report assembly continues in the background", async () => {

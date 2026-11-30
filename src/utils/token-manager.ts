@@ -36,15 +36,6 @@ export interface TokenRegistrationResult {
   resolvedTicker?: string;
 }
 
-const looksLikeTokenTicker = (candidate: string): boolean => {
-  const trimmed = candidate.trim();
-  if (trimmed.length < 2 || trimmed.length > 12) {
-    return false;
-  }
-
-  return /^[A-Za-z]+$/.test(trimmed);
-};
-
 type ResolvedTokenMetadata = {
   ticker: string;
   decimals: number;
@@ -129,11 +120,8 @@ export class TokenManager {
     return integer;
   }
 
-  private isTokenSupportedForGames(
-    tokenMint: string,
-    isSol?: boolean,
-    options?: { chatId?: number },
-  ): boolean {
+  // A chat's default token gets no special support, so the chat is not an input.
+  private isTokenSupportedForGames(tokenMint: string, isSol?: boolean): boolean {
     if (isSol) {
       return true;
     }
@@ -148,18 +136,8 @@ export class TokenManager {
       return false;
     }
 
-    const chatDefaultMint = options?.chatId
-      ? this.chatDb.getChatDefaultToken(options.chatId)?.token_mint
-      : null;
-
-    const normalizedChatMint = chatDefaultMint?.trim();
-
     if (normalizedMint === WSOL_MINT || normalizedMint === normalizedDefaultMint) {
       return true;
-    }
-
-    if (normalizedMint === normalizedChatMint) {
-      return SUPPORTED_TOKEN_MINTS.has(normalizedMint);
     }
 
     return SUPPORTED_TOKEN_MINTS.has(normalizedMint);
@@ -405,15 +383,13 @@ export class TokenManager {
     if (candidate) {
       const numericCandidate = /^[0-9]+(?:\.[0-9]+)?$/.test(candidate);
       if (!numericCandidate) {
-        const normalizedCandidate = candidate.trim();
-        const candidateUpper = normalizedCandidate.toUpperCase();
-        const candidateLooksLikeTicker = looksLikeTokenTicker(normalizedCandidate);
+        const candidateUpper = candidate.toUpperCase();
         const metadataFailureSink: { value: MetadataFailure | null } = {
           value: null,
         };
 
         try {
-          const resolvedToken = await this.resolveSwapToken(normalizedCandidate, {
+          const resolvedToken = await this.resolveSwapToken(candidate, {
             persistDiscovered: context !== "game",
             metadataFailureSink,
           });
@@ -423,9 +399,13 @@ export class TokenManager {
             tokenDecimals = resolvedToken.decimals;
             resolvedTokenMint = resolvedToken.token_mint;
             resolvedTokenTicker = resolvedToken.token_ticker;
+            isSol = false; // An explicit token replaces the default's native SOL status.
 
+            // Native SOL requires the ASCII ticker, not a wrapped mint or a Unicode case alias.
+            // Only a candidate that upper-cases to "SOL" is native here, and of those only the
+            // long s ("ſ") does not lower-case to ASCII.
             const requestedNativeSolByTicker =
-              resolvedToken.isNativeSol && candidateLooksLikeTicker && candidateUpper === "SOL";
+              resolvedToken.isNativeSol && candidate.toLowerCase() === "sol";
 
             if (requestedNativeSolByTicker) {
               requestedNativeSol = true;
@@ -443,12 +423,6 @@ export class TokenManager {
             return {
               success: false,
               error: "unsupported_token",
-              unknownToken: candidateUpper,
-            };
-          } else if (candidateLooksLikeTicker) {
-            return {
-              success: false,
-              error: "unknown_token",
               unknownToken: candidateUpper,
             };
           } else {
@@ -469,10 +443,7 @@ export class TokenManager {
       }
     }
 
-    if (
-      context === "game" &&
-      !this.isTokenSupportedForGames(resolvedTokenMint, isSol, { chatId })
-    ) {
+    if (context === "game" && !this.isTokenSupportedForGames(resolvedTokenMint, isSol)) {
       return {
         success: false,
         error: "unsupported_token",
@@ -584,33 +555,26 @@ export class TokenManager {
 
       const price = priceLookup?.price ?? 0;
       const USD_MICROS = 1_000_000n;
-      const MAX_SAFE = Number.MAX_SAFE_INTEGER;
-      const PRICE_SCALE_CANDIDATES = [
-        1_000_000_000_000_000, 100_000_000_000_000, 10_000_000_000_000, 1_000_000_000_000,
-        100_000_000_000, 10_000_000_000, 1_000_000_000, 100_000_000, 10_000_000, 1_000_000, 100_000,
-        10_000, 1_000, 100, 10, 1,
-      ] as const;
-
-      if (!priceLookup?.price || !Number.isFinite(price) || price <= 0) {
+      // Keep the existing minimum usable quote, even though conversion now keeps its full precision.
+      if (!priceLookup || !Number.isFinite(price) || price * 1e15 < 0.5) {
         return { ok: false, reason: "unsupported_token" };
       }
 
-      const selectedScale =
-        PRICE_SCALE_CANDIDATES.find((candidate) => {
-          const scaled = price * candidate;
-          return Number.isFinite(scaled) && scaled > 0 && scaled <= MAX_SAFE;
-        }) ?? 1;
-
-      const scaledPriceNumber = Math.round(price * selectedScale);
-      if (!Number.isFinite(scaledPriceNumber) || scaledPriceNumber <= 0) {
-        return { ok: false, reason: "unsupported_token" };
-      }
+      // Preserve the decimal quote and floor only when converting to whole token units.
+      const priceParts = price.toString().split("e");
+      // Stryker disable next-line StringLiteral: split always returns the coefficient, and Number reads a missing exponent as 0 from "" or "0".
+      const [coefficient = "", exponent = "0"] = priceParts;
+      // split always returns the integer part, so it is never undefined here.
+      const [integer, fraction = ""] = coefficient.split(".");
+      const priceDigits = BigInt(integer + fraction);
+      const priceExponent = Number(exponent) - fraction.length;
+      const priceNumerator = priceDigits * 10n ** BigInt(Math.max(0, priceExponent));
+      const priceDenominator = 10n ** BigInt(Math.max(0, -priceExponent));
 
       const scaledDecimals = BigInt(Math.max(0, targetDecimals));
       const decimalsFactor = 10n ** scaledDecimals;
       const rawAmountBigInt =
-        (usdMicros * decimalsFactor * BigInt(selectedScale)) /
-        (BigInt(scaledPriceNumber) * USD_MICROS);
+        (usdMicros * decimalsFactor * priceDenominator) / (priceNumerator * USD_MICROS);
       if (rawAmountBigInt <= 0n) {
         return { ok: false, reason: "invalid_amount", detail: "fiat_amount_too_small" };
       }
@@ -622,44 +586,7 @@ export class TokenManager {
       return { ok: true, amount: Number(rawAmountBigInt), priceLookup };
     };
 
-    if (isFiatHint) {
-      const usdResult = await toRawAmountFromUsd();
-      if (!usdResult.ok) {
-        if (usdResult.reason === "unsupported_token") {
-          return {
-            success: false,
-            error: "unsupported_token",
-            unknownToken: "USD",
-            reason: "fiat_pricing_unavailable",
-          };
-        }
-        return {
-          success: false,
-          error: usdResult.reason,
-          reason: usdResult.detail,
-        };
-      }
-
-      const formattedAmount =
-        this.wallet.formatTokenBalance(usdResult.amount, targetDecimals) + " " + tokenTicker;
-
-      return {
-        success: true,
-        data: {
-          amount: usdResult.amount,
-          isSol,
-          formattedAmount,
-          tokenMint,
-          tokenTicker,
-          decimals: targetDecimals,
-          tokenWasSpecified,
-          requestedNativeSol,
-          priceLookup: usdResult.priceLookup,
-        },
-      };
-    }
-
-    if (amountHasFiatMarker) {
+    if (isFiatHint || amountHasFiatMarker) {
       const usdResult = await toRawAmountFromUsd();
       if (!usdResult.ok) {
         if (usdResult.reason === "unsupported_token") {

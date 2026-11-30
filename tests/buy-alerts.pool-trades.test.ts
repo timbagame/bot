@@ -8,6 +8,7 @@ import {
 } from "../src/services/buy-alerts/pool-trades";
 import { WSOL_MINT } from "../src/utils/constants";
 import type { BuyEvent } from "../src/services/buy-alerts/types";
+import { itemAt } from "./helpers/fakes";
 
 const mint = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 
@@ -46,9 +47,24 @@ test("parseGeckoPoolTrade skips trades whose output is another mint", () => {
   ).toBeNull();
 });
 
+test.each([
+  ["a zero token amount", { to_token_amount: "0" }],
+  ["a blank transaction hash", { tx_hash: "  " }],
+  ["no trader", { tx_from_address: undefined }],
+])("parseGeckoPoolTrade skips a trade with %s", (_label, change) => {
+  expect(
+    parseGeckoPoolTrade(mint, { attributes: { ...geckoBuy.attributes, ...change } }),
+  ).toBeNull();
+});
+
 test("parseRetryAfterMs accepts seconds and HTTP dates", () => {
   const now = Date.parse("2026-09-03T20:00:00.000Z");
   expect(parseRetryAfterMs("30", now)).toBe(30_000);
+  expect(parseRetryAfterMs(" 0.125 ", now)).toBe(125);
+  expect(parseRetryAfterMs("0", now)).toBe(0);
+  expect(parseRetryAfterMs("-1", now)).toBeNull();
+  expect(parseRetryAfterMs("1e308", now)).toBeNull();
+  expect(parseRetryAfterMs("Thu, 03 Sep 2026 19:59:59 GMT", now)).toBe(0);
   expect(parseRetryAfterMs("Thu, 03 Sep 2026 20:00:45 GMT", now)).toBe(45_000);
   expect(parseRetryAfterMs("invalid", now)).toBeNull();
 });
@@ -202,6 +218,112 @@ test("pool trade poller seeds existing trades then emits only new buys", async (
   poller.stop();
 });
 
+const singlePool = (pairAddress: string) => async () => ({
+  priceUsd: 1,
+  marketCapUsd: 1,
+  priceChangeH24: 1,
+  url: null,
+  dexId: "raydium",
+  quoteSymbol: "SOL",
+  pairAddress,
+  tokenName: "TOKEN",
+});
+
+test("pool trade poller skips a trade it cannot parse and keeps the rest of the snapshot", async () => {
+  const received: string[] = [];
+  let payload: { data: unknown[] } = { data: [geckoBuy] };
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 0,
+    fetchPairStats: singlePool("pair-unparsed"),
+    fetchTrades: async () => payload,
+  });
+  poller.onTrade((event) => received.push(event.signature));
+  poller.setMints([mint]);
+  await poller.pollNow();
+
+  // Newest first: a new buy, then a sell that does not parse as a buy of this mint.
+  payload = {
+    data: [
+      { attributes: { ...geckoBuy.attributes, tx_hash: "buy-after-sell" } },
+      { attributes: { ...geckoBuy.attributes, tx_hash: "sell", to_token_address: WSOL_MINT } },
+    ],
+  };
+  await poller.pollNow();
+
+  expect(received).toEqual(["buy-after-sell"]);
+  poller.stop();
+});
+
+test("pool trade poller backs off after each malformed trades response", async () => {
+  const errors: unknown[] = [];
+  const delays: number[] = [];
+  let now = 0;
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 1_000,
+    fetchPairStats: singlePool("pair-malformed"),
+    fetchTrades: async () => ({ malformed: true }),
+    onError: (error) => errors.push(error),
+    now: () => now,
+    wait: async (delayMs) => {
+      delays.push(delayMs);
+      now += delayMs;
+    },
+  });
+
+  // setMints starts one poll, and the test adds three more.
+  poller.setMints([mint]);
+  await poller.pollNow();
+  await poller.pollNow();
+  await poller.pollNow();
+
+  // Each failure doubles the wait before the next request.
+  expect(delays).toEqual([1_000, 2_000, 4_000]);
+  expect(errors.map((error) => (error instanceof Error ? error.message : error))).toEqual(
+    Array(4).fill("GeckoTerminal trades response was malformed"),
+  );
+  poller.stop();
+});
+
+test("pool trade poller drops a response that arrives after stop", async () => {
+  const received: string[] = [];
+  let release: (payload: unknown) => void = () => {};
+  let fetches = 0;
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 0,
+    fetchPairStats: singlePool("pair-stopped"),
+    fetchTrades: () => {
+      fetches += 1;
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  poller.onTrade((event) => received.push(event.signature));
+  poller.setMints([mint]);
+  const poll = poller.pollNow();
+  for (let step = 0; step < 50 && fetches === 0; step += 1) await Promise.resolve();
+  expect(fetches).toBe(1);
+
+  poller.stop();
+  release({
+    data: [
+      {
+        attributes: {
+          ...geckoBuy.attributes,
+          tx_hash: "after-stop",
+          block_timestamp: "2100-01-01T00:00:00Z",
+        },
+      },
+    ],
+  });
+  await poll;
+
+  expect(received).toEqual([]);
+});
+
 test("rememberSignature evicts the oldest hashes once the per-mint cap is hit", () => {
   const known = new Set<string>();
   expect(rememberSignature(known, "a", 2)).toBe(true);
@@ -210,6 +332,64 @@ test("rememberSignature evicts the oldest hashes once the per-mint cap is hit", 
   expect(known.has("a")).toBe(false);
   expect([...known]).toEqual(["b", "c"]);
   expect(rememberSignature(known, "b", 2)).toBe(false);
+});
+
+test("rememberSignature keeps the most recent 400 hashes at its default limit", () => {
+  const known = new Set<string>();
+  for (let index = 0; index < 400; index++) {
+    expect(rememberSignature(known, `sig-${index}`)).toBe(true);
+  }
+  expect(rememberSignature(known, "sig-0")).toBe(false);
+  expect(known.size).toBe(400);
+
+  expect(rememberSignature(known, "sig-400")).toBe(true);
+  expect(known.size).toBe(400);
+  expect(known.has("sig-1")).toBe(true);
+  expect(known.has("sig-0")).toBe(false);
+});
+
+test("does not start another request when a cooldown exceeds the timer range", async () => {
+  const retryAfter = 2_147_483_648;
+  let now = 1_000;
+  let requests = 0;
+  const waits: number[] = [];
+  const poller = createPoolTradePoller({
+    intervalMs: 60_000,
+    minRequestIntervalMs: 1_000,
+    fetchPairStats: async () => ({
+      priceUsd: 1,
+      marketCapUsd: 1,
+      priceChangeH24: 1,
+      url: null,
+      dexId: "raydium",
+      quoteSymbol: "SOL",
+      pairAddress: "pair-slow",
+      tokenName: "TOKEN",
+    }),
+    fetchTrades: async () => {
+      if (++requests === 1) throw new GeckoRateLimitError(retryAfter);
+      return { data: [] };
+    },
+    now: () => now,
+    wait: async (delay) => {
+      waits.push(delay);
+    },
+    onError: () => {},
+  });
+
+  try {
+    poller.setMints([mint]);
+    await poller.pollNow();
+    expect(requests).toBe(1);
+    expect(waits).toEqual([]);
+
+    now += retryAfter;
+    await poller.pollNow();
+    expect(requests).toBe(2);
+    expect(waits).toEqual([]);
+  } finally {
+    poller.stop();
+  }
 });
 
 test("pool trade poller watches every discovered pool", async () => {
@@ -575,6 +755,9 @@ describe("pool trade poller defaults", () => {
   };
 
   test("fetches GeckoTerminal trades for the encoded pool address", async () => {
+    const deadline = new AbortController();
+    const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    spies.push(timeout);
     const calls = stubFetch(() => Response.json({ data: [geckoBuy] }));
     const received: BuyEvent[] = [];
     const poller = createPoolTradePoller({
@@ -591,8 +774,10 @@ describe("pool trade poller defaults", () => {
     expect(calls[0]!.url).toBe(
       "https://api.geckoterminal.com/api/v2/networks/solana/pools/pair%2Fwith%20space/trades",
     );
-    expect(calls[0]!.init.headers).toEqual({ accept: "application/json" });
-    expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+    expect(itemAt(calls, 0).init.headers).toEqual({ accept: "application/json" });
+    expect(itemAt(calls, 0).init.signal).toBe(deadline.signal);
+    expect(itemAt(calls, 0).init.method).toBe("GET");
+    expect(timeout).toHaveBeenCalledWith(5000);
     // The first snapshot only primes the pool.
     expect(received).toEqual([]);
   });

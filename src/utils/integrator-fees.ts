@@ -4,6 +4,7 @@ import { getUsdPrice } from "./price-service";
 import {
   clampReferralFeeBps,
   calculateReferralFeeBps,
+  hasUsableReferralFeeValues,
   DEFAULT_REFERRAL_BASE_FEE_BPS,
   DEFAULT_MAX_EXTRA_FEE_BPS,
   MAX_REFERRAL_FEE_BPS,
@@ -53,19 +54,12 @@ const estimateTradeUsdValue = async (
   const lookup = await getUsdPrice({
     tokenMint: isSol ? WSOL_MINT : mint,
   });
-
-  if (!lookup || lookup.price <= 0) {
-    return 0;
-  }
-
-  return amountDecimal * lookup.price;
+  return amountDecimal * (lookup?.price ?? 0);
 };
 
 const estimateSolUsdValue = async (lamports: number): Promise<number> => {
-  if (lamports <= 0) return 0;
   const lookup = await getUsdPrice({ tokenMint: WSOL_MINT });
-  if (!lookup || lookup.price <= 0) return 0;
-  return (lamports / LAMPORTS_PER_SOL) * lookup.price;
+  return (lamports / LAMPORTS_PER_SOL) * (lookup?.price ?? 0);
 };
 
 /**
@@ -83,9 +77,9 @@ export interface DynamicFeeContext {
   inputAmountRaw: number;
   /** SOL shortfall in lamports that admin needs to cover */
   shortfallLamports: number;
-  /** Base fee in bps (default: 85) */
+  /** Base fee in bps (default: 100) */
   baseFeeBps?: number;
-  /** Maximum extra fee in bps (default: 170) */
+  /** Maximum extra fee in bps (default: 155) */
   maxExtraBps?: number;
   /** Whether to throw on price resolution failure (default: false) */
   throwOnPriceFailure?: boolean;
@@ -126,7 +120,7 @@ export async function calculateDynamicReferralFee(context: DynamicFeeContext): P
     );
     const deficitUsd = await estimateSolUsdValue(shortfallLamports);
 
-    if (tradeUsd <= 0 || deficitUsd <= 0) {
+    if (!hasUsableReferralFeeValues(tradeUsd, deficitUsd)) {
       if (throwOnPriceFailure) {
         throw new Error(
           "Cannot estimate referral surcharge for gas payer. Please top up SOL or try a larger trade.",
@@ -173,35 +167,30 @@ export const resolveIntegratorSwapParams = async (
   } = context;
 
   const isUnwrappingSol = inputMint === WSOL_MINT && isSolMint(outputMint);
-  const availableForFeesLamports = availableSolLamports;
-
   const referralConfig = getReferralConfig();
-
-  const requiresAdminPayer =
-    Boolean(referralConfig.adminPayer) && Boolean(referralConfig.adminCloseAuthority);
-
-  const effectiveSolFeeBufferLamports = requiresAdminPayer
-    ? Math.max(solFeeBufferLamports ?? 0, JUPITER_MIN_SOL_BALANCE_LAMPORTS)
-    : (solFeeBufferLamports ?? 0);
-
+  const { adminPayer, adminCloseAuthority } = referralConfig;
   const baseFeeBps = clampReferralFeeBps(
     referralConfig.baseFeeBps ?? DEFAULT_REFERRAL_BASE_FEE_BPS,
     MIN_JUPITER_SWAP_FEE_BPS,
     MAX_REFERRAL_FEE_BPS,
   );
 
-  if (availableForFeesLamports >= effectiveSolFeeBufferLamports || !requiresAdminPayer) {
-    return {
-      referralAccount: referralConfig.referralAccount,
-      referralFee: baseFeeBps,
-      payer: userPublicKey,
-      closeAuthority: userPublicKey,
-      payerKind: "user",
-    };
-  }
+  const userPayer: IntegratorSwapParams = {
+    referralAccount: referralConfig.referralAccount,
+    referralFee: baseFeeBps,
+    payer: userPublicKey,
+    closeAuthority: userPublicKey,
+    payerKind: "user",
+  };
+  if (!adminPayer || !adminCloseAuthority) return userPayer;
 
-  const shortfallLamports = effectiveSolFeeBufferLamports - availableForFeesLamports;
+  const effectiveSolFeeBufferLamports = Math.max(
+    solFeeBufferLamports ?? 0,
+    JUPITER_MIN_SOL_BALANCE_LAMPORTS,
+  );
+  if (availableSolLamports >= effectiveSolFeeBufferLamports) return userPayer;
 
+  const shortfallLamports = effectiveSolFeeBufferLamports - availableSolLamports;
   const maxExtraBps = referralConfig.maxExtraFeeBps ?? DEFAULT_MAX_EXTRA_FEE_BPS;
 
   // Use unified fee calculation
@@ -238,8 +227,8 @@ export const resolveIntegratorSwapParams = async (
   return {
     referralAccount: referralConfig.referralAccount,
     referralFee: referralFeeBps,
-    payer: referralConfig.adminPayer!,
-    closeAuthority: referralConfig.adminCloseAuthority!,
+    payer: adminPayer,
+    closeAuthority: adminCloseAuthority,
     payerKind: "admin",
   };
 };

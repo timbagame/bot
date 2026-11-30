@@ -7,9 +7,9 @@
  *   bun run scripts/mutants.ts diff HEAD^1 --out build/mutants
  *
  * Only what coverage-scope.json counts as source is changed. Lists what lived by file and line;
- * --out also writes it to lived.txt and the tally ("3 of 10") to tally.txt there. Exits 0 once
- * it got to its tally, whatever lived; only a broken run fails. Stryker's full report is in
- * reports/mutation/.
+ * --out also saves lived.txt, tally.txt ("3 of 10"), and the full mutation.json there. Exits 0
+ * once it got to its tally, whatever lived; only a broken run fails. The latest Stryker report
+ * is also in reports/mutation/.
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -171,10 +171,16 @@ export function lived(
   return { rows: left.map(([, , row]) => row), total };
 }
 
-function git(...args: string[]): string {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout;
+export function readGit(args: string[], cwd = ROOT): string {
+  // Git diffs can exceed the default buffer of node:child_process.spawnSync.
+  const result = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const decode = new TextDecoder("utf-8", { ignoreBOM: true });
+  if (!result.success) {
+    throw new Error(
+      `git ${args.join(" ")} (exit ${result.exitCode}): ${decode.decode(result.stderr)}`,
+    );
+  }
+  return decode.decode(result.stdout);
 }
 
 function sourceFiles(scope: Scope): { file: string; lines: number }[] {
@@ -193,14 +199,29 @@ function sourceFiles(scope: Scope): { file: string; lines: number }[] {
   }));
 }
 
+export function writeMutationOutputs(
+  out: string,
+  rows: string[],
+  tally: string,
+  report: string | undefined,
+): void {
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "lived.txt"), rows.map((row) => `${row}\n`).join(""));
+  writeFileSync(join(out, "tally.txt"), `${tally}\n`);
+  // The setup trial reuses Stryker's default path. Keep each run beside its own tally.
+  const outputReport = join(out, "mutation.json");
+  if (report === undefined) rmSync(outputReport, { force: true });
+  else writeFileSync(outputReport, report);
+}
+
 function main(argv: string[]): number {
   const usage = "Usage: bun run scripts/mutants.ts diff BASE | part K N [--out DIR]";
   const out = argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : undefined;
   const scope: Scope = JSON.parse(readFileSync(join(ROOT, "coverage-scope.json"), "utf8"));
   let ranges: Range[];
   if (argv[0] === "diff" && argv[1]) {
-    const since = git("merge-base", argv[1], "HEAD").trim();
-    ranges = changedRanges(git("diff", "-U0", "--no-color", since, "HEAD")).filter((range) =>
+    const since = readGit(["merge-base", argv[1], "HEAD"]).trim();
+    ranges = changedRanges(readGit(["diff", "-U0", "--no-color", since, "HEAD"])).filter((range) =>
       inScope(range.file, scope),
     );
   } else if (argv[0] === "part" && argv[1] && argv[2]) {
@@ -211,6 +232,7 @@ function main(argv: string[]): number {
   }
   let rows: string[] = [];
   let total = 0;
+  let report: string | undefined;
   if (ranges.length === 0) {
     console.log("No source lines to mutate.");
   } else {
@@ -229,16 +251,13 @@ function main(argv: string[]): number {
       console.error(`Stryker stopped (exit ${run.status ?? run.signal}) before its report.`);
       return 1;
     }
-    ({ rows, total } = lived(JSON.parse(readFileSync(REPORT, "utf8")), ranges));
+    report = readFileSync(REPORT, "utf8");
+    ({ rows, total } = lived(JSON.parse(report), ranges));
   }
   rows.forEach((row) => console.log(row));
   const tally = `${total - rows.length} of ${total}`;
   console.log(`${tally} changes caught by a test.`);
-  if (out) {
-    mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, "lived.txt"), rows.map((row) => `${row}\n`).join(""));
-    writeFileSync(join(out, "tally.txt"), `${tally}\n`);
-  }
+  if (out) writeMutationOutputs(out, rows, tally, report);
   return 0;
 }
 

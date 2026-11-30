@@ -19,19 +19,15 @@ const pendingTransactions = new Map<string, GenericState>();
 
 const buildNamespacedKey = (namespace: string, key: string): string => `${namespace}:${key}`;
 
-const stripTimestamp = <T>(state?: GenericState): T | undefined => {
-  if (!state) {
-    return undefined;
-  }
-
+const stripTimestamp = <T>(state: GenericState): T => {
   const rest = { ...state };
   Reflect.deleteProperty(rest, "timestamp");
   return rest as T;
 };
 
 const getNamespacedState = <T>(namespace: string, key: string, clear = false): T | undefined => {
-  const raw = getUserState<T & { timestamp: number }>(buildNamespacedKey(namespace, key), clear);
-  return stripTimestamp<T>(raw as unknown as GenericState | undefined);
+  const raw = getUserState<GenericState>(buildNamespacedKey(namespace, key), clear);
+  return raw === undefined ? undefined : stripTimestamp<T>(raw);
 };
 
 const setNamespacedState = <T>(namespace: string, key: string, state: T): void => {
@@ -51,60 +47,49 @@ const clearNamespace = (namespace: string): void => {
   }
 };
 
-export function setUserState(userId: string, state: Record<string, any>): void {
+const storeTimedEntry = (
+  entries: Map<string, GenericState>,
+  key: string,
+  fields: Record<string, unknown>,
+): void => {
   const now = Date.now();
-  pruneExpiredEntries(userStates, now);
-  userStates.set(userId, { ...state, timestamp: now });
+  pruneExpiredEntries(entries, now);
+  entries.set(key, { ...fields, timestamp: now });
+};
+
+const readTimedEntry = <T>(
+  entries: Map<string, GenericState>,
+  key: string,
+  consume: boolean,
+): (T & { timestamp: number }) | undefined => {
+  const entry = entries.get(key) as (T & { timestamp: number }) | undefined;
+  if (!entry) return undefined;
+
+  const expired = Date.now() - entry.timestamp > USER_STATE_TIMEOUT;
+  if (expired || consume) entries.delete(key);
+  return expired ? undefined : entry;
+};
+
+export function setUserState(userId: string, state: Record<string, any>): void {
+  storeTimedEntry(userStates, userId, state);
 }
 
 export function getUserState<T = any>(
   userId: string,
   clear = false,
 ): (T & { timestamp: number }) | undefined {
-  const entry = userStates.get(userId) as (T & { timestamp: number }) | undefined;
-  if (!entry) {
-    return undefined;
-  }
-
-  const now = Date.now();
-  if (now - entry.timestamp > USER_STATE_TIMEOUT) {
-    userStates.delete(userId);
-    return undefined;
-  }
-
-  if (clear) {
-    userStates.delete(userId);
-  }
-
-  return entry;
+  return readTimedEntry<T>(userStates, userId, clear);
 }
 
 export function storePendingTransaction(txId: string, transaction: Record<string, any>): void {
-  const now = Date.now();
-  pruneExpiredEntries(pendingTransactions, now);
-  pendingTransactions.set(txId, { ...transaction, timestamp: now });
+  storeTimedEntry(pendingTransactions, txId, transaction);
 }
 
 export function getPendingTransaction<T = any>(
   txId: string,
   remove = true,
 ): (T & { timestamp: number }) | undefined {
-  const tx = pendingTransactions.get(txId) as (T & { timestamp: number }) | undefined;
-  if (!tx) {
-    return undefined;
-  }
-
-  const now = Date.now();
-  if (now - tx.timestamp > USER_STATE_TIMEOUT) {
-    pendingTransactions.delete(txId);
-    return undefined;
-  }
-
-  if (remove) {
-    pendingTransactions.delete(txId);
-  }
-
-  return tx;
+  return readTimedEntry<T>(pendingTransactions, txId, remove);
 }
 
 export type GameSetupSessionState = {
@@ -146,7 +131,7 @@ export const upsertGameSetupSession = (
 
   const next: GameSetupSessionState = {
     ...DEFAULT_GAME_SETUP_SESSION,
-    ...(existing ?? {}),
+    ...existing,
     ...updates,
   };
 
@@ -206,14 +191,16 @@ export const findInputSession = (
     }
     const session = stripTimestamp<InputSessionState>(value);
     const key = namespacedKey.slice(prefix.length);
-    if (session && predicate(key, session) && (!latest || value.timestamp >= latest.timestamp)) {
+    if (predicate(key, session) && (!latest || value.timestamp >= latest.timestamp)) {
       latest = { key, session, timestamp: value.timestamp };
     }
   }
   return latest ? { key: latest.key, session: latest.session } : undefined;
 };
 
-export const clearInputSession = (key: string): void => {
+export const clearInputSession = (key: string, lockerId?: string): void => {
+  // An async handler may finish after another prompt has replaced this key.
+  if (lockerId !== undefined && getInputSession(key)?.processingBy !== lockerId) return;
   clearNamespacedState(INPUT_SESSION_NAMESPACE, key);
 };
 
@@ -226,18 +213,8 @@ const getInputSessionNamespacedKey = (key: string): string =>
 
 export const markInputSessionProcessing = (key: string, lockerId: string): boolean => {
   const namespacedKey = getInputSessionNamespacedKey(key);
-  const existing = userStates.get(namespacedKey);
-  if (!existing) {
-    return false;
-  }
-
-  if (
-    existing["processing"] === true &&
-    typeof existing["processingBy"] === "string" &&
-    existing["processingBy"] !== lockerId
-  ) {
-    return false;
-  }
+  const existing = getUserState<InputSessionState>(namespacedKey);
+  if (!existing || existing.processing === true) return false;
 
   userStates.set(namespacedKey, {
     ...existing,
@@ -248,16 +225,10 @@ export const markInputSessionProcessing = (key: string, lockerId: string): boole
   return true;
 };
 
-export const clearInputSessionProcessing = (key: string): void => {
+export const clearInputSessionProcessing = (key: string, lockerId: string): void => {
   const namespacedKey = getInputSessionNamespacedKey(key);
-  const existing = userStates.get(namespacedKey);
-  if (!existing) {
-    return;
-  }
-
-  if (!existing["processing"] && !existing["processingBy"]) {
-    return;
-  }
+  const existing = getUserState<InputSessionState>(namespacedKey);
+  if (!existing || existing.processingBy !== lockerId) return;
 
   const sanitized = { ...existing };
   Reflect.deleteProperty(sanitized, "processing");
@@ -275,13 +246,18 @@ const listNamespaceEntries = <T>(namespace: string): Array<[string, T]> => {
       continue;
     }
 
-    const stripped = stripTimestamp<T>(value);
-    if (stripped) {
-      results.push([key.slice(prefix.length), stripped]);
-    }
+    results.push([key.slice(prefix.length), stripTimestamp<T>(value)]);
   }
 
   return results;
+};
+
+export const clearInputSessionsWhere = (
+  predicate: (key: string, session: InputSessionState) => boolean,
+): void => {
+  for (const [key, session] of listNamespaceEntries<InputSessionState>(INPUT_SESSION_NAMESPACE)) {
+    if (predicate(key, session)) clearInputSession(key);
+  }
 };
 
 export const __test_listGameSetupSessions = () =>

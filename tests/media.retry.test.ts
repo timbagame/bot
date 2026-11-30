@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test, vi } from "bun:test";
 import fc from "fast-check";
 import {
   awaitTelegramRetry,
@@ -11,6 +11,66 @@ import {
 const originalSetTimeout = setTimeout;
 
 describe("media retry helpers", () => {
+  test("does not schedule a media retry beyond the native timer range", async () => {
+    vi.useFakeTimers();
+    const error = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      parameters: { retry_after: 2_147_483.648 },
+    });
+    const outcomes: unknown[] = [];
+    let attempts = 0;
+    try {
+      void awaitTelegramRetry(async () => {
+        attempts += 1;
+        throw error;
+      }).then(
+        (value) => outcomes.push(value),
+        (failure: unknown) => outcomes.push(failure),
+      );
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+      expect(attempts).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(outcomes).toEqual([error]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  test("waits for the full delay at the native timer limit", async () => {
+    vi.useFakeTimers();
+    const error = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      parameters: { retry_after: 2_147_483.647 },
+    });
+    const outcomes: unknown[] = [];
+    let attempts = 0;
+    const flush = async () => {
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+    };
+    try {
+      void awaitTelegramRetry(async () => {
+        attempts += 1;
+        if (attempts === 1) throw error;
+        return "sent";
+      }).then(
+        (result) => outcomes.push(result),
+        (failure: unknown) => outcomes.push(failure),
+      );
+      await flush();
+      vi.advanceTimersByTime(2_147_483_646);
+      await flush();
+      expect(attempts).toBe(1);
+      vi.advanceTimersByTime(1);
+      await flush();
+      expect(attempts).toBe(2);
+      expect(outcomes).toEqual(["sent"]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   test("awaitTelegramRetry stops when error not retryable", async () => {
     let attempts = 0;
     const error = new Error("forbidden");
@@ -49,6 +109,7 @@ describe("media retry helpers", () => {
               awaitTelegramRetry(
                 async () => {
                   attempts += 1;
+                  if (attempts > maxAttempts) throw new Error("retry fixture exhausted");
                   throw err;
                 },
                 { maxAttempts },
@@ -151,12 +212,52 @@ describe("media retry helpers", () => {
       awaitTelegramRetry(
         async () => {
           attempts += 1;
+          if (attempts > 2) throw new Error("retry fixture exhausted");
           throw error;
         },
         { maxAttempts: 2 },
       ),
     ).rejects.toBe(error);
     expect(attempts).toBe(2);
+  });
+
+  test.each([
+    ["default", undefined, 3],
+    ["non-finite", Infinity, 3],
+    ["NaN", NaN, 3],
+    ["unsafe integer", Number.MAX_VALUE, 3],
+    ["zero", 0, 1],
+    ["negative infinity", -Infinity, 1],
+    ["fractional", 1.5, 2],
+  ] as const)("bounds %s Telegram retry counts", async (_label, maxAttempts, expected) => {
+    vi.useFakeTimers();
+    const failure = Object.assign(new Error("Too Many Requests"), {
+      error_code: 429,
+      parameters: { retry_after: 0 },
+    });
+    const outcomes: unknown[] = [];
+    let attempts = 0;
+    try {
+      const run = awaitTelegramRetry(
+        async () => {
+          if (++attempts > expected) throw new Error("retry fixture exhausted");
+          throw failure;
+        },
+        { maxAttempts },
+      );
+      void run.then(
+        (result) => outcomes.push(result),
+        (error: unknown) => outcomes.push(error),
+      );
+      for (let tick = 0; tick < 32; tick++) {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      }
+      expect(attempts).toBe(expected);
+      expect(outcomes).toEqual([failure]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("awaitTelegramRetry waits one second when a 429 carries no retry-after hint", async () => {
@@ -181,6 +282,45 @@ describe("media retry helpers", () => {
       globalThis.setTimeout = originalSetTimeout;
     }
   });
+
+  test.each([
+    [
+      "the parameters",
+      Object.assign(new Error("Too Many Requests"), {
+        error_code: 429,
+        parameters: { retry_after: 1e308 },
+      }),
+    ],
+    [
+      "the description text",
+      Object.assign(new Error(`Too Many Requests: retry after ${"9".repeat(35)}`), {
+        error_code: 429,
+      }),
+    ],
+  ])(
+    "awaitTelegramRetry surfaces a 429 whose delay in %s is too large to represent",
+    async (_name, error) => {
+      const delays: number[] = [];
+      globalThis.setTimeout = ((callback: () => void, ms?: number) => {
+        delays.push(ms ?? 0);
+        callback();
+        return 0;
+      }) as unknown as typeof setTimeout;
+      let attempts = 0;
+      try {
+        await expect(
+          awaitTelegramRetry(async () => {
+            attempts += 1;
+            throw error;
+          }),
+        ).rejects.toBe(error);
+        expect(attempts).toBe(1);
+        expect(delays).toEqual([]);
+      } finally {
+        globalThis.setTimeout = originalSetTimeout;
+      }
+    },
+  );
 
   test("isRecoverableMediaError ignores unchanged messages and empty errors", () => {
     expect(isRecoverableMediaError(null)).toBe(false);

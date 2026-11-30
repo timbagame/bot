@@ -26,13 +26,18 @@ export function noteRpcRateLimit(
   retryAfter: string | null,
   now = Date.now(),
 ): number {
-  const seconds = retryAfter == null ? NaN : Number(retryAfter);
-  const date = retryAfter == null ? NaN : Date.parse(retryAfter);
-  const retryAt = Number.isFinite(seconds)
-    ? now + Math.max(1, seconds) * 1000
-    : Number.isFinite(date)
-      ? Math.max(now + 1000, date)
-      : now + 5000;
+  const fallback = now + 5_000;
+  let requestedRetryAt = fallback;
+  if (retryAfter != null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) {
+      requestedRetryAt = now + Math.max(1, seconds) * 1_000;
+    } else {
+      requestedRetryAt = Math.max(now + 1_000, Date.parse(retryAfter));
+    }
+  }
+  // An unrepresentable deadline must not poison this host's cooldown indefinitely.
+  const retryAt = Number.isSafeInteger(Math.ceil(requestedRetryAt)) ? requestedRetryAt : fallback;
   const lane = laneFor(endpoint);
   lane.cooldown = Math.max(lane.cooldown, retryAt);
   return lane.cooldown;
@@ -74,7 +79,7 @@ export async function backgroundRpc<T>(
       signal.throwIfAborted();
       if (lane.cooldown > Date.now())
         throw new RpcRetryLaterError("Recovery RPC is cooling down", lane.cooldown);
-      while (foregroundRequests > 0 || lane.next > Date.now()) {
+      while (Date.now() < lane.next || foregroundRequests > 0) {
         await delay(Math.max(10, Math.min(50, lane.next - Date.now())), signal);
       }
       signal.throwIfAborted();
@@ -91,15 +96,11 @@ export async function backgroundRpc<T>(
 export async function boundedRpc<T>(request: () => Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      request(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("RPC request timed out")),
-          Math.max(1, timeoutMs),
-        );
-      }),
-    ]);
+    const response = Promise.resolve(request());
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    timer = setTimeout(() => reject(new Error("RPC request timed out")), Math.max(1, timeoutMs));
+    void response.then(resolve, reject);
+    return await promise;
   } finally {
     clearTimeout(timer);
   }

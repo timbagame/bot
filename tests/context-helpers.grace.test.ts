@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import {
   CALLBACK_ANSWER_GRACE_MS,
   answerCallbackWithGrace,
@@ -7,8 +7,6 @@ import {
   safeAnswerCallbackQuery,
 } from "../src/utils/context-helpers";
 import { telegramRefusal } from "./helpers/telegram-errors";
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const makeCtx = () => {
   const answers: Array<string | undefined> = [];
@@ -27,8 +25,35 @@ const makeCtx = () => {
 };
 
 describe("answerCallbackWithGrace", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
   test("uses a short default grace period", () => {
-    expect(CALLBACK_ANSWER_GRACE_MS).toBeLessThanOrEqual(500);
+    expect(CALLBACK_ANSWER_GRACE_MS).toBe(350);
+  });
+
+  test("answers at the default deadline and drops missing or empty late text", async () => {
+    const { ctx, answers } = makeCtx();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const late: string[] = [];
+    const running = answerCallbackWithGrace(ctx, () => promise, {
+      pendingText: "Waiting",
+      onLateAnswer: (text) => {
+        late.push(text);
+      },
+    });
+    vi.advanceTimersByTime(349);
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(answers).toEqual(["Waiting"]);
+    await safeAnswerCallbackQuery(ctx, "");
+    await safeAnswerCallbackQuery(ctx);
+    expect(late).toEqual([]);
+    await safeAnswerCallbackQuery(ctx, "Done");
+    resolve();
+    await running;
+    expect(answers).toEqual(["Waiting"]);
+    expect(late).toEqual(["Done"]);
   });
 
   test("fast work answers the callback itself, once", async () => {
@@ -41,7 +66,7 @@ describe("answerCallbackWithGrace", () => {
       },
       { graceMs: 50, pendingText: "⏳ Joining…" },
     );
-    await sleep(80);
+    vi.advanceTimersByTime(80);
     expect(result).toBe(42);
     expect(answers).toEqual(["✅ Joined! (2/4)"]);
   });
@@ -49,6 +74,7 @@ describe("answerCallbackWithGrace", () => {
   test("fast work that never answers gets a silent answer", async () => {
     const { ctx, answers } = makeCtx();
     await answerCallbackWithGrace(ctx, async () => {}, { graceMs: 50 });
+    vi.advanceTimersByTime(80);
     expect(answers).toEqual([undefined]);
   });
 
@@ -58,7 +84,7 @@ describe("answerCallbackWithGrace", () => {
     await answerCallbackWithGrace(
       ctx,
       async () => {
-        await sleep(40);
+        vi.advanceTimersByTime(40);
         await safeAnswerCallbackQuery(ctx, "Failed to join game. Please try again.");
         await safeAnswerCallbackQuery(ctx);
       },
@@ -79,7 +105,7 @@ describe("answerCallbackWithGrace", () => {
     await answerCallbackWithGrace(
       ctx,
       async () => {
-        await sleep(30);
+        vi.advanceTimersByTime(30);
         await safeAnswerCallbackQuery(ctx, "Refreshed!");
       },
       { graceMs: 5 },
@@ -89,20 +115,27 @@ describe("answerCallbackWithGrace", () => {
 
   test("late answer fallback failures are contained", async () => {
     const { ctx, answers } = makeCtx();
-    await answerCallbackWithGrace(
-      ctx,
-      async () => {
-        await sleep(30);
-        await safeAnswerCallbackQuery(ctx, "❌ boom");
-      },
-      {
-        graceMs: 5,
-        onLateAnswer: () => {
-          throw new Error("reply failed");
+    const error = new Error("reply failed");
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await answerCallbackWithGrace(
+        ctx,
+        async () => {
+          vi.advanceTimersByTime(30);
+          await safeAnswerCallbackQuery(ctx, "❌ boom");
         },
-      },
-    );
-    expect(answers).toEqual([undefined]);
+        {
+          graceMs: 5,
+          onLateAnswer: () => {
+            throw error;
+          },
+        },
+      );
+      expect(answers).toEqual([undefined]);
+      expect(warn.mock.calls).toEqual([["Failed to deliver late callback answer:", error]]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("errors propagate and leave the answer to the caller", async () => {
@@ -116,8 +149,9 @@ describe("answerCallbackWithGrace", () => {
         { graceMs: 50 },
       ),
     ).rejects.toThrow("rpc down");
+    vi.advanceTimersByTime(80);
+    expect(answers).toEqual([]);
     await safeAnswerCallbackQuery(ctx, "❌ Error");
-    await sleep(80);
     expect(answers).toEqual(["❌ Error"]);
   });
 
@@ -129,13 +163,17 @@ describe("answerCallbackWithGrace", () => {
         answerCallbackWithGrace(
           ctx,
           async () => {
-            await sleep(30);
+            vi.advanceTimersByTime(30);
           },
           { graceMs: 1, pendingText: "inner" },
         ),
       { graceMs: 5, pendingText: "outer" },
     );
     expect(answers).toEqual(["outer"]);
+  });
+
+  test("runs work even when no callback context exists", async () => {
+    expect(await answerCallbackWithGrace(undefined, async () => "done")).toBe("done");
   });
 });
 

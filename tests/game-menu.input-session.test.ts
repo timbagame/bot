@@ -264,7 +264,7 @@ describe("game setup typed input handling", () => {
     }
   });
 
-  test("restores session after invalid players input even when edit fails", async () => {
+  test("keeps a valid giveaway selection on the replacement message when editing fails", async () => {
     const session = {
       waitingFor: "players_input",
       gameType: "giveaway",
@@ -277,7 +277,7 @@ describe("game setup typed input handling", () => {
       tokenTicker: "USDC",
       tokenDecimals: 6,
       contractMinimum: 1,
-    } as any;
+    } as const;
 
     upsertGameSetupSession(`${CHAT_ID}_${session.messageId}`, session);
 
@@ -307,11 +307,15 @@ describe("game setup typed input handling", () => {
     expect(String(firstReply.text)).toContain("Confirm Giveaway");
     expect(String(firstReply.text)).toContain("Players: <b>1</b>");
 
-    const restored = getGameSetupSession(`${CHAT_ID}_${session.messageId}`) as any;
-    expect(restored.waitingFor).toBe("setup");
-    expect(restored.tokenTicker).toBe("USDC");
-    expect(restored.tokenMint).toBe("MintGiveaway222");
-    expect(restored.creatorId).toBe(TELEGRAM_USER_ID.toString());
+    expect(getGameSetupSession(`${CHAT_ID}_${session.messageId}`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT_ID}_${firstReply.message_id}`)).toMatchObject({
+      waitingFor: "setup",
+      messageId: firstReply.message_id,
+      chatId: CHAT_ID,
+      tokenTicker: "USDC",
+      tokenMint: "MintGiveaway222",
+      creatorId: TELEGRAM_USER_ID.toString(),
+    });
   });
 
   test("ignores timeout text replies now that timeout adjustments are button-driven", async () => {

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Connection, Keypair, PublicKey } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { WalletManager } from "../src/utils/wallet";
 import { LAMPORTS_PER_SOL } from "../src/utils/constants";
 import { stubInstantTimers } from "./helpers/timers";
+import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
 // Retry/backoff/poll sleeps are not under test here; run them instantly.
 let instantTimers: ReturnType<typeof stubInstantTimers>;
@@ -19,12 +20,16 @@ class ConnConfirmOk implements Partial<Connection> {
   calls = 0;
   async getSignatureStatuses(_sig: string[]) {
     this.calls += 1;
+    if (this.calls > 1) throw new Error("Unexpected second confirmed-status lookup");
     return { value: [{ confirmationStatus: "confirmed" }] } as any;
   }
 }
 
 class ConnConfirmErr implements Partial<Connection> {
+  calls = 0;
   async getSignatureStatuses(_sig: string[]) {
+    this.calls += 1;
+    if (this.calls > 1) throw new Error("Unexpected second failed-status lookup");
     return {
       value: [{ err: { Custom: 1 }, confirmationStatus: "processed" }],
     } as any;
@@ -83,24 +88,43 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     expect(sig).toBe("ABCDEF12");
   });
 
-  test("confirmTransaction retries on 429 then succeeds", async () => {
-    let calls = 0;
-    const conn: any = {
-      getSignatureStatuses: async () => {
-        calls += 1;
-        if (calls === 1) throw new Error("429 Too Many Requests");
-        return { value: [{ confirmationStatus: "confirmed" }] };
-      },
-      getBlockHeight: async () => 1,
-    };
-    const wm = WalletManager.createForTest(MNEMONIC, {
-      connection: conn,
-      fetch: globalThis.fetch as any,
-      timeNow: () => Date.now(),
-    });
-    await wm.confirmTransaction("FAKESIG");
-    expect(calls).toBeGreaterThanOrEqual(2);
-  });
+  test.each(["429 Too Many Requests", "read timeout"])(
+    "retries '%s' once after two slots",
+    async (message) => {
+      let calls = 0;
+      const conn = {
+        getSignatureStatuses: async () => {
+          calls += 1;
+          if (calls === 1) throw new Error(message);
+          if (calls > 2) throw new Error("Unexpected third retry-status lookup");
+          return { value: [{ confirmationStatus: "confirmed" }] };
+        },
+        getBlockHeight: async () => 1,
+      };
+      const wm = WalletManager.createForTest(MNEMONIC, {
+        connection: conn as unknown as Connection,
+      });
+      const clock = useWalletConfirmationClock(wm);
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      const log = spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await wm.confirmTransaction("FAKESIG");
+        expect(calls).toBe(2);
+        expect(clock.delays).toEqual([800]);
+        expect(clock.elapsed()).toBe(800);
+        expect(warn.mock.calls).toEqual([
+          ["⚠️ Network issue checking FAKESIG (poll 1, 0ms), retrying with longer delay"],
+        ]);
+        expect(log.mock.calls.at(-1)).toEqual([
+          "✅ Transaction FAKESIG confirmed in 800ms (2 polls, history=not-used, firstStatus=800ms, networkRetries=1)",
+        ]);
+      } finally {
+        warn.mockRestore();
+        log.mockRestore();
+        clock.restore();
+      }
+    },
+  );
 
   test("confirmTransaction throws when blockhash expires", async () => {
     const conn: any = {
@@ -119,7 +143,15 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       recordedAt: Date.now() - 10_000,
     });
 
-    await expect(wm.confirmTransaction("EXPIREME")).rejects.toThrow(/expired before confirmation/);
+    const clock = useWalletConfirmationClock(wm);
+    try {
+      await expect(wm.confirmTransaction("EXPIREME")).rejects.toThrow(
+        /expired before confirmation/,
+      );
+      expect(clock.elapsed()).toBe(1_200);
+    } finally {
+      clock.restore();
+    }
   });
 
   test("probeTransactionAfterTimeout accepts versioned transactions", async () => {
@@ -216,13 +248,16 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       recordedAt: Date.now() - 5,
     });
 
+    const clock = useWalletConfirmationClock(wm);
     try {
       await wm.confirmTransaction("TIMEOUT_SIG");
     } finally {
+      clock.restore();
       console.log = originalLog;
     }
 
-    expect(statusCalls).toBeGreaterThan(0);
+    expect(statusCalls).toBe(5); // Four in-window polls and one final lookup at 20ms.
+    expect(clock.delays).toEqual([5, 5, 5, 5]);
     expect(probeCalls).toBe(1);
     expect((wm as any).pendingSignatures.has("TIMEOUT_SIG")).toBe(false);
     expect(logs.some((entry) => entry.includes("Post-timeout probe recovered"))).toBe(true);
@@ -264,11 +299,13 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       errors.push(args.map((item) => String(item)).join(" "));
     };
 
+    const clock = useWalletConfirmationClock(wm);
     try {
       await expect(wm.confirmTransaction("MISSING_SIG")).rejects.toThrow(
         /Transaction confirmation timeout/,
       );
     } finally {
+      clock.restore();
       console.error = originalError;
       console.warn = originalWarn;
     }

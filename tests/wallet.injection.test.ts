@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { WalletManager } from "../src/utils/wallet";
 import { Keypair, PublicKey } from "#solana";
 import {
@@ -185,6 +185,54 @@ describe("WalletManager dependency injection", () => {
     expect(a.blockhash).toBe("BH123");
     expect(b.blockhash).toBe("BH123");
     expect((conn as any).calls.getLatestBlockhash).toBe(1);
+  });
+
+  test("uses RPC mint decimals instead of caching an invalid local scale", async () => {
+    const conn = makeMockConnection();
+    const mint = "11111111111111111111111111111111";
+    conn.setDecimals(mint, 9);
+    const wallet = WalletManager.createForTest("test mnemonic", {
+      connection: conn,
+      fetch: async () => Response.json([]),
+      tokenMetadataResolver: async () => ({ decimals: -1, symbol: "UNUSABLE" }),
+    });
+
+    expect(await wallet.getTokenMetadata(mint)).toEqual({ decimals: 9 });
+    expect(await wallet.getTokenMetadata(mint)).toEqual({ decimals: 9 });
+  });
+
+  test("caches valid resolver metadata by mint through the five-minute window", async () => {
+    const mintA = "11111111111111111111111111111111";
+    const mintB = "So11111111111111111111111111111111111111112";
+    const resolved: string[] = [];
+    const start = 1_800_000_000_000;
+    let now = start;
+    let symbol = "OLD";
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const wallet = WalletManager.createForTest("test mnemonic", {
+        connection: makeMockConnection(),
+        fetch: async () => {
+          throw new Error("Cached local metadata must not use HTTP");
+        },
+        tokenMetadataResolver: async (mint) => {
+          resolved.push(mint);
+          return mint === mintA ? { decimals: 0, symbol } : { decimals: 9, symbol: "OTHER" };
+        },
+      });
+
+      expect(await wallet.getTokenMetadata(mintA)).toEqual({ decimals: 0, symbol: "OLD" });
+      expect(await wallet.getTokenMetadata(mintB)).toEqual({ decimals: 9, symbol: "OTHER" });
+      symbol = "NEW";
+      now = start + 299_999;
+      expect(await wallet.getTokenMetadata(mintA)).toEqual({ decimals: 0, symbol: "OLD" });
+      now += 1;
+      expect(await wallet.getTokenMetadata(mintA)).toEqual({ decimals: 0, symbol: "NEW" });
+      expect(await wallet.getTokenMetadata(mintA)).toEqual({ decimals: 0, symbol: "NEW" });
+      expect(resolved).toEqual([mintA, mintB, mintA]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("getFullTokenMetadata falls back to Jupiter and reads decimals via RPC", async () => {

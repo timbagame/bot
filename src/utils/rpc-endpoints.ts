@@ -1,3 +1,4 @@
+import { stringifyErrorDetail } from "./errors/parser";
 import { boundedRpc, foregroundRpc } from "./rpc-request-budget";
 import { Connection, type Commitment } from "#solana";
 
@@ -55,7 +56,7 @@ const TRANSIENT_ERROR_TOKENS = [
 export function redactRpcEndpoint(endpoint: string): string {
   try {
     const url = new URL(endpoint);
-    const hasSecretParts = url.pathname.replace(/\/+$/, "").length > 0 || url.search.length > 0;
+    const hasSecretParts = /[^/]/.test(url.pathname) || url.search.length > 0;
     return hasSecretParts ? `${url.origin}/…` : url.origin;
   } catch {
     return "<invalid RPC URL>";
@@ -81,7 +82,9 @@ export function isRetryableRpcError(error: unknown, seen = new Set<unknown>()): 
     return true;
   }
 
-  const message = error instanceof Error ? error.message : String(error);
+  const message: unknown = error instanceof Error ? error.message : stringifyErrorDetail(error);
+  // A malformed message must not authorize a repeat request.
+  if (typeof message !== "string") return false;
   const normalized = message.toLowerCase();
   return TRANSIENT_ERROR_TOKENS.some((token) => normalized.includes(token));
 }
@@ -262,7 +265,7 @@ export class RpcEndpointManager {
     const total = this.endpoints.length;
     const startIndex = this.activeIndex;
 
-    for (let offset = 0; offset < total; offset++) {
+    for (const offset of this.endpoints.keys()) {
       if (isRead && Date.now() >= deadline) break;
       const index = (startIndex + offset) % total;
       const connection = this.ensureConnection(index);
@@ -281,20 +284,21 @@ export class RpcEndpointManager {
         return awaited;
       } catch (error) {
         lastError = error;
-        const methodName = typeof prop === "symbol" ? prop.toString() : prop;
+        // String() also names a symbol, which a template literal would reject.
+        const methodName = String(prop);
         const endpoint = this.endpoints[index];
-
+        // Stryker disable next-line StringLiteral: index is always inside the endpoint list.
         const safeEndpoint = endpoint ? redactRpcEndpoint(endpoint) : "unknown endpoint";
 
         if (isRead && isRetryableRpcError(error) && offset === total - 1) break;
         if (!isRetryableRpcError(error)) {
           // The request itself was rejected (for example a skipped slot). The
           // caller receives the error, so a one-line note is enough here.
-          const message = error instanceof Error ? error.message : String(error);
+          const message = stringifyErrorDetail(error instanceof Error ? error.message : error);
           this.logger?.warn?.(`RPC call ${methodName} rejected by ${safeEndpoint}: ${message}`);
           throw error;
         }
-        if (total === 1 || offset === total - 1) {
+        if (offset === total - 1) {
           this.logger?.error?.(
             `RPC call ${methodName} failed on ${safeEndpoint} without fallback:`,
             error,
@@ -362,21 +366,18 @@ export function parseRpcEndpointList(
   options: { fallback?: string | string[] } = {},
 ): string[] {
   const { fallback } = options;
-  const fallbackList =
-    typeof fallback === "string"
-      ? [fallback]
-      : Array.isArray(fallback)
-        ? fallback.filter((item) => item && item.trim().length > 0)
-        : [];
+  const fallbackList = (
+    typeof fallback === "string" ? [fallback] : Array.isArray(fallback) ? fallback : []
+  ).filter((item) => item && item.trim().length > 0);
 
-  if (!value || value.trim().length === 0) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
     if (fallbackList.length === 0) {
       throw new Error("SOLANA_NETWORK is required");
     }
     return fallbackList;
   }
 
-  const trimmed = value.trim();
   let parsed: unknown;
 
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -387,16 +388,9 @@ export function parseRpcEndpointList(
     }
   }
 
-  let endpoints: string[];
-  if (Array.isArray(parsed)) {
-    endpoints = parsed.map((item) => String(item ?? ""));
-  } else {
-    endpoints = trimmed
-      .split(",")
-      .map((segment) => segment.trim())
-      .filter((segment) => segment.length > 0);
-  }
-
+  const endpoints = Array.isArray(parsed)
+    ? parsed.map((item) => String(item ?? ""))
+    : trimmed.split(",");
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const endpoint of endpoints) {

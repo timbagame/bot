@@ -38,6 +38,43 @@ describe("protected secrets", () => {
     ).toBe("token");
   });
 
+  test("uses a configured mnemonic file before the development environment value", () => {
+    const file = secretFile(`  ${mnemonic}\n`);
+    expect(loadWalletMnemonic({ MNEMONIC_FILE: ` ${file} `, MNEMONIC: "invalid" })).toBe(mnemonic);
+    expect(loadWalletMnemonic({ MNEMONIC_FILE: " \t ", MNEMONIC: ` \n${mnemonic}  ` })).toBe(
+      mnemonic,
+    );
+    expect(loadWalletMnemonic({ MNEMONIC: mnemonic })).toBe(mnemonic);
+    expect(() => loadWalletMnemonic({})).toThrow("MNEMONIC_FILE is required");
+    expect(() => loadWalletMnemonic({ MNEMONIC_FILE: secretFile("") })).toThrow(
+      "Wallet mnemonic file has an invalid size",
+    );
+    expect(() =>
+      loadWalletMnemonic({ MNEMONIC_FILE: `${file}.missing`, MNEMONIC: mnemonic }),
+    ).toThrow(/ENOENT/);
+  });
+
+  test("uses a configured oracle token file and only falls back when no path was supplied", () => {
+    const file = secretFile("file-token\n");
+    expect(
+      loadOracleApiToken({ ORACLE_API_TOKEN_FILE: ` ${file} `, ORACLE_API_TOKEN: "env-token" }),
+    ).toBe("file-token");
+    expect(
+      loadOracleApiToken({ ORACLE_API_TOKEN_FILE: " \t ", ORACLE_API_TOKEN: " env-token  " }),
+    ).toBe("env-token");
+    expect(loadOracleApiToken({ ORACLE_API_TOKEN: " \t " })).toBeUndefined();
+    expect(loadOracleApiToken({})).toBeUndefined();
+    expect(() => loadOracleApiToken({ ORACLE_API_TOKEN_FILE: secretFile("") })).toThrow(
+      "Oracle API token file has an invalid size",
+    );
+    expect(() =>
+      loadOracleApiToken({
+        ORACLE_API_TOKEN_FILE: `${file}.missing`,
+        ORACLE_API_TOKEN: "env-token",
+      }),
+    ).toThrow(/ENOENT/);
+  });
+
   test("rejects group-readable files", () => {
     const file = secretFile("token");
     chmodSync(file, 0o640);
@@ -57,7 +94,12 @@ describe("protected secrets", () => {
     const target = secretFile("token");
     const link = `${target}-link`;
     symlinkSync(target, link);
-    expect(() => readProtectedSecretFile(link, "Secret")).toThrow("not a symlink");
+    expect(() => readProtectedSecretFile(link, "Secret")).toThrow(
+      expect.objectContaining({
+        message: "Secret must be a regular file, not a symlink",
+        cause: expect.objectContaining({ code: "ELOOP" }),
+      }),
+    );
   });
 
   test("rejects invalid BIP-39 mnemonics", () => {
@@ -126,6 +168,26 @@ describe("protected secrets", () => {
   test("rejects directories", () => {
     const file = secretFile("token");
     expect(() => readProtectedSecretFile(join(file, ".."), "Secret")).toThrow("regular file");
+  });
+
+  test("rejects a non-regular file descriptor before attempting to read it", () => {
+    const file = secretFile("test-token");
+    const original = fs.fstatSync;
+    const fstat = spyOn(fs, "fstatSync").mockImplementationOnce(((fd: number) => {
+      const result = original(fd);
+      Object.defineProperty(result, "isFile", { value: () => false });
+      return result;
+    }) as typeof fs.fstatSync);
+    const read = spyOn(fs, "readSync");
+    try {
+      expect(() => readProtectedSecretFile(file, "Secret")).toThrow(
+        "Secret must be a regular file",
+      );
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+      fstat.mockRestore();
+    }
   });
 
   test("validates the opened file even if its path becomes a protected replacement", () => {
@@ -208,8 +270,38 @@ describe("protected secrets", () => {
       writeFileSync(file, "x".repeat(4097));
       return stats;
     }) as typeof fs.fstatSync);
+    const read = spyOn(fs, "readSync");
     try {
       expect(() => readProtectedSecretFile(file, "Secret")).toThrow("invalid size");
+      expect(read.mock.calls.length).toBeGreaterThan(0);
+      const calls: ReadonlyArray<ReadonlyArray<unknown>> = read.mock.calls;
+      expect(calls.every((call) => typeof call[3] === "number" && call[3] > 0)).toBe(true);
+    } finally {
+      read.mockRestore();
+      hook.mockRestore();
+    }
+  });
+
+  test.each([7, 4096])("reads %i bytes one at a time and probes for EOF only once", (size) => {
+    const secret = "x".repeat(size);
+    const file = secretFile(secret);
+    const read = fs.readSync;
+    let eofReads = 0;
+    const hook = spyOn(fs, "readSync").mockImplementation(((
+      fd: number,
+      buffer: NodeJS.ArrayBufferView,
+      offset: number,
+      length: number,
+      position: number | bigint | null,
+    ) => {
+      const bytesRead = read(fd, buffer, offset, Math.min(length, 1), position);
+      if (bytesRead === 0 && ++eofReads > 1) throw new Error("Unexpected read after EOF");
+      return bytesRead;
+    }) as typeof fs.readSync);
+    try {
+      expect(readProtectedSecretFile(file, "Secret")).toBe(secret);
+      expect(eofReads).toBe(1);
+      expect(hook).toHaveBeenCalledTimes(size + 1);
     } finally {
       hook.mockRestore();
     }

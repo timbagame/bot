@@ -10,23 +10,18 @@ export function buyAlertCallbackData(mint: string): string {
 }
 
 function normalizeMint(mint: string): string | null {
-  const trimmed = mint.trim();
-  if (!trimmed) {
-    return null;
-  }
   try {
-    return new PublicKey(trimmed).toBase58();
+    return new PublicKey(mint.trim()).toBase58();
   } catch {
     return null;
   }
 }
 
 export function parseBuyAlertMint(callbackData: string | undefined): string | null {
-  const raw = String(callbackData ?? "");
-  if (!raw.startsWith(BUY_ALERT_CALLBACK_PREFIX)) {
+  if (!callbackData?.startsWith(BUY_ALERT_CALLBACK_PREFIX)) {
     return null;
   }
-  return normalizeMint(raw.slice(BUY_ALERT_CALLBACK_PREFIX.length));
+  return normalizeMint(callbackData.slice(BUY_ALERT_CALLBACK_PREFIX.length));
 }
 
 export function buyAlertStartPayload(mint: string): string {
@@ -34,32 +29,28 @@ export function buyAlertStartPayload(mint: string): string {
 }
 
 export function parseBuyAlertStartPayload(payload: string | undefined): string | null {
-  const raw = String(payload ?? "").trim();
-  if (!raw.startsWith(BUY_ALERT_START_PREFIX)) {
+  const raw = payload?.trim();
+  if (!raw?.startsWith(BUY_ALERT_START_PREFIX)) {
     return null;
   }
   return normalizeMint(raw.slice(BUY_ALERT_START_PREFIX.length));
 }
 
 export function parseBuyAlertStartText(text: string | undefined): string | null {
-  const match = String(text ?? "").match(/^\/start(?:@\w+)?\s+(\S+)/i);
+  const match = text?.match(/^\/start(?:@\w+)?\s+(\S+)/i);
   if (!match?.[1]) {
     return null;
   }
   return parseBuyAlertStartPayload(match[1]);
 }
 
-export function buyAlertDeepLinkUrl(botUsername: string, mint: string): string {
-  const username = botUsername.trim().replace(/^@+/, "");
-  return `https://t.me/${username}?start=${buyAlertStartPayload(mint)}`;
+export function buyAlertDeepLinkUrl(botUsername: string, mint: string): string | null {
+  const username = /^@*([a-z0-9_]+)$/i.exec(botUsername.trim())?.[1];
+  return username ? `https://t.me/${username}?start=${buyAlertStartPayload(mint)}` : null;
 }
 
 export function buyAlertButtonLabel(ticker: string | undefined): string {
-  const symbol = ticker?.trim().replace(/\s+/g, "") || "TOKEN";
-  const label = `BUY ${symbol.toUpperCase()}`;
-  if (label.length <= BUY_ALERT_BUTTON_MAX) {
-    return label;
-  }
+  const symbol = ticker?.replace(/\s/g, "") || "TOKEN";
   return `BUY ${symbol.toUpperCase().slice(0, BUY_ALERT_BUTTON_MAX - 4)}`;
 }
 
@@ -69,9 +60,9 @@ export function createBuyAlertKeyboard(
   botUsername?: string,
 ): InlineKeyboard {
   const label = buyAlertButtonLabel(ticker);
-  const username = botUsername?.trim();
-  if (username) {
-    return new InlineKeyboard().url(label, buyAlertDeepLinkUrl(username, mint));
+  const url = botUsername ? buyAlertDeepLinkUrl(botUsername, mint) : null;
+  if (url) {
+    return new InlineKeyboard().url(label, url);
   }
   return new InlineKeyboard().text(label, buyAlertCallbackData(mint));
 }

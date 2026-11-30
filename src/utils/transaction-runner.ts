@@ -1,9 +1,10 @@
-import type { WalletManager } from "./wallet";
+import { TransactionOutcomeUnknownError, type WalletManager } from "./wallet";
 import { TRANSACTION_RESUBMIT_ATTEMPTS } from "./constants";
+import { stringifyErrorDetail } from "./errors/parser";
 
 const CONFIRMATION_RETRY_DELAYS_MS = [2000, 4000, 8000, 12000, 16000, 20000];
 
-const isTestEnv = () => (process.env.NODE_ENV ?? "").toLowerCase() === "test";
+const isTestEnv = () => process.env.NODE_ENV?.toLowerCase() === "test";
 
 export const getConfirmationRetryDelays = (): number[] => {
   if (isTestEnv()) {
@@ -13,14 +14,13 @@ export const getConfirmationRetryDelays = (): number[] => {
 };
 
 type ErrorWithCause = Error & { cause?: unknown };
-type ErrorWithLastSignature = Error & { lastSignature?: string };
 type TimeoutErrorWithRecovery = ErrorWithCause & { recoveryErrors?: Error[] };
 
-const hasLastSignature = (error: unknown): error is ErrorWithLastSignature =>
+const hasLastSignature = (error: unknown): error is { lastSignature: string } =>
   typeof error === "object" &&
   error !== null &&
   "lastSignature" in error &&
-  typeof (error as { lastSignature?: unknown }).lastSignature === "string";
+  typeof error.lastSignature === "string";
 
 export type TransactionProbe = {
   label: string;
@@ -121,23 +121,26 @@ export const confirmTransactionWithRecovery = async (
     await wallet.confirmTransaction(currentSignature);
     logDebug(`✅ ${operationLabel} transaction confirmed: ${currentSignature}`);
     return currentSignature;
-  } catch (confirmError: any) {
+  } catch (confirmError) {
+    const detail = (confirmError as { message?: unknown } | null | undefined)?.message;
     console.warn(
-      `⚠️ ${operationLabel} confirmation failed: ${confirmError?.message ?? confirmError}`,
+      `⚠️ ${operationLabel} confirmation failed: ${stringifyErrorDetail(detail ?? confirmError)}`,
     );
 
-    const normalizedMessage = confirmError?.message?.toLowerCase?.() ?? "";
-    const isTimeout =
-      normalizedMessage.includes("timeout") ||
-      normalizedMessage.includes("timed out") ||
-      normalizedMessage.includes("not confirmed");
-    const isExpiration =
-      normalizedMessage.includes("expired before confirmation") ||
-      normalizedMessage.includes("last valid block height");
+    const normalizedMessage = typeof detail === "string" ? detail.toLowerCase() : undefined;
+    const outcomeUnknown = confirmError instanceof TransactionOutcomeUnknownError;
+    const shouldRecover =
+      outcomeUnknown ||
+      normalizedMessage?.includes("timeout") ||
+      normalizedMessage?.includes("timed out") ||
+      normalizedMessage?.includes("not confirmed") ||
+      normalizedMessage?.includes("expired before confirmation") ||
+      normalizedMessage?.includes("last valid block height");
 
     let lastRecoveryError: Error | undefined;
+    let recoveryFailure = confirmError;
 
-    if ((isTimeout || isExpiration) && resubmit) {
+    if (shouldRecover && !outcomeUnknown && resubmit) {
       for (let attempt = 0; attempt < TRANSACTION_RESUBMIT_ATTEMPTS; attempt++) {
         const attemptLabel = `${attempt + 1}/${TRANSACTION_RESUBMIT_ATTEMPTS}`;
         try {
@@ -163,52 +166,58 @@ export const confirmTransactionWithRecovery = async (
           return currentSignature;
         } catch (resubmitError) {
           const normalizedError =
-            resubmitError instanceof Error ? resubmitError : new Error(String(resubmitError));
-          const latestSignature = hasLastSignature(normalizedError)
-            ? normalizedError.lastSignature
+            resubmitError instanceof Error
+              ? resubmitError
+              : new Error(stringifyErrorDetail(resubmitError));
+          const latestSignature = hasLastSignature(resubmitError)
+            ? resubmitError.lastSignature
             : undefined;
           if (latestSignature) {
             currentSignature = latestSignature;
           }
 
-          lastRecoveryError = normalizedError;
           console.error(
             `❌ ${operationLabel} resubmission ${attemptLabel} failed`,
             normalizedError,
           );
+          if (resubmitError instanceof TransactionOutcomeUnknownError) {
+            currentSignature = resubmitError.signature;
+            recoveryFailure = resubmitError;
+            break;
+          }
+          lastRecoveryError = normalizedError;
         }
       }
     }
 
-    if (isTimeout || isExpiration) {
-      const retryPlan = retryDelays.length > 0 ? retryDelays : [];
+    if (shouldRecover) {
       const recoveryErrors: Error[] = lastRecoveryError ? [lastRecoveryError] : [];
 
-      for (let attempt = 0; attempt < retryPlan.length; attempt++) {
-        const delay = retryPlan[attempt] ?? 0;
-        const attemptLabel = `${attempt + 1}/${retryPlan.length}`;
+      for (const [attempt, retryDelay] of retryDelays.entries()) {
+        const delay = retryDelay ?? 0;
+        const attemptLabel = `${attempt + 1}/${retryDelays.length}`;
         logDebug(`🔄 ${operationLabel} confirmation retry ${attemptLabel} after ${delay}ms`);
         await sleep(delay);
 
-        if (probes.length > 0) {
-          for (const probe of probes) {
-            try {
-              const ok = await probe.check();
-              if (ok) {
-                logDebug(
-                  `✅ ${operationLabel} transaction confirmed via probe "${probe.label}" on retry ${attemptLabel}`,
-                );
-                return currentSignature;
-              }
-            } catch (probeError) {
-              const normalizedProbeError =
-                probeError instanceof Error ? probeError : new Error(String(probeError));
-              console.error(
-                `❌ Probe "${probe.label}" failed during ${operationLabel} retry ${attemptLabel}`,
-                normalizedProbeError,
+        for (const probe of probes) {
+          try {
+            const ok = await probe.check();
+            if (ok) {
+              logDebug(
+                `✅ ${operationLabel} transaction confirmed via probe "${probe.label}" on retry ${attemptLabel}`,
               );
-              throw normalizedProbeError;
+              return currentSignature;
             }
+          } catch (probeError) {
+            const normalizedProbeError =
+              probeError instanceof Error
+                ? probeError
+                : new Error(stringifyErrorDetail(probeError));
+            console.error(
+              `❌ Probe "${probe.label}" failed during ${operationLabel} retry ${attemptLabel}`,
+              normalizedProbeError,
+            );
+            throw normalizedProbeError;
           }
         }
 
@@ -233,8 +242,7 @@ export const confirmTransactionWithRecovery = async (
           const normalizedError =
             statusProbeError instanceof Error
               ? statusProbeError
-              : new Error(String(statusProbeError));
-          recoveryErrors.push(normalizedError);
+              : new Error(stringifyErrorDetail(statusProbeError));
           console.error(
             `❌ Failed to verify transaction status during ${operationLabel} retry ${attemptLabel}`,
             normalizedError,
@@ -244,7 +252,9 @@ export const confirmTransactionWithRecovery = async (
       }
 
       const timeoutError: TimeoutErrorWithRecovery =
-        confirmError instanceof Error ? confirmError : new Error(String(confirmError));
+        recoveryFailure instanceof Error
+          ? recoveryFailure
+          : new Error(stringifyErrorDetail(recoveryFailure));
       if (recoveryErrors.length > 0) {
         timeoutError.recoveryErrors = recoveryErrors;
       }
@@ -255,7 +265,7 @@ export const confirmTransactionWithRecovery = async (
       }
 
       console.warn(
-        `⚠️ ${operationLabel} confirmation timed out after ${retryPlan.length} retries for ${currentSignature}`,
+        `⚠️ ${operationLabel} confirmation timed out after ${retryDelays.length} retries for ${currentSignature}`,
       );
       throw timeoutError;
     }

@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey, SolanaJSONRPCError } from "#solana";
-import { AccountLayout, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
+import {
+  AccountLayout,
+  getAssociatedTokenAddress,
+  TOKEN_2022_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+} from "#token";
 import {
   WalletManager,
   type WalletTokenBalance,
   type WalletTokenCensus,
 } from "../src/utils/wallet";
+import { fake, itemAt } from "./helpers/fakes";
+import { stubInstantTimers } from "./helpers/timers";
 
 const MNEMONIC = process.env.MNEMONIC!;
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -35,6 +42,12 @@ const walletWith = (connection: Record<string, unknown>, deps: Record<string, un
   });
 
 const newMint = async () => (await Keypair.generate()).publicKey.toBase58();
+const fixtureMints = (count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const bytes = new Uint8Array(32);
+    bytes[0] = index + 1;
+    return new PublicKey(bytes);
+  });
 
 const knownToken = (mint: string, ticker: string, decimals = 6) => ({
   token_mint: mint,
@@ -209,6 +222,42 @@ describe("getTokenBalance", () => {
     expect(messages(warnSpy)).toContain(`⚠️ Unsupported token mint detected: ${USDC}`);
   });
 
+  test("rechecks a missing mint after the wallet cache window and reads the new balance", async () => {
+    const startedAt = 1_000_000;
+    let now = startedAt;
+    let mintReads = 0;
+    const mint = new PublicKey(USDC);
+    const data = Buffer.alloc(AccountLayout.span);
+    const wallet = walletWith(
+      {
+        getAccountInfo: async (key: PublicKey) => {
+          if (key.equals(mint)) {
+            mintReads += 1;
+            return mintReads === 1 ? null : { owner: TOKEN_PROGRAM_ID };
+          }
+          return { owner: TOKEN_PROGRAM_ID, data };
+        },
+      },
+      { timeNow: () => now },
+    );
+    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    AccountLayout.encode({ mint, owner, amount: 12_345n, state: 1 }, data);
+    const timers = stubInstantTimers();
+    try {
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(0);
+      now = startedAt + 19_999;
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(0);
+      expect(mintReads).toBe(1);
+      now += 1;
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(12_345);
+      now += 20_000;
+      expect(await wallet.getTokenBalance(TELEGRAM_ID, USDC)).toBe(12_345);
+      expect(mintReads).toBe(2);
+    } finally {
+      timers.restore();
+    }
+  });
+
   test("gives up on auto-creating the account if the mint disappears meanwhile", async () => {
     const wallet = walletWith({
       getAccountInfo: async (key: PublicKey) =>
@@ -246,6 +295,60 @@ describe("getAllWalletTokenBalances edge cases", () => {
     const censuses: WalletTokenCensus[] = [];
     return { censuses, onCensus: (census: WalletTokenCensus) => censuses.push(census) };
   };
+
+  test("requests at most 100 associated token accounts per RPC call without reordering them", async () => {
+    const mints = fixtureMints(101);
+    const requests: string[][] = [];
+    const wallet = walletWith(
+      baseConnection({
+        getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+          requests.push(keys.map((key) => key.toBase58()));
+          return keys.map(() => null);
+        },
+      }),
+    );
+    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    const addresses = await Promise.all(
+      mints.map(async (mint) => (await getAssociatedTokenAddress(mint, owner)).toBase58()),
+    );
+
+    const balances = await wallet.getAllWalletTokenBalances(
+      TELEGRAM_ID,
+      mints.map((mint, index) => knownToken(mint.toBase58(), `TOKEN${index}`)),
+    );
+
+    expect(balances).toEqual([]);
+    expect(requests).toEqual([addresses.slice(0, 100), addresses.slice(100)]);
+  });
+
+  test("prefetch starts eight unique mints at a time and stops at the 64-mint limit", async () => {
+    const mints = fixtureMints(65).map((mint) => mint.toBase58());
+    const wallet = walletWith(baseConnection());
+    const releaseFirstMint = Promise.withResolvers<void>();
+    const requested: string[] = [];
+    const fetch = spyOn(wallet, "getFullTokenMetadata").mockImplementation(async (mint) => {
+      requested.push(mint);
+      if (mint === mints[0]) await releaseFirstMint.promise;
+      return { decimals: 6 };
+    });
+    const { prefetch } = (
+      wallet as unknown as {
+        createMetadataLoader(): { prefetch(mints: Iterable<string>): Promise<void> };
+      }
+    ).createMetadataLoader();
+
+    try {
+      const run = prefetch([...mints.slice(0, 8), ...mints]);
+      const firstBatch = [...requested];
+      releaseFirstMint.resolve();
+      await run;
+      expect(firstBatch).toEqual(mints.slice(0, 8));
+      expect(requested).toEqual(mints.slice(0, 64));
+    } finally {
+      releaseFirstMint.resolve();
+      fetch.mockRestore();
+    }
+  });
 
   test("a failing token-program persist is logged and the lookup carries on", async () => {
     const tokenDb = {
@@ -313,6 +416,84 @@ describe("getAllWalletTokenBalances edge cases", () => {
       line.includes("Error unpacking token account"),
     );
     expect(errors).toHaveLength(1);
+  });
+
+  test("keeps funded ATA balances when an RPC batch has missing and extra rows", async () => {
+    const mints = fixtureMints(5);
+    const [_missing, first, zero, second, foreign] = mints;
+    if (!first || !zero || !second || !foreign) throw new Error("Missing token fixtures");
+    const requests: string[][] = [];
+    const order: string[] = [];
+    let infoRows: Array<{ owner: PublicKey; data: Buffer; lamports: number } | null> = [];
+    const wallet = walletWith(
+      baseConnection({
+        getMultipleAccountsInfo: async (keys: PublicKey[]) => {
+          requests.push(keys.map((key) => key.toBase58()));
+          return infoRows;
+        },
+      }),
+    );
+    const owner = await wallet.getPublicKey(TELEGRAM_ID);
+    const account = (mint: PublicKey, amount: bigint, programId = TOKEN_PROGRAM_ID) => {
+      const data = Buffer.alloc(AccountLayout.span);
+      AccountLayout.encode({ mint, owner, amount, state: 1 }, data);
+      return { owner: programId, data, lamports: 1 };
+    };
+    infoRows = [
+      null,
+      account(first, 7_500_000n),
+      account(zero, 0n),
+      account(second, 2_500_000n),
+      account(foreign, 1n, TOKEN_2022_PROGRAM_ID),
+      account(first, 1_000_000n),
+    ];
+    const metadata = spyOn(wallet, "getFullTokenMetadata").mockImplementation(async (mint) => {
+      order.push(`metadata ${mint}`);
+      return { decimals: 6, symbol: mint === first.toBase58() ? "FIRST" : "SECOND" };
+    });
+    const format = wallet.formatTokenBalance.bind(wallet);
+    const display = spyOn(wallet, "formatTokenBalance").mockImplementation((raw, decimals) => {
+      order.push(`format ${raw}`);
+      return format(raw, decimals);
+    });
+    const { censuses, onCensus } = collectCensus();
+    try {
+      const balances = await wallet.getAllWalletTokenBalances(
+        TELEGRAM_ID,
+        mints.map((mint) => knownToken(mint.toBase58(), mint.toBase58())),
+        { onCensus },
+      );
+      expect(requests).toEqual([
+        await Promise.all(
+          mints.map(async (mint) => (await getAssociatedTokenAddress(mint, owner)).toBase58()),
+        ),
+      ]);
+      expect(
+        balances.map(({ mint, ticker, rawBalance, formattedBalance }) => [
+          mint,
+          ticker,
+          rawBalance,
+          formattedBalance,
+        ]),
+      ).toEqual([
+        [first.toBase58(), "FIRST", "7500000", "7.5"],
+        [second.toBase58(), "SECOND", "2500000", "2.5"],
+      ]);
+      expect(order).toEqual([
+        `metadata ${first.toBase58()}`,
+        `metadata ${second.toBase58()}`,
+        "format 7500000",
+        "format 2500000",
+      ]);
+      expect(censuses).toEqual([
+        { complete: true, heldMints: [first.toBase58(), second.toBase58()], scannedMints: [] },
+      ]);
+      expect(messages(logSpy)).toContain("📦 Loaded 3 known token accounts via ATA lookups");
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      display.mockRestore();
+      metadata.mockRestore();
+    }
   });
 
   test("discovery skips malformed accounts and keeps zero balances out of the result", async () => {
@@ -465,6 +646,49 @@ describe("getAllWalletTokenBalances edge cases", () => {
       expect(censuses).toEqual([{ complete: false, heldMints: [], scannedMints: [] }]);
       expect(messages(errorSpy)[0]).toContain("Error getting all token balances for");
     });
+  });
+});
+
+describe("token program hints", () => {
+  test("a fresh cached snapshot copies only detected token programs to the known tokens", async () => {
+    const wallet = walletWith({});
+    const mints = fixtureMints(3).map((mint) => mint.toBase58());
+    const detected = itemAt(mints, 0);
+    const missing = itemAt(mints, 1);
+    const snapshot = fake<WalletTokenBalance>({
+      mint: detected,
+      ticker: "DET",
+      balance: 1,
+      decimals: 6,
+      decimalBalance: 1,
+    });
+    wallet.setCachedWalletTokenBalances(TELEGRAM_ID, [snapshot]);
+    wallet["mintProgramCache"].set(detected, {
+      programId: TOKEN_2022_PROGRAM_ID,
+      isToken2022: true,
+    });
+    wallet["mintProgramCache"].set(missing, { missingUntil: Date.now() + 60_000 });
+    // The third mint has no cache entry.
+    const tokens = mints.map((mint) => knownToken(mint, "TOK"));
+
+    expect(await wallet.getAllWalletTokenBalances(TELEGRAM_ID, tokens)).toEqual([snapshot]);
+    expect(tokens.map((token) => token.token_program_id)).toEqual([
+      TOKEN_2022_PROGRAM_ID.toBase58(),
+      TOKEN_PROGRAM_ID.toBase58(),
+      TOKEN_PROGRAM_ID.toBase58(),
+    ]);
+  });
+
+  test("a missing mint marker answers without a clock dependency or an RPC read", async () => {
+    const wallet = walletWith({
+      getAccountInfo: async () => {
+        throw new Error("The missing marker must answer first");
+      },
+    });
+    const mint = itemAt(fixtureMints(1), 0);
+    wallet["mintProgramCache"].set(mint.toBase58(), { missingUntil: Date.now() + 60_000 });
+
+    expect(await wallet["resolveTokenProgram"](mint)).toBeNull();
   });
 });
 

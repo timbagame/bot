@@ -6,12 +6,14 @@ import type { Connection } from "#solana";
 import type { WalletManager } from "../wallet";
 import { LAMPORTS_PER_SOL, CALLBACK_MESSAGE_MAX_LENGTH } from "../constants";
 import { FeeBudgetManager } from "../fee-budget";
+import { trimFixed } from "../format-amount";
 import {
   extractLamportsInfo,
   extractLamportsInfoFromError,
   isTransactionTimeoutError,
   isTransactionExpiredError,
   extractSignature,
+  stringifyUnknownError,
 } from "./parser";
 
 const RENT_INSUFFICIENT_FUNDS_PATTERNS = ["insufficient funds for rent", "rent-exempt"];
@@ -21,7 +23,7 @@ const formatSolAmount = (lamports: number, walletManager?: WalletManager): strin
   // Six decimals keeps the message readable while preserving sub-cent fee precision.
   const roundedUpLamports = Math.ceil(Math.max(lamports, 0) / 1_000) * 1_000;
   const formatted = (roundedUpLamports / LAMPORTS_PER_SOL).toFixed(6);
-  const concise = formatted.replace(/\.?0+$/u, "");
+  const concise = trimFixed(formatted);
 
   if (concise !== "0" || !walletManager) {
     return concise;
@@ -243,7 +245,10 @@ export const parseTransactionError = async (
   walletManager?: WalletManager,
   connection?: Connection,
 ): Promise<string> => {
-  const errorMessage = error instanceof Error ? error.message : String(error);
+  const errorMessage =
+    error instanceof Error && typeof error.message === "string"
+      ? error.message
+      : stringifyUnknownError(error);
   const lowerMessage = errorMessage.toLowerCase();
 
   // Handle transaction timeout errors

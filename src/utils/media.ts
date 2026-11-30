@@ -2,7 +2,13 @@
  * Utility helpers for dealing with Telegram media operations.
  */
 
-import { getErrorDescription, isMessageNotModified } from "./telegram-errors";
+import {
+  getErrorDescription,
+  getRetryAfterSeconds,
+  hasRetryAfterHint,
+  isMessageNotModified,
+} from "./telegram-errors";
+import { MAX_TIMER_DELAY_MS } from "./retry-delay";
 
 const isTooManyRequestsError = (error: any): boolean => {
   if (!error || typeof error !== "object") return false;
@@ -12,30 +18,6 @@ const isTooManyRequestsError = (error: any): boolean => {
 
   const description = getErrorDescription(error);
   return description.toLowerCase().includes("too many requests");
-};
-
-const parseRetryAfterSeconds = (error: any): number => {
-  if (!error || typeof error !== "object") return 1;
-
-  const parameters = (error as any).parameters;
-  const retryAfter =
-    (parameters && typeof parameters.retry_after === "number"
-      ? parameters.retry_after
-      : undefined) ??
-    (typeof (error as any).retry_after === "number" ? (error as any).retry_after : undefined);
-
-  if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
-    return Math.max(0, retryAfter);
-  }
-
-  const description = getErrorDescription(error);
-  const match = description.match(/retry after (\d+)/i);
-  if (match) {
-    // The capture group only matches digits, so the parsed value is always a non-negative integer.
-    return Number.parseInt(match[1]!, 10);
-  }
-
-  return 1;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -52,7 +34,6 @@ type QueuedEditTask<T> = {
 };
 
 type QueuedEditState = {
-  inFlight: boolean;
   pending?: QueuedEditTask<any>;
 };
 
@@ -75,7 +56,6 @@ const runQueuedMediaEdit = async <T>(key: string, task: QueuedEditTask<T>): Prom
     return;
   }
 
-  state.inFlight = false;
   messageMediaEditQueue.delete(key);
 };
 
@@ -85,7 +65,7 @@ export const enqueueMessageMediaEdit = <T>(
 ): Promise<QueuedEditResult<T>> => {
   const state = messageMediaEditQueue.get(key);
   if (!state) {
-    const nextState: QueuedEditState = { inFlight: true };
+    const nextState: QueuedEditState = {};
     messageMediaEditQueue.set(key, nextState);
 
     return new Promise<QueuedEditResult<T>>((resolve, reject) => {
@@ -107,7 +87,8 @@ export const awaitTelegramRetry = async <T>(
   operation: () => Promise<T>,
   options: { maxAttempts?: number } = {},
 ): Promise<T> => {
-  const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+  const requestedAttempts = Math.ceil(Math.max(1, options.maxAttempts ?? 3));
+  const maxAttempts = Number.isSafeInteger(requestedAttempts) ? requestedAttempts : 3;
 
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -117,8 +98,13 @@ export const awaitTelegramRetry = async <T>(
         throw error;
       }
 
-      const delaySeconds = parseRetryAfterSeconds(error);
-      await sleep(delaySeconds * 1000);
+      // Without a delay, wait one second. Do not retry early when the provider's delay is
+      // too large to represent or exceeds the native timer range.
+      const retryAfterSeconds = getRetryAfterSeconds(error);
+      if (retryAfterSeconds === null && hasRetryAfterHint(error)) throw error;
+      const delayMs = (retryAfterSeconds ?? 1) * 1_000;
+      if (delayMs > MAX_TIMER_DELAY_MS) throw error;
+      await sleep(delayMs);
     }
   }
 };

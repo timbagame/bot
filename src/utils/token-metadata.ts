@@ -2,6 +2,7 @@ import { Connection, PublicKey } from "#solana";
 import { fetchJupiterTokenMetadata } from "./jupiter";
 import type { FetchLike } from "../types";
 import { deserializeMetadata } from "@metaplex-foundation/mpl-token-metadata";
+import { isMintDecimals } from "./token-decimals";
 
 export interface TokenMetadataResult {
   decimals: number;
@@ -50,10 +51,9 @@ async function tryMetaplexMetadata(
       return null;
     }
     const metadata = deserializeMetadata(metadataAccount as any);
-    const rawSymbol = (metadata as any).symbol ?? "";
-    const rawName = (metadata as any).name ?? "";
-    const symbol = String(rawSymbol).replace(/\0/g, "").trim();
-    const name = String(rawName).replace(/\0/g, "").trim();
+    // The umi string decoder already removes the null padding, so only spaces remain to trim.
+    const symbol = metadata.symbol.trim();
+    const name = metadata.name.trim();
 
     if (symbol && symbol !== "UNKNOWN") {
       return {
@@ -79,7 +79,7 @@ export async function resolveTokenMetadata({
 }: ResolveTokenMetadataParams): Promise<TokenMetadataResult> {
   let cachedDecimals: number | null = null;
   const ensureDecimals = async (value?: number | null): Promise<number> => {
-    if (typeof value === "number" && Number.isFinite(value)) {
+    if (isMintDecimals(value)) {
       cachedDecimals = value;
       return value;
     }
@@ -91,7 +91,7 @@ export async function resolveTokenMetadata({
     if (getDecimals) {
       try {
         const resolved = await getDecimals();
-        if (typeof resolved === "number" && Number.isFinite(resolved)) {
+        if (isMintDecimals(resolved)) {
           cachedDecimals = resolved;
           return resolved;
         }

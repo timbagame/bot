@@ -6,7 +6,7 @@ import {
   invoiceMatchesSats,
   type FixedFloatOrder,
 } from "./fixedfloat";
-import { DepositStore, type Deposit } from "./store";
+import { DEPOSIT_POLL_INTERVAL_MS, DepositStore, type Deposit } from "./store";
 
 export class LightningDeposits {
   private polling = false;
@@ -47,8 +47,9 @@ export class LightningDeposits {
     const deposit = this.store.get(id);
     if (!deposit || deposit.owner !== owner) throw new Error("Deposit not found.");
     if (!this.store.admit(id, owner)) {
-      if (deposit.state === "quoted" && deposit.created < Date.now() - 60_000)
-        this.store.cancelQuote(id, owner);
+      // admit refuses a quoted row only after it expires, and cancelQuote changes only a
+      // quoted row, so a deposit in any other state stays as it is.
+      this.store.cancelQuote(id, owner);
       return this.store.get(id)!;
     }
     try {
@@ -103,14 +104,16 @@ export class LightningDeposits {
             deposit.id,
             state,
             order,
-            Date.now() + (["emergency", "expired"].includes(state) ? 300_000 : 30_000),
+            Date.now() +
+              (["emergency", "expired"].includes(state) ? 300_000 : DEPOSIT_POLL_INTERVAL_MS),
           );
         } catch {
           this.store.update(
             deposit.id,
             deposit.state,
             undefined,
-            Date.now() + Math.min(300_000, 30_000 * 2 ** Math.min(deposit.attempts, 4)),
+            Date.now() +
+              Math.min(300_000, DEPOSIT_POLL_INTERVAL_MS * 2 ** Math.min(deposit.attempts, 4)),
             deposit.attempts + 1,
           );
         }
@@ -135,22 +138,29 @@ export function hasSettlementTransfer(tx: unknown, destination: string, expected
   ];
   let received = 0n;
   for (const raw of instructions) {
+    // Any other primitive has none of the fields below, so the next check skips it.
+    if (!raw) continue;
     const ix = raw as {
       program?: string;
       programId?: { toString(): string };
       parsed?: { type?: string; info?: { destination?: string; lamports?: number | string } };
     };
+    const parsed = ix.parsed;
+    const info = parsed?.info;
     if (
       ix.program !== "system" ||
       ix.programId?.toString() !== "11111111111111111111111111111111" ||
-      !["transfer", "transferWithSeed"].includes(ix.parsed?.type ?? "") ||
-      ix.parsed?.info?.destination !== destination
+      (parsed?.type !== "transfer" && parsed?.type !== "transferWithSeed") ||
+      info?.destination !== destination
     )
       continue;
-    const lamports = ix.parsed.info.lamports;
-    if (typeof lamports === "number" && Number.isSafeInteger(lamports) && lamports > 0)
-      received += BigInt(lamports);
-    else if (typeof lamports === "string" && /^\d+$/.test(lamports)) received += BigInt(lamports);
+    const lamports = info.lamports;
+    if (typeof lamports === "string") {
+      if (/^\d+$/.test(lamports)) received += BigInt(lamports);
+    } else {
+      const numeric = lamports ?? NaN;
+      if (Number.isSafeInteger(numeric)) received += BigInt(Math.max(0, numeric));
+    }
   }
   return received >= expected;
 }

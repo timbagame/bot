@@ -4,6 +4,9 @@ import { chmodSync } from "node:fs";
 import { resolveDatabaseFilename } from "../../utils/base-database";
 import type { FixedFloatOrder } from "./fixedfloat";
 
+export const DEPOSIT_QUOTE_TTL_MS = 60_000;
+export const DEPOSIT_POLL_INTERVAL_MS = 30_000;
+
 export type Deposit = {
   id: string;
   owner: string;
@@ -25,7 +28,8 @@ export class DepositStore {
   private readonly key: Buffer;
   constructor(secret: string, filename = "lightning.sqlite", recoverCreating = false) {
     const path = resolveDatabaseFilename(filename);
-    this.db = new Database(path, { create: true, strict: true });
+    // Stryker disable next-line ObjectLiteral,BooleanLiteral: All normal queries supply every positional binding; keep strict mode to catch future missing bindings.
+    this.db = new Database(path, { strict: true });
     if (path !== ":memory:") chmodSync(path, 0o600);
     this.key = createHash("sha256").update(`timba-fixedfloat-v1:${secret}`).digest();
     this.db
@@ -92,7 +96,7 @@ export class DepositStore {
   active(owner: string) {
     this.db.run(
       "UPDATE lightning_deposits SET state='expired' WHERE owner=? AND state='quoted' AND created < ?",
-      [owner, Date.now() - 60_000],
+      [owner, Date.now() - DEPOSIT_QUOTE_TTL_MS],
     );
     return this.decode(
       this.db
@@ -121,7 +125,7 @@ export class DepositStore {
     return (
       this.db.run(
         "UPDATE lightning_deposits SET state='creating' WHERE id=? AND owner=? AND state='quoted' AND created>=?",
-        [id, owner, Date.now() - 60_000],
+        [id, owner, Date.now() - DEPOSIT_QUOTE_TTL_MS],
       ).changes === 1
     );
   }
@@ -135,7 +139,7 @@ export class DepositStore {
     id: string,
     state: string,
     order?: FixedFloatOrder,
-    nextPoll = Date.now() + 30_000,
+    nextPoll = Date.now() + DEPOSIT_POLL_INTERVAL_MS,
     attempts = 0,
   ) {
     const changedStatus = order && this.get(id)?.order?.status !== order.status;

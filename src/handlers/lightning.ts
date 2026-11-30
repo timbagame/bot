@@ -16,6 +16,7 @@ import {
   findInputSession,
   getInputSession,
   clearInputSession,
+  clearInputSessionsWhere,
   markInputSessionProcessing,
   clearInputSessionProcessing,
 } from "../utils/user-state";
@@ -150,16 +151,14 @@ export function registerLightningDeposits(
       ctx.from &&
       (ctx.callbackQuery || ctx.message?.text?.startsWith("/"))
     ) {
-      let pending;
-      while (
-        (pending = findInputSession(
-          (_key, session) =>
-            session.type === "deposit_usd" && session.initiatorId === String(ctx.from!.id),
-        ))
-      )
-        clearInputSession(pending.key);
+      const owner = String(ctx.from.id);
+      clearInputSessionsWhere(
+        (_key, session) => session.type === "deposit_usd" && session.initiatorId === owner,
+      );
       const messageId = ctx.callbackQuery?.message?.message_id;
-      if (messageId) store?.detachMessage(String(ctx.from.id), messageId);
+      // With no id, detachMessage would bind NULL, which matches no row, so the test only
+      // saves a query. Its true mutant is equivalent and stays a listed survivor.
+      if (messageId) store?.detachMessage(owner, messageId);
     }
     await next();
   });
@@ -335,12 +334,13 @@ export function registerLightningDeposits(
       pending.session.initiatorId !== String(ctx.from.id)
     )
       return await next();
-    if (!markInputSessionProcessing(pending.key, String(ctx.message.message_id))) return;
+    const lockerId = String(ctx.message.message_id);
+    if (!markInputSessionProcessing(pending.key, lockerId)) return;
     try {
       const accepted = await amount(ctx, ctx.message.text, pending.session.messageId);
-      if (accepted !== false) clearInputSession(pending.key);
+      if (accepted !== false) clearInputSession(pending.key, lockerId);
     } finally {
-      clearInputSessionProcessing(pending.key);
+      clearInputSessionProcessing(pending.key, lockerId);
     }
   });
   bot.callbackQuery(/^ln_(create|status|cancel):([0-9a-f-]{36})$/, async (ctx) => {

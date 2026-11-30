@@ -3,10 +3,8 @@
  * Examples: 10s, 45m, 1h 20m, 3d
  */
 export function formatDuration(seconds: number): string {
-  if (seconds < 0) return "0s";
-
-  // Round to nearest integer for seconds
-  const totalSeconds = Math.round(seconds);
+  // Round to the nearest second and clamp negative durations to zero.
+  const totalSeconds = Math.max(0, Math.round(seconds));
 
   if (totalSeconds < 60) {
     return `${totalSeconds}s`;

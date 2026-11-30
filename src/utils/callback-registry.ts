@@ -1,4 +1,4 @@
-import type { Bot, Context, NextFunction } from "grammy";
+import type { Bot, Context, Filter, NextFunction } from "grammy";
 
 export type CallbackPrefixHandlerOptions = {
   logLabel?: string;
@@ -37,15 +37,15 @@ export const createCallbackPrefixRegistrar = ({
   return (prefix, handler, options = {}) => {
     bot.on(
       "callback_query",
-      wrapCallbackHandler(
+      wrapCallbackHandler<Filter<Context, "callback_query">>(
         async (ctx, next) => {
-          const callbackData = ctx.callbackQuery?.data;
+          const callbackData = ctx.callbackQuery.data;
           if (!callbackData?.startsWith(prefix)) {
             return await next();
           }
 
           const payload = callbackData.slice(prefix.length);
-          await handler(ctx, { raw: callbackData, payload }, () => next());
+          await handler(ctx, { raw: callbackData, payload }, next);
         },
         {
           action: options.logLabel ?? `${prefix} handler`,

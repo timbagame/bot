@@ -62,6 +62,17 @@ describe("addToken decimals validation", () => {
     });
   });
 
+  test("does not coerce a decimal string reported by a wallet provider", async () => {
+    const getFull = vi.fn(async (_mint: string) => full({ decimals: "6" }));
+    const getToken = vi.fn(async (_mint: string) => ({ decimals: 0 }));
+    const tm = makeManager({ getFullTokenMetadata: getFull, getTokenMetadata: getToken });
+
+    expect(await tm.autoDiscoverTokenInfo(UNKNOWN_MINT)).toEqual({ ticker: "DISC", decimals: 0 });
+    expect(getFull.mock.calls).toEqual([[UNKNOWN_MINT]]);
+    expect(getToken.mock.calls).toEqual([[UNKNOWN_MINT]]);
+    expect(tm.getKnownTokenByMint(UNKNOWN_MINT)).toBeNull();
+  });
+
   test("rejects invalid decimals reported by the wallet and logs the failure", async () => {
     const tm = makeManager({ getTokenMetadata: async () => ({ decimals: 40 }) });
 
@@ -81,6 +92,16 @@ describe("autoDiscoverTokenInfo metadata resolution", () => {
     const tm = makeManager({ getFullTokenMetadata: getFull, getTokenMetadata: getToken });
 
     expect(await tm.autoDiscoverTokenInfo(USDC_MINT)).toEqual({ ticker: "USDC", decimals: 6 });
+    expect(getFull).not.toHaveBeenCalled();
+    expect(getToken).not.toHaveBeenCalled();
+  });
+
+  test("labels discovery by wrapped SOL mint as WSOL without querying the wallet", async () => {
+    const getFull = vi.fn(async () => full());
+    const getToken = vi.fn(async () => ({ decimals: 0 }));
+    const tm = makeManager({ getFullTokenMetadata: getFull, getTokenMetadata: getToken });
+
+    expect(await tm.autoDiscoverTokenInfo(WSOL_MINT)).toEqual({ ticker: "WSOL", decimals: 9 });
     expect(getFull).not.toHaveBeenCalled();
     expect(getToken).not.toHaveBeenCalled();
   });
@@ -427,6 +448,71 @@ describe("resolveGameTokenContext", () => {
     });
   });
 
+  test.each(["game", "tip"] as const)(
+    "an explicit USDC %s does not inherit a native SOL default",
+    async (context) => {
+      const tm = TokenManager.getInstance(createWalletStub(), "SOL", "SOL");
+
+      expect(await tm.resolveGameTokenContext(undefined, "USDC", context)).toEqual({
+        success: true,
+        tokenMint: USDC_MINT,
+        tokenTicker: "USDC",
+        decimals: 6,
+        isSol: false,
+        tokenWasSpecified: true,
+        requestedNativeSol: false,
+      });
+      expect(
+        await tm.parseAmount(["/amount", "1.25", "USDC"], 1, undefined, context),
+      ).toMatchObject({
+        success: true,
+        data: {
+          amount: 1_250_000,
+          formattedAmount: "1.25 USDC",
+          tokenMint: USDC_MINT,
+          isSol: false,
+        },
+      });
+    },
+  );
+
+  test.each([
+    ["game", "wrapped", WSOL_MINT, false],
+    ["tip", "native", "SOL", true],
+  ] as const)("an explicit SOL %s uses %s SOL", async (context, _kind, mint, isSol) => {
+    const tm = TokenManager.getInstance(createWalletStub(), "SOL", "SOL");
+
+    expect(await tm.resolveGameTokenContext(undefined, " SOL ", context)).toEqual({
+      success: true,
+      tokenMint: mint,
+      tokenTicker: "SOL",
+      decimals: 9,
+      isSol,
+      tokenWasSpecified: true,
+      requestedNativeSol: true,
+    });
+  });
+
+  test.each([
+    ["sOl", "SOL", "SOL", true],
+    [" \n SoL \t", "SOL", "SOL", true],
+    ["WSOL", WSOL_MINT, "WSOL", false],
+    ["ſOL", WSOL_MINT, "SOL", false],
+  ] as const)(
+    "only the ASCII SOL ticker requests native SOL for a tip with %p",
+    async (input, mint, ticker, native) => {
+      expect(await makeManager().resolveGameTokenContext(undefined, input, "tip")).toEqual({
+        success: true,
+        tokenMint: mint,
+        tokenTicker: ticker,
+        decimals: 9,
+        isSol: native,
+        tokenWasSpecified: true,
+        requestedNativeSol: native,
+      });
+    },
+  );
+
   test("game token support without a chat default follows the contract policy", async () => {
     const tm = makeManager();
     await tm.addToken(UNKNOWN_MINT, "SIDE", 6);
@@ -442,6 +528,31 @@ describe("resolveGameTokenContext", () => {
     expect(supports("anything", true)).toBe(true);
     // A blank mint is only rejected when the Oracle policy does not decide support.
     expect(supports("   ", false)).toBe(contractCapabilities.oracleTokenPolicy);
+  });
+
+  test("the configured game mint remains distinct from a case-different chat mint", async () => {
+    const configured = UNKNOWN_MINT;
+    const chatMint = configured.replace("Token", "token");
+    const chat = 77;
+    const tm = TokenManager.getInstance(createWalletStub(), ` ${configured} `, "BASE");
+    expect(await tm.addToken(configured, "BASE", 7)).toBe(true);
+    expect(await tm.addToken(chatMint, "OTHER", 5)).toBe(true);
+    tm.setChatDefaultToken(chat, chatMint, "OTHER", "123");
+
+    expect(await tm.resolveGameTokenContext(chat, " BASE ", "game")).toMatchObject({
+      success: true,
+      tokenMint: configured,
+      tokenTicker: "BASE",
+      decimals: 7,
+      tokenWasSpecified: true,
+    });
+
+    const other = await tm.resolveGameTokenContext(chat, "OTHER", "game");
+    if (contractCapabilities.oracleTokenPolicy) {
+      expect(other).toMatchObject({ success: true, tokenMint: chatMint, decimals: 5 });
+    } else {
+      expect(other).toEqual({ success: false, error: "unsupported_token", unknownToken: "OTHER" });
+    }
   });
 });
 

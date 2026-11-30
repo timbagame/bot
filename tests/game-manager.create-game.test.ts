@@ -1,3 +1,4 @@
+import { useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
 import { describe, test, expect, vi } from "bun:test";
 import {
   getBase64EncodedWireTransaction,
@@ -19,6 +20,8 @@ import { contractCapabilities } from "../src/utils/contract-idl";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import type { ChallengedPlayer } from "../src/utils/game-database";
 
+useInstantRecoveryBackoff();
+
 const TEST_ORACLE = await Keypair.generate();
 
 async function signGameTransactionAsOracle(txBase64: string): Promise<string> {
@@ -28,8 +31,7 @@ async function signGameTransactionAsOracle(txBase64: string): Promise<string> {
 }
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 function getGameManager(...args: Parameters<typeof GameManager.getInstance>): GameManager {
@@ -803,19 +805,22 @@ describe("GameManager.createGame", () => {
       hexToBuffer: (hex: string) => Buffer.from(hex, "hex"),
     };
 
-    const res = await gm.createGame(
-      "coinflip",
-      {
-        amount: 800_000,
-        tokenMint: WSOL_MINT,
-        tokenTicker: "WSOL",
-        isSol: false,
-        requestedNativeSol: false,
-      },
-      2,
-      2,
-      60,
-      1n,
+    const res = await withinTestDeadline(
+      gm.createGame(
+        "coinflip",
+        {
+          amount: 800_000,
+          tokenMint: WSOL_MINT,
+          tokenTicker: "WSOL",
+          isSol: false,
+          requestedNativeSol: false,
+        },
+        2,
+        2,
+        60,
+        1n,
+      ),
+      "createGame",
     );
 
     expect(res.success).toBe(true);
@@ -1039,20 +1044,23 @@ describe("GameManager.createGame", () => {
       (gm as any).deriveAta = async () => (await Keypair.generate()).publicKey;
       (gm as any).confirmTransactionWithRecovery = async () => "CONFIRMED_SIG";
 
-      const result = await gm.createGame(
-        "coinflip",
-        {
-          amount: 1_000_000,
-          tokenMint: PublicKey.default.toBase58(),
-          tokenTicker: "TIMBA",
-          isSol: false,
-        },
-        2,
-        2,
-        60,
-        1n,
-        undefined,
-        8200,
+      const result = await withinTestDeadline(
+        gm.createGame(
+          "coinflip",
+          {
+            amount: 1_000_000,
+            tokenMint: PublicKey.default.toBase58(),
+            tokenTicker: "TIMBA",
+            isSol: false,
+          },
+          2,
+          2,
+          60,
+          1n,
+          undefined,
+          8200,
+        ),
+        "createGame",
       );
 
       expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);

@@ -41,6 +41,7 @@ import { SwapQuoteCache } from "./swap/quote-cache";
 import { getReferralConfig } from "./token-registry";
 import { SwapService } from "./swap/service";
 import { calculateRouteCosts, DEFAULT_ROUTE_LAMPORTS_PADDING } from "./swap/route-cost";
+import { boundedRpc } from "./rpc-request-budget";
 import {
   DEFAULT_REFERRAL_BASE_FEE_BPS,
   DEFAULT_MAX_EXTRA_FEE_BPS,
@@ -1278,8 +1279,14 @@ export class SwapManager {
     const connection = this.wallet.getConnection?.() ?? this.connection;
     while (Date.now() < deadline) {
       try {
-        const infos = await connection.getMultipleAccountsInfo(addresses, "confirmed");
-        if (infos.every((info) => info !== null)) {
+        const infos = await boundedRpc(
+          () => connection.getMultipleAccountsInfo(addresses, "confirmed"),
+          deadline - Date.now(),
+        );
+        if (
+          infos.length === addresses.length &&
+          addresses.every((_key, index) => infos[index] != null)
+        ) {
           return;
         }
       } catch (error) {

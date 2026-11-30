@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { changedRanges, instrumentRanges, inScope, lived, partRanges } from "./mutants";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  changedRanges,
+  instrumentRanges,
+  inScope,
+  lived,
+  partRanges,
+  readGit,
+  writeMutationOutputs,
+} from "./mutants";
 
 const scope = {
   roots: ["src"],
@@ -8,6 +19,33 @@ const scope = {
 };
 
 describe("mutants", () => {
+  test("keeps each complete report beside its own tally when a second scope is run", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mutants-outputs-"));
+    try {
+      const changed = join(dir, "build", "mutants");
+      const trial = join(dir, "build", "mutants-part");
+      const changedReport = '{"files":{"src/changed.ts":{"mutants":[]}}}\n';
+      const trialReport = '{"files":{"src/trial.ts":{"mutants":[]}}}\n';
+
+      writeMutationOutputs(changed, ["changed fixture"], "3 of 4", changedReport);
+      writeMutationOutputs(trial, ["trial fixture"], "1 of 2", trialReport);
+
+      expect(readFileSync(join(changed, "mutation.json"), "utf8")).toBe(changedReport);
+      expect(readFileSync(join(changed, "lived.txt"), "utf8")).toBe("changed fixture\n");
+      expect(readFileSync(join(changed, "tally.txt"), "utf8")).toBe("3 of 4\n");
+      expect(readFileSync(join(trial, "mutation.json"), "utf8")).toBe(trialReport);
+      expect(readFileSync(join(trial, "lived.txt"), "utf8")).toBe("trial fixture\n");
+      expect(readFileSync(join(trial, "tally.txt"), "utf8")).toBe("1 of 2\n");
+
+      writeMutationOutputs(changed, [], "0 of 0", undefined);
+      expect(existsSync(join(changed, "mutation.json"))).toBe(false);
+      expect(readFileSync(join(changed, "tally.txt"), "utf8")).toBe("0 of 0\n");
+      expect(readFileSync(join(trial, "mutation.json"), "utf8")).toBe(trialReport);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("only source the coverage gate counts is mutated", () => {
     expect(inScope("src/bot.ts", scope)).toBe(true);
     expect(inScope("src/utils/amount.ts", scope)).toBe(true);
@@ -45,6 +83,44 @@ describe("mutants", () => {
       { file: "src/a.ts", from: 11, to: 14 },
       { file: "src/b.ts", from: 1, to: 2 },
     ]);
+  });
+
+  test("reads the last source hunk after more than one MiB of Git output", () => {
+    const repo = mkdtempSync(join(tmpdir(), "mutants-git-"));
+    const git = (...args: string[]) => readGit(args, repo);
+    const commit = (message: string) =>
+      git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        message,
+      );
+    try {
+      git("init", "-q");
+      mkdirSync(join(repo, "src"));
+      const source = join(repo, "src", "last.ts");
+      writeFileSync(source, "export const value = 1;\n");
+      git("add", ".");
+      commit("baseline");
+
+      writeFileSync(join(repo, "bulk-fixture.txt"), `${"test fixture\n".repeat(160_000)}é\n`);
+      writeFileSync(source, "export const value = 2;\n");
+      git("add", ".");
+      commit("large diff");
+
+      const diff = git("diff", "-U0", "--no-color", "HEAD^", "HEAD");
+      expect(Buffer.byteLength(diff, "utf8")).toBeGreaterThan(1_048_576);
+      expect(diff).toContain("+é\n");
+      expect(changedRanges(diff).filter(({ file }) => inScope(file, scope))).toEqual([
+        { file: "src/last.ts", from: 1, to: 1 },
+      ]);
+      expect(() => git("rev-parse", "--verify", "missing-fixture-ref")).toThrow("fatal:");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test("parts cover every line once, as equal as whole lines allow", () => {

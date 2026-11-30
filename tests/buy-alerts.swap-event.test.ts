@@ -109,6 +109,24 @@ test("buyEventFromSwap defaults SOL input to 9 decimals and labels it SOL", () =
   });
 });
 
+test("buyEventFromSwap normalizes the quoted SOL mint, ticker and missing precision", () => {
+  expect(
+    buyEventFromSwap({
+      ...base,
+      inputMint: ` ${WSOL_MINT} `,
+      inputTicker: " SOL ",
+      inputDecimals: Infinity,
+      outputDecimals: -2,
+    }),
+  ).toMatchObject({
+    solAmount: 0.5,
+    inputAmount: 0.5,
+    inputSymbol: "SOL",
+    quoteSymbol: "SOL",
+    tokenAmount: 1000,
+  });
+});
+
 test("buyEventFromSwap defaults unknown token input to raw units without a symbol", () => {
   expect(buyEventFromSwap({ ...base, inputMint: "Other", inputAmountRaw: "42" })).toMatchObject({
     solAmount: null,

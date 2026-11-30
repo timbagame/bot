@@ -88,6 +88,22 @@ describe("interactive setup token resolution", () => {
     });
   });
 
+  test("stores the setup under the fallback chat when Telegram omits chat details", async () => {
+    const { module, sessions } = setup();
+    const { ctx, replies } = commandCtx();
+    delete ctx.chat;
+    delete ctx.message;
+    await module.startInteractiveGameSetup(ctx, 7n, GAME_SETUP_COPY.coinflip);
+    expect(replies).toHaveLength(1);
+    expect(sessions.get("0_90")).toMatchObject({
+      waitingFor: "setup",
+      chatId: 0,
+      messageId: 90,
+      creatorId: "7",
+    });
+    expect([...sessions.keys()]).toEqual(["0_90"]);
+  });
+
   test.each([
     ["an unknown configured token", async () => ({ success: false, unknownToken: "GONE" })],
     ["an unresolved token without a name", async () => ({ success: false })],
@@ -237,6 +253,91 @@ describe("creator callbacks", () => {
 
     expect(answers).toEqual(["❌ Unable to process action"]);
     expect(handler).not.toHaveBeenCalled();
+    expect(logSpy.mock.calls).toEqual([
+      ["🔔 test callback triggered:", "x"],
+      ["👤 Creator: unknown, Current user: 7"],
+    ]);
+    expect(warnSpy.mock.calls).toEqual([["test: unable to resolve creator id from callback"]]);
+  });
+
+  test("denies a different or missing creator with the expected notice", async () => {
+    const { module, answers } = setup();
+    const handler = mock(async () => {});
+    const handle = module.withCreatorSessionContext(
+      { name: "edit", resolveCreatorId: () => "7" },
+      handler,
+    );
+    await handle(callbackCtx(8));
+    const missing = callbackCtx();
+    delete missing.callbackQuery;
+    await handle(missing);
+    expect(answers).toEqual([
+      "🚫 Only the game creator can modify this setup!",
+      "🚫 Only the game creator can modify this setup!",
+    ]);
+    expect(logSpy.mock.calls).toEqual([
+      ["🔔 edit callback triggered:", "x"],
+      ["👤 Creator: 7, Current user: 8"],
+      ["🔔 edit callback triggered:", undefined],
+      ["👤 Creator: 7, Current user: unknown"],
+    ]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["no chat", true, false, "0_90"],
+    ["no callback", false, true, "-10_0"],
+  ] as const)(
+    "preserves the contract minimum with %s",
+    async (_label, omitChat, omitCallback, key) => {
+      const { module, sessions } = setup();
+      const ctx = callbackCtx(7);
+      if (omitChat) delete ctx.chat;
+      if (omitCallback) delete ctx.callbackQuery;
+      sessions.set(key, {
+        tokenMint: TOKEN,
+        tokenTicker: "TKN",
+        tokenDecimals: 6,
+        contractMinimum: 4,
+      });
+      const handle = module.withCreatorContext(
+        { name: "edit", resolveCreatorId: () => "7" },
+        (_ctx, setupCtx) => {
+          expect(setupCtx.updateSession({ waitingFor: "players" })).toMatchObject({
+            tokenTicker: "TKN",
+            contractMinimum: 4,
+          });
+          expect(setupCtx.updateSession({ contractMinimum: 0 })).toMatchObject({
+            contractMinimum: 0,
+          });
+          expect(setupCtx.updateSession({ waitingFor: "confirm" })).toMatchObject({
+            contractMinimum: 0,
+          });
+        },
+      );
+      await handle(ctx);
+      expect([...sessions.keys()]).toEqual([key]);
+      expect(sessions.get(key)).toMatchObject({
+        waitingFor: "confirm",
+        tokenMint: TOKEN,
+        contractMinimum: 0,
+      });
+    },
+  );
+
+  test("uses the fallback message ID on an inline callback", async () => {
+    const { module, sessions } = setup();
+    const ctx = callbackCtx(7);
+    delete ctx.callbackQuery.message;
+    sessions.set("-10_0", { tokenMint: TOKEN });
+    await module.withCreatorContext(
+      { name: "edit", resolveCreatorId: () => "7" },
+      (_ctx, setupCtx) => {
+        expect(setupCtx.session).toMatchObject({ tokenMint: TOKEN });
+        setupCtx.updateSession({ waitingFor: "setup" });
+      },
+    )(ctx);
+    expect(sessions.get("-10_0")).toMatchObject({ tokenMint: TOKEN, waitingFor: "setup" });
   });
 
   test("refuses callbacks when the sender has no usable id", async () => {

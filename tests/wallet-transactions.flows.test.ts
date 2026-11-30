@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
 import {
   bot,
@@ -20,7 +20,11 @@ import {
   wallet,
 } from "./helpers/bot-harness";
 import { WSOL_MINT } from "../src/utils/constants";
-import { clearAllInputSessions, storePendingTransaction } from "../src/utils/user-state";
+import {
+  __test_listInputSessions,
+  clearAllInputSessions,
+  storePendingTransaction,
+} from "../src/utils/user-state";
 
 useBotHarness();
 
@@ -224,6 +228,21 @@ describe("send flow", () => {
     expect(lastText()).toContain("Error processing input");
   });
 
+  test("a quick percentage of a token sends that share of its balance", async () => {
+    await press(`send_amount_${TOKEN_MINT}_50%`, { userId: USER });
+    await replyToPrompt(recipient);
+    await press(confirmButton("confirm_send_"), { userId: USER });
+    expect(transfers.find((entry) => entry.kind === "token")?.args[2]).toBe(1_250_000);
+  });
+
+  test("a typed percentage of a token sends that share of its balance", async () => {
+    await press(`send_amount_${TOKEN_MINT}_CUSTOM`, { userId: USER });
+    await replyToPrompt("50%");
+    await replyToPrompt(recipient);
+    await press(confirmButton("confirm_send_"), { userId: USER });
+    expect(transfers.find((entry) => entry.kind === "token")?.args[2]).toBe(1_250_000);
+  });
+
   test("MAX token sends use the full balance", async () => {
     await press(`send_amount_${TOKEN_MINT}_MAX`, { userId: USER });
     await replyToPrompt(recipient);
@@ -282,9 +301,32 @@ describe("wrap and unwrap flows", () => {
     await press("cmd_wrap", { userId: USER });
     expect(lastText()).toContain("<b>Native SOL:</b> 5");
     expect(lastText()).toContain("<b>WSOL:</b> 2");
-    const data = buttons(lastMessage()).map((button) => button.data);
-    expect(data).toContain("wrap_amount_50%");
-    expect(data).toContain("wrap_custom");
+    expect(buttons(lastMessage())).toEqual([
+      { text: "25%", data: "wrap_amount_25%" },
+      { text: "50%", data: "wrap_amount_50%" },
+      { text: "75%", data: "wrap_amount_75%" },
+      { text: "MAX", data: "wrap_amount_MAX" },
+      { text: "✏️ Custom Amount", data: "wrap_custom" },
+      { text: "← Back to Settings", data: "wallet_settings" },
+    ]);
+  });
+
+  test.each([
+    ["25%", "25%"],
+    ["75%", "75%"],
+    ["MAX", "MAX"],
+    ["1.25", null],
+  ] as const)("shows the correct selection label for wrap amount %s", async (choice, label) => {
+    await press(`wrap_amount_${choice}`, { userId: USER });
+
+    expect(lastText()).toContain("Wrap Confirmation");
+    if (label) {
+      expect(lastText()).toContain(`<b>Selection:</b> ${label} of available SOL`);
+    } else {
+      expect(lastText()).not.toContain("<b>Selection:</b>");
+      expect(confirmButton("confirm_wrap_")).toBe("confirm_wrap_1250000000");
+    }
+    expect(transfers).toEqual([]);
   });
 
   test("quick wrap amounts ask for confirmation and then wrap", async () => {
@@ -310,6 +352,40 @@ describe("wrap and unwrap flows", () => {
     expect(lastText()).toContain("Wrap Failed");
   });
 
+  test.each([
+    ["a trailing unit", "100lamports"],
+    ["a fractional value", "100.1"],
+    ["an exponent", "1e4"],
+    ["an unsafe integer", "9007199254740993"],
+    ["a negative value", "-1"],
+    ["zero", "0"],
+    ["a repeated prefix", "confirm_wrap_100"],
+  ])("rejects a wrap confirmation with %s before moving funds", async (_label, amount) => {
+    const wraps: unknown[][] = [];
+    stub(wallet, "wrapSol", async (...args: unknown[]) => {
+      wraps.push(args);
+      return "fake-wrap";
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(`confirm_wrap_${amount}`, { userId: USER });
+      expect(wraps).toEqual([]);
+      expect(answers().at(-1)).toBe("❌ Wrap failed");
+      expect(lastText()).toContain("❌ Something went wrong");
+      expect(lastText()).not.toContain("Invalid wrap amount");
+      expect(
+        errors.mock.calls.filter(([stage]) => stage === "Error in wrap confirmation:"),
+      ).toEqual([
+        [
+          "Error in wrap confirmation:",
+          expect.objectContaining({ message: "Invalid wrap amount" }),
+        ],
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   test("wrap failures and invalid amounts show an error", async () => {
     stub(wallet, "wrapSol", async () => {
       throw new Error("rpc down");
@@ -327,6 +403,7 @@ describe("wrap and unwrap flows", () => {
   test("custom wrap amounts are entered as a reply", async () => {
     await press("wrap_custom", { userId: USER });
     expect(lastText()).toContain("Custom Wrap Amount");
+    expect(lastText()).toContain("• <code>0.5</code>\n• <code>1.25</code>");
     await replyToPrompt("0.25");
     expect(lastText()).toContain("Wrap Confirmation");
     expect(lastText()).toContain("0.25");
@@ -495,6 +572,20 @@ describe("input handlers guard their sessions", () => {
       reply: (text: string, options?: unknown) => bot.api.sendMessage(USER, text, options),
     }) as any;
 
+  test("cannot create a send confirmation after the selected token is gone", async () => {
+    const currentWallet = { solBalance: 5 * LAMPORTS, tokenBalances: [] };
+    botModule.__test_setWalletCache(BigInt(USER), currentWallet);
+
+    await expect(
+      botModule.__test_handleAddressInput(
+        ctxFor(USER),
+        { initiatorId: String(USER), token: "GONE", amount: "1" },
+        recipient,
+      ),
+    ).rejects.toThrow("Token GONE not found in wallet");
+    expect(lastText()).toBeUndefined();
+  });
+
   test("reject input from someone other than the prompt's owner", async () => {
     await expect(
       botModule.__test_handleAddressInput(
@@ -554,6 +645,47 @@ describe("input handlers guard their sessions", () => {
 });
 
 describe("Telegram failures while showing wallet transaction menus", () => {
+  test.each([
+    ["cmd_withdraw", "❌ Error loading send menu"],
+    ["cmd_wrap", "❌ Error loading wrap menu"],
+    ["cmd_unwrap", "❌ Error loading unwrap menu"],
+  ])("%s reports the failed menu without exposing wallet details", async (data, expectedAck) => {
+    const failure = new Error("private wallet lookup failed");
+    stub(wallet, "getKeyPair", async () => {
+      throw failure;
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(data, { userId: USER });
+
+      expect(answers()).toEqual([expectedAck]);
+      expect(messageCalls()).toEqual([]);
+      expect(transfers).toEqual([]);
+      expect(errors.mock.calls).toContainEqual([`Error in ${data}:`, failure]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("does not open a wrap input session when Telegram cannot show the prompt", async () => {
+    failApiMethod("editMessageText", "Bad Request: chat not found");
+    failApiMethod("sendMessage", "Forbidden: bot was blocked by the user", 403);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press("wrap_custom", { userId: USER });
+
+      expect(answers()).toEqual(["❌ Error processing custom amount"]);
+      expect(__test_listInputSessions()).toEqual([]);
+      expect(transfers).toEqual([]);
+      expect(errors.mock.calls).toContainEqual([
+        "Error in wrap_custom:",
+        expect.objectContaining({ error_code: 403 }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   test("unwrap reports failure when the progress message cannot be shown", async () => {
     const unwraps: unknown[] = [];
     stub(wallet, "unwrapSol", async (...args: unknown[]) => {

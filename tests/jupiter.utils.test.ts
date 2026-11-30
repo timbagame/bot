@@ -21,9 +21,24 @@ describe("jupiter utils", () => {
     ).toContain("EPjF");
   });
 
+  test.each([
+    ["SOL", "So11111111111111111111111111111111111111112"],
+    ["So11111111111111111111111111111111111111112", "So11111111111111111111111111111111111111112"],
+    [
+      "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    ],
+    ["sol", "sol"],
+    ["", ""],
+  ] as const)("maps only the exact native SOL alias %j", (input, expected) => {
+    expect(getJupiterMint(input)).toBe(expected);
+  });
+
   test("isPriceImpactTooHigh compares numeric percent", () => {
     expect(isPriceImpactTooHigh("4.99", 5)).toBe(false);
     expect(isPriceImpactTooHigh("5.01", 5)).toBe(true);
+    expect(isPriceImpactTooHigh("5")).toBe(false);
+    expect(isPriceImpactTooHigh("5.01")).toBe(true);
   });
 
   test("validateSlippage enforces min and max bounds", () => {
@@ -31,6 +46,8 @@ describe("jupiter utils", () => {
     expect(validateSlippage(500).valid).toBe(true);
     expect(validateSlippage(9).valid).toBe(false);
     expect(validateSlippage(501).valid).toBe(false);
+    expect(validateSlippage(9).error).toBe("Slippage too low. Minimum: 0.1%");
+    expect(validateSlippage(501).error).toBe("Slippage too high. Maximum: 5%");
   });
 });
 
@@ -398,6 +415,23 @@ describe("resolveAppliedFeeBps", () => {
       50,
     );
     expect(resolveAppliedFeeBps({})).toBe(null);
+    expect(resolveAppliedFeeBps({ feeBps: 0 })).toBe(0);
+  });
+
+  test.each([12.5, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "does not use an invalid fee rate or substitute a total fee when a platform rate was supplied (%p)",
+    (feeBps) => {
+      expect(resolveAppliedFeeBps({ feeBps })).toBeNull();
+      expect(resolveAppliedFeeBps({ platformFee: { feeBps, amount: "1" } })).toBeNull();
+      expect(resolveAppliedFeeBps({ feeBps: 90, platformFee: { feeBps, amount: "1" } })).toBeNull();
+    },
+  );
+
+  test("does not use a fee rate that JSON gives as text", () => {
+    expect(resolveAppliedFeeBps(JSON.parse('{"feeBps":"50"}'))).toBeNull();
+    expect(
+      resolveAppliedFeeBps(JSON.parse('{"platformFee":{"feeBps":"50","amount":"1"}}')),
+    ).toBeNull();
   });
 
   test("does not mistake gasless recoup in total feeBps for the referral fee", async () => {

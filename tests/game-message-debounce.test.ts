@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test";
 import BN from "bn.js";
-import { Keypair } from "#solana";
+import { Keypair, PublicKey } from "#solana";
 import {
   botModule,
   callsTo,
@@ -8,6 +8,7 @@ import {
   resetCalls,
   useBotHarness,
 } from "./helpers/bot-harness";
+import { MAX_TIMER_DELAY_MS } from "../src/utils/retry-delay";
 
 useBotHarness();
 
@@ -67,7 +68,7 @@ afterEach(() => {
 });
 
 const joinEvent = async (totalAmount: unknown = new BN(2_500)) => ({
-  gameKey: { toString: () => gameAddress },
+  gameKey: new PublicKey(gameAddress),
   player: (await Keypair.generate()).publicKey,
   totalAmount,
   ticketsCount: 1,
@@ -79,6 +80,65 @@ const joinEvent = async (totalAmount: unknown = new BN(2_500)) => ({
 const settle = () => Bun.sleep(15);
 
 describe("debounced game message updates", () => {
+  test.each([
+    [1.5, 1_500],
+    [2_147_483.648, 2_147_483_648],
+  ] as const)(
+    "does not rerender before the full %p second Telegram cooldown",
+    async (retryAfter, delayMs) => {
+      const event = { ...(await joinEvent()), totalAmount: new BN(2_500) };
+      const latest = { ...event, totalAmount: new BN(4_500) };
+      const failure = Object.assign(new Error("Too Many Requests"), {
+        error_code: 429,
+        parameters: { retry_after: retryAfter },
+      });
+      vi.useFakeTimers();
+      const flush = async () => {
+        for (let step = 0; step < 8; step += 1) await Promise.resolve();
+      };
+      try {
+        updates.mockRejectedValueOnce(failure);
+        await botModule.__test_processPlayerEvent(event, "PlayerRefunded", [target]);
+        vi.advanceTimersByTime(1);
+        await flush();
+        expect(updates).toHaveBeenCalledTimes(1);
+
+        await botModule.__test_processPlayerEvent(latest, "PlayerRefunded", [target]);
+        vi.advanceTimersByTime(delayMs - 1);
+        await flush();
+        expect(updates).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(1);
+        await flush();
+
+        expect(updates).toHaveBeenCalledTimes(2);
+        expect(updates.mock.calls[1]?.slice(1)).toEqual([gameAddress, "Active", undefined, 4_500]);
+      } finally {
+        botModule.__test_clearPendingGameMessageUpdates();
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test("a debounce of exactly the largest timer delay renders after one timer", async () => {
+    botModule.__test_setGameMessageUpdateDebounceMs(MAX_TIMER_DELAY_MS);
+    vi.useFakeTimers();
+    try {
+      await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
+      expect(updates).not.toHaveBeenCalled();
+
+      // Run only the timer that is pending now. A second, chained timer would not run.
+      vi.runOnlyPendingTimers();
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+
+      expect(updates).toHaveBeenCalledTimes(1);
+    } finally {
+      botModule.__test_clearPendingGameMessageUpdates();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   test("an active game refreshes with the latest pot", async () => {
     await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
       target,

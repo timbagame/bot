@@ -11,8 +11,11 @@ export async function getConfirmedTransactionFeeLamports(
       commitment: "confirmed",
       maxSupportedTransactionVersion: 0,
     });
-    const fee = transaction?.meta?.fee;
-    return typeof fee === "number" && Number.isSafeInteger(fee) && fee >= 0 ? fee : null;
+    const fee: unknown = transaction?.meta?.fee;
+    // The Kit-backed client returns bigint. Older connections returned number.
+    if (typeof fee !== "bigint" && typeof fee !== "number") return null;
+    const lamports = Number(fee);
+    return Number.isSafeInteger(lamports) && lamports >= 0 ? lamports : null;
   } catch (error) {
     console.warn(`Unable to read network fee for ${signature}:`, error);
     return null;

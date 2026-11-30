@@ -23,6 +23,29 @@ describe("getFeeWarningMessage game type fallback", () => {
   test("capitalizes a regular game type", () => {
     expect(getFeeWarningMessage("giveaway", 100, 20)).toContain("Select Amount - Giveaway");
   });
+
+  test.each([
+    [
+      19.5,
+      undefined,
+      "⚠️ <b>Low Balance Warning</b>\nYour balance: 20 TEST\nContract minimum: 20 TEST\n\n<i>Oracle fees (~5-10%) will reduce winnings significantly with small bets.</i>\n\n",
+    ],
+    [
+      19.5,
+      false,
+      "⚠️ <b>Low Balance Warning</b>\nContract minimum: 20 TEST\n\n<i>Oracle fees (~5-10%) can impact small bets.</i>\n\n",
+    ],
+    [20, true, ""],
+    [20, false, ""],
+    [21, undefined, ""],
+  ] as const)(
+    "writes exact warning text for balance %f (show balance %j)",
+    (balance, includeBalanceInfo, warning) => {
+      expect(getFeeWarningMessage("coinflip", balance, 20, "TEST", { includeBalanceInfo })).toBe(
+        `💰 <b>Select Amount - Coinflip</b>\n\n${warning}Choose how much you want to play with:`,
+      );
+    },
+  );
 });
 
 describe("createGameConfirmKeyboard without a creator", () => {
@@ -94,10 +117,46 @@ describe("createGameConfirmKeyboard visibility lock", () => {
 });
 
 describe("createPlayerSelectionKeyboard layout lookup", () => {
-  test("renders only the back row for an unknown game type", () => {
-    const kb = createPlayerSelectionKeyboard("roulette", "10");
-    const all = buttons(kb);
-    expect(all.some((b) => b.text.startsWith("👥"))).toBe(false);
-    expect(all.length).toBeGreaterThan(0);
+  test.each(["roulette", "constructor", "toString", "__proto__"])(
+    "uses the generic controls when %s has no layout",
+    (gameType) => {
+      expect(buttons(createPlayerSelectionKeyboard(gameType, "10"))).toEqual([
+        { text: "📊 Custom Players", callback_data: `custom_players_${gameType}_10` },
+        { text: "← Back to Amount", callback_data: `back_to_amounts_${gameType}` },
+      ]);
+    },
+  );
+
+  test.each([
+    [
+      "coinflip",
+      [
+        [2, 3, 4],
+        [5, 10, 15],
+        [20, 25, 50],
+      ],
+    ],
+    [
+      "giveaway",
+      [
+        [1, 2, 3],
+        [5, 10, 15],
+        [20, 25, 50],
+      ],
+    ],
+  ] as const)("keeps the exact %s player counts and callback rows", (gameType, counts) => {
+    const grid = createPlayerSelectionKeyboard(gameType, "10").inline_keyboard;
+    expect(grid.slice(0, 3)).toEqual(
+      counts.map((row) =>
+        row.map((count) => ({
+          text: `👥 ${count}`,
+          callback_data: `players_${gameType}_10_${count}`,
+        })),
+      ),
+    );
+    expect(grid.slice(3).flat()).toEqual([
+      { text: "📊 Custom Players", callback_data: `custom_players_${gameType}_10` },
+      { text: "← Back to Amount", callback_data: `back_to_amounts_${gameType}` },
+    ]);
   });
 });

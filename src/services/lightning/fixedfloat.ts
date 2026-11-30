@@ -5,8 +5,10 @@ import { readProtectedSecretFile } from "../../utils/secrets";
 
 export function fixedFloatConfig(env: Readonly<Record<string, string | undefined>> = process.env) {
   if (env["FIXEDFLOAT_ENABLED"] !== "true") return null;
-  const secret = (name: string) =>
-    env[`${name}_FILE`] ? readProtectedSecretFile(env[`${name}_FILE`]!, name) : env[name]?.trim();
+  const secret = (name: string) => {
+    const filename = env[`${name}_FILE`];
+    return filename ? readProtectedSecretFile(filename, name) : env[name]?.trim();
+  };
   const key = secret("FIXEDFLOAT_API_KEY");
   const apiSecret = secret("FIXEDFLOAT_API_SECRET");
   if (!key || !apiSecret) throw new Error("FixedFloat credentials are required when enabled");
@@ -77,7 +79,7 @@ export class FixedFloatError extends Error {
 }
 
 export function satsToBtc(sats: string): string {
-  if (!/^[1-9]\d{0,14}$/.test(sats) || BigInt(sats) > 2_100_000_000_000_000n)
+  if (!/^[1-9]\d{0,15}$/.test(sats) || BigInt(sats) > 2_100_000_000_000_000n)
     throw new DepositInputError("Enter a positive whole number of sats.");
   return `${BigInt(sats) / 100_000_000n}.${(BigInt(sats) % 100_000_000n).toString().padStart(8, "0")}`;
 }
@@ -86,20 +88,25 @@ export function satsToBtc(sats: string): string {
 export function invoiceMatchesSats(invoice: string, sats: string): boolean {
   if (invoice.length > 3000 || !/^[0-9a-z]+$/i.test(invoice)) return false;
   const match = invoice.toLowerCase().match(/^lnbc([1-9]\d*)([munp]?)1/);
-  if (!match) return false;
-  const units = BigInt(match[1]!);
+  if (!match?.[1]) return false;
+  const units = BigInt(match[1]);
+  // Stryker disable next-line StringLiteral: the group ([munp]?) always takes part in a match, so match[2] is always a string.
+  const unit = match[2] ?? "";
   const scale: Record<string, bigint> = {
     "": 100_000_000_000n,
     m: 100_000_000n,
     u: 100_000n,
     n: 100n,
   };
-  const msats = match[2] === "p" ? units / 10n : units * scale[match[2]!]!;
-  return (match[2] !== "p" || units % 10n === 0n) && msats === BigInt(sats) * 1000n;
+  const expected = BigInt(sats) * 1000n;
+  if (unit === "p") return units === expected * 10n;
+  const multiplier = scale[unit];
+  return multiplier !== undefined && units * multiplier === expected;
 }
 
 export class FixedFloatClient {
-  private requests: { at: number; weight: number }[] = [];
+  // Stryker disable next-line ArrayDeclaration: call() first keeps only entries whose at is later than a minute ago. A placeholder [] has Array.prototype.at there, which compares false, so it is dropped before it is read.
+  private requests = new Array<{ at: number; weight: number }>();
   constructor(
     private readonly config: { key: string; secret: string; refcode: string },
     private readonly fetcher: typeof fetch = fetch,

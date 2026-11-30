@@ -157,7 +157,8 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     { expiresAt: number; snapshot: WalletBalancesSnapshot }
   >();
   const pendingWalletFetches = new Map<string, Promise<WalletBalancesSnapshot>>();
-  const cacheInvalidations = new Map<string, number>();
+  // A clear starts a new generation even when the clock has not moved.
+  const cacheGenerations = new Map<string, symbol>();
   // Last fetched wallet page per user/endpoint, served instantly on the next
   // open while a background fetch refreshes it (stale-while-revalidate).
   const walletPageSnapshots = new Map<string, { data: WalletPageData; fetchedAt: number }>();
@@ -214,7 +215,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     deleteWalletPageSnapshots(cacheKey);
     pendingWalletFetches.delete(cacheKey);
     testKnownTokenOverrides.delete(telegramId.toString());
-    cacheInvalidations.set(cacheKey, Date.now());
+    cacheGenerations.set(cacheKey, Symbol());
   };
 
   wallet.onWalletCacheCleared((telegramId) => {
@@ -289,7 +290,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     const allowStaleOnError = staleNative !== undefined || (staleTokens?.length ?? 0) > 0;
 
     const fetchPromise = (async () => {
-      const fetchStart = Date.now();
+      const generation = cacheGenerations.get(cacheKey);
       enforceWalletBudget(telegramId);
       try {
         let tokenCensus: WalletTokenCensus = {
@@ -321,8 +322,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
           knownTokens,
         };
         await pruneSoldHoldMarks(telegramId, tokenCensus);
-        const invalidatedAt = cacheInvalidations.get(cacheKey) ?? 0;
-        if (invalidatedAt < fetchStart) {
+        if (cacheGenerations.get(cacheKey) === generation) {
           walletSnapshotCache.set(cacheKey, {
             snapshot,
             expiresAt: Date.now() + walletRpcCacheTtlMs,
@@ -353,8 +353,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
             tokenBalances: resolvedTokens,
             knownTokens,
           };
-          const invalidatedAt = cacheInvalidations.get(cacheKey) ?? 0;
-          if (invalidatedAt < fetchStart) {
+          if (cacheGenerations.get(cacheKey) === generation) {
             walletSnapshotCache.set(cacheKey, {
               snapshot,
               expiresAt: Date.now() + walletRpcCacheTtlMs,
@@ -371,7 +370,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     try {
       return await fetchPromise;
     } finally {
-      pendingWalletFetches.delete(cacheKey);
+      if (pendingWalletFetches.get(cacheKey) === fetchPromise) {
+        pendingWalletFetches.delete(cacheKey);
+      }
     }
   };
 
@@ -413,8 +414,8 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
    * of reading the same balances again.
    */
   const seedSnapshotFromPage = (
-    telegramId: bigint,
-    fetchStart: number,
+    cacheKey: string,
+    generation: symbol | undefined,
     solBalance: number,
     tokenPage: Awaited<ReturnType<WalletManager["getWalletTokenBalancePage"]>>,
     knownTokens: WalletBalancesSnapshot["knownTokens"],
@@ -430,8 +431,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
       return;
     }
 
-    const cacheKey = getCacheKey(telegramId);
-    if ((cacheInvalidations.get(cacheKey) ?? 0) >= fetchStart) {
+    if (cacheGenerations.get(cacheKey) !== generation) {
       return;
     }
     // Match getAllWalletTokenBalances ordering.
@@ -467,10 +467,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     requestedPage: number,
     pageSize: number,
     data: WalletPageData,
-    fetchStart: number,
+    generation: symbol | undefined,
   ) => {
-    const invalidatedAt = cacheInvalidations.get(cacheKey) ?? 0;
-    if (invalidatedAt >= fetchStart) return;
+    if (cacheGenerations.get(cacheKey) !== generation) return;
     const key = getPageSnapshotKey(cacheKey, requestedPage, pageSize);
     walletPageSnapshots.delete(key);
     walletPageSnapshots.set(key, { data, fetchedAt: data.fetchedAt });
@@ -485,8 +484,8 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     page: number,
     pageSize: number,
   ): Promise<WalletPageData> => {
-    const fetchStart = Date.now();
     const cacheKey = getCacheKey(telegramId);
+    const generation = cacheGenerations.get(cacheKey);
     enforceWalletBudget(telegramId);
     const tokenManager = getTokenManager();
     const knownTokens = tokenManager ? tokenManager.getAllKnownTokensWithMetadata() : [];
@@ -499,9 +498,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
       heldMints: tokenPage.heldMints ?? [],
       scannedMints: tokenPage.heldMints ?? [],
     });
-    seedSnapshotFromPage(telegramId, fetchStart, solBalance, tokenPage, knownTokens);
+    seedSnapshotFromPage(cacheKey, generation, solBalance, tokenPage, knownTokens);
     const data: WalletPageData = { solBalance, ...tokenPage, fetchedAt: Date.now() };
-    storeWalletPageSnapshot(cacheKey, page, pageSize, data, fetchStart);
+    storeWalletPageSnapshot(cacheKey, page, pageSize, data, generation);
     return data;
   };
 

@@ -5,6 +5,7 @@ import { FaucetDatabase } from "../src/utils/faucet-database";
 import { inferMaxPlayers } from "../src/utils/arg-parsing";
 import { resetTestDatabase } from "./helpers/database";
 import { telegramRefusal } from "./helpers/telegram-errors";
+import { withinTestDeadline } from "./helpers/timers";
 
 let db: FaucetDatabase;
 // In the group, a refused /faucet reaches only its creator (id 10).
@@ -160,19 +161,59 @@ describe("faucet handler", () => {
   test.each([
     ["/faucet $1 4", "$1 worth of TOK", 4],
     ["/faucet 1 USD 4", "$1 worth of TOK", 4],
+    ["/faucet\t2$   4", "$2 worth of TOK", 4],
+    ["/faucet 3 us$ 4", "$3 worth of TOK", 4],
     ["/faucet 1 4", "1 TOK", 4],
     ["/faucet $1 WBTC 4", "$1 worth of TOK", 4],
     ["/faucet 1 WBTC 4", "1 TOK", 4],
   ])("accepts shared amount syntax: %s", async (command, display, claims) => {
     const explicitToken = command.includes("WBTC");
     const harness = createHarness({
-      parse: () => ({ ...parsed, tokenWasSpecified: explicitToken || command.includes(" USD ") }),
+      parse: () => ({
+        ...parsed,
+        tokenWasSpecified: explicitToken || / (?:usd|us\$) /i.test(command),
+      }),
     });
     await harness.module.handleCommand(harness.commandContext(command));
     const faucet = db.getFaucet(1);
     expect(faucet?.max_claims).toBe(claims);
     expect(faucet?.display_amount).toBe(display);
     expect(harness.replies.at(-1)?.text).toContain("Collected by: <b>0/4 users</b>");
+  });
+
+  test("expires 24 hours after creation, not a millisecond sooner", async () => {
+    let currentTime = 10_000;
+    const harness = createHarness({ now: () => currentTime });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 4"));
+
+    expect(db.getFaucet(1)?.expires_at).toBe(86_410_000);
+    currentTime = 86_409_999;
+    expect(await harness.module.expireDue()).toBe(0);
+    expect(db.getFaucet(1)?.status).toBe("active");
+    currentTime = 86_410_000;
+    expect(await harness.module.expireDue()).toBe(1);
+    expect(db.getFaucet(1)?.status).toBe("expired");
+  });
+
+  test("releases an unsubmitted claim at five minutes but keeps a submitted claim", async () => {
+    let currentTime = 10_000;
+    const harness = createHarness({ now: () => currentTime });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 4"));
+    expect(db.reserveClaim(1, 20n, currentTime).ok).toBe(true);
+    expect(db.reserveClaim(1, 21n, currentTime).ok).toBe(true);
+    db.recordClaimSignature(1, 21n, "submitted-signature", currentTime);
+
+    currentTime = 309_999;
+    expect(await harness.module.reconcile()).toBe(0);
+    expect(db.getClaim(1, 20n)?.status).toBe("processing");
+    currentTime = 310_000;
+    expect(await harness.module.reconcile()).toBe(1);
+    expect(db.getClaim(1, 20n)?.status).toBe("failed");
+    expect(db.getClaim(1, 21n)).toMatchObject({
+      status: "submitted",
+      transaction_signature: "submitted-signature",
+    });
+    expect(harness.transferSenders).toEqual([]);
   });
 
   test("rejects creation when existing faucets reserve the available balance", async () => {
@@ -213,6 +254,21 @@ describe("faucet handler", () => {
     ]);
   });
 
+  test.each([
+    ["NaN", NaN],
+    ["infinite", Infinity],
+    ["negative", -1],
+    ["fractional", 1000.25],
+  ] as const)("does not create a faucet with %s raw balance data", async (_label, balance) => {
+    const harness = createHarness({ getBalance: async () => balance });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+
+    expect(db.getFaucet(1)).toBeNull();
+    expect(harness.replies).toEqual([
+      { text: "❌ Could not verify your balance. Please try again.", options: ONLY_CREATOR },
+    ]);
+  });
+
   test("rejects unsafe total multiplication", async () => {
     const harness = createHarness({
       parse: () => ({ ...parsed, amount: Number.MAX_SAFE_INTEGER }),
@@ -245,6 +301,70 @@ describe("faucet handler", () => {
     ]);
     expect(db.getClaim(1, 20n)?.notification_status).toBe("sent");
     expect(harness.events.slice(-2)).toEqual(["edit", "dm"]);
+  });
+
+  const holdFirstPayoutNotice = () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const attempts: number[] = [];
+    return {
+      started,
+      release,
+      attempts,
+      notify: async (chatId: number) => {
+        attempts.push(chatId);
+        if (attempts.length === 1) {
+          started.resolve();
+          await release.promise;
+        }
+      },
+    };
+  };
+
+  test("does not send a second notification while a paid claim is finishing", async () => {
+    const { started, release, attempts, notify } = holdFirstPayoutNotice();
+    const harness = createHarness({ notify });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+    const claim = harness.module.handleClaim(harness.callbackContext(20), 1);
+    try {
+      await withinTestDeadline(started.promise, "first payout notification");
+      expect(db.getClaim(1, 20n)).toMatchObject({ status: "paid", notification_status: "pending" });
+
+      await harness.module.reconcile();
+
+      expect(attempts).toEqual([20]);
+      expect(db.getClaim(1, 20n)?.notification_status).toBe("pending");
+    } finally {
+      release.resolve();
+      await claim;
+    }
+    expect(harness.privateMessages).toHaveLength(1);
+    expect(harness.transferSenders).toEqual([10n]);
+    expect(db.getClaim(1, 20n)?.notification_status).toBe("sent");
+  });
+
+  test("reconciliation still sends a different claimant's pending notification", async () => {
+    const { started, release, attempts, notify } = holdFirstPayoutNotice();
+    const harness = createHarness({ notify });
+    await harness.module.handleCommand(harness.commandContext("/faucet 1 2"));
+    const claim = harness.module.handleClaim(harness.callbackContext(20), 1);
+    try {
+      await withinTestDeadline(started.promise, "first claimant's payout notice");
+      db.reserveClaim(1, 21n, 1_000);
+      db.recordClaimSignature(1, 21n, "other-transaction", 1_000);
+      db.completeClaim(1, 21n, "other-transaction", 1_000);
+
+      await harness.module.reconcile();
+
+      expect(attempts).toEqual([20, 21]);
+      expect(db.getClaim(1, 20n)?.notification_status).toBe("pending");
+      expect(db.getClaim(1, 21n)?.notification_status).toBe("sent");
+    } finally {
+      release.resolve();
+      await claim;
+    }
+    expect(harness.privateMessages.map(({ chatId }) => chatId)).toEqual([21, 20]);
+    expect(harness.transferSenders).toEqual([10n]);
   });
 
   test("rejects creator claims and copied faucet buttons", async () => {
@@ -423,6 +543,30 @@ describe("faucet handler", () => {
     expect(harness.replies.at(-1)?.text).toContain("faucet is empty");
   });
 
+  test.each([
+    "INSUFFICIENT BALANCE",
+    "insufficient lamports",
+    "attempt to debit an account but found no record of a prior credit",
+  ])(
+    "finds %s in mixed program logs even if the RPC cause points back to the error",
+    async (reason) => {
+      const error = new Error("Transaction simulation failed");
+      const nested = { cause: error, logs: ["Program started", `Program log: ${reason}`] };
+      Object.assign(error, { cause: nested });
+      const harness = createHarness({
+        transfer: async () => {
+          throw error;
+        },
+      });
+      await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+      await harness.module.handleClaim(harness.callbackContext(20), 1);
+
+      expect(db.getFaucet(1)?.status).toBe("empty");
+      expect(db.getClaim(1, 20n)?.status).toBe("failed");
+      expect(harness.replies.at(-1)?.text).toContain("faucet is empty");
+    },
+  );
+
   test("keeps the faucet active when balance verification is unavailable", async () => {
     let balanceAvailable = true;
     const harness = createHarness({
@@ -439,6 +583,28 @@ describe("faucet handler", () => {
     expect(db.getClaim(1, 20n)?.status).toBe("failed");
     expect(harness.replies.at(-1)?.text).toContain("Could not verify the faucet balance");
   });
+
+  test.each([
+    ["NaN", NaN],
+    ["infinite", Infinity],
+    ["negative", -1],
+    ["fractional", 1000.25],
+  ] as const)(
+    "releases a claim with %s raw balance data without making a transfer",
+    async (_label, invalidBalance) => {
+      let balance = 100;
+      const harness = createHarness({ getBalance: async () => balance });
+      await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+      balance = invalidBalance;
+      await harness.module.handleClaim(harness.callbackContext(20), 1);
+
+      expect(harness.transferSenders).toEqual([]);
+      expect(db.getFaucet(1)?.status).toBe("active");
+      expect(db.getClaim(1, 20n)?.status).toBe("failed");
+      expect(db.getClaim(1, 20n)?.last_error).toBe("Wallet returned an invalid raw balance");
+      expect(harness.replies.at(-1)?.text).toContain("Could not verify the faucet balance");
+    },
+  );
 
   test("does not treat a bare custom program error as insufficient funds", async () => {
     const harness = createHarness({
@@ -582,6 +748,38 @@ describe("faucet handler", () => {
     expect(harness.edits.at(-1)?.text).toContain("Completed");
   });
 
+  test.each([400, 403])(
+    "does not retry a completed claim when Telegram rejects the notification with code %i",
+    async (code) => {
+      let currentTime = 1_000;
+      let attempts = 0;
+      const warning = spyOn(console, "warn").mockImplementation(() => {});
+      const harness = createHarness({
+        now: () => currentTime,
+        notify: async () => {
+          attempts++;
+          throw { error_code: code, description: "Recipient unavailable" };
+        },
+      });
+      try {
+        await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
+        await harness.module.handleClaim(harness.callbackContext(20), 1);
+        currentTime += 60_000;
+        await harness.module.reconcile();
+
+        expect(attempts).toBe(1);
+        expect(harness.transferSenders).toEqual([10n]);
+        expect(db.getClaim(1, 20n)).toMatchObject({
+          status: "paid",
+          notification_status: "failed",
+          notification_next_attempt_at: null,
+        });
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
+
   test("retries transient private notification failures without paying twice", async () => {
     let currentTime = 1_000;
     let notificationAttempts = 0;
@@ -632,8 +830,12 @@ describe("faucet handler", () => {
       await harness.module.handleCommand(harness.commandContext("/faucet 1 1"));
       await harness.module.handleClaim(harness.callbackContext(20), 1);
 
-      for (let attempt = 1; attempt < 5; attempt += 1) {
-        currentTime = db.getClaim(1, 20n)?.notification_next_attempt_at ?? currentTime;
+      for (const [index, nextAttempt] of [61_000, 361_000, 1_261_000, 4_861_000].entries()) {
+        expect(db.getClaim(1, 20n)?.notification_next_attempt_at).toBe(nextAttempt);
+        currentTime = nextAttempt - 1;
+        await harness.module.reconcile();
+        expect(db.getClaim(1, 20n)?.notification_attempts).toBe(index + 1);
+        currentTime = nextAttempt;
         await harness.module.reconcile();
       }
 
@@ -883,6 +1085,22 @@ describe("buildFaucetMessage", () => {
     expires_at: 1,
   } as const;
 
+  test.each([
+    [1, 0, "⬜⬜⬜⬜"],
+    [3, 1, "🟩⬜⬜⬜"],
+    [5, 2, "🟩🟩⬜⬜⬜"],
+    [30, 15, "🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜"],
+    [30, 30, "🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩"],
+  ] as const)("renders progress for %i slots with %i paid", (maxClaims, paidClaims, bar) => {
+    const text = buildFaucetMessage({
+      faucet: { ...faucet, max_claims: maxClaims },
+      paidClaims,
+      processingClaims: 0,
+      collectors: [],
+    });
+    expect(text.split("\n").at(-1)).toBe(bar);
+  });
+
   test("lists at most twenty collectors and counts the rest", () => {
     const collectors = Array.from({ length: 22 }, (_, index) => ({
       telegramId: String(index + 1),
@@ -898,16 +1116,37 @@ describe("buildFaucetMessage", () => {
     expect(text).toContain("Remaining: <b>8/30 TOK</b>");
   });
 
+  test("lists exactly twenty collectors without a zero remainder", () => {
+    const collectors = Array.from({ length: 20 }, (_, index) => ({
+      telegramId: String(index + 10),
+      displayName: index === 0 ? "A&B" : null,
+    }));
+    const text = buildFaucetMessage({ faucet, paidClaims: 20, processingClaims: 0, collectors });
+
+    expect(text.split("\n").find((line) => line.startsWith("Collectors: "))).toBe(
+      'Collectors: <a href="tg://user?id=10">A&amp;B</a>, ' +
+        Array.from({ length: 19 }, (_, index) => {
+          const id = index + 11;
+          return `<a href="tg://user?id=${id}">User ${id}</a>`;
+        }).join(", "),
+    );
+  });
+
   test("does not link collectors without a numeric id", () => {
     const text = buildFaucetMessage({
       faucet,
-      paidClaims: 1,
+      paidClaims: 3,
       processingClaims: 0,
-      collectors: [{ telegramId: "legacy", displayName: "Old" }],
+      collectors: [
+        { telegramId: "legacy", displayName: "Old" },
+        { telegramId: "legacy123", displayName: "Prefix" },
+        { telegramId: "123legacy", displayName: "Suffix" },
+      ],
     });
 
-    expect(text).toContain("Collectors: Old");
-    expect(text).not.toContain("tg://user?id=legacy");
+    expect(text.split("\n")).toContain("Collectors: Old, Prefix, Suffix");
+    expect(text).not.toContain('href="tg://user?id=legacy');
+    expect(text).not.toContain('href="tg://user?id=123legacy');
   });
 
   test("an empty faucet shows nothing remaining", () => {

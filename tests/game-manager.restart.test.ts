@@ -20,6 +20,32 @@ function walletStub() {
 }
 
 describe("GameManager restart fallback", () => {
+  test.each(["program", "wallet", "database"] as const)(
+    "reuses the manager until its %s changes",
+    (dependency) => {
+      resetGM();
+      type GameDb = Parameters<typeof GameManager.getInstance>[2];
+      const makeDb = () => ({ getGame: () => null }) as unknown as GameDb;
+      const program = programStub();
+      const wallet = walletStub();
+      const db = makeDb();
+      try {
+        const initial = GameManager.getInstance(program, wallet, db);
+        expect(GameManager.getInstance(program, wallet, db)).toBe(initial);
+
+        const nextProgram = dependency === "program" ? programStub() : program;
+        const nextWallet = dependency === "wallet" ? walletStub() : wallet;
+        const nextDb = dependency === "database" ? makeDb() : db;
+        const updated = GameManager.getInstance(nextProgram, nextWallet, nextDb);
+
+        expect(updated).not.toBe(initial);
+        expect(GameManager.getInstance(nextProgram, nextWallet, nextDb)).toBe(updated);
+      } finally {
+        resetGM();
+      }
+    },
+  );
+
   test("updateGameMessage restores message targets from database when in-memory map is empty", async () => {
     resetGM();
 

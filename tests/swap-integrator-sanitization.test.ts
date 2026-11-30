@@ -799,6 +799,41 @@ describe("buildAdminIntegratorConfig funding and pricing", () => {
       restoreConn();
     }
   });
+
+  test.each([
+    ["wrapped SOL mint", WSOL_MINT, "UNKNOWN", WSOL_MINT, 100, 200, 95],
+    ["trimmed SOL ticker", "token-input", " sOl ", WSOL_MINT, 100, 200, 95],
+    ["another token", "token-input", "TOKEN", "token-input", 20, 100, 135],
+  ] as const)(
+    "prices the %s with the correct mint and surcharge",
+    async (
+      _label,
+      tradeMint,
+      tradeTicker,
+      expectedMint,
+      tradePrice,
+      laterSolPrice,
+      expectedFee,
+    ) => {
+      const restoreConn = stubWalletConnection(10_000_000_000);
+      const priceSpy = vi.spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
+      priceSpy
+        .mockResolvedValueOnce({ price: tradePrice, identifier: expectedMint, resolvedAt: 1_000 })
+        .mockResolvedValueOnce({ price: laterSolPrice, identifier: WSOL_MINT, resolvedAt: 1_000 });
+      try {
+        const config = await build({ tradeMint, tradeTicker, solFeeBufferLamports: 1_000_000 });
+
+        expect(priceSpy.mock.calls).toEqual([
+          [{ tokenMint: expectedMint }],
+          [{ tokenMint: WSOL_MINT }],
+        ]);
+        expect(config.referralFee).toBe(expectedFee);
+      } finally {
+        priceSpy.mockRestore();
+        restoreConn();
+      }
+    },
+  );
 });
 
 describe("prepareIntegratorForQuote without an integrator", () => {

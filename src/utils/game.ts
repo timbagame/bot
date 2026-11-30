@@ -603,6 +603,16 @@ export class GameManager {
     private feeBudget: FeeBudgetProvider,
   ) {}
 
+  /** Test doubles can leave out database methods, so optional calls look them up first. */
+  private get optionalGameDb(): Partial<GameDatabase> {
+    return this.gameDb;
+  }
+
+  /** Test doubles can leave out wallet methods, so optional calls look them up first. */
+  private get optionalWallet(): Partial<WalletManager> {
+    return this.wallet;
+  }
+
   private getInFlightCreations(telegramId: string): number {
     return this.inFlightGameCreations.get(telegramId) ?? 0;
   }
@@ -854,13 +864,13 @@ export class GameManager {
       return;
     }
 
-    const recordGameCompletionFinance = (this.gameDb as any)?.recordGameCompletionFinance;
+    const recordGameCompletionFinance = this.optionalGameDb.recordGameCompletionFinance;
     if (typeof recordGameCompletionFinance !== "function") {
       return;
     }
 
     try {
-      const currentGame = (this.gameDb as any)?.getGame?.(gameAddress);
+      const currentGame = this.optionalGameDb.getGame?.(gameAddress);
       if (
         currentGame?.completion_signature &&
         currentGame.completion_signature !== winnerSignature
@@ -934,7 +944,7 @@ export class GameManager {
       return null;
     }
 
-    const persistedStatus = String(gameData?.status ?? "active").toLowerCase();
+    const persistedStatus = String(gameData?.status).toLowerCase();
     const isTerminal = persistedStatus === "completed" || !!gameData?.winner_address;
     if (!isTerminal && requestedStatus.toLowerCase() !== "completed") {
       return null;
@@ -942,7 +952,7 @@ export class GameManager {
 
     const completionMetadata = this.gameMessageCompletionMetadata.get(gameAddress);
     const persistedTotalPot =
-      isTerminal && typeof gameData?.total_amount === "number" ? gameData.total_amount : undefined;
+      isTerminal && typeof gameData.total_amount === "number" ? gameData.total_amount : undefined;
 
     return {
       status: "Completed",
@@ -990,7 +1000,7 @@ export class GameManager {
     const timer = setTimeout(async () => {
       this.unavailableStateRecoveryTimers.delete(recoveryKey);
 
-      const getGame = (this.gameDb as any)?.getGame;
+      const getGame = this.optionalGameDb.getGame;
       if (typeof getGame !== "function") {
         return;
       }
@@ -1020,7 +1030,7 @@ export class GameManager {
       } catch {
         return;
       }
-      const persistedStatus = String(persisted?.status ?? "active").toLowerCase();
+      const persistedStatus = String(persisted?.status).toLowerCase();
       if (persistedStatus !== "completed" && !persisted?.winner_address) {
         this.scheduleUnavailableStateRecovery(ctx, gameAddress, gameType, attempt + 1);
       }
@@ -1070,16 +1080,19 @@ export class GameManager {
     }
   }
 
+  private trimUsernameCacheKeys(keys: string[], cache: { delete(key: string): boolean }): void {
+    const overflow = Math.max(0, keys.length - this.usernameCacheMaxEntries);
+    // Keys are never empty: username keys are checked, and name keys hold a ":".
+    for (const oldestKey of keys.splice(0, overflow)) {
+      cache.delete(oldestKey);
+    }
+  }
+
   private trackUsernameCacheKey(key: string): void {
     this.removeUsernameCacheKey(key);
     this.usernameCacheKeys.push(key);
 
-    while (this.usernameCacheKeys.length > this.usernameCacheMaxEntries) {
-      const oldestKey = this.usernameCacheKeys.shift();
-      if (oldestKey) {
-        this.usernameCache.delete(oldestKey);
-      }
-    }
+    this.trimUsernameCacheKeys(this.usernameCacheKeys, this.usernameCache);
   }
 
   private setCachedUsername(key: string, value: string | null): void {
@@ -1101,12 +1114,7 @@ export class GameManager {
     this.removeUsernameToIdCacheKey(key);
     this.usernameToIdCacheKeys.push(key);
 
-    while (this.usernameToIdCacheKeys.length > this.usernameCacheMaxEntries) {
-      const oldestKey = this.usernameToIdCacheKeys.shift();
-      if (oldestKey) {
-        this.normalizedUsernameToIdCache.delete(oldestKey);
-      }
-    }
+    this.trimUsernameCacheKeys(this.usernameToIdCacheKeys, this.normalizedUsernameToIdCache);
   }
 
   private setCachedTelegramIdForUsername(key: string, telegramId: string): void {
@@ -2407,32 +2415,26 @@ export class GameManager {
       };
     }
 
-    let updatedTokenBalance: number;
-    let updatedSolBalance: number;
-
     const retryDelays = getWrapBalanceRetryDelays();
-
-    for (let attempt = 0; ; attempt++) {
-      [updatedTokenBalance, updatedSolBalance] = await Promise.all([
+    const readBalances = () =>
+      Promise.all([
         this.wallet.getTokenBalance(telegramId, WSOL_MINT),
         this.wallet.getBalance(telegramId),
       ]);
+    let [updatedTokenBalance, updatedSolBalance] = await readBalances();
 
+    for (const [attempt, delay] of retryDelays.entries()) {
       if (updatedTokenBalance >= requiredLamports) {
         break;
       }
-
-      if (attempt >= retryDelays.length) {
-        break;
-      }
-      const delay = retryDelays[attempt] ?? 0;
 
       debugLog(
         `⏳ Waiting for WSOL balance propagation (attempt ${attempt + 1}/${
           retryDelays.length + 1
         })`,
       );
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, delay ?? 0));
+      [updatedTokenBalance, updatedSolBalance] = await readBalances();
     }
 
     if (updatedTokenBalance < requiredLamports) {
@@ -2647,6 +2649,7 @@ export class GameManager {
             return resolved;
           } catch (fetchError) {
             if (fallbackCandidate) {
+              // Remember it again: the hints may have been cleared during the lookup.
               this.rememberTelegramUsername(trimmedId, fallbackCandidate);
               this.setCachedUsername(cacheKey, fallbackCandidate);
               return fallbackCandidate;
@@ -2759,8 +2762,7 @@ export class GameManager {
     providedGameAccount?: any,
   ) {
     const baseAmountLamports = coerceLamportValue(amountLamportsInput) ?? 0n;
-    const providedTotalPot =
-      providedTotalPotInput !== undefined ? coerceLamportValue(providedTotalPotInput) : null;
+    const providedTotalPot = coerceLamportValue(providedTotalPotInput);
 
     try {
       const gameAccount =
@@ -2787,18 +2789,15 @@ export class GameManager {
       // Calculate totalPot based on game type
       let totalPot = providedTotalPot ?? null;
       if (totalPot === null) {
-        const chainTotal = coerceLamportValue((gameAccount as any)?.totalAmount);
+        const chainTotal = coerceLamportValue(gameAccount.totalAmount);
         if (chainTotal !== null && chainTotal > 0n) {
           totalPot = chainTotal;
         } else {
-          const gameType = this.getGameType(gameAccount);
-          if (gameType === "giveaway") {
-            // For giveaways, totalPot is just the amount (prize from creator)
-            totalPot = baseAmountLamports;
-          } else {
-            // For coinflips, totalPot = amount * participants
-            totalPot = baseAmountLamports * BigInt(Math.max(currentTickets, 0));
-          }
+          // A giveaway pot is the creator's prize. A coinflip pot is the amount per participant.
+          totalPot =
+            this.getGameType(gameAccount) === "giveaway"
+              ? baseAmountLamports
+              : baseAmountLamports * BigInt(Math.max(currentTickets, 0));
         }
       }
 
@@ -2807,8 +2806,8 @@ export class GameManager {
       const expiresAt = createdAt + timeout;
       const expirationInfo = await formatExpirationTime(expiresAt, this.wallet, "\n⏰ ");
       const tokenMint = ((gameAccount as any)?.tokenMint as PublicKey | undefined)?.toBase58();
-      const participantAddresses = Array.isArray((gameAccount as any)?.participants)
-        ? (gameAccount as any).participants.flatMap((participant: unknown) => {
+      const participantAddresses = Array.isArray(gameAccount.participants)
+        ? gameAccount.participants.flatMap((participant: unknown) => {
             try {
               return [new PublicKey(participant as any).toBase58()];
             } catch {
@@ -2852,8 +2851,7 @@ export class GameManager {
     providedTotalPotInput?: number | bigint,
   ) {
     const baseAmountLamports = coerceLamportValue(amountLamportsInput) ?? 0n;
-    const providedTotalPot =
-      providedTotalPotInput !== undefined ? coerceLamportValue(providedTotalPotInput) : null;
+    const providedTotalPot = coerceLamportValue(providedTotalPotInput);
 
     const gameAddress = gamePda.toBase58();
     const gameData = this.gameDb.getGame(gameAddress);
@@ -2862,18 +2860,14 @@ export class GameManager {
     const currentTickets = Math.max(participants.length, participantAddresses.length);
 
     const parsedMax = Number(gameData?.max_players);
-    const maxTickets =
-      Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : Math.max(currentTickets, 0);
+    // currentTickets is a length, so these fallbacks are finite and not negative.
+    const maxTickets = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : currentTickets;
 
     const parsedMin = Number(gameData?.min_players);
-    let minTickets =
+    const minTickets =
       Number.isFinite(parsedMin) && parsedMin > 0
         ? parsedMin
         : Math.min(currentTickets, maxTickets);
-
-    if (!Number.isFinite(minTickets) || minTickets <= 0) {
-      minTickets = Math.min(maxTickets, Math.max(currentTickets, 0));
-    }
 
     // Get game type from database to calculate totalPot correctly
     let totalPot = providedTotalPot ?? null;
@@ -2885,15 +2879,11 @@ export class GameManager {
       if (storedTotal !== null && storedTotal > 0n) {
         totalPot = storedTotal;
       } else {
-        const gameType = gameData?.game_type || "coinflip"; // default to coinflip if not found
-
-        if (gameType === "giveaway") {
-          // For giveaways, totalPot is just the amount (prize from creator)
-          totalPot = baseAmountLamports;
-        } else {
-          // For coinflips, totalPot = amount * participants
-          totalPot = baseAmountLamports * BigInt(Math.max(currentTickets, 0));
-        }
+        // Any game that is not a giveaway, including a missing type, uses the coinflip pot.
+        totalPot =
+          gameData?.game_type === "giveaway"
+            ? baseAmountLamports
+            : baseAmountLamports * BigInt(currentTickets);
       }
     }
 
@@ -3266,8 +3256,8 @@ export class GameManager {
     const statusSection = !isCompleted ? `\nStatus: ${statusText}${expirationInfo}` : "";
 
     const composeMessage = (names: ParticipantDisplay[], omittedCount: number): string => {
-      const participantsSection = names.length > 0 ? buildParticipantsList(names) : "";
-      let message = baseBeforeParticipants + participantsSection;
+      // An empty list renders as an empty string.
+      let message = baseBeforeParticipants + buildParticipantsList(names);
       // The prize line and the player list both end in a newline, and the
       // winner line brings its own spacing.
       if (isCompleted && message.endsWith("\n")) {
@@ -3286,8 +3276,9 @@ export class GameManager {
       Math.max(0, totalParticipants - participantDisplayNames.length),
     );
 
-    if (messageText.length > TELEGRAM_MESSAGE_CHAR_LIMIT && participantDisplayNames.length > 0) {
-      for (let keep = participantDisplayNames.length; keep >= 0; keep -= 1) {
+    if (messageText.length > TELEGRAM_MESSAGE_CHAR_LIMIT) {
+      for (const offset of participantDisplayNames.keys()) {
+        const keep = participantDisplayNames.length - offset - 1;
         const omitted = Math.max(0, totalParticipants - keep);
         const candidate = composeMessage(participantDisplayNames.slice(0, keep), omitted);
         if (candidate.length <= TELEGRAM_MESSAGE_CHAR_LIMIT || keep === 0) {
@@ -3708,6 +3699,25 @@ export class GameManager {
 
     if (!messageMap || messageMap.size === 0) return;
 
+    const redrawAsTerminal = async (terminal: TerminalGameMessageUpdate): Promise<void> => {
+      // An update may switch once from active to terminal. The redraw has the status
+      // Completed, and only a status that is not Completed redirects, so it cannot restart.
+      await this.updateGameMessageInternal(
+        ctx,
+        gameAddress,
+        gameType,
+        amount,
+        creatorUsername,
+        terminal.status,
+        tokenTicker,
+        terminal.winnerAddress,
+        terminal.totalPot,
+        terminal.winnerSignature,
+        updateGeneration,
+        request,
+      );
+    };
+
     let messageTextValue = "";
     let inlineKeyboardValue: any;
 
@@ -3735,20 +3745,7 @@ export class GameManager {
         winnerSignature,
       );
       if (terminalBeforeDispatch && status.toLowerCase() !== "completed") {
-        await this.updateGameMessageInternal(
-          ctx,
-          gameAddress,
-          gameType,
-          amount,
-          creatorUsername,
-          terminalBeforeDispatch.status,
-          tokenTicker,
-          terminalBeforeDispatch.winnerAddress,
-          terminalBeforeDispatch.totalPot,
-          terminalBeforeDispatch.winnerSignature,
-          updateGeneration,
-          request,
-        );
+        await redrawAsTerminal(terminalBeforeDispatch);
         return;
       }
 
@@ -4149,20 +4146,7 @@ export class GameManager {
 
       const redirect = terminalRedirect as TerminalGameMessageUpdate | null;
       if (redirect) {
-        await this.updateGameMessageInternal(
-          ctx,
-          gameAddress,
-          gameType,
-          amount,
-          creatorUsername,
-          redirect.status,
-          tokenTicker,
-          redirect.winnerAddress,
-          redirect.totalPot,
-          redirect.winnerSignature,
-          updateGeneration,
-          request,
-        );
+        await redrawAsTerminal(redirect);
       }
     } catch (error) {
       console.error("Error in updateGameMessage (preparation):", error);
@@ -4387,15 +4371,23 @@ export class GameManager {
 
   private async fetchConfirmedGame(gamePda: PublicKey) {
     const retryDelays = getConfirmationRetryDelays();
-    for (let attempt = 0; ; attempt++) {
+    const readGame = () => this.program.account.game.fetch(gamePda);
+    let lastError: unknown;
+    try {
+      return await readGame();
+    } catch (error) {
+      lastError = error;
+    }
+    for (const attempt of retryDelays.keys()) {
+      console.warn(`Retrying confirmed game account read for ${gamePda.toBase58()}:`, lastError);
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
       try {
-        return await this.program.account.game.fetch(gamePda);
+        return await readGame();
       } catch (error) {
-        if (attempt >= retryDelays.length) throw error;
-        console.warn(`Retrying confirmed game account read for ${gamePda.toBase58()}:`, error);
-        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        lastError = error;
       }
     }
+    throw lastError;
   }
 
   public hasGameCreationRequest(telegramId: bigint, chatId?: number, messageId?: number): boolean {
@@ -5112,23 +5104,19 @@ export class GameManager {
         createdAtSeconds > 0 &&
         Number.isFinite(timeoutSeconds) &&
         timeoutSeconds > 0;
-      const authoritativeCreatedAtMs = hasAuthoritativeTiming
-        ? createdAtSeconds * 1_000
+      const authoritativeTiming = hasAuthoritativeTiming
+        ? {
+            createdAtMs: createdAtSeconds * 1_000,
+            expiresAtMs: (createdAtSeconds + timeoutSeconds) * 1_000,
+          }
         : undefined;
-      const authoritativeExpiresAtMs = hasAuthoritativeTiming
-        ? (createdAtSeconds + timeoutSeconds) * 1_000
-        : undefined;
-      const setPendingChainTiming = (this.gameDb as any)?.setPendingGameCreationChainTiming;
-      if (
-        hasAuthoritativeTiming &&
-        typeof setPendingChainTiming === "function" &&
-        pendingCreation
-      ) {
+      const setPendingChainTiming = this.optionalGameDb.setPendingGameCreationChainTiming;
+      if (authoritativeTiming && typeof setPendingChainTiming === "function" && pendingCreation) {
         setPendingChainTiming.call(
           this.gameDb,
           pendingCreation.gameAddress,
-          authoritativeCreatedAtMs,
-          authoritativeExpiresAtMs,
+          authoritativeTiming.createdAtMs,
+          authoritativeTiming.expiresAtMs,
           Date.now(),
         );
       }
@@ -5145,8 +5133,8 @@ export class GameManager {
         minTickets,
         chatId,
         timeout,
-        authoritativeExpiresAtMs,
-        authoritativeCreatedAtMs,
+        authoritativeTiming?.expiresAtMs,
+        authoritativeTiming?.createdAtMs,
       );
 
       // Auto-join logic based on game type
@@ -5158,12 +5146,6 @@ export class GameManager {
           lastVerifiedAt: Date.now(),
         });
         autoJoinResult = { success: true };
-      } else {
-        debugLog(
-          `🎁 ${
-            gameType.charAt(0).toUpperCase() + gameType.slice(1)
-          } game ${gamePda.toBase58()} created - creator not auto-joined`,
-        );
       }
 
       if (parsedAmount.priceLookup) {
@@ -5624,7 +5606,6 @@ export class GameManager {
       }
       const playerPubkey = playerKp.publicKey.toBase58();
       let joinTx: string | undefined;
-      let joinConfirmed = false;
 
       if (gameAccount.isPrivate) {
         const result = await this.joinPrivateGame(gamePda, playerKp, chatId || 0, telegramId);
@@ -5640,12 +5621,12 @@ export class GameManager {
           joinSignature: joinTx ?? null,
           lastVerifiedAt: null,
         });
-        joinConfirmed = true;
       } else {
         const maxAttempts = 2;
-        for (let attempt = 0; attempt < maxAttempts && !joinConfirmed; attempt++) {
+        // Each attempt ends with a break, a continue, or a throw. Only the retry check
+        // below decides if another attempt runs, and the last attempt never retries.
+        for (let attempt = 0; ; attempt++) {
           let setupInstructions: TransactionInstruction[] = [];
-          let joinInstructions: TransactionInstruction[] = [];
           try {
             const { accounts: joinAccounts, setupInstructions: setupIxs } =
               await this.buildJoinAccounts(
@@ -5660,7 +5641,7 @@ export class GameManager {
               .joinGame()
               .accounts(joinAccounts as any)
               .instruction();
-            joinInstructions = [...setupInstructions, joinInstruction];
+            const joinInstructions = [...setupInstructions, joinInstruction];
 
             joinTx = await this.wallet.sendTransaction(joinInstructions, [playerKp], {
               priorityFee: true,
@@ -5696,8 +5677,9 @@ export class GameManager {
                 return refreshedSignature ?? joinTx;
               },
             );
-            joinConfirmed = true;
+            break;
           } catch (joinError: any) {
+            // Stryker disable next-line StringLiteral: any text without the words checked below takes the same path.
             const message = joinError?.message ?? "";
             const normalized = message.toLowerCase();
             const needsAtaCreation = setupInstructions.length > 0;
@@ -5712,11 +5694,11 @@ export class GameManager {
 
             if (isTimeout && !isLastAttempt) {
               const alreadyJoined = await this.isPlayerInGame(gamePda, playerKp.publicKey).catch(
+                // Stryker disable next-line ArrowFunction: undefined and false both mean not joined.
                 () => false,
               );
 
               if (alreadyJoined) {
-                joinConfirmed = true;
                 break;
               }
 
@@ -6150,13 +6132,12 @@ export class GameManager {
         return { success: false, error: this.completedGameErrorMessage };
       }
 
-      const maxAttempts = 2;
+      const attempts = [0, 1];
       let lastSignature: string | undefined;
+      let lastJoinError: unknown;
 
-      // The last attempt always returns or throws, so the loop has no exit condition.
-      for (let attempt = 0; ; attempt++) {
+      for (const attempt of attempts) {
         let setupInstructions: TransactionInstruction[] = [];
-        let joinInstructions: TransactionInstruction[] = [];
         try {
           if (attempt > 0) {
             gameAccount = await loadGameAccount();
@@ -6181,7 +6162,7 @@ export class GameManager {
             .joinGame()
             .accounts(joinAccounts as any)
             .instruction();
-          joinInstructions = [...setupInstructions, joinInstruction];
+          const joinInstructions = [...setupInstructions, joinInstruction];
 
           lastSignature = await this.wallet.sendTransaction(joinInstructions, [playerKp, adminKp], {
             priorityFee: true,
@@ -6207,6 +6188,7 @@ export class GameManager {
 
           return { success: true, tx: lastSignature };
         } catch (joinError: any) {
+          // Stryker disable next-line StringLiteral: any text without the words checked below takes the same path.
           const message = joinError?.message ?? "";
 
           if (isMissingAccountError(joinError)) {
@@ -6217,7 +6199,7 @@ export class GameManager {
           }
 
           const normalized = message.toLowerCase();
-          const needsAtaCreation = (setupInstructions ?? []).length > 0;
+          const needsAtaCreation = setupInstructions.length > 0;
           const isAtaInitFailure =
             needsAtaCreation &&
             (normalized.includes("associated token account") ||
@@ -6227,10 +6209,11 @@ export class GameManager {
           const isExpiration =
             normalized.includes("expired before confirmation") ||
             normalized.includes("last valid block height");
-          const isLastAttempt = attempt === maxAttempts - 1;
+          const isLastAttempt = attempt === attempts.length - 1;
 
           if ((isTimeout || isExpiration) && !isLastAttempt) {
             const alreadyJoined = await this.isPlayerInGame(gamePda, playerKp.publicKey).catch(
+              // Stryker disable next-line ArrowFunction: undefined and false both mean not joined.
               () => false,
             );
 
@@ -6252,9 +6235,11 @@ export class GameManager {
             );
           }
 
-          throw joinError;
+          lastJoinError = joinError;
+          break;
         }
       }
+      throw lastJoinError;
     } catch (error: any) {
       console.error("Error joining private game:", error);
       if (isMissingAccountError(error)) {
@@ -6341,7 +6326,7 @@ export class GameManager {
 
     const entries: GameHistoryEntry[] = [];
     const tickerCounts = new Map<string, number>();
-    const tickerInfo = new Map<string, { mint: string; decimals: number }>();
+    const tickerDecimals = new Map<string, number>();
 
     for (const gameData of recentGamesData) {
       try {
@@ -6376,11 +6361,8 @@ export class GameManager {
 
         // Track token frequency and info
         tickerCounts.set(tokenTicker, (tickerCounts.get(tokenTicker) || 0) + 1);
-        if (!tickerInfo.has(tokenTicker)) {
-          tickerInfo.set(tokenTicker, {
-            mint: tokenMint,
-            decimals: tokenDecimals,
-          });
+        if (!tickerDecimals.has(tokenTicker)) {
+          tickerDecimals.set(tokenTicker, tokenDecimals);
         }
 
         // Get participant count
@@ -6458,25 +6440,7 @@ export class GameManager {
       if (count > maxCount) {
         maxCount = count;
         primaryTicker = ticker;
-        primaryDecimals = tickerInfo.get(ticker)?.decimals ?? 6;
-      }
-    }
-
-    // Get USD prices for all unique tokens
-    const tokenPrices = new Map<string, number>();
-    for (const [ticker, info] of tickerInfo) {
-      if (info.mint) {
-        try {
-          const priceMint = info.mint === "SOL" ? WSOL_MINT : info.mint;
-          const priceResult = await getUsdPrice({
-            tokenMint: priceMint,
-          });
-          if (priceResult?.price != null && priceResult.price > 0) {
-            tokenPrices.set(ticker, priceResult.price);
-          }
-        } catch {
-          // ignore
-        }
+        primaryDecimals = tickerDecimals.get(ticker) ?? 6;
       }
     }
 
@@ -6493,60 +6457,51 @@ export class GameManager {
     // This ensures /games and /lb show matching numbers
     const playerStats = this.gameDb.getPlayerGlobalStats(telegramIdStr);
 
-    let wonUsd = 0;
-    let lostUsd = 0;
-
-    // Convert won amounts to USD
-    if (playerStats?.wonAmountByToken) {
-      for (const [tokenMint, wonAmount] of Object.entries(playerStats.wonAmountByToken)) {
-        if (wonAmount <= 0) continue;
-        try {
-          let decimals = 9;
-          try {
-            const meta = await this.wallet.getTokenMetadata(tokenMint);
-            if (meta?.decimals != null) decimals = meta.decimals;
-          } catch {
-            /* ignore */
-          }
-
-          const priceResult = await getUsdPrice({
-            tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
-          });
-          if (priceResult?.price && priceResult.price > 0) {
-            const divisor = Math.pow(10, decimals);
-            wonUsd += (wonAmount / divisor) * priceResult.price;
-          }
-        } catch {
-          /* ignore */
-        }
+    // Use one valuation per mint so a quote change cannot create a profit or loss.
+    const quotes = new Map<string, { price: number; divisor: number } | null>();
+    const readQuote = async (tokenMint: string) => {
+      let decimals = 9;
+      try {
+        const meta = await this.wallet.getTokenMetadata(tokenMint);
+        // Stryker disable next-line OptionalChaining: missing metadata throws into the catch, which keeps the same default.
+        decimals = meta?.decimals ?? decimals;
+      } catch {
+        // Keep the default units if metadata is unavailable.
       }
-    }
 
-    // Convert lost amounts to USD
-    if (playerStats?.lostAmountByToken) {
-      for (const [tokenMint, lostAmount] of Object.entries(playerStats.lostAmountByToken)) {
-        if (lostAmount <= 0) continue;
-        try {
-          let decimals = 9;
-          try {
-            const meta = await this.wallet.getTokenMetadata(tokenMint);
-            if (meta?.decimals != null) decimals = meta.decimals;
-          } catch {
-            /* ignore */
-          }
-
-          const priceResult = await getUsdPrice({
-            tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
-          });
-          if (priceResult?.price && priceResult.price > 0) {
-            const divisor = Math.pow(10, decimals);
-            lostUsd += (lostAmount / divisor) * priceResult.price;
-          }
-        } catch {
-          /* ignore */
-        }
+      try {
+        const lookup = await getUsdPrice({
+          tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
+        });
+        // A missing lookup has no price. Number.isFinite is false for every value that is
+        // not a number. A zero price gives no quote, so an amount without a finite unit
+        // value cannot turn the total into NaN.
+        // Stryker disable next-line OptionalChaining: a missing lookup throws into the catch, which also returns null.
+        const price = lookup?.price ?? 0;
+        return Number.isFinite(price) && price > 0
+          ? { price, divisor: Math.pow(10, decimals) }
+          : null;
+      } catch {
+        return null;
       }
-    }
+    };
+
+    const totalUsd = async (amounts: Readonly<Record<string, number>> | undefined) => {
+      let total = 0;
+      for (const [tokenMint, amount] of Object.entries(amounts ?? {})) {
+        if (amount <= 0) continue;
+        let quote = quotes.get(tokenMint);
+        if (quote === undefined) {
+          quote = await readQuote(tokenMint);
+          quotes.set(tokenMint, quote);
+        }
+        if (quote) total += (amount / quote.divisor) * quote.price;
+      }
+      return total;
+    };
+
+    const wonUsd = await totalUsd(playerStats?.wonAmountByToken);
+    const lostUsd = await totalUsd(playerStats?.lostAmountByToken);
 
     return {
       won: {
@@ -6631,8 +6586,8 @@ export class GameManager {
     const losses = result.lost.games.length;
     const totalGames = wins + losses;
     const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
-    const winRateStr =
-      winRate > 0 ? (Number.isInteger(winRate) ? winRate.toFixed(0) : winRate.toFixed(1)) : "0";
+    // A zero rate is an integer, so it prints as "0".
+    const winRateStr = Number.isInteger(winRate) ? winRate.toFixed(0) : winRate.toFixed(1);
 
     // Remove the $ from netStr since we'll add it with the sign
     const summaryLine = `Net: ${netSign}$${netStr.replace("$", "")} (Won ${wonUsd} • Lost ${lostUsd})`;
@@ -6827,8 +6782,9 @@ export class GameManager {
    */
   private async fetchGameAccountsBatch(addresses: string[]): Promise<Map<string, any | null>> {
     const accounts = new Map<string, any | null>();
-    const accountApi = this.program.account.game as any;
-    if (addresses.length === 0 || typeof accountApi?.fetchMultiple !== "function") {
+    const accountApi = this.program.account.game;
+    // An empty list ends below, after the address check finds nothing to read.
+    if (typeof accountApi?.fetchMultiple !== "function") {
       return accounts;
     }
 
@@ -6845,11 +6801,10 @@ export class GameManager {
     }
 
     try {
-      const fetched: Array<any | null> = await accountApi.fetchMultiple(
-        valid.map((entry) => entry.pda),
-      );
+      const fetched = await accountApi.fetchMultiple(valid.map((entry) => entry.pda));
       valid.forEach((entry, index) => {
-        accounts.set(entry.address, fetched[index] ?? null);
+        const account = fetched[index];
+        if (account !== undefined) accounts.set(entry.address, account);
       });
     } catch (error) {
       console.warn("Batch game account lookup failed; falling back to single lookups:", error);
@@ -6934,7 +6889,8 @@ export class GameManager {
           };
         } catch (error) {
           console.warn(
-            `Failed to format active game ${gameData?.game_address ?? "unknown"}:`,
+            // Rows without an address return before anything can throw.
+            `Failed to format active game ${gameData.game_address}:`,
             error,
           );
           return null;
@@ -6968,17 +6924,20 @@ export class GameManager {
       entries = cached.entries;
     } else {
       if (!this.publicGamesInFlight) {
-        this.publicGamesInFlight = this.fetchActivePublicGameEntries()
+        const scan = this.fetchActivePublicGameEntries()
           .then((fetched) => {
-            this.publicGamesCache = {
-              entries: fetched,
-              expiresAt: Date.now() + PUBLIC_GAMES_CACHE_TTL_MS,
-            };
+            if (this.publicGamesInFlight === scan) {
+              this.publicGamesCache = {
+                entries: fetched,
+                expiresAt: Date.now() + PUBLIC_GAMES_CACHE_TTL_MS,
+              };
+            }
             return fetched;
           })
           .finally(() => {
-            this.publicGamesInFlight = null;
+            if (this.publicGamesInFlight === scan) this.publicGamesInFlight = null;
           });
+        this.publicGamesInFlight = scan;
       }
       entries = await this.publicGamesInFlight;
     }
@@ -6990,6 +6949,8 @@ export class GameManager {
   /** Drop the cached /public list, e.g. after a game is created, joined or closed. */
   public invalidatePublicGamesCache(): void {
     this.publicGamesCache = null;
+    // A read started before the update must not populate the replacement cache.
+    this.publicGamesInFlight = null;
   }
 
   private static isPublicEntryExpired(account: any): boolean {
@@ -7125,7 +7086,7 @@ export class GameManager {
     options: { allowExpired?: boolean } = {},
   ): Promise<GameData | null> {
     const allowExpired = options.allowExpired === true;
-    const getGame = (this.gameDb as any)?.getGame;
+    const getGame = this.optionalGameDb.getGame;
     if (!allowExpired && typeof getGame === "function") {
       const existing = getGame.call(this.gameDb, gameAddress);
       if (existing) return existing;
@@ -7152,7 +7113,7 @@ export class GameManager {
     if (!tokenMint) return null;
 
     let tokenTicker = DEFAULT_TOKEN_TICKER;
-    const getTokenMetadata = (this.wallet as any)?.getTokenMetadata;
+    const getTokenMetadata = this.optionalWallet.getTokenMetadata;
     if (typeof getTokenMetadata === "function") {
       try {
         const metadata = await getTokenMetadata.call(this.wallet, tokenMint);
@@ -7166,7 +7127,7 @@ export class GameManager {
       typeof gameAccount.creator?.toBase58 === "function"
         ? gameAccount.creator.toBase58()
         : String(gameAccount.creator ?? "");
-    const getPlayerTelegramId = (this.gameDb as any)?.getPlayerTelegramId;
+    const getPlayerTelegramId = this.optionalGameDb.getPlayerTelegramId;
     const creatorTelegramId =
       (creatorPubkey && typeof getPlayerTelegramId === "function"
         ? getPlayerTelegramId.call(this.gameDb, creatorPubkey)
@@ -7174,7 +7135,7 @@ export class GameManager {
 
     if (creatorPubkey && creatorTelegramId) {
       try {
-        const savePlayerMapping = (this.gameDb as any)?.savePlayerMapping;
+        const savePlayerMapping = this.optionalGameDb.savePlayerMapping;
         if (typeof savePlayerMapping === "function") {
           savePlayerMapping.call(this.gameDb, creatorPubkey, creatorTelegramId);
         }
@@ -7205,7 +7166,7 @@ export class GameManager {
     };
 
     try {
-      const saveGame = (this.gameDb as any)?.saveGame;
+      const saveGame = this.optionalGameDb.saveGame;
       if (typeof saveGame === "function") {
         saveGame.call(
           this.gameDb,
@@ -7224,8 +7185,8 @@ export class GameManager {
         );
       }
 
-      if (hasTiming) {
-        const setGameChainTiming = (this.gameDb as any)?.setGameChainTiming;
+      if (expiresAtMs !== undefined) {
+        const setGameChainTiming = this.optionalGameDb.setGameChainTiming;
         if (typeof setGameChainTiming === "function") {
           setGameChainTiming.call(this.gameDb, gameAddress, createdAtMs, expiresAtMs);
         }
@@ -8536,13 +8497,16 @@ export class GameManager {
       const creatorPubkey =
         playerKeyInfo.creator?.pubkey ??
         (() => {
+          let creatorKey: PublicKey | null = null;
           try {
-            return gameAccount.creator instanceof PublicKey
-              ? gameAccount.creator
-              : new PublicKey(gameAccount.creator);
-          } catch (_) {
-            return null;
+            creatorKey =
+              gameAccount.creator instanceof PublicKey
+                ? gameAccount.creator
+                : new PublicKey(gameAccount.creator);
+          } catch {
+            // Not a valid key: no creator key.
           }
+          return creatorKey;
         })();
 
       if (!creatorTelegramId && creatorPubkey) {
@@ -8550,10 +8514,8 @@ export class GameManager {
       }
 
       if (!creatorTelegramId && typeof this.gameDb.getCreatorInfo === "function") {
-        const info = this.gameDb.getCreatorInfo(address);
-        if (info?.telegramId) {
-          creatorTelegramId = info.telegramId;
-        }
+        // A missing or empty ID stays falsy, so the check below still stops the cancel.
+        creatorTelegramId = this.gameDb.getCreatorInfo(address)?.telegramId ?? null;
       }
 
       if (!creatorTelegramId) {
@@ -8586,7 +8548,7 @@ export class GameManager {
     const dbParticipants = this.getGamePlayers(gameAddress);
     const participantTelegramIds = new Set(dbParticipants);
     const onChainTickets = Number(gameAccount.ticketsCount ?? 0);
-    let creatorPubkey: PublicKey | null;
+    let creatorPubkey: PublicKey | null = null;
     let creatorTelegramId: string | null = null;
 
     try {
@@ -8594,8 +8556,8 @@ export class GameManager {
         gameAccount.creator instanceof PublicKey
           ? gameAccount.creator
           : new PublicKey(gameAccount.creator);
-    } catch (_) {
-      creatorPubkey = null;
+    } catch {
+      // Not a valid key: no creator key.
     }
 
     if (creatorPubkey) {
@@ -8643,6 +8605,9 @@ export class GameManager {
           isCreator,
         });
       } catch (error) {
+        // A player without a key is normal. A key read error or a stored key that does not
+        // parse is not.
+        console.warn(`⚠️ Could not read a valid wallet key for player ${telegramId}:`, error);
         unavailable.push(telegramId);
       }
     }
@@ -8657,11 +8622,7 @@ export class GameManager {
       unavailable.push(creatorPubkey.toBase58());
     }
 
-    if (unmatchedParticipants.length > 0) {
-      for (const participant of unmatchedParticipants) {
-        unavailable.push(participant);
-      }
-    }
+    unavailable.push(...unmatchedParticipants);
 
     const totalParticipants = Math.max(
       participantTelegramIds.size,
@@ -8700,12 +8661,13 @@ export class GameManager {
         " players, then cancel",
     );
 
-    // Unjoin ALL players including creator for coinflip games
+    // Unjoin ALL players including creator for coinflip games. This strategy
+    // runs only when the analysis found the creator key.
     const unjoinedCount = await this.unjoinPlayers(
       gamePda,
       gameAccount,
       playerKeyInfo.available,
-      playerKeyInfo.creator?.telegramId,
+      playerKeyInfo.creator.telegramId,
     );
 
     // Only proceed if all players were successfully unjoined
@@ -8776,31 +8738,24 @@ export class GameManager {
     const gameAddress = gamePda.toBase58();
     const logContext = "unjoin " + gameAddress;
 
+    // A PublicKey and key-like values convert with toBase58. Strings and other
+    // values convert with toString. A missing or failing conversion is no mint.
     const resolvePublicKeyString = (value: any): string | null => {
       if (!value) {
         return null;
       }
-      if (value instanceof PublicKey) {
+      try {
         return value.toBase58();
+      } catch {
+        // Not key-like: use its text form.
       }
-      if (typeof value === "string") {
-        return value;
+      let text: string | null = null;
+      try {
+        text = value.toString();
+      } catch {
+        // No text form: no mint.
       }
-      if (typeof value.toBase58 === "function") {
-        try {
-          return value.toBase58();
-        } catch (_) {
-          // fall through
-        }
-      }
-      if (typeof value.toString === "function") {
-        try {
-          return value.toString();
-        } catch (_) {
-          return null;
-        }
-      }
-      return null;
+      return text;
     };
 
     const tokenMintStr = resolvePublicKeyString(gameAccount?.tokenMint);
@@ -8833,11 +8788,13 @@ export class GameManager {
         return null;
       }
 
+      let keyPair: Keypair | null = null;
       try {
-        return await this.wallet.getKeyPair(BigInt(telegramId));
-      } catch (_) {
-        return null;
+        keyPair = await this.wallet.getKeyPair(BigInt(telegramId));
+      } catch {
+        // No readable key for this player.
       }
+      return keyPair;
     };
 
     const creatorAuthority = await tryGetKeyPair(creatorTelegramId);
@@ -8964,9 +8921,11 @@ export class GameManager {
       gameAccount,
       creatorTelegramId,
       gameType,
+      // Stryker disable StringLiteral: operator log text, not shown to players
       attemptLog: "🎁 Closing expired " + gameType + " " + address + " with cleanup",
       successPrefix: "✅ Successfully closed expired " + gameType,
       failurePrefix: "❌ Failed to close expired " + gameType,
+      // Stryker restore StringLiteral
     });
     return result.success;
   }

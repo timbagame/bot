@@ -115,7 +115,12 @@ describe("wallet page snapshots (stale-while-revalidate)", () => {
     const module = createModule(wallet);
     Date.now = () => 3_000_000;
     await module.getWalletPageData(1n, 0, 8);
-    Date.now = () => 3_000_000 + WALLET_PAGE_SNAPSHOT_MAX_AGE_MS + 1;
+    expect(WALLET_PAGE_SNAPSHOT_MAX_AGE_MS).toBe(600_000);
+    Date.now = () => 3_600_000;
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeDefined();
+    Date.now = () => 3_600_001;
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
+    Date.now = () => 3_600_000;
     expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
   });
 
@@ -262,16 +267,18 @@ describe("wallet menu caches and limits", () => {
     const { wallet } = createStubWallet();
     const module = createModule(wallet);
 
-    for (let user = 1; user <= 5_001; user += 1) {
+    for (let user = 1; user <= 5_000; user += 1) {
       await module.getWalletPageData(BigInt(user), 0, 8);
     }
+    expect(module.peekWalletPageData(1n, 0, 8)).toBeDefined();
+    await module.getWalletPageData(5_001n, 0, 8);
 
     expect(module.peekWalletPageData(1n, 0, 8)).toBeUndefined();
     expect(module.peekWalletPageData(2n, 0, 8)).toBeDefined();
     expect(module.peekWalletPageData(5_001n, 0, 8)).toBeDefined();
   });
 
-  test("views on messages evicted from the activity log are treated as stale", async () => {
+  test("the activity log keeps 5,000 messages and evicts the least recently touched view", async () => {
     const middlewares: Array<(ctx: any, next: () => Promise<void>) => Promise<void>> = [];
     const { wallet } = createStubWallet();
     const module = createModule(wallet, {
@@ -287,9 +294,16 @@ describe("wallet menu caches and limits", () => {
 
     await touch(0);
     const view = module.captureMessageView(1, 0);
-    for (let messageId = 1; messageId <= 5_000; messageId += 1) await touch(messageId);
+    for (let messageId = 1; messageId < 5_000; messageId += 1) await touch(messageId);
+    expect(view()).toBe(true);
+    const leastRecent = module.captureMessageView(1, 1);
 
+    await touch(0);
     expect(view()).toBe(false);
+    const refreshed = module.captureMessageView(1, 0);
+    await touch(5_000);
+    expect(leastRecent()).toBe(false);
+    expect(refreshed()).toBe(true);
     expect(module.captureMessageView(1, 5_000)()).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import { expect, test, beforeEach, spyOn } from "bun:test";
+import { Database } from "bun:sqlite";
 import fc from "fast-check";
-import type { GameData } from "../src/types";
 import { GameDatabase } from "../src/utils/game-database";
 import { GAME_CREATION_RATE_LIMIT_WINDOW_MS } from "../src/utils/constants";
 import { resetTestDatabase } from "./helpers/database";
@@ -24,6 +24,43 @@ test("saveGame is idempotent and preserves terminal state during hydration races
   expect(game.status).toBe("completed");
   expect(game.winner_address).toBe("winner-wallet");
   expect(game.completed_at).toBe(1234);
+});
+
+test.each([
+  ["zero", [0, 0, 0], [0, 0, 0]],
+  ["negative", [-1, -1, -1], [-1, -1, -1]],
+  ["finite", [60, 70_000, 10_000], [60, 70_000, 10_000]],
+  ["missing", [undefined, undefined, undefined], [null, null, 12_345]],
+  ["infinite", [Infinity, Infinity, Infinity], [null, null, 12_345]],
+  ["NaN", [NaN, NaN, NaN], [null, null, 12_345]],
+] as const)("stores game timing for the %s input", (_label, input, expected) => {
+  const db = GameDatabase.getInstance();
+  const clock = spyOn(Date, "now").mockReturnValue(12_345);
+  try {
+    db.saveGame(
+      "timed-game",
+      "11",
+      100,
+      "coinflip",
+      "mint",
+      "TOK",
+      5,
+      2,
+      -100,
+      input[0],
+      input[1],
+      input[2],
+    );
+    expect(db.getGame("timed-game")).toMatchObject({
+      timeout_seconds: expected[0],
+      expires_at: expected[1],
+      created_at: expected[2],
+      min_players: 2,
+      max_players: 5,
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("GameDatabase: CRUD for games, mappings, participants, and slot updates", () => {
@@ -114,6 +151,31 @@ test("GameDatabase: CRUD for games, mappings, participants, and slot updates", (
   // Remove participant and ensure list shrinks
   db.removeGameParticipant("gameA", "tg_p2");
   expect(db.getGameParticipants("gameA")).toEqual(["tg_creator"]);
+});
+
+test("an unjoin from the first ticket puts the moved player in that ticket", () => {
+  const db = GameDatabase.getInstance();
+  db.saveGame("swap-game", "tg_creator", 1000, "coinflip");
+  db.recordGameParticipantJoined("swap-game", "pub_a", 0, 1);
+  db.recordGameParticipantJoined("swap-game", "pub_b", 1, 2);
+  db.recordGameParticipantJoined("swap-game", "pub_c", 2, 3);
+
+  // The program moves the last ticket into the freed slot, so the order changes.
+  db.recordGameParticipantUnjoined("swap-game", "pub_a", 0, 2, "pub_c");
+
+  expect(db.getGameParticipantAddresses("swap-game")).toEqual(["pub_c", "pub_b"]);
+});
+
+test("completing a game again without a pot keeps the stored pot", () => {
+  const db = GameDatabase.getInstance();
+  const now = Date.now();
+  db.saveGame("repeat-finance", "creator", 100, "coinflip", "mint", "TOK");
+  db.completeGame("repeat-finance", "winner", now - 100, 2_000);
+  db.completeGame("repeat-finance", "winner", now - 50);
+
+  expect(db.getCompletedGameFinance(now - 1_000, now + 1)).toEqual([
+    expect.objectContaining({ games: 1, estimatedTotalAmountRaw: "2000" }),
+  ]);
 });
 
 test("getCompletedGameFinance groups completed pots and excludes cancellations", () => {
@@ -209,6 +271,25 @@ test("reserves each game message destination exactly once", () => {
     messageId: 42,
   });
   expect(db.getGameMessages("delivery-game")).toEqual([{ chatId: -1001, messageId: 42 }]);
+});
+
+test.each([
+  ["default age minus one millisecond", undefined, 299_999, false],
+  ["exact default age", undefined, 300_000, true],
+  ["default age plus one millisecond", undefined, 300_001, true],
+  ["exact custom age", 250, 250, true],
+  ["zero age", 0, 0, true],
+  ["negative age", -25, 0, true],
+] as const)("reserves a game message again at %s", (_label, age, elapsed, acquired) => {
+  const db = GameDatabase.getInstance();
+  db.saveGame("retry-delivery", "creator", 100, "coinflip");
+  expect(db.reserveGameMessageDelivery("retry-delivery", -1001, 1_000, age)).toEqual({
+    acquired: true,
+  });
+  expect(db.reserveGameMessageDelivery("retry-delivery", -1001, 1_000 + elapsed, age)).toEqual(
+    acquired ? { acquired: true } : { acquired: false, reason: "in-flight" },
+  );
+  expect(db.getGameMessages("retry-delivery")).toEqual([]);
 });
 
 test("persists and retries confirmed game setup records", () => {
@@ -683,17 +764,19 @@ test("getGamesExpiringBefore can paginate large batches by excluding processed e
 
   const seen = new Set<string>();
   const limit = 15;
-  let batch: GameData[];
   const excludes: string[] = [];
-  do {
-    batch = db.getGamesExpiringBefore(base + 1000, limit, excludes);
+  for (let page = 0; page < 4; page += 1) {
+    const batch = db.getGamesExpiringBefore(base + 1000, limit, excludes);
+    expect(batch).toHaveLength(15);
     for (const game of batch) {
+      expect(seen.has(game.game_address)).toBe(false);
       seen.add(game.game_address);
       excludes.push(game.game_address);
     }
-  } while (batch.length === limit);
+  }
 
-  expect(seen.size).toBe(total);
+  expect(db.getGamesExpiringBefore(base + 1000, limit, excludes)).toEqual([]);
+  expect(seen).toEqual(new Set(addresses));
 });
 
 test("getGamesExpiringBefore honors excludes and fills with oldest non-expiring", () => {
@@ -732,6 +815,74 @@ test("getGamesExpiringBefore honors excludes and fills with oldest non-expiring"
   const results = db.getGamesExpiringBefore(now + 1_000, 3, ["exp-1"]);
 
   expect(results.map((g) => g.game_address)).toEqual(["exp-2", "no-exp-1", "no-exp-2"]);
+});
+
+test("expiration pages retain exact cutoff, zero limit, and unbounded SQLite behavior", () => {
+  const db = GameDatabase.getInstance();
+  const save = (name: string, expiry?: number) =>
+    db.saveGame(name, "creator", 50, "coinflip", undefined, undefined, 2, 2, 1, 1, expiry);
+  save("before", 999);
+  save("exact", 1_000);
+  save("after", 1_001);
+  save("fallback");
+  save("completed", 998);
+  db.completeGame("completed", "winner");
+
+  const addresses = (limit: number) =>
+    db.getGamesExpiringBefore(1_000, limit).map((game) => game.game_address);
+  expect(addresses(0)).toEqual([]);
+  expect(addresses(1)).toEqual(["before"]);
+  expect(addresses(2)).toEqual(["before", "exact"]);
+  expect(addresses(3)).toEqual(["before", "exact", "fallback"]);
+  expect(addresses(-1)).toEqual(["before", "exact"]);
+});
+
+test("keeps positive and negative membership results until the exact 30-minute boundary", () => {
+  const db = GameDatabase.getInstance();
+  let now = 100_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    db.saveMembershipCache(-100, "1001", true);
+    db.saveMembershipCacheBatch(-100, [{ telegramId: "1002", isMember: false }]);
+    db.saveMembershipCache(-200, "1002", true);
+
+    now += 1_800_000;
+    expect(db.getCachedMembership(-100, "1001")).toBe(true);
+    expect(db.getCachedMembership(-100, "1002")).toBe(false);
+    expect(db.getCachedMemberships(-100, ["1001", "1002", "9000"])).toEqual(
+      new Map([
+        ["1001", true],
+        ["1002", false],
+      ]),
+    );
+    expect(db.getCachedMemberships(-200, ["1001", "1002"])).toEqual(new Map([["1002", true]]));
+
+    now += 1;
+    expect(db.getCachedMembership(-100, "1001")).toBeNull();
+    expect(db.getCachedMembership(-100, "1002")).toBeNull();
+    expect(db.getCachedMemberships(-100, ["1001", "1002"])).toEqual(new Map());
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("cleans membership entries one millisecond after the 24-hour retention window", () => {
+  const db = GameDatabase.getInstance();
+  let now = 100_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    db.saveMembershipCache(-100, "1001", true);
+    now += 86_400_000;
+    db.saveMembershipCache(-100, "1002", false);
+    expect(db.cleanupMembershipCache()).toBe(0);
+
+    now += 1;
+    expect(db.cleanupMembershipCache()).toBe(1);
+    expect(db.getCachedMembership(-100, "1001", 90_000_000)).toBeNull();
+    expect(db.getCachedMembership(-100, "1002")).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("findTelegramIdByUsername normalizes usernames", () => {
@@ -788,6 +939,42 @@ test("username mapping lookup persists normalized usernames", () => {
   expect(db.findTelegramIdByNormalizedUsername("CaseUser")).toBe("888");
   expect(db.findTelegramIdByUsername("@CASEUSER")).toBe("888");
   expect(db.findTelegramIdByUsername("@missing")).toBeNull();
+});
+
+test.each([
+  ["  Alice 🎲  ", "Alice 🎲"],
+  [" \t ", null],
+  ["", null],
+  [undefined, null],
+  [null, null],
+] as const)("persists only a nonblank display name for %p", (displayName, expected) => {
+  const db = GameDatabase.getInstance();
+  db.savePlayerMapping("  wallet-key  ", "  123  ", displayName);
+  db.saveUsernameMapping("  Example_USER  ", "  123  ", displayName);
+
+  expect(db.getPlayerPublicKey("123")).toBe("wallet-key");
+  expect(db.getPlayerDisplayName("123")).toBe(expected);
+  expect(db.findTelegramIdByUsername("@EXAMPLE_USER")).toBe("123");
+  const sqlite: unknown = Reflect.get(db, "db");
+  if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+  expect(
+    sqlite
+      .query("SELECT display_name, trusted FROM username_mappings WHERE normalized_username = ?")
+      .get("example_user"),
+  ).toEqual({ display_name: expected, trusted: 1 });
+  expect(db.getAllPlayerMappings().map((mapping) => mapping.display_name)).toEqual([expected]);
+});
+
+test("treats a legacy stored blank display name as missing", () => {
+  const db = GameDatabase.getInstance();
+  db.savePlayerMapping("legacy-wallet", "123", "Alice");
+  const sqlite: unknown = Reflect.get(db, "db");
+  if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+  sqlite
+    .query("UPDATE player_mappings SET display_name = ? WHERE public_key = ?")
+    .run(" \t ", "legacy-wallet");
+  expect(db.getPlayerDisplayName("123")).toBeNull();
+  expect(db.getPlayerDisplayName("missing")).toBeNull();
 });
 
 test("renames remove old handles and stale invalidations preserve new owners", () => {
@@ -1180,6 +1367,119 @@ test("cleanupOldGames drops the challenges of the games it deletes only", () => 
 
   expect(db.getGameChallenge("old_challenge")).toEqual([]);
   expect(db.getGameChallenge("live_challenge")).toEqual([CID]);
+});
+
+test("cleanupOldGames keeps a game and its linked rows if deleting the game fails", () => {
+  const db = GameDatabase.getInstance();
+  const raw = (db as unknown as { db: Database }).db;
+  const game = "old-protected-game";
+  db.saveGame(game, "creator", 100, "coinflip");
+  db.saveGameParticipant(game, "42", "player-wallet");
+  db.saveGameChallenge(game, [RIVAL, BO]);
+  raw.prepare("UPDATE games SET created_at = ? WHERE game_address = ?").run(1_000, game);
+  raw.exec(`CREATE TEMP TRIGGER prevent_test_game_cleanup BEFORE DELETE ON games
+    WHEN OLD.game_address = 'old-protected-game'
+    BEGIN SELECT RAISE(ABORT, 'test game delete failed'); END`);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    expect(() => db.cleanupOldGames()).toThrow("test game delete failed");
+    expect(db.gameExists(game)).toBe(true);
+    expect(db.getGameParticipants(game)).toEqual(["42"]);
+    expect(db.getGameChallenge(game)).toEqual([RIVAL, BO]);
+  } finally {
+    error.mockRestore();
+    raw.exec("DROP TRIGGER IF EXISTS prevent_test_game_cleanup");
+  }
+});
+
+test.each([
+  ["game_participants", "deleting old game participants"],
+  ["game_challenges", "deleting old game challenges"],
+  ["games", "deleting old games"],
+] as const)("cleanupOldGames names the failed delete from %s in its error log", (table, step) => {
+  const db = GameDatabase.getInstance();
+  const raw = (db as unknown as { db: Database }).db;
+  const game = "old-logged-game";
+  db.saveGame(game, "creator", 100, "coinflip");
+  db.saveGameParticipant(game, "42", "player-wallet");
+  db.saveGameChallenge(game, [RIVAL]);
+  raw.prepare("UPDATE games SET created_at = ? WHERE game_address = ?").run(1_000, game);
+  raw.exec(`CREATE TEMP TRIGGER fail_test_cleanup BEFORE DELETE ON ${table}
+    BEGIN SELECT RAISE(ABORT, 'cleanup step failed'); END`);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    expect(() => db.cleanupOldGames()).toThrow("cleanup step failed");
+    expect(error.mock.calls.map((call) => call[0])).toEqual([`[Game DB] Error during ${step}:`]);
+  } finally {
+    error.mockRestore();
+    raw.exec("DROP TRIGGER IF EXISTS fail_test_cleanup");
+  }
+});
+
+test("cleanupOldGames leaves games at the production thirty-day boundary", () => {
+  const db = GameDatabase.getInstance();
+  const raw = (db as unknown as { db: Database }).db;
+  const now = 1_800_000_000_000;
+  const cutoff = now - 30 * 24 * 60 * 60 * 1_000;
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+
+  try {
+    db.saveGame("at-cutoff", "creator", 100, "coinflip");
+    db.saveGame("before-cutoff", "creator", 100, "coinflip");
+    db.saveGameParticipant("at-cutoff", "42", "boundary-wallet");
+    db.saveGameParticipant("before-cutoff", "43", "old-wallet");
+    raw.prepare("UPDATE games SET created_at = ? WHERE game_address = ?").run(cutoff, "at-cutoff");
+    raw
+      .prepare("UPDATE games SET created_at = ? WHERE game_address = ?")
+      .run(cutoff - 1, "before-cutoff");
+
+    expect(db.cleanupOldGames()).toEqual({ gamesDeleted: 1, participantsDeleted: 1 });
+    expect(db.gameExists("before-cutoff")).toBe(false);
+    expect(db.gameExists("at-cutoff")).toBe(true);
+    expect(db.getGameParticipants("at-cutoff")).toEqual(["42"]);
+    expect(log.mock.calls).toEqual([
+      ["🧹 Cleaned up 1 games and 1 participants older than 30 days"],
+    ]);
+  } finally {
+    log.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+test("cleanup reports a game with no players once and stays quiet when no rows remain", () => {
+  const db = GameDatabase.getInstance();
+  const now = 1_800_000_000_000;
+  const day = 86_400_000;
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    db.saveGame(
+      "expired-empty-game",
+      "creator",
+      50,
+      "coinflip",
+      undefined,
+      undefined,
+      2,
+      2,
+      1,
+      undefined,
+      undefined,
+      now - day - 1,
+    );
+
+    expect(db.cleanupOldGames(1)).toEqual({ gamesDeleted: 1, participantsDeleted: 0 });
+    expect(db.cleanupOldGames(1)).toEqual({ gamesDeleted: 0, participantsDeleted: 0 });
+    expect(log.mock.calls).toEqual([
+      ["🧹 Cleaned up 1 games and 0 participants older than 1 days"],
+    ]);
+  } finally {
+    log.mockRestore();
+    clock.mockRestore();
+  }
 });
 
 test("cleanupOldGames drops old challenges whose game was never created", () => {

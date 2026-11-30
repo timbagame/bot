@@ -4,6 +4,7 @@ import { GameManager } from "../src/utils/game";
 import { PublicKey, Keypair, TransactionInstruction } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
+import type { GameDatabase } from "../src/utils/game-database";
 
 const TEST_ORACLE = await Keypair.generate();
 
@@ -14,8 +15,7 @@ async function signGameTransactionAsOracle(txBase64: string): Promise<string> {
 }
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 function getGameManager(...args: Parameters<typeof GameManager.getInstance>): GameManager {
@@ -153,7 +153,9 @@ const makeSubmittedCreationHarness = async (sendError: unknown) => {
       throw sendError;
     }),
   });
-  const finishPendingGameCreationSubmission = vi.fn(() => true);
+  const finishPendingGameCreationSubmission = vi.fn<
+    GameDatabase["finishPendingGameCreationSubmission"]
+  >(() => true);
   const db = {
     savePlayerMapping: () => {},
     saveGame: vi.fn(),
@@ -210,10 +212,15 @@ describe("GameManager.createGame definitive failure classification", () => {
 
   const cases: Array<{ name: string; error: unknown; state: "failed" | "unknown" }> = [
     {
-      name: "a plain string cause naming a program failure",
+      name: "a plain string cause naming a simulation failure",
       error: Object.assign(new Error("send failed"), {
-        cause: "Transaction simulation failed: custom program error: 0x1",
+        cause: "Transaction simulation failed at instruction 1",
       }),
+      state: "failed",
+    },
+    {
+      name: "only a custom program error in a nested Error",
+      error: new Error("send failed", { cause: new Error("CUSTOM PROGRAM ERROR: 0x1") }),
       state: "failed",
     },
     {
@@ -221,6 +228,18 @@ describe("GameManager.createGame definitive failure classification", () => {
       error: Object.assign(new Error("send failed"), {
         logs: ["Program log: ok", "Program log: insufficient funds for rent"],
       }),
+      state: "failed",
+    },
+    ...[
+      "insufficient lamports",
+      "invalid transaction",
+      "invalid signature",
+      "transaction failed",
+      "program failed to complete",
+    ].map((message) => ({ name: message, error: message, state: "failed" as const })),
+    {
+      name: "an RPC diagnostic split between the message and logs",
+      error: Object.assign(new Error("simulation"), { logs: ["failed at instruction 1"] }),
       state: "failed",
     },
     {
@@ -241,13 +260,38 @@ describe("GameManager.createGame definitive failure classification", () => {
         await attemptCreate(gm);
 
         expect(finishPendingGameCreationSubmission).toHaveBeenCalledTimes(1);
-        const call = finishPendingGameCreationSubmission.mock.calls[0] as unknown[];
-        expect(call[2]).toBe(state);
+        expect(finishPendingGameCreationSubmission.mock.calls[0]?.[2]).toBe(state);
       } finally {
         errorSpy.mockRestore();
       }
     });
   }
+
+  test("visits a cyclic network cause once and keeps the submission unknown", async () => {
+    resetGM();
+    const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+    let causeReads = 0;
+    const cyclicCause: { cause: unknown; logs: unknown[] } = {
+      get cause() {
+        causeReads += 1;
+        // Terminate within a few reads if the cycle check is removed.
+        return causeReads < 4 ? cyclicCause : undefined;
+      },
+      logs: [null, 404, "provider disconnected while reading the response"],
+    };
+    try {
+      const { gm, finishPendingGameCreationSubmission } = await makeSubmittedCreationHarness(
+        new Error("socket hang up", { cause: cyclicCause }),
+      );
+      await attemptCreate(gm);
+
+      expect(finishPendingGameCreationSubmission).toHaveBeenCalledTimes(1);
+      expect(finishPendingGameCreationSubmission.mock.calls[0]?.[2]).toBe("unknown");
+      expect(causeReads).toBe(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe("GameManager.createGame limit check error formatting", () => {

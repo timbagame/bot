@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { GameDatabase } from "../src/utils/game-database";
 
 const CHAT = -100200300;
@@ -47,6 +48,44 @@ describe("GameDatabase.getPlayerGlobalStats", () => {
     db.savePlayerMapping("PK_NEW", "NEW_PLAYER");
     expect(db.getPlayerGlobalStats("NEW_PLAYER")).toBeNull();
     expect(db.getPlayerGlobalStats("UNKNOWN")).toBeNull();
+  });
+
+  test("groups missing and native mints together without changing stored blank and explicit mints", () => {
+    db.savePlayerMapping("PK_ALICE", "1001");
+    db.savePlayerMapping("PK_BOB", "1002");
+    const games = [
+      ["legacy", undefined, 100],
+      ["native", "SOL", 200],
+      ["new-blank", "", 300],
+      ["token", " TOKEN ", 400],
+      ["stored-blank", undefined, 500],
+    ] as const;
+    for (const [game, mint, stake] of games) {
+      db.saveGame(game, "1001", stake, "coinflip", mint, undefined, 2, 2, CHAT);
+      db.saveGameParticipant(game, "1001", "PK_ALICE");
+      db.saveGameParticipant(game, "1002", "PK_BOB");
+      db.completeGame(game, "PK_ALICE", undefined, 2 * stake);
+    }
+    const sqlite: unknown = Reflect.get(db, "db");
+    if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+    sqlite.query("UPDATE games SET token_mint = '' WHERE game_address = ?").run("stored-blank");
+
+    expect(db.getGame("legacy")?.token_mint).toBeNull();
+    expect(db.getGame("new-blank")?.token_mint).toBeNull();
+    expect(db.getGame("stored-blank")?.token_mint).toBe("");
+    expect(db.getPlayerGlobalStats("1001")?.netAmountByToken).toEqual({
+      SOL: 600,
+      "": 500,
+      TOKEN: 400,
+    });
+    for (const ranks of [db.getLeaderboardStats(CHAT), db.getGlobalLeaderboardStats()]) {
+      expect(
+        ranks.map(({ telegramId, netAmountByToken }) => [telegramId, netAmountByToken]),
+      ).toEqual([
+        ["1001", { SOL: 600, "": 500, TOKEN: 400 }],
+        ["1002", { SOL: -600, "": -500, TOKEN: -400 }],
+      ]);
+    }
   });
 
   test("aggregates wins, losses, volume and per-token net amounts", () => {

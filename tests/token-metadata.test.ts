@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { getMetadataAccountDataSerializer } from "@metaplex-foundation/mpl-token-metadata";
+import type { Connection, PublicKey } from "#solana";
 import { resolveTokenMetadata } from "../src/utils/token-metadata";
 
 const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -29,7 +30,7 @@ const metaplexAccount = (symbol: string, name: string) => ({
 });
 
 const connectionWith = (account: unknown) => ({
-  getAccountInfo: mock(async () => account),
+  getAccountInfo: mock(async (_address: PublicKey) => account),
 });
 
 const jupiterFetch = (entries: unknown[] | null) =>
@@ -54,15 +55,20 @@ afterEach(() => {
 describe("resolveTokenMetadata", () => {
   test("prefers on-chain Metaplex metadata and strips null padding", async () => {
     const fetch = jupiterFetch([]);
+    const connection = connectionWith(metaplexAccount(" \0USDC\0 ", " \0USD Coin\0 "));
 
     const result = await resolveTokenMetadata({
-      connection: connectionWith(metaplexAccount("USDC\0\0\0", "USD Coin\0\0")) as any,
+      connection: connection as unknown as Connection,
       mintAddress: MINT,
       fetch,
       getDecimals: async () => 6,
     });
 
     expect(result).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 6 });
+    expect(connection.getAccountInfo).toHaveBeenCalledTimes(1);
+    expect(String(connection.getAccountInfo.mock.calls[0]?.[0])).toBe(
+      "5x38Kp4hvdomTCnCrAny4UtMUt5rQBdB6px2K1Ui45Wq",
+    );
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -74,6 +80,7 @@ describe("resolveTokenMetadata", () => {
     });
 
     expect(result).toEqual({ symbol: "BONK", name: "BONK", decimals: 5 });
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("ignores an UNKNOWN Metaplex symbol and falls back to Jupiter", async () => {
@@ -86,6 +93,52 @@ describe("resolveTokenMetadata", () => {
     });
 
     expect(result).toEqual({ symbol: "USDC", name: "USDC", decimals: 6 });
+  });
+
+  test.each([
+    ["an empty symbol", ""],
+    ["only padding", " \0\0 "],
+  ] as const)("falls back without a decode error for %s", async (_label, symbol) => {
+    const fetch = jupiterFetch([{ id: MINT, symbol: "USDC", name: "USD Coin", decimals: 6 }]);
+    const connection = connectionWith(metaplexAccount(symbol, "Ignored on-chain name"));
+
+    expect(
+      await resolveTokenMetadata({
+        connection: connection as unknown as Connection,
+        mintAddress: MINT,
+        fetch,
+      }),
+    ).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 6 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  test("falls back after an invalid encoded metadata record and keeps the decode diagnostic", async () => {
+    const connection = connectionWith({ data: new Uint8Array([0]) });
+    const fetch = jupiterFetch([{ id: MINT, symbol: "USDC", name: "USD Coin", decimals: 6 }]);
+    const result = await resolveTokenMetadata({
+      connection: connection as unknown as Connection,
+      mintAddress: MINT,
+      fetch,
+    });
+
+    expect(result).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 6 });
+    expect(logSpy.mock.calls).toEqual([
+      ["Metaplex metadata not available for", MINT, expect.any(Error)],
+    ]);
+    expect(logSpy.mock.calls[0]?.[2]).toMatchObject({ name: "UnexpectedAccountError" });
+  });
+
+  test("does not use another mint's ticker or decimals after its metadata account is unavailable", async () => {
+    const result = await resolveTokenMetadata({
+      connection: connectionWith(null) as unknown as Connection,
+      mintAddress: MINT,
+      fetch: jupiterFetch([
+        { id: "EPjfWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "OTHER", decimals: 4 },
+      ]),
+      defaultDecimals: 9,
+    });
+    expect(result).toEqual({ decimals: 9 });
   });
 
   test("survives a failing metadata RPC lookup", async () => {
@@ -151,6 +204,7 @@ describe("resolveTokenMetadata", () => {
 
     expect(result).toEqual({ symbol: "HOOK", decimals: 4 });
     expect(calls).toEqual(["throws", "empty", "hit"]);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0]?.[0]).toBe(`Token metadata hook failed for ${MINT}:`);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -176,21 +230,46 @@ describe("resolveTokenMetadata", () => {
     expect(getDecimals).toHaveBeenCalledTimes(1);
   });
 
-  test("falls back to decimals only when nothing knows the token", async () => {
+  test.each([
+    ["a missing account", null],
+    ["an account without data", { data: null }],
+  ] as const)("falls back to decimals without a decode error for %s", async (_label, account) => {
+    const fetch = jupiterFetch([]);
     const result = await resolveTokenMetadata({
-      connection: connectionWith({ data: null }) as any,
+      connection: connectionWith(account) as unknown as Connection,
       mintAddress: MINT,
-      fetch: jupiterFetch([]),
+      fetch,
       getDecimals: async () => 2,
     });
 
     expect(result).toEqual({ decimals: 2 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a negative value", -1],
+    ["a fractional value", 9.5],
+    ["a value outside the mint byte range", 256],
+  ] as const)("uses a valid RPC scale when metadata gives %s", async (_label, invalid) => {
+    const getDecimals = mock(async () => 9);
+    const result = await resolveTokenMetadata({
+      connection: connectionWith(null) as unknown as Connection,
+      mintAddress: MINT,
+      fetch: jupiterFetch([{ id: MINT, symbol: "USDC", name: "USD Coin", decimals: invalid }]),
+      getDecimals,
+    });
+    expect(result).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 9 });
+    expect(getDecimals).toHaveBeenCalledTimes(1);
   });
 
   test("uses the default decimals when the resolver fails or returns nothing useful", async () => {
     for (const getDecimals of [
       async () => null,
       async () => Number.NaN,
+      async () => -1,
+      async () => 256,
+      async () => 9.5,
       async () => {
         throw new Error("mint missing");
       },

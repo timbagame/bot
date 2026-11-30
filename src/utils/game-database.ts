@@ -483,7 +483,7 @@ export class GameDatabase extends BaseDatabase {
     const addresses = this.getGameParticipantAddresses(gameAddress);
     const index = Number.isInteger(ticketIndex) && ticketIndex >= 0 ? ticketIndex : -1;
 
-    if (movedParticipant && index < addresses.length) {
+    if (movedParticipant && index >= 0 && index < addresses.length) {
       addresses[index] = movedParticipant;
     } else {
       const playerIndex = addresses.indexOf(playerAddress);
@@ -501,8 +501,9 @@ export class GameDatabase extends BaseDatabase {
     completedAt?: number,
     totalPot?: number,
   ): void {
-    const timestamp = completedAt || Date.now();
-    const params: any[] = [winnerAddress, timestamp, "completed"];
+    // Number.isFinite is false for every non-number, and Number keeps a finite number as is.
+    const timestamp = Number.isFinite(completedAt) ? Number(completedAt) : Date.now();
+    const params: Array<string | number> = [winnerAddress, timestamp, "completed"];
     let sql = "UPDATE games SET winner_address = ?, completed_at = ?, status = ?";
 
     if (totalPot !== undefined) {
@@ -599,21 +600,21 @@ export class GameDatabase extends BaseDatabase {
   } {
     const cutoffMs = Date.now() - daysOld * 24 * 60 * 60 * 1000;
 
-    // First delete participants for old games (due to FK constraint)
-    const participantsResult = this.run(
-      `DELETE FROM game_participants
+    const removeExpired = this.db.transaction(() => {
+      // Keep the game and its linked rows if any of the deletes fail.
+      const participantsResult = this.run(
+        `DELETE FROM game_participants
        WHERE game_address IN (
          SELECT game_address FROM games WHERE created_at < ?
        )`,
-      [cutoffMs],
-      "deleting old game participants",
-    );
+        [cutoffMs],
+        "deleting old game participants",
+      );
 
-    // A challenge is saved before its game reaches the chain, so a failed
-    // creation leaves one without a game row: those go by their own age.
-    for (const table of ["game_challenges", "game_challenge_extra_players"]) {
-      this.run(
-        `DELETE FROM ${table}
+      // A failed creation can leave a challenge without a game row.
+      for (const table of ["game_challenges", "game_challenge_extra_players"]) {
+        this.run(
+          `DELETE FROM ${table}
          WHERE game_address IN (
            SELECT game_address FROM games WHERE created_at < ?
          )
@@ -621,20 +622,23 @@ export class GameDatabase extends BaseDatabase {
            created_at < ?
            AND game_address NOT IN (SELECT game_address FROM games)
          )`,
-        [cutoffMs, cutoffMs],
-        "deleting old game challenges",
+          [cutoffMs, cutoffMs],
+          "deleting old game challenges",
+        );
+      }
+
+      const gamesResult = this.run(
+        "DELETE FROM games WHERE created_at < ?",
+        [cutoffMs],
+        "deleting old games",
       );
-    }
+      return {
+        participantsDeleted: participantsResult.changes,
+        gamesDeleted: gamesResult.changes,
+      };
+    });
 
-    // Then delete the games themselves
-    const gamesResult = this.run(
-      "DELETE FROM games WHERE created_at < ?",
-      [cutoffMs],
-      "deleting old games",
-    );
-
-    const participantsDeleted = participantsResult?.changes ?? 0;
-    const gamesDeleted = gamesResult?.changes ?? 0;
+    const { gamesDeleted, participantsDeleted } = removeExpired();
 
     if (gamesDeleted > 0 || participantsDeleted > 0) {
       console.log(
@@ -655,12 +659,9 @@ export class GameDatabase extends BaseDatabase {
       ? `AND game_address NOT IN (${excludeAddresses.map(() => "?").join(",")})`
       : "";
 
-    const expiringParams = excludeAddresses.length
-      ? [cutoffMs, ...excludeAddresses, limit]
-      : [cutoffMs, limit];
     const expiring = this.all<GameData>(
       `SELECT * FROM games WHERE ${expireClause} ${excludeClause} ORDER BY expires_at ASC LIMIT ?`,
-      expiringParams,
+      [cutoffMs, ...excludeAddresses, limit],
       "getting expiring games",
     );
 
@@ -670,17 +671,9 @@ export class GameDatabase extends BaseDatabase {
 
     const remainingLimit = limit - expiring.length;
 
-    const fallbackExcludeClause = excludeAddresses.length
-      ? `AND game_address NOT IN (${excludeAddresses.map(() => "?").join(",")})`
-      : "";
-
-    const fallbackParams = excludeAddresses.length
-      ? [...excludeAddresses, remainingLimit]
-      : [remainingLimit];
-
     const fallback = this.all<GameData>(
-      `SELECT * FROM games WHERE status != 'completed' AND expires_at IS NULL ${fallbackExcludeClause} ORDER BY created_at ASC LIMIT ?`,
-      fallbackParams,
+      `SELECT * FROM games WHERE status != 'completed' AND expires_at IS NULL ${excludeClause} ORDER BY created_at ASC LIMIT ?`,
+      [...excludeAddresses, remainingLimit],
       "getting games missing expiration",
     );
 
@@ -1950,8 +1943,10 @@ export class GameDatabase extends BaseDatabase {
   private ensureGameMessagesSchema(): void {
     try {
       const count =
+        // Stryker disable next-line OptionalChaining: An ungrouped SQLite COUNT returns one row or throws.
         this.get<{ count: number }>(
           "SELECT COUNT(*) as count FROM game_messages",
+          // Stryker disable next-line ArrayDeclaration: The SQLite statement has no parameters and ignores extra bindings.
           [],
           "counting game messages",
         )?.count ?? 0;
@@ -2564,7 +2559,7 @@ export class GameDatabase extends BaseDatabase {
       const lostAmountByToken: Record<string, number> = {};
       const netAmountByToken: Record<string, number> = {};
       for (const row of netAmountRows) {
-        const tokenMint = String(row.token_mint ?? "SOL").trim();
+        const tokenMint = String(row.token_mint).trim();
         const wonAmount = Number(row.won_amount ?? 0);
         const lostAmount = Number(row.lost_amount ?? 0);
         wonAmountByToken[tokenMint] = wonAmount;
@@ -2849,7 +2844,7 @@ export class GameDatabase extends BaseDatabase {
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
         const telegramId = String(row.telegram_id ?? "").trim();
-        const tokenMint = String(row.token_mint ?? "SOL").trim();
+        const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
         if (!telegramId) continue;
@@ -3092,7 +3087,7 @@ export class GameDatabase extends BaseDatabase {
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
         const telegramId = String(row.telegram_id ?? "").trim();
-        const tokenMint = String(row.token_mint ?? "SOL").trim();
+        const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
         if (!telegramId) continue;

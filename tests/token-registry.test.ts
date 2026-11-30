@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   buildTokenList,
+  getBuiltinTokenMetadataByMint,
+  getBuiltinTokenMetadataByTicker,
   getTokenByMint,
   getTokenByTicker,
+  getTokenMintAlias,
   getSupportedTokens,
   requireTokenByMint,
   requireTokenByTicker,
@@ -57,6 +60,46 @@ describe("token-registry", () => {
     expect(token.ticker).toBe("TIMBA");
   });
 
+  test("an explicit network and mint do not depend on automatic network detection", () => {
+    process.env.DEFAULT_TOKEN_MINT = " ";
+    process.env.DEFAULT_TOKEN_TICKER = " ";
+    networkSpy = spyOn(NetworkDetector, "getCurrentNetwork").mockImplementation(() => {
+      throw new Error("automatic network selection must not run");
+    });
+
+    expect(resolveDefaultToken({ network: "mainnet" })).toEqual({
+      mint: "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump",
+      ticker: "TIMBA",
+    });
+    expect(resolveDefaultToken({ mint: "FixtureMint" })).toEqual({
+      mint: "FixtureMint",
+      ticker: "TOKEN",
+    });
+    expect(
+      buildTokenList({ network: "devnet", defaultToken: { mint: "FixtureMint", ticker: "FIX" } }),
+    ).toContainEqual({ mint: "FixtureMint", ticker: "FIX" });
+    expect(networkSpy).not.toHaveBeenCalled();
+  });
+
+  test("distinguishes an empty explicit override from an absent environment value", () => {
+    delete process.env.DEFAULT_TOKEN_TICKER;
+    expect(resolveDefaultToken({ mint: "FixtureMint" })).toEqual({
+      mint: "FixtureMint",
+      ticker: "TOKEN",
+    });
+
+    process.env.DEFAULT_TOKEN_MINT = "EnvironmentMint";
+    process.env.DEFAULT_TOKEN_TICKER = "ENV";
+    expect(resolveDefaultToken({ mint: "FixtureMint", ticker: "" })).toEqual({
+      mint: "FixtureMint",
+      ticker: "TOKEN",
+    });
+    expect(resolveDefaultToken({ mint: "", network: "mainnet" })).toEqual({
+      mint: "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump",
+      ticker: "TIMBA",
+    });
+  });
+
   test("buildTokenList dedupes default token and respects includeDefault", () => {
     networkSpy = spyOn(NetworkDetector, "getCurrentNetwork").mockReturnValue("mainnet");
 
@@ -75,6 +118,47 @@ describe("token-registry", () => {
 
     const tokens = getSupportedTokens({ defaultToken: customDefault });
     expect(tokens).toContainEqual(customDefault);
+    expect(
+      getSupportedTokens({ defaultToken: customDefault, includeDefault: false }),
+    ).not.toContainEqual(customDefault);
+  });
+
+  test("lookup aliases do not change the game mint allowlist", () => {
+    const bonk = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+    expect(getTokenMintAlias("  bOnK ")).toBe(bonk);
+    expect(getTokenByTicker("BONK", { network: "mainnet", includeDefault: false })).toBeUndefined();
+    expect(getTokenByMint(bonk, { network: "mainnet", includeDefault: false })).toBeUndefined();
+  });
+
+  test.each([
+    ["USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", 6],
+    ["USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 6],
+    ["WBTC", "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", 8],
+    ["ETH", "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs", 8],
+    ["MAGAIBA", "A6rSPi9JmJgVkW6BatsA6MjFYLseizPM2Fnt92coFjf4", 8],
+  ] as const)(
+    "binds the built-in %s ticker and mint to the same precision",
+    (ticker, mint, decimals) => {
+      expect(getBuiltinTokenMetadataByTicker(` ${ticker.toLowerCase()} `)).toEqual({
+        ticker,
+        mint,
+        decimals,
+      });
+      expect(getBuiltinTokenMetadataByMint(` ${mint} `)).toEqual({ ticker, mint, decimals });
+    },
+  );
+
+  test("keeps native SOL and its wrapped token distinct on ticker lookups", () => {
+    const native = { mint: WSOL_MINT, ticker: "SOL", decimals: 9, isNativeSol: true };
+    expect(getBuiltinTokenMetadataByTicker(" sol ")).toEqual(native);
+    expect(getBuiltinTokenMetadataByTicker(" wSoL ")).toEqual({
+      mint: WSOL_MINT,
+      ticker: "WSOL",
+      decimals: 9,
+    });
+    expect(getBuiltinTokenMetadataByMint(` ${WSOL_MINT} `)).toEqual(native);
+    expect(getBuiltinTokenMetadataByTicker("")).toBeUndefined();
+    expect(getBuiltinTokenMetadataByMint("")).toBeUndefined();
   });
 
   test("getToken lookups normalize ticker and mint values", () => {

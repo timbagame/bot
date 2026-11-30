@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   decodeFunctionData,
   erc20Abi,
@@ -13,6 +13,7 @@ import { creationTypedData, gameIdFor, timbaAbi } from "@timbagame/protocol/evm/
 import { EvmBotService } from "./service";
 import { EvmBotStore, json, type EvmAction } from "./store";
 import { evmBotConfigSchema } from "./config";
+import { itemAt } from "../../tests/helpers/fakes";
 
 const mnemonic = "test test test test test test test test test test test junk";
 const operator = mnemonicToAccount(mnemonic, { path: "m/44'/60'/0'/0/7" });
@@ -37,6 +38,7 @@ type OracleCall = { url: string; method: string; body: any; auth: string | null 
 let store: EvmBotStore;
 let service: EvmBotService;
 let sent: Hex[];
+let preparedTransactions: unknown[];
 let oracleCalls: OracleCall[];
 let oracleHandler: (path: string, body: any) => { status?: number; body: unknown };
 type ReadName = "getGame" | "creationNonces" | "owner" | "allowance";
@@ -44,6 +46,7 @@ let reads: Partial<Record<ReadName, (args: any) => unknown>>;
 let receipt: unknown;
 let receiptError: unknown;
 let blockNumber: bigint;
+let blockNumberOptions: unknown[];
 let blockTimestamp: bigint;
 let chainId: number;
 const originalFetch = globalThis.fetch;
@@ -69,20 +72,27 @@ const addAction = (overrides: Partial<EvmAction> = {}) => {
 
 const stored = (id: string) => store.action(id)!;
 const lastSentCall = () => {
-  const raw = sent.at(-1)!;
+  const raw = itemAt(sent, -1);
   const tx = parseTransaction(raw);
   return { raw, tx };
+};
+const lastSentData = () => {
+  const { data } = lastSentCall().tx;
+  if (!data) throw new Error("The last sent transaction has no call data");
+  return data;
 };
 
 beforeEach(() => {
   store = new EvmBotStore(":memory:", "test");
   service = new EvmBotService(config, mnemonic, "api-token", store);
   sent = [];
+  preparedTransactions = [];
   oracleCalls = [];
   oracleHandler = () => ({ body: {} });
   receipt = null;
   receiptError = undefined;
   blockNumber = 100n;
+  blockNumberOptions = [];
   blockTimestamp = 1_000n;
   chainId = 31337;
   reads = {};
@@ -103,7 +113,10 @@ beforeEach(() => {
   (service as any).client = {
     getChainId: async () => chainId,
     getBlock: async () => ({ timestamp: blockTimestamp }),
-    getBlockNumber: async () => blockNumber,
+    getBlockNumber: async (options: unknown) => {
+      blockNumberOptions.push(options);
+      return blockNumber;
+    },
     readContract: async (args: any) => {
       const handler = reads[args.functionName as ReadName];
       if (!handler) throw new Error(`unexpected read ${args.functionName}`);
@@ -127,15 +140,18 @@ beforeEach(() => {
     return {
       account,
       signTypedData: (data: any) => account.signTypedData(data),
-      prepareTransactionRequest: async (tx: any) => ({
-        ...tx,
-        chainId: config.chainId,
-        nonce: 0,
-        gas: 100_000n,
-        maxFeePerGas: 2n,
-        maxPriorityFeePerGas: 1n,
-        type: "eip1559",
-      }),
+      prepareTransactionRequest: async (tx: Record<string, unknown>) => {
+        preparedTransactions.push(tx);
+        return {
+          ...tx,
+          chainId: config.chainId,
+          nonce: 0,
+          gas: 100_000n,
+          maxFeePerGas: 2n,
+          maxPriorityFeePerGas: 1n,
+          type: "eip1559",
+        };
+      },
       signTransaction: (prepared: any) => {
         const { account: _ignored, ...request } = prepared;
         return account.signTransaction(request);
@@ -161,6 +177,7 @@ describe("EvmBotService oracle and metadata", () => {
       ["POST", "Bearer api-token"],
     ]);
     expect(oracleCalls[1]!.body).toEqual({ value: "1" });
+    expect(itemAt(oracleCalls, 0).body).toBeUndefined();
 
     oracleHandler = () => ({ status: 500, body: {} });
     await expect(service.oracle("/evm/config")).rejects.toThrow("EVM oracle request failed");
@@ -242,7 +259,10 @@ describe("EvmBotService.step for new actions", () => {
 
   test("create obtains an oracle authorization, then asks for token approval", async () => {
     authorize();
-    reads.creationNonces = () => 5n;
+    reads.creationNonces = ({ args }) => {
+      expect(args).toEqual([service.account("101").address]);
+      return 5n;
+    };
     reads.owner = () => operator.address;
     reads.allowance = () => 0n;
     (service as any).client.verifyTypedData = async (args: any) => {
@@ -311,6 +331,46 @@ describe("EvmBotService.step for new actions", () => {
     const decoded = decodeFunctionData({ abi: timbaAbi, data: tx.data! });
     expect(decoded.functionName).toBe("createGame");
     expect(decoded.args?.[2]).toBe(true);
+    expect(oracleCalls.at(-1)?.body).toMatchObject({
+      isPrivate: false,
+      minPlayers: 2,
+      maxPlayers: 2,
+    });
+  });
+
+  test("stores the giveaway authorization before a failed allowance read", async () => {
+    authorize();
+    reads.creationNonces = () => 7n;
+    reads.owner = () => operator.address;
+    const verification = spyOn(service.client, "verifyTypedData").mockResolvedValue(true);
+    reads.allowance = () => {
+      throw new Error("allowance unavailable");
+    };
+    const created = addAction({
+      kind: "create",
+      body: json({ token, amount: "10", gameType: 1 }),
+    });
+    try {
+      await expect(service.step(created)).rejects.toThrow("allowance unavailable");
+      const row = stored(created.id);
+      expect(row).toMatchObject({ phase: "new", raw: null, hash: null });
+      const body = JSON.parse(row.body);
+      expect(body).toMatchObject({
+        request: { amount: "10", nonce: "7", gameType: 1 },
+        game: gameIdFor(config, service.account("101").address, 7n),
+        signature: "0x00",
+      });
+      expect(sent).toEqual([]);
+
+      reads.allowance = () => 10n;
+      await service.step(row);
+      const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentData() });
+      expect(decoded.functionName).toBe("createGame");
+      expect(decoded.args?.[2]).toBe(false);
+      expect(oracleCalls).toHaveLength(1);
+    } finally {
+      verification.mockRestore();
+    }
   });
 
   test("create rejects authorizations that are not signed by the contract owner", async () => {
@@ -330,22 +390,24 @@ describe("EvmBotService.step for new actions", () => {
     await expect(service.step(created)).rejects.toThrow("Oracle changed game terms");
   });
 
-  test("create drops an expired authorization so it can be renewed with the same terms", async () => {
-    const created = addAction({
-      kind: "create",
-      body: json({
-        token,
-        amount: "10",
-        request: { amount: "10", nonce: "1", deadline: "999", gameType: 0 },
-        signature: "0x12",
-      }),
-    });
-    await service.step(created);
-    const body = JSON.parse(stored(created.id).body);
-    expect(body.request).toBeUndefined();
-    expect(body.signature).toBeUndefined();
-    expect(sent).toHaveLength(0);
-  });
+  test.each(["999", "1000"])(
+    "create renews a spent deadline %s with the same terms",
+    async (deadline) => {
+      const created = addAction({
+        kind: "create",
+        body: json({
+          token,
+          amount: "10",
+          request: { amount: "10", nonce: "1", deadline, gameType: 0 },
+          signature: "0x12",
+        }),
+      });
+      await service.step(created);
+      const body = JSON.parse(stored(created.id).body);
+      expect(body).toEqual({ token, amount: "10" });
+      expect(sent).toHaveLength(0);
+    },
+  );
 
   test("create without a stake is rejected", async () => {
     const created = addAction({ kind: "create", body: json({ token }) });
@@ -360,6 +422,9 @@ describe("EvmBotService.step for new actions", () => {
     });
     await service.step(native);
     expect(lastSentCall().tx).toMatchObject({ to: recipient, value: 77n });
+    expect(preparedTransactions).toEqual([
+      expect.objectContaining({ to: recipient, value: 77n, data: "0x" }),
+    ]);
     expect(stored(native.id).phase).toBe("transaction");
 
     const erc20 = addAction({
@@ -376,9 +441,23 @@ describe("EvmBotService.step for new actions", () => {
     await expect(service.step(invalid)).rejects.toThrow("Invalid withdrawal");
   });
 
+  test.each([
+    ["asset", { amount: "1", recipient: token }],
+    ["amount", { recipient: token, native: true }],
+    ["recipient", { amount: "1", native: true }],
+  ] as const)("refuses a withdrawal without its %s", async (_field, body) => {
+    const invalid = addAction({ kind: "withdraw", body: json(body) });
+    await expect(service.step(invalid)).rejects.toThrow("Invalid withdrawal");
+    expect(stored(invalid.id)).toMatchObject({ phase: "new", raw: null, hash: null });
+    expect(sent).toEqual([]);
+  });
+
   test("join pays the ticket, reusing a sufficient allowance and forwarding invitations", async () => {
     reads.getGame = () => ({ token, gameType: 0, ticketAmount: 40n });
-    reads.allowance = () => 40n;
+    reads.allowance = ({ args }) => {
+      expect(args).toEqual([service.account("101").address, config.address]);
+      return 40n;
+    };
     const joined = addAction({
       kind: "join",
       body: json({ game: gameId, invitation: { deadline: "1300", signature: "0xabcd" } }),
@@ -387,8 +466,9 @@ describe("EvmBotService.step for new actions", () => {
     const row = stored(joined.id);
     expect(row.phase).toBe("transaction");
     expect(JSON.parse(row.body).token).toBe(token);
-    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! });
+    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentData() });
     expect(decoded.functionName).toBe("joinGame");
+    expect(decoded.args).toEqual([gameId, 1300n, "0xabcd"]);
   });
 
   test("join resets a nonzero but insufficient allowance before approving", async () => {
@@ -399,7 +479,7 @@ describe("EvmBotService.step for new actions", () => {
     const row = stored(joined.id);
     expect(row.phase).toBe("approval");
     expect(JSON.parse(row.body).approvalAmount).toBe("0");
-    expect(decodeFunctionData({ abi: erc20Abi, data: lastSentCall().tx.data! }).args).toEqual([
+    expect(decodeFunctionData({ abi: erc20Abi, data: lastSentData() }).args).toEqual([
       config.address,
       0n,
     ]);
@@ -415,7 +495,7 @@ describe("EvmBotService.step for new actions", () => {
   test("refund and close build the matching game transactions", async () => {
     const refund = addAction({ kind: "refund", body: json({ game: gameId }) });
     await service.step(refund);
-    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! }).functionName).toBe(
+    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentData() }).functionName).toBe(
       "refundPlayer",
     );
 
@@ -427,21 +507,21 @@ describe("EvmBotService.step for new actions", () => {
       body: json({ game: gameId }),
     });
     await service.step(closeWithPlayer);
-    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! });
+    const decoded = decodeFunctionData({ abi: timbaAbi, data: lastSentData() });
     expect(decoded.functionName).toBe("refundPlayer");
     expect(decoded.args?.[1]).toBe(player);
     expect(JSON.parse(stored(closeWithPlayer.id).body).refundingPlayer).toBe(true);
 
-    reads.getGame = () => ({ status: 0, gameType: 1, participants: [] });
+    reads.getGame = () => ({ status: 0, gameType: 1, participants: [player] });
     const close = addAction({ user: "103", kind: "close", body: json({ game: gameId }) });
     await service.step(close);
-    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentCall().tx.data! }).functionName).toBe(
+    expect(decodeFunctionData({ abi: timbaAbi, data: lastSentData() }).functionName).toBe(
       "closeGame",
     );
   });
 
-  test("closing an already finished game completes without a transaction", async () => {
-    reads.getGame = () => ({ status: 3, gameType: 1, participants: [] });
+  test.each([2, 3])("closing a finished game in state %i sends no transaction", async (status) => {
+    reads.getGame = () => ({ status, gameType: 1, participants: [] });
     const close = addAction({ kind: "close", body: json({ game: gameId }) });
     await service.step(close);
     expect(stored(close.id).phase).toBe("done");
@@ -483,6 +563,19 @@ describe("EvmBotService.step for submitted transactions", () => {
     const pending = submitted();
     await service.step(pending);
     expect(stored(pending.id).phase).toBe("transaction");
+    expect(blockNumberOptions).toEqual([{ cacheTime: 0 }]);
+
+    blockNumber = 101n;
+    await service.step(pending);
+    expect(stored(pending.id).phase).toBe("done");
+    expect(blockNumberOptions).toEqual([{ cacheTime: 0 }, { cacheTime: 0 }]);
+    expect(sent).toEqual([]);
+  });
+
+  test("recognizes a hash-only record as an incomplete saved transaction", async () => {
+    const pending = submitted({ raw: null, phase: "new" });
+    await expect(service.step(pending)).rejects.toThrow("Incomplete saved EVM transaction");
+    expect(sent).toEqual([]);
   });
 
   test("marks reverted transactions as failed", async () => {
@@ -494,7 +587,10 @@ describe("EvmBotService.step for submitted transactions", () => {
 
   test("confirmed approvals restart the action once the allowance is in place", async () => {
     receipt = { status: "success", blockNumber: 90n };
-    reads.allowance = () => 50n;
+    reads.allowance = ({ args }) => {
+      expect(args).toEqual([service.account("101").address, config.address]);
+      return 50n;
+    };
     const approval = submitted({
       phase: "approval",
       body: json({ token, approvalAmount: "50" }),
@@ -531,6 +627,24 @@ describe("EvmBotService.step for submitted transactions", () => {
     const row = stored(close.id);
     expect(row).toMatchObject({ phase: "new", raw: null, hash: null });
     expect(JSON.parse(row.body)).toEqual({ game: gameId });
+  });
+
+  test("a confirmed direct close finishes without scheduling a second close", async () => {
+    receipt = { status: "success", blockNumber: 90n };
+    const close = submitted({ kind: "close", body: json({ game: gameId }) });
+    await service.step(close);
+    expect(stored(close.id).phase).toBe("done");
+    expect(sent).toEqual([]);
+  });
+
+  test("a confirmed join stays finished even if its saved body has a close flag", async () => {
+    receipt = { status: "success", blockNumber: 90n };
+    const join = submitted({ kind: "join", body: json({ game: gameId, refundingPlayer: true }) });
+
+    await service.step(join);
+
+    expect(stored(join.id)).toMatchObject({ phase: "done", raw, hash });
+    expect(sent).toEqual([]);
   });
 
   test("confirmed creations finish and record the game message", async () => {

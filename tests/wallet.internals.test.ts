@@ -35,8 +35,8 @@ const walletWith = (connection: Record<string, unknown>) =>
   });
 
 describe("fee estimation", () => {
-  const transfer = async () => {
-    const from = (await Keypair.generate()).publicKey;
+  const transfer = () => {
+    const from = new PublicKey(new Uint8Array(32).fill(7));
     return {
       payer: from,
       instruction: SystemProgram.transfer({ fromPubkey: from, toPubkey: from, lamports: 1 }),
@@ -52,7 +52,7 @@ describe("fee estimation", () => {
   test("asks the RPC for the fee of the compiled message", async () => {
     const getFeeForMessage = mock(async () => ({ value: 7_500n }));
     const wallet = walletWith({ getLatestBlockhash: async () => blockhash, getFeeForMessage });
-    const { payer, instruction } = await transfer();
+    const { payer, instruction } = transfer();
 
     expect(await (wallet as any).estimateFee(payer, [instruction])).toBe(7_500);
     expect(getFeeForMessage).toHaveBeenCalledTimes(1);
@@ -63,7 +63,7 @@ describe("fee estimation", () => {
       getLatestBlockhash: async () => blockhash,
       getFeeForMessage: async () => ({ value: null }),
     });
-    const { payer, instruction } = await transfer();
+    const { payer, instruction } = transfer();
 
     expect(await (wallet as any).estimateFee(payer, [instruction])).toBe(5_000);
     expect(warnSpy.mock.calls[0]?.[0]).toBe("⚠️ Failed to estimate fee, falling back to default:");
@@ -76,11 +76,35 @@ describe("fee estimation", () => {
         throw new Error("rpc down");
       },
     });
-    const { payer, instruction } = await transfer();
+    const { payer, instruction } = transfer();
 
     await expect(
       (wallet as any).estimateFee(payer, [instruction], { allowFallback: false }),
     ).rejects.toThrow("Unable to estimate the sponsored transaction fee.");
+  });
+
+  test.each([-1n, 1.25, 9_007_199_254_740_993n])(
+    "does not use a malformed RPC quote of %p lamports",
+    async (value) => {
+      const wallet = walletWith({
+        getLatestBlockhash: async () => blockhash,
+        getFeeForMessage: async () => ({ value }),
+      });
+      const { payer, instruction } = transfer();
+      expect(await wallet["estimateFee"](payer, [instruction])).toBe(5_000);
+      await expect(
+        wallet["estimateFee"](payer, [instruction], { allowFallback: false }),
+      ).rejects.toThrow("Unable to estimate the sponsored transaction fee.");
+    },
+  );
+
+  test("keeps an exact zero fee without a fallback", async () => {
+    const wallet = walletWith({
+      getLatestBlockhash: async () => blockhash,
+      getFeeForMessage: async () => ({ value: 0n }),
+    });
+    const { payer, instruction } = transfer();
+    expect(await wallet["estimateFee"](payer, [instruction], { allowFallback: false })).toBe(0);
   });
 });
 

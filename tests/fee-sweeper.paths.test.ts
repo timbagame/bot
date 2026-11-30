@@ -1,19 +1,25 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { Keypair, PublicKey } from "#solana";
+import { Keypair, PublicKey, type Connection } from "#solana";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
+import { TokenPolicySchema } from "@timbagame/protocol/oracle";
 import {
   __test_processTokenFee,
   __test_resolveFeeSweepTokens,
   __test_runReferralSweep,
+  __test_shouldSwapTokenBalance,
   __test_shouldWithdrawToken,
   __test_sweepTokensToSol,
   __test_unwrapWsolBalance,
   sweepFees,
+  type FeeSweepOptions,
 } from "../src/services/fee-sweeper";
 import { WSOL_MINT } from "../src/utils/constants";
 import { contractCapabilities } from "../src/utils/contract-idl";
+import { OracleClient } from "../src/utils/oracle";
 import { getSupportedTokens } from "../src/utils/token-registry";
-import { TransactionHistory } from "../src/utils/transaction-history";
+import { TransactionHistory, type FinanceEventRecord } from "../src/utils/transaction-history";
+import { fake } from "./helpers/fakes";
+import type { WalletManager } from "../src/utils/wallet";
 
 const price = (value: number, extra: Record<string, unknown> = {}) =>
   (async () => ({ price: value, identifier: "x", resolvedAt: Date.now(), ...extra })) as any;
@@ -61,6 +67,42 @@ describe("fee token resolution", () => {
       expect(logged(errorSpy, "Failed to load dynamic token policies")).toBe(true);
     }
   });
+
+  test("uses the wallet's default Oracle client only on contracts with token policies", async () => {
+    const mint = (await Keypair.generate()).publicKey.toBase58();
+    const getTokenMetadata = mock(async (_mint: string) => ({ symbol: "  NEW  ", decimals: 6 }));
+    const wallet = { getTokenMetadata } as unknown as Parameters<
+      typeof __test_resolveFeeSweepTokens
+    >[0];
+    const getTokenPolicies = mock(async () => [
+      TokenPolicySchema.parse({
+        mint,
+        enabled: true,
+        revision: 1,
+        minimumAmountRaw: "1",
+        acceptedMinimumAmountRaw: "1",
+        effectiveAt: "2026-09-03T00:00:00.000Z",
+      }),
+    ]);
+    const oracle = spyOn(OracleClient, "getInstance").mockReturnValue({
+      getTokenPolicies,
+    } as unknown as OracleClient);
+    try {
+      const tokens = await __test_resolveFeeSweepTokens(wallet);
+      if (contractCapabilities.oracleTokenPolicy) {
+        expect(oracle.mock.calls).toEqual([[wallet]]);
+        expect(getTokenPolicies.mock.calls).toEqual([[]]);
+        expect(getTokenMetadata.mock.calls).toEqual([[mint]]);
+        expect(tokens).toEqual([...getSupportedTokens(), { mint, ticker: "NEW" }]);
+      } else {
+        expect(oracle).not.toHaveBeenCalled();
+        expect(getTokenMetadata).not.toHaveBeenCalled();
+        expect(tokens).toEqual(getSupportedTokens());
+      }
+    } finally {
+      oracle.mockRestore();
+    }
+  });
 });
 
 describe("withdrawal threshold", () => {
@@ -97,6 +139,21 @@ describe("withdrawal threshold", () => {
     expect(small.shouldWithdraw).toBe(false);
     expect(unpriced).toMatchObject({ shouldWithdraw: false, tokenUsdValue: 0 });
   });
+
+  test.each([NaN, Infinity, -Infinity])(
+    "does not withdraw or swap a token when the returned price is %p",
+    async (invalidPrice) => {
+      const token = { mint: "M", ticker: "TKN" };
+      const resolver = price(invalidPrice);
+      expect(
+        await __test_shouldWithdrawToken(wallet, token, 6_000_000n, 6, resolver),
+      ).toMatchObject({ shouldWithdraw: false, tokenUsdValue: 0 });
+      expect(await __test_shouldSwapTokenBalance(token, 6_000_000n, 6, resolver)).toMatchObject({
+        shouldSwap: false,
+        usdValue: 0,
+      });
+    },
+  );
 });
 
 describe("SOL price validation before swaps", () => {
@@ -107,16 +164,16 @@ describe("SOL price validation before swaps", () => {
     __test_clearPriceServiceCache();
   });
 
-  const run = async (solPrice: Record<string, unknown> | null) => {
+  const run = async (solPrice: Record<string, unknown> | null, lamports = 0) => {
     const admin = await Keypair.generate();
     const swaps: unknown[] = [];
     await __test_sweepTokensToSol(
-      {
+      fake<WalletManager>({
         getOperatorKeypair: async () => admin,
         getTokenMetadata: async () => ({ decimals: 6 }),
         formatSolBalance: String,
-      } as any,
-      { getBalance: async () => 0 } as any,
+      }),
+      fake<Connection>({ getBalance: async () => lamports }),
       [{ mint: (await Keypair.generate()).publicKey.toBase58(), ticker: "AAA" }],
       () =>
         ({
@@ -134,8 +191,52 @@ describe("SOL price validation before swaps", () => {
     return swaps.length;
   };
 
+  test.each([
+    [149_999_999, 1],
+    [150_000_000, 0],
+    [Number.MAX_SAFE_INTEGER, 0],
+  ])(
+    "a SOL balance of %p lamports at $100 gives %p swaps against the $15 limit",
+    async (lamports, swaps) => {
+      expect(await run({ price: 100, resolvedAt: Date.now() }, lamports)).toBe(swaps);
+    },
+  );
+
+  test("a SOL value too large to represent counts as zero and does not block swaps", async () => {
+    expect(await run({ price: Number.MAX_VALUE, resolvedAt: Date.now() }, 1e18)).toBe(1);
+  });
+
   test("accepts a price timestamped in seconds", async () => {
     expect(await run({ price: 100, timestamp: Math.floor(Date.now() / 1000) })).toBe(1);
+  });
+
+  test("allows the one-minute expiry boundary and refuses prices before or after the valid window", async () => {
+    const now = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      expect(await run({ price: 100, resolvedAt: now - 60_000 })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now - 60_001 })).toBe(0);
+      expect(logged(warnSpy, "stale timestamp")).toBe(true);
+      expect(await run({ price: 100, resolvedAt: now })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now + 1 })).toBe(0);
+      expect(logged(warnSpy, "future timestamp")).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("reads one trillion as milliseconds, not seconds", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000_000_000 + 60_000);
+    try {
+      expect(await run({ price: 100, timestamp: 1_000_000_000_000 })).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test.each([NaN, Infinity])("rejects a non-finite SOL price timestamp %p", async (timestamp) => {
+    expect(await run({ price: 100, resolvedAt: timestamp, timestamp })).toBe(0);
+    expect(logged(warnSpy, "missing timestamp")).toBe(true);
   });
 
   test.each([
@@ -145,6 +246,43 @@ describe("SOL price validation before swaps", () => {
   ])("skips swaps for %s", async (_label, solPrice, reason) => {
     expect(await run(solPrice)).toBe(0);
     expect(logged(warnSpy, reason)).toBe(true);
+  });
+
+  test.each([0, -0, -1, Number.POSITIVE_INFINITY])(
+    "rejects a SOL quote of %p even with a current timestamp",
+    async (value) => {
+      expect(await run({ price: value, resolvedAt: Date.now() })).toBe(0);
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          "⚠️  skipping due to unreliable SOL price (missing or non-positive price); skipping token-to-SOL sweeps.",
+        ],
+      ]);
+      expect(errorSpy.mock.calls).toEqual([]);
+    },
+  );
+
+  test("does not let a cached zero price block a current positive quote", async () => {
+    const { rememberPriceLookup } = await import("../src/utils/price-service");
+    rememberPriceLookup({ price: 0, identifier: WSOL_MINT }, { tokenMint: WSOL_MINT });
+    expect(await run({ price: 100, resolvedAt: Date.now() })).toBe(1);
+    expect(warnSpy.mock.calls).toEqual([]);
+  });
+
+  test("uses the provider timestamp only when the resolution time is missing", async () => {
+    const now = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      expect(await run({ price: 100, resolvedAt: null, timestamp: now })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now, timestamp: now + 1 })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now + 1, timestamp: now })).toBe(0);
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          "⚠️  skipping due to unreliable SOL price (future timestamp); skipping token-to-SOL sweeps.",
+        ],
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("allows a price within the drift limit of the cached one", async () => {
@@ -157,6 +295,21 @@ describe("SOL price validation before swaps", () => {
       __test_clearPriceServiceCache();
     }
   });
+
+  test.each([
+    [80, 1],
+    [120, 1],
+    [79, 0],
+    [121, 0],
+  ] as const)(
+    "checks the production twenty-percent drift boundary for price %i",
+    async (newPrice, swaps) => {
+      const { rememberPriceLookup } = await import("../src/utils/price-service");
+      rememberPriceLookup({ price: 100, identifier: WSOL_MINT }, { tokenMint: WSOL_MINT });
+
+      expect(await run({ price: newPrice, resolvedAt: Date.now() })).toBe(swaps);
+    },
+  );
 
   test("skips swaps when the price jumped too far from the cached one", async () => {
     const { rememberPriceLookup, __test_clearPriceServiceCache } =
@@ -222,6 +375,23 @@ describe("token-to-SOL sweep details", () => {
 });
 
 describe("WSOL unwrap with the default balance reader", () => {
+  test("does not unwrap using an infinite SOL price", async () => {
+    const payer = await Keypair.generate();
+    const unwrapSolWithKeypair = mock(async () => ({ signature: "sig", remainingLamports: 0 }));
+    await __test_unwrapWsolBalance(
+      fake<WalletManager>({
+        getTokenMetadata: async () => ({ decimals: 9 }),
+        unwrapSolWithKeypair,
+      }),
+      fake<Connection>(),
+      payer.publicKey,
+      payer,
+      price(Infinity),
+      async () => 100_000n,
+    );
+    expect(unwrapSolWithKeypair).not.toHaveBeenCalled();
+  });
+
   test("adds up every WSOL token account before unwrapping", async () => {
     const owner = (await Keypair.generate()).publicKey;
     const payer = await Keypair.generate();
@@ -255,6 +425,7 @@ describe("WSOL unwrap with the default balance reader", () => {
 });
 
 describe("referral claims", () => {
+  type SweepInputs = Parameters<typeof __test_runReferralSweep>;
   const referral = "GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U";
 
   test("the default provider reads referral token accounts from the connection", async () => {
@@ -281,13 +452,15 @@ describe("referral claims", () => {
     const sent: Uint8Array[] = [];
     const connection = {
       getParsedAccountInfo: async () => ({ value: { data: { program: "spl-token" } } }),
-      getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111" }),
+      getLatestBlockhash: async (_commitment?: string) => ({
+        blockhash: "11111111111111111111111111111111",
+      }),
       sendRawTransaction: async (raw: Uint8Array) => {
         sent.push(raw);
         return `claim-${sent.length}`;
       },
       confirmTransaction: async () => ({ value: { err: null } }),
-      getTransaction: async () => options.confirmed ?? null,
+      getTransaction: async (_signature?: string, _options?: unknown) => options.confirmed ?? null,
     };
     const provider = {
       getReferralTokenAccountsV2: async () => ({
@@ -321,60 +494,120 @@ describe("referral claims", () => {
     expect(logged(logSpy, "No referral fee transactions to claim")).toBe(true);
   });
 
-  test("signs each claim with a fresh blockhash and records claimed deltas", async () => {
-    const tx = fakeTx();
-    const s = await claimSetup({ transactions: [undefined, tx] });
-    const events: any[] = [];
-    const history = TransactionHistory.getInstance();
-    const record = spyOn(history, "recordFinanceEvent").mockImplementation((event: any) => {
-      events.push(event);
-    });
-    const confirmed = {
-      slot: 12,
-      blockTime: 300,
-      meta: {
-        fee: 5000,
-        preTokenBalances: [
-          { accountIndex: 1, mint: s.mint.toBase58(), uiTokenAmount: { amount: "9" } },
-        ],
-        postTokenBalances: [
-          { accountIndex: 1, mint: s.mint.toBase58(), uiTokenAmount: { amount: "2" } },
-        ],
-      },
-      transaction: { message: { staticAccountKeys: [s.payer.publicKey, s.accountKey] } },
-    };
-    (s.connection as any).getTransaction = async () => confirmed;
-    try {
-      const claims = await __test_runReferralSweep(
+  test("does not claim a referral account priced at infinity", async () => {
+    const s = await claimSetup({ transactions: [] });
+    const claim = spyOn(s.provider, "claimAllV2");
+    expect(
+      await __test_runReferralSweep(
         s.connection as any,
         s.payer,
         referral,
-        price(1),
+        price(Infinity),
         () => s.provider as any,
-      );
-
-      expect(claims).toBe(1);
-      expect(tx.message.recentBlockhash).toBe("11111111111111111111111111111111");
-      expect(tx.sign).toHaveBeenCalledWith([s.payer]);
-      expect(events).toEqual([
-        {
-          eventId: `jupiter:claim-1:${s.accountKey.toBase58()}:claimed`,
-          source: "sweeper",
-          category: "swap_fee",
-          kind: "claimed",
-          signature: "claim-1",
-          account: s.accountKey.toBase58(),
-          mint: s.mint.toBase58(),
-          amountRaw: "7",
-          networkFeeLamports: "5000",
-          timestamp: 300_000,
-          slot: 12,
-        },
-      ]);
-    } finally {
-      record.mockRestore();
-    }
+      ),
+    ).toBe(0);
+    expect(claim).not.toHaveBeenCalled();
   });
+
+  test("skips empty entries and sends each referral claim once in provider order", async () => {
+    const first = { ...fakeTx(), serialize: () => new Uint8Array([8]) };
+    const second = { ...fakeTx(), serialize: () => new Uint8Array([9]) };
+    const s = await claimSetup({ transactions: [undefined, first, undefined, second] });
+    expect(
+      await __test_runReferralSweep(
+        s.connection as unknown as SweepInputs[0],
+        s.payer,
+        referral,
+        price(1),
+        () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+      ),
+    ).toBe(2);
+    expect(s.sent.map((raw) => Array.from(raw))).toEqual([[8], [9]]);
+    // The log counts claims by their position in the provider list.
+    expect(logSpy).toHaveBeenCalledWith("   ✅ Referral claim 2/4: claim-1");
+    expect(logSpy).toHaveBeenCalledWith("   ✅ Referral claim 4/4: claim-2");
+    expect(first.sign).toHaveBeenCalledTimes(1);
+    expect(second.sign).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    [300, 300_000],
+    [0, 0],
+    [null, 1_800_000_000_000],
+  ] as const)(
+    "signs each claim and records only an outgoing delta with block time %p",
+    async (blockTime, timestamp) => {
+      const tx = fakeTx();
+      const s = await claimSetup({ transactions: [undefined, tx] });
+      const incoming = (await Keypair.generate()).publicKey;
+      const unchanged = (await Keypair.generate()).publicKey;
+      const absent = (await Keypair.generate()).publicKey;
+      const list = spyOn(s.provider, "getReferralTokenAccountsV2").mockResolvedValue({
+        tokenAccounts: [s.accountKey, incoming, unchanged, absent].map((pubkey) => ({
+          pubkey,
+          account: { mint: s.mint, amount: 10_000_000_000n },
+        })),
+        token2022Accounts: [],
+      });
+      const clock = spyOn(Date, "now").mockReturnValue(1_800_000_000_321);
+      const events: FinanceEventRecord[] = [];
+      const history = TransactionHistory.getInstance();
+      const record = spyOn(history, "recordFinanceEvent").mockImplementation((event) => {
+        events.push(event);
+      });
+      const balance = (accountIndex: number, amount: string) => ({
+        accountIndex,
+        mint: s.mint.toBase58(),
+        uiTokenAmount: { amount },
+      });
+      const confirmed = {
+        slot: 12,
+        blockTime,
+        meta: {
+          fee: 5000,
+          preTokenBalances: [balance(1, "9"), balance(2, "3"), balance(3, "5")],
+          postTokenBalances: [balance(1, "2"), balance(2, "8"), balance(3, "5")],
+        },
+        transaction: {
+          message: { staticAccountKeys: [s.payer.publicKey, s.accountKey, incoming, unchanged] },
+        },
+      };
+      const connection = { ...s.connection, getTransaction: async () => confirmed };
+      try {
+        const claims = await __test_runReferralSweep(
+          connection as unknown as SweepInputs[0],
+          s.payer,
+          referral,
+          price(1),
+          () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+        );
+
+        expect(claims).toBe(1);
+        expect(tx.message.recentBlockhash).toBe("11111111111111111111111111111111");
+        expect(tx.sign).toHaveBeenCalledWith([s.payer]);
+        expect(events).toEqual([
+          {
+            eventId: `jupiter:claim-1:${s.accountKey.toBase58()}:claimed`,
+            source: "sweeper",
+            category: "swap_fee",
+            kind: "claimed",
+            signature: "claim-1",
+            account: s.accountKey.toBase58(),
+            mint: s.mint.toBase58(),
+            amountRaw: "7",
+            networkFeeLamports: "5000",
+            timestamp,
+            slot: 12,
+          },
+        ]);
+        expect(warnSpy.mock.calls).toEqual([]);
+      } finally {
+        record.mockRestore();
+        clock.mockRestore();
+        list.mockRestore();
+      }
+    },
+  );
 
   test("a claim that cannot be recorded is still counted", async () => {
     const s = await claimSetup({ transactions: [fakeTx()] });
@@ -394,21 +627,46 @@ describe("referral claims", () => {
     expect(logged(warnSpy, "Unable to record referral claim claim-1")).toBe(true);
   });
 
-  test("an unconfirmed claim records nothing", async () => {
-    const s = await claimSetup({ transactions: [fakeTx()] });
+  test.each([
+    ["an unconfirmed claim", null],
+    ["a claim without meta", { slot: 1, blockTime: 1, meta: null, transaction: { message: {} } }],
+  ])("%s records nothing and logs no ledger error", async (_label, confirmed) => {
+    const s = await claimSetup({ transactions: [fakeTx()], confirmed });
     const record = spyOn(TransactionHistory.getInstance(), "recordFinanceEvent");
     try {
-      await __test_runReferralSweep(
-        s.connection as any,
-        s.payer,
-        referral,
-        price(1),
-        () => s.provider as any,
-      );
+      expect(
+        await __test_runReferralSweep(
+          s.connection as unknown as SweepInputs[0],
+          s.payer,
+          referral,
+          price(1),
+          () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+        ),
+      ).toBe(1);
       expect(record).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([]);
     } finally {
       record.mockRestore();
     }
+  });
+
+  test("reads the blockhash and the claim at confirmed commitment", async () => {
+    const s = await claimSetup({ transactions: [fakeTx()] });
+    const blockhash = spyOn(s.connection, "getLatestBlockhash");
+    const transaction = spyOn(s.connection, "getTransaction");
+
+    await __test_runReferralSweep(
+      s.connection as unknown as SweepInputs[0],
+      s.payer,
+      referral,
+      price(1),
+      () => s.provider as unknown as ReturnType<NonNullable<SweepInputs[4]>>,
+    );
+
+    expect(blockhash.mock.calls).toEqual([["confirmed"]]);
+    expect(transaction.mock.calls).toEqual([
+      ["claim-1", { commitment: "confirmed", maxSupportedTransactionVersion: 0 }],
+    ]);
   });
 });
 
@@ -465,6 +723,47 @@ describe("sweepFees orchestration", () => {
     });
 
     expect(result.tokenWithdrawals).toBe(contractCapabilities.gameTokenAccount ? 1 : 0);
+  });
+
+  test("legacy game fee sweeping counts only successful withdrawals and continues after an error", async () => {
+    const admin = await Keypair.generate();
+    const wallet = {
+      getOperatorKeypair: async () => admin,
+      formatSolBalance: String,
+    } as unknown as NonNullable<FeeSweepOptions["walletManager"]>;
+    const tokenConfigs = [
+      { mint: "one", ticker: "ONE" },
+      { mint: "bad", ticker: "BAD" },
+      { mint: "empty", ticker: "EMPTY" },
+      { mint: "two", ticker: "TWO" },
+    ];
+    const visited: string[] = [];
+    const failure = new Error("withdraw failed");
+    const result = await sweepFees({
+      walletManager: wallet,
+      tokenConfigs,
+      referralAccount: "referral",
+      enableSwapToSol: false,
+      contextFactory: context(),
+      tokenFeeProcessor: async (_program, _connection, actualWallet, payer, _operator, token) => {
+        expect(actualWallet).toBe(wallet);
+        expect(payer).toBe(admin);
+        visited.push(token.ticker);
+        if (token.ticker === "BAD") throw failure;
+        return token.ticker !== "EMPTY";
+      },
+      referralSweeper: async () => 3,
+    });
+
+    if (contractCapabilities.gameTokenAccount) {
+      expect(visited).toEqual(["ONE", "BAD", "EMPTY", "TWO"]);
+      expect(result).toEqual({ tokenWithdrawals: 2, referralClaims: 3 });
+      expect(errorSpy.mock.calls).toEqual([["❌ Failed withdrawing BAD:", failure]]);
+    } else {
+      expect(visited).toEqual([]);
+      expect(result).toEqual({ tokenWithdrawals: 0, referralClaims: 3 });
+      expect(errorSpy.mock.calls).toEqual([]);
+    }
   });
 
   test("builds the default swap manager for token sweeps", async () => {

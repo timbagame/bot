@@ -33,12 +33,14 @@ export function readProtectedSecretFile(filePath: string, label: string): string
     // Bound the read too: another writer could grow the open file after fstat.
     const buffer = Buffer.alloc(MAX_SECRET_BYTES + 1);
     let length = 0;
-    while (length < buffer.length) {
+    // Even a series of one-byte reads needs at most the buffer length in calls.
+    for (const _ of buffer.keys()) {
+      if (length >= buffer.length) break;
       const bytesRead = fs.readSync(fd, buffer, length, buffer.length - length, null);
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    if (length !== stats.size || length > MAX_SECRET_BYTES) {
+    if (length !== stats.size) {
       throw new Error(`${label} has an invalid size`);
     }
     const value = buffer.toString("utf8", 0, length).trim();
@@ -49,7 +51,9 @@ export function readProtectedSecretFile(filePath: string, label: string): string
   }
 }
 
-export function loadWalletMnemonic(env: NodeJS.ProcessEnv = process.env): string {
+export function loadWalletMnemonic(
+  env: Pick<NodeJS.ProcessEnv, "MNEMONIC_FILE" | "MNEMONIC"> = process.env,
+): string {
   const file = env.MNEMONIC_FILE?.trim();
   const mnemonic = file
     ? readProtectedSecretFile(file, "Wallet mnemonic file")
@@ -60,7 +64,9 @@ export function loadWalletMnemonic(env: NodeJS.ProcessEnv = process.env): string
   return mnemonic;
 }
 
-export function loadOracleApiToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function loadOracleApiToken(
+  env: Pick<NodeJS.ProcessEnv, "ORACLE_API_TOKEN_FILE" | "ORACLE_API_TOKEN"> = process.env,
+): string | undefined {
   const file = env.ORACLE_API_TOKEN_FILE?.trim();
   return file
     ? readProtectedSecretFile(file, "Oracle API token file")

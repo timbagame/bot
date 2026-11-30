@@ -1,14 +1,43 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { PublicKey } from "#solana";
+import { EVENT_DISCRIMINATORS } from "@timbagame/protocol/contracts/events";
 import {
   LEGACY_PLAYER_REFUNDED_DISCRIMINATOR,
   decodeLegacyPlayerRefunded,
   decodeProgramEventLog,
   parseProgramEventLogs,
+  parseProgramEventsFromTransaction,
 } from "../src/utils/program-event-parser";
+import { itemAt } from "./helpers/fakes";
 
 const GAME = new PublicKey("11111111111111111111111111111112");
 const PLAYER = new PublicKey("So11111111111111111111111111111111111111112");
+
+test.each([
+  [0, "coinflip"],
+  [1, "giveaway"],
+] as const)("adapts a published %s game type to the bot's %s data", (tag, name) => {
+  const mint = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+  const payload = Buffer.alloc(146);
+  Buffer.from(EVENT_DISCRIMINATORS.GameCreated).copy(payload, 0);
+  GAME.toBuffer().copy(payload, 8);
+  PLAYER.toBuffer().copy(payload, 40);
+  payload.writeUInt8(tag, 72);
+  mint.toBuffer().copy(payload, 97);
+  const fallback = mock(() => null);
+  const event = decodeProgramEventLog(payload.toString("base64"), fallback);
+  expect(event).toMatchObject({
+    name: "GameCreated",
+    data: { gameKey: GAME, creator: PLAYER, tokenMint: mint, gameType: { [name]: {} } },
+  });
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+test("does not invent events from a missing transaction log", () => {
+  const program = { programId: GAME };
+  expect(parseProgramEventsFromTransaction(program, null)).toEqual([]);
+  expect(parseProgramEventsFromTransaction(program, undefined)).toEqual([]);
+});
 
 /** Encode a pre-moved_participant v0.2 PlayerUnjoined program-data payload. */
 function encodeLegacyPlayerRefunded(fields: {
@@ -93,9 +122,51 @@ describe("legacy PlayerRefunded layout", () => {
     const longer = Buffer.concat([legacy, Buffer.from([0])]).toString("base64");
     expect(decodeLegacyPlayerRefunded(longer)).toBeNull();
   });
+
+  test("does not recognize arbitrary data that happens to have the legacy length", () => {
+    expect(decodeLegacyPlayerRefunded(Buffer.alloc(104).toString("base64"))).toBeNull();
+  });
 });
 
 describe("decodeProgramEventLog", () => {
+  test("adapts the moved participant in the current refund layout to a public key", () => {
+    const movedParticipant = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    const legacy = Buffer.from(
+      encodeLegacyPlayerRefunded({
+        gameKey: GAME,
+        player: PLAYER,
+        totalAmount: 40n,
+        ticketsCount: 2,
+        ticketIndex: 0,
+        lastSlot: 17n,
+        timestamp: 123n,
+      }),
+      "base64",
+    );
+    const payload = Buffer.concat([
+      Buffer.from(EVENT_DISCRIMINATORS.PlayerRefunded),
+      legacy.subarray(8, 88),
+      Buffer.from([1]),
+      movedParticipant.toBuffer(),
+      legacy.subarray(88),
+    ]);
+
+    const event = decodeProgramEventLog(payload.toString("base64"));
+    expect(event).toEqual({
+      name: "PlayerRefunded",
+      data: {
+        gameKey: GAME,
+        player: PLAYER,
+        totalAmount: 40n,
+        ticketsCount: 2,
+        ticketIndex: 0,
+        movedParticipant,
+        lastSlot: 17n,
+        timestamp: 123n,
+      },
+    });
+  });
+
   test("uses legacy layout before current IDL so last_slot is not misread as Option", () => {
     const log = encodeLegacyPlayerRefunded({
       gameKey: GAME,
@@ -155,6 +226,7 @@ describe("parseProgramEventLogs", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.name).toBe("TokenFeeWithdrawn");
     expect((events[0]?.data["tokenMint"] as PublicKey).equals(mint)).toBe(true);
+    expect(events[0]?.data["operator"]).toEqual(operator);
     expect(events[0]?.data["amount"]?.toString()).toBe("123");
   });
 
@@ -178,8 +250,8 @@ describe("parseProgramEventLogs", () => {
 
     expect(events).toHaveLength(1);
     expect(events[0]!.name).toBe("PlayerRefunded");
-    expect(events[0]!.data["movedParticipant"]).toBeNull();
-    expect(events[0]!.data["totalAmount"]).toBe(42n);
+    expect(itemAt(events, 0).data["movedParticipant"]).toBeNull();
+    expect(itemAt(events, 0).data["totalAmount"]).toBe(42n);
   });
 
   test("still surfaces fee events when a prior log would have thrown under the current IDL", () => {
@@ -212,11 +284,14 @@ describe("parseProgramEventLogs", () => {
     const events = parseProgramEventLogs(programId, [
       `Program ${programId.toBase58()} invoke [1]`,
       `Program data: ${truncated.toString("base64")}`,
+      `Program data: ${Buffer.alloc(104).toString("base64")}`,
       `Program data: ${encodeGameCompleted(3n)}`,
       `Program ${programId.toBase58()} success`,
     ]);
 
     expect(events.map((e) => e.name)).toEqual(["GameCompleted"]);
-    expect(events[0]!.data["feeAmount"]).toBe(3n);
+    expect(itemAt(events, 0).data["feeAmount"]).toBe(3n);
+    expect(itemAt(events, 0).data["winner"]).toEqual(PLAYER);
+    expect(itemAt(events, 0).data).not.toHaveProperty("gameType");
   });
 });

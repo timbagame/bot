@@ -18,6 +18,14 @@ const reply = (replyToMessage: Record<string, unknown>) =>
   ({ reply_to_message: replyToMessage }) as any;
 
 describe("resolveChallengeTarget", () => {
+  test("uses a player label for a user whose profile has no visible name", () => {
+    expect(
+      resolveChallengeTarget(
+        reply({ from: { id: 5150, is_bot: false, first_name: " " } }),
+        CREATOR,
+      ),
+    ).toEqual({ telegramId: "5150", displayName: "Player" });
+  });
   test("a reply to a user with a username challenges them by @username", () => {
     expect(
       resolveChallengeTarget(
@@ -150,6 +158,9 @@ describe("challengeKeepsOut", () => {
 });
 
 describe("findChallengeNames", () => {
+  test("does not find a challenge when the update has no message", () => {
+    expect(findChallengeNames(undefined)).toBeNull();
+  });
   const text = "/cf 5 @rival";
 
   test("a command that replies to no one is read for every name", () => {
@@ -269,6 +280,38 @@ describe("namedReplyRefusal", () => {
     expect(
       namedReplyRefusal(
         { text: "/cf 5 SOL @rival", ...reply({ from: { ...rival, username: undefined } }) },
+        CREATOR,
+      ),
+    ).toBe("To challenge someone, reply to their message or name them without replying.");
+  });
+
+  test("a reply picking someone else from the mention list is refused", () => {
+    const rival = { id: 5150, is_bot: false, first_name: "Ana" };
+    const bo = { id: 6262, is_bot: false, first_name: "Bo" };
+    expect(
+      namedReplyRefusal(
+        {
+          text: "/cf 5 Bo",
+          entities: [{ type: "text_mention", offset: 6, length: 2, user: bo }],
+          ...reply({ from: rival }),
+        },
+        CREATOR,
+      ),
+    ).toBe("To challenge someone, reply to their message or name them without replying.");
+  });
+
+  test.each([
+    ["no username", {}],
+    ["an empty username", { username: "" }],
+    ["a bare @ username", { username: " @ " }],
+  ])("a bare @ mention never names a replied user with %s", (_case, username) => {
+    expect(
+      namedReplyRefusal(
+        {
+          text: "/cf 5 @",
+          entities: [{ type: "mention", offset: 6, length: 1 }],
+          ...reply({ from: { id: 5150, is_bot: false, first_name: "Ana", ...username } }),
+        },
         CREATOR,
       ),
     ).toBe("To challenge someone, reply to their message or name them without replying.");
@@ -588,6 +631,24 @@ describe("resolveNamedChallenges", () => {
     expect(await resolveNamedChallenges(group(), picked, CREATOR, directory(), 2)).toEqual({
       challenge: [{ telegramId: "5150", displayName: "@rival" }],
     });
+  });
+
+  test("a picked account with no cached username and its current handle share one seat", async () => {
+    const users = directory();
+    const [rival] = PEOPLE;
+    if (!rival) throw new Error("Expected a rival fixture");
+    const picked = findNamedUsers({
+      text: "/cf 5 Ana @rival",
+      entities: [
+        { type: "text_mention", offset: 6, length: 3, user: { ...rival, username: undefined } },
+      ],
+    });
+    if (!picked) throw new Error("Expected the command to name a player");
+
+    expect(await resolveNamedChallenges(group(), picked, CREATOR, users, 2)).toEqual({
+      challenge: [{ telegramId: "5150", displayName: "Ana" }],
+    });
+    expect(users.lookups).toEqual(["@rival"]);
   });
 
   test("a single name that cannot be challenged is still told to reply", async () => {

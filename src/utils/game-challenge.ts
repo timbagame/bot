@@ -9,7 +9,7 @@ import {
   normalizeUsername,
   resolveNamedUser,
   usernameVerificationFailedMessage,
-  type NamedUser,
+  type NamedIdentity,
   type NamedUsers,
   type UsernameDirectory,
 } from "./user-mention";
@@ -57,12 +57,13 @@ const CHALLENGE_BOT_MESSAGE = "You can't challenge a bot.";
 export const CHALLENGE_REPLY_OR_NAME_MESSAGE =
   "To challenge someone, reply to their message or name them without replying.";
 
-const namesUser = (named: Pick<NamedUser, "user" | "username">, user: User): boolean =>
-  named.user
-    ? named.user.id === user.id
-    : !!user.username &&
-      !!named.username &&
-      normalizeUsername(named.username) === normalizeUsername(user.username);
+const namesUser = (named: NamedIdentity, user: User): boolean => {
+  if (named.user) return named.user.id === user.id;
+  // Telegram leaves the username out for someone without one.
+  if (user.username == null) return false;
+  const username = normalizeUsername(user.username);
+  return username !== "" && username === normalizeUsername(named.username);
+};
 
 /**
  * Why a coinflip that replies to someone and also names someone cannot open, or
@@ -96,7 +97,7 @@ export type NamedChallenge = { challenge: ChallengedPlayer } | { refusal: string
  */
 export const resolveNamedChallenge = async (
   ctx: Context,
-  named: Pick<NamedUser, "user" | "username">,
+  named: NamedIdentity,
   creatorTelegramId: bigint,
   directory: UsernameDirectory,
   several = false,
@@ -152,9 +153,9 @@ const tooManyChallengedMessage = (maxChallenged: number): string =>
   `You can challenge up to ${maxChallenged} ${maxChallenged === 1 ? "person" : "people"} at once.`;
 
 // Someone picked from Telegram's list and the same username typed are one person.
-const nameKey = (named: Pick<NamedUser, "user" | "username">): string => {
-  const username = named.user ? named.user.username : named.username;
-  return username ? `@${normalizeUsername(username)}` : `id ${named.user?.id}`;
+const nameKey = (named: NamedIdentity): string => {
+  if (!named.user) return `@${normalizeUsername(named.username)}`;
+  return named.user.username ? `@${normalizeUsername(named.user.username)}` : `id ${named.user.id}`;
 };
 
 /**

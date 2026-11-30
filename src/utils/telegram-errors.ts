@@ -1,3 +1,10 @@
+import { retrySecondsToMilliseconds } from "./retry-delay";
+
+type ErrorText = { description?: unknown; message?: unknown };
+type RetryAfterFields = { parameters?: { retry_after?: unknown } | null; retry_after?: unknown };
+
+const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
+
 const getErrorString = (value: unknown): string => {
   if (typeof value === "string") {
     return value;
@@ -7,17 +14,13 @@ const getErrorString = (value: unknown): string => {
     return "";
   }
 
-  const description = (value as any).description ?? (value as any).message;
+  const error = value as ErrorText;
+  const description = error.description ?? error.message;
   return typeof description === "string" ? description : "";
 };
 
-const normalize = (value: unknown): string => getErrorString(value).toLowerCase();
-
 const matchesAny = (value: unknown, phrases: string[]): boolean => {
-  const description = normalize(value);
-  if (!description) {
-    return false;
-  }
+  const description = getErrorString(value).toLowerCase();
   return phrases.some((phrase) => description.includes(phrase));
 };
 
@@ -87,25 +90,36 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
     return null;
   }
 
-  const parameters = (error as any).parameters;
+  const response = error as RetryAfterFields;
+  const parameters = response.parameters;
   const retryAfter =
     (parameters && typeof parameters.retry_after === "number"
       ? parameters.retry_after
-      : undefined) ??
-    (typeof (error as any).retry_after === "number" ? (error as any).retry_after : undefined);
+      : undefined) ?? response.retry_after;
 
-  if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
-    return Math.max(0, retryAfter);
+  if (isFiniteNumber(retryAfter)) {
+    const seconds = Math.max(0, retryAfter);
+    if (retrySecondsToMilliseconds(seconds) !== null) return seconds;
   }
 
   const description = getErrorString(error);
-  const match = description.match(/retry after (\d+)/i);
-  if (match) {
-    // The capture group only matches digits, so the parsed value is always a non-negative integer.
-    return Number.parseInt(match[1]!, 10);
+  // No match gives Number(undefined), which is NaN and has no delay below.
+  const seconds = Number(description.match(/retry after (\d+)/i)?.[1]);
+  return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
+};
+
+/** True when the error gives a retry delay, including one too large to represent. */
+export const hasRetryAfterHint = (error: unknown): boolean => {
+  if (!error || typeof error !== "object") {
+    return false;
   }
 
-  return null;
+  const response = error as RetryAfterFields;
+  return (
+    isFiniteNumber(response.parameters?.retry_after) ||
+    isFiniteNumber(response.retry_after) ||
+    /retry after \d/i.test(getErrorString(error))
+  );
 };
 
 export const shouldFallbackToReply = (error: unknown): boolean =>

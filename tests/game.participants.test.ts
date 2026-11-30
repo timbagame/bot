@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
-import { stubInstantTimers } from "./helpers/timers";
+import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 
 const GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const GAME_ADDRESS = GAME_PDA.toBase58();
@@ -10,6 +10,75 @@ const makeManager = (program: any = { account: { game: {} } }, gameDb: any = {})
   GameManager.getInstance(program, {} as any, gameDb) as any;
 
 const freshKey = async () => (await Keypair.generate()).publicKey;
+
+describe("confirmed game account reads", () => {
+  const productionDelays = [2_000, 4_000, 8_000, 12_000, 16_000, 20_000];
+  let timers: ReturnType<typeof stubInstantTimers>;
+  let originalEnvironment: string | undefined;
+  let warnSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    GameManager.resetForTest();
+    originalEnvironment = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    timers = stubInstantTimers();
+    warnSpy = spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    timers.restore();
+    warnSpy.mockRestore();
+    if (originalEnvironment === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnvironment;
+    GameManager.resetForTest();
+  });
+
+  test.each([0, 1, 6])("returns the account after %i transient read failures", async (failures) => {
+    const game = { players: [] };
+    const addresses: string[] = [];
+    const gm = makeManager({
+      account: {
+        game: {
+          fetch: async (pda: PublicKey) => {
+            addresses.push(pda.toBase58());
+            if (addresses.length <= failures) throw new Error("RPC unavailable");
+            return game;
+          },
+        },
+      },
+    });
+
+    expect(await withinTestDeadline(gm.fetchConfirmedGame(GAME_PDA), "fetchConfirmedGame")).toBe(
+      game,
+    );
+    expect(addresses).toEqual(Array<string>(failures + 1).fill(GAME_ADDRESS));
+    expect(timers.delays).toEqual(productionDelays.slice(0, failures));
+    expect(warnSpy).toHaveBeenCalledTimes(failures);
+  });
+
+  test("returns the final read error after the six production delays", async () => {
+    const finalError = new Error("last game account read failed");
+    let reads = 0;
+    const gm = makeManager({
+      account: {
+        game: {
+          fetch: async () => {
+            reads += 1;
+            if (reads < 7) throw new Error("transient RPC failure");
+            if (reads === 7) throw finalError;
+            return { unexpectedExtraRead: true };
+          },
+        },
+      },
+    });
+
+    await expect(
+      withinTestDeadline(gm.fetchConfirmedGame(GAME_PDA), "fetchConfirmedGame"),
+    ).rejects.toBe(finalError);
+    expect(reads).toBe(7);
+    expect(timers.delays).toEqual(productionDelays);
+    expect(warnSpy).toHaveBeenCalledTimes(6);
+  });
+});
 
 describe("GameManager isPlayerInGame", () => {
   let warnSpy: ReturnType<typeof spyOn>;
@@ -122,17 +191,26 @@ describe("GameManager verifyParticipantJoin retries", () => {
   test("waits with a growing delay between attempts and gives up with a warning", async () => {
     const player = await freshKey();
     const saved: unknown[][] = [];
+    let reads = 0;
     const gm = makeManager(
-      { account: { game: { fetchNullable: async () => ({ participants: [] }) } } },
+      {
+        account: {
+          game: { fetchNullable: async () => ({ participants: ++reads > 3 ? [player] : [] }) },
+        },
+      },
       {
         getPlayerTelegramId: () => null,
         saveGameParticipant: (...args: unknown[]) => saved.push(args),
       },
     );
 
-    const verified = await gm.verifyParticipantJoin(GAME_PDA, player, "5", { maxAttempts: 3 });
+    const verified = await withinTestDeadline(
+      gm.verifyParticipantJoin(GAME_PDA, player, "5", { maxAttempts: 3 }),
+      "verifyParticipantJoin",
+    );
 
     expect(verified).toBe(false);
+    expect(reads).toBe(3);
     expect(timers.delays).toEqual([500, 1_000]);
     expect(saved).toEqual([]);
     expect(warnSpy).toHaveBeenCalledWith(
@@ -161,14 +239,54 @@ describe("GameManager verifyParticipantJoin retries", () => {
       },
     );
 
-    expect(await gm.verifyParticipantJoin(GAME_PDA, player, "5", { joinSignature: "SIG" })).toBe(
-      true,
-    );
+    expect(
+      await withinTestDeadline(
+        gm.verifyParticipantJoin(GAME_PDA, player, "5", { joinSignature: "SIG" }),
+        "verifyParticipantJoin",
+      ),
+    ).toBe(true);
     expect(timers.delays).toEqual([500]);
     expect(saved).toHaveLength(1);
     expect(saved[0]?.slice(0, 3)).toEqual([GAME_ADDRESS, "5", player.toBase58()]);
     expect(saved[0]?.[3]).toMatchObject({ status: "confirmed", joinSignature: "SIG" });
   });
+});
+
+describe("GameManager player name lookup", () => {
+  test.each([
+    ["first lookup", 1, "@found", []],
+    ["fifth lookup", 5, "@found", [1, 1, 1, 1]],
+    ["exhausted lookup", 6, "BPFL…1111", [1, 1, 1, 1]],
+  ] as const)(
+    "handles the %s with at most five database reads",
+    async (_label, availableAt, name, delays) => {
+      GameManager.resetForTest();
+      const timers = stubInstantTimers();
+      const reads: string[] = [];
+      const usernames: string[] = [];
+      const gm = makeManager(undefined, {
+        getPlayerTelegramId(publicKey: string) {
+          reads.push(publicKey);
+          return reads.length >= availableAt ? "123" : null;
+        },
+      });
+      gm.getUsernameFromTelegramId = async (_context: unknown, id: string) => {
+        usernames.push(id);
+        return "@found";
+      };
+      try {
+        expect(
+          await withinTestDeadline(gm.getPlayerUsername({}, GAME_ADDRESS), "getPlayerUsername"),
+        ).toBe(name);
+        expect(reads).toEqual(Array.from({ length: Math.min(availableAt, 5) }, () => GAME_ADDRESS));
+        expect(usernames).toEqual(availableAt <= 5 ? ["123"] : []);
+        expect(timers.delays).toEqual([...delays]);
+      } finally {
+        timers.restore();
+        GameManager.resetForTest();
+      }
+    },
+  );
 });
 
 describe("GameManager reconcilePendingParticipants", () => {

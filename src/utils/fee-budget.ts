@@ -50,7 +50,7 @@ const parseEnvNumber = (
   fallback: number,
   options: { min?: number; label?: string } = {},
 ): number => {
-  if (value === undefined) return fallback;
+  if (!value?.trim()) return fallback;
   const parsed = Number(value);
 
   if (!Number.isFinite(parsed)) {
@@ -275,7 +275,7 @@ export class FeeBudgetManager implements FeeBudgetProvider {
     const computation = (async () => {
       try {
         const value = await compute();
-        if (Number.isFinite(value) && value > 0) {
+        if (Number.isSafeInteger(value) && value > 0) {
           this.cache.setWithTTL(key, value);
           return value;
         }
@@ -359,9 +359,10 @@ export class FeeBudgetManager implements FeeBudgetProvider {
       }).compileToV0Message();
       const fee = await this.connection.getFeeForMessage(message);
       const rawLamports = typeof fee === "number" ? fee : (fee?.value ?? null);
-      const lamports = rawLamports === null ? null : Number(rawLamports);
+      // Number(null) is 0, which the positive check rejects like a missing fee.
+      const lamports = Number(rawLamports);
 
-      if (typeof lamports === "number" && Number.isFinite(lamports) && lamports > 0) {
+      if (Number.isSafeInteger(lamports) && lamports > 0) {
         return lamports;
       }
     } catch (error) {

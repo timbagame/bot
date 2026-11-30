@@ -231,13 +231,9 @@ const extractJupiterErrorMessage = (errorText: string): string => {
 export const resolveAppliedFeeBps = (
   data: Pick<JupiterOrderResponse, "feeBps" | "platformFee">,
 ): number | null => {
-  if (typeof data.platformFee?.feeBps === "number" && Number.isFinite(data.platformFee.feeBps)) {
-    return data.platformFee.feeBps;
-  }
-  if (typeof data.feeBps === "number" && Number.isFinite(data.feeBps)) {
-    return data.feeBps;
-  }
-  return null;
+  const feeBps: unknown = data.platformFee?.feeBps ?? data.feeBps;
+  // Number.isSafeInteger is true only for a number, so Number(feeBps) is the value itself.
+  return Number.isSafeInteger(feeBps) && Number(feeBps) >= 0 ? Number(feeBps) : null;
 };
 
 export interface JupiterExecuteResponse {
@@ -834,15 +830,7 @@ export class JupiterClient {
  * Convert SOL to WSOL mint for Jupiter
  */
 export function getJupiterMint(mint: string): string {
-  // SOL should be represented as WSOL mint for Jupiter
-  if (mint === "SOL") {
-    return WSOL_MINT; // WSOL mint
-  }
-  // WSOL mint is already correct
-  if (mint === WSOL_MINT) {
-    return mint;
-  }
-  return mint;
+  return mint === "SOL" ? WSOL_MINT : mint;
 }
 
 /**
@@ -892,17 +880,28 @@ export interface JupiterTokenMetadata {
   decimals: number;
 }
 
+const isCanonicalMintQuery = (query: string): boolean => {
+  let canonical = false;
+  try {
+    canonical = new PublicKey(query).toBase58() === query;
+  } catch {
+    // Not a public key: not a canonical mint.
+  }
+  return canonical;
+};
+
 export async function fetchJupiterTokenMetadata(
   query: string,
   fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike,
 ): Promise<JupiterTokenMetadata | null> {
-  if (!query || !query.trim()) {
+  const trimmedQuery = query?.trim();
+  if (!trimmedQuery) {
     return null;
   }
 
   try {
     const url = new URL("https://api.jup.ag/tokens/v2/search");
-    url.searchParams.set("query", query.trim());
+    url.searchParams.set("query", trimmedQuery);
 
     const apiKey = process.env.JUPITER_API_KEY;
 
@@ -920,24 +919,21 @@ export async function fetchJupiterTokenMetadata(
     }
 
     const parsed = z.array(jupiterTokenMetadataSchema).safeParse(await response.json());
-    if (!parsed.success || parsed.data.length === 0) {
+    const entries = parsed.data ?? [];
+    const [firstEntry] = entries;
+    if (!firstEntry) {
       return null;
     }
 
-    const normalizedQuery = query.trim().toLowerCase();
-    const entries = parsed.data;
-
-    const exactId = entries.find(
-      (item) => typeof item.id === "string" && item.id.trim().toLowerCase() === normalizedQuery,
-    );
-
-    const exactSymbol = entries.find(
-      (item) =>
-        typeof item.symbol === "string" && item.symbol.trim().toLowerCase() === normalizedQuery,
-    );
-
-    // `entries` is non-empty: an empty result returned null above.
-    const candidate = exactId ?? exactSymbol ?? entries[0]!;
+    const exactId = entries.find((item) => item.id.trim() === trimmedQuery);
+    // Mint addresses are case-sensitive. Text search can still use fuzzy results.
+    if (!exactId && isCanonicalMintQuery(trimmedQuery)) return null;
+    const normalizedQuery = trimmedQuery.toLowerCase();
+    const candidate =
+      exactId ??
+      entries.find((item) => item.id.trim().toLowerCase() === normalizedQuery) ??
+      entries.find((item) => item.symbol.trim().toLowerCase() === normalizedQuery) ??
+      firstEntry;
 
     return {
       id: candidate.id,

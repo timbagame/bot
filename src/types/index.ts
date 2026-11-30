@@ -39,6 +39,7 @@ export interface GameData {
 export interface PlayerMapping {
   public_key: string;
   telegram_id: string;
+  display_name?: string | null;
 }
 
 export interface ChatTokenConfig {
@@ -251,7 +252,7 @@ export type PlayerEvent = PlayerJoinedEvent | PlayerRefundedEvent;
 
 export interface CallbackError {
   message?: string;
-  code?: string;
+  code?: string | number;
   isAccountNotFound?: boolean;
 }
 

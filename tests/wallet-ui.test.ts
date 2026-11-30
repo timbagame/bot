@@ -363,6 +363,31 @@ test("showCustomAmountPrompt formats send custom amount flow", async () => {
   expect(session?.chatId).toBe(654);
 });
 
+test.each([
+  [
+    "with a heading",
+    "Amount",
+    "<b>Examples:</b>",
+    "Amount\n\n<b>Examples:</b>\n• <code>0.5</code>",
+  ],
+  ["without a title or heading", "", "", "\n\n• <code>0.5</code>"],
+] as const)("keeps exact example spacing %s", async (_case, title, examplesHeading, expected) => {
+  const edits: EditCall[] = [];
+  await showCustomAmountPrompt({
+    ctx: createMockContext(edits),
+    userId: "amount-user",
+    title,
+    instructions: [],
+    examplesHeading,
+    examples: [" ", 17 as unknown as string, "• <code>0.5</code>", ""],
+    footerLines: [],
+    cancelCallback: "send_select_SOL",
+    state: { type: "send_custom_amount", token: "SOL" },
+  });
+
+  expect(expectSingleEdit(edits).text).toBe(expected);
+});
+
 test("showCustomAmountPrompt formats sell custom amount flow", async () => {
   const edits: EditCall[] = [];
   const ctx = createMockContext(edits, {
@@ -751,10 +776,17 @@ test("buildQuickAmountRows rejects invalid column counts and truncates fractiona
   expect(buildQuickAmountRows(buttons, 0)).toEqual([]);
   expect(buildQuickAmountRows(buttons, -1)).toEqual([]);
   expect(buildQuickAmountRows(buttons, Number.NaN)).toEqual([]);
+  expect(buildQuickAmountRows(buttons, Infinity)).toEqual([]);
+  expect(buildQuickAmountRows(buttons, "2" as unknown as number)).toEqual([]);
+  expect(buildQuickAmountRows(buttons, 1)).toEqual(buttons.map((button) => [button]));
   expect(buildQuickAmountRows(buttons, 2.9).map((row) => row.map((b) => b.label))).toEqual([
     ["A", "B"],
     ["C"],
   ]);
+});
+
+test("buildQuickAmountRows refuses a width below one instead of looping", () => {
+  expect(buildQuickAmountRows([{ label: "A", callback: "a" }], 0.5)).toEqual([]);
 });
 
 test("buildQuickAmountKeyboard places non-empty extra rows before the percentages", () => {
@@ -844,6 +876,18 @@ describe("buildWalletActionMenu token selection", () => {
     expect(menu.keyboard.inline_keyboard).toEqual([
       [{ text: "Native 1.00", callback_data: "pick_native" }],
     ]);
+  });
+
+  test("returns no keyboard rows when every token action is filtered out", () => {
+    const menu = buildWalletActionMenu({
+      title: "Pick",
+      walletAddress: "wallet",
+      bodyLines: [],
+      balances,
+      formatters,
+      quickActions: { type: "token-select", actionPrefix: "pick_", limit: 0 },
+    });
+    expect(menu.keyboard.inline_keyboard).toEqual([]);
   });
 
   test("requires a wallet address and rejects unknown quick action types", () => {

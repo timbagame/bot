@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test, vi } from "bun:test";
 import {
   SWAP_QUOTE_RETRY_LABEL,
   SWAP_QUOTE_RETRY_PREFIX,
@@ -19,6 +19,7 @@ describe("isSwapProviderUnavailableError", () => {
     ["error code", Object.assign(new Error("connect"), { code: "ECONNRESET" })],
     ["undici code", Object.assign(new Error("x"), { code: "UND_ERR_CONNECT_TIMEOUT" })],
     ["http 503", new Error("Jupiter order failed: 503 Service Unavailable - upstream")],
+    ["http 502 without a reason phrase", new Error("Jupiter build failed: 502")],
     ["http 429", new Error("Jupiter build failed: 429 Too Many Requests - slow down")],
     ["network", new Error("fetch failed")],
     [
@@ -36,6 +37,13 @@ describe("isSwapProviderUnavailableError", () => {
     ["no route", new Error("Jupiter order error (code 1): No routes found")],
     ["http 400", new Error("Jupiter order failed: 400 Bad Request - invalid mint")],
     ["balance", new Error("Insufficient balance to attempt this swap.")],
+    ["malformed http status", new Error("Jupiter build failed: 5xx")],
+    ["embedded code text", Object.assign(new Error("rejected"), { code: "NON_ECONNRESET" })],
+    ["unrelated code", Object.assign(new Error("rejected"), { code: "INVALID_INPUT" })],
+    [
+      "non-string code",
+      Object.assign(new Error("rejected"), { code: { toString: () => "ECONNRESET" } }),
+    ],
     ["null", null],
     ["undefined", undefined],
   ])("ignores %s", (_label, error) => {
@@ -43,9 +51,11 @@ describe("isSwapProviderUnavailableError", () => {
   });
 
   test("survives cyclic causes", () => {
-    const error: any = new Error("Jupiter order error: route");
-    error.cause = error;
+    const error = new Error("Jupiter order error: route");
+    let reads = 0;
+    Object.defineProperty(error, "cause", { get: () => (++reads === 1 ? error : undefined) });
     expect(isSwapProviderUnavailableError(error)).toBe(false);
+    expect(reads).toBe(1);
   });
 });
 
@@ -68,16 +78,29 @@ describe("swap quote retry store", () => {
     expect(store.get(callback.slice(SWAP_QUOTE_RETRY_PREFIX.length))).toBeUndefined();
   });
 
-  test("entries expire", async () => {
-    const store = createSwapQuoteRetryStore(5);
-    const callback = store.save({
-      userId: "1",
-      fromTokenIdentifier: "A",
-      toToken: "B",
-      amount: "1",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(store.get(callback.slice(SWAP_QUOTE_RETRY_PREFIX.length))).toBeUndefined();
+  test.each([
+    ["default five-minute", undefined, 300_000],
+    ["custom", 5, 5],
+  ] as const)("a retry stays available until the exact %s limit", (_label, ttl, expectedMs) => {
+    vi.useFakeTimers();
+    let now = 10_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const store = createSwapQuoteRetryStore(ttl);
+    try {
+      const request = { userId: "1", fromTokenIdentifier: "A", toToken: "B", amount: "1" };
+      const callback = store.save(request);
+      const id = callback.slice(SWAP_QUOTE_RETRY_PREFIX.length);
+      now += expectedMs - 1;
+      vi.advanceTimersByTime(expectedMs - 1);
+      expect(store.get(id)).toEqual(request);
+      now += 1;
+      vi.advanceTimersByTime(1);
+      expect(store.get(id)).toBeUndefined();
+    } finally {
+      store.clear();
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 

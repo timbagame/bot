@@ -1,3 +1,4 @@
+import { withinTestDeadline } from "./helpers/timers";
 import { describe, test, expect, mock } from "bun:test";
 import { PublicKey, Keypair } from "#solana";
 import {
@@ -81,6 +82,20 @@ function ctxStub(
   return ctx;
 }
 
+function completedCoinflipDb(extra: Record<string, unknown> = {}) {
+  let playerReads = 0;
+  return makeDbStub({
+    gameOverride: { game_type: "coinflip" },
+    extra: {
+      ...extra,
+      getPlayerTelegramId: () => {
+        if (++playerReads > 5) throw new Error("Unexpected sixth player mapping lookup");
+        return null;
+      },
+    },
+  });
+}
+
 describe("GameManager.updateGameMessage routing", () => {
   test("coinflip active -> edits caption only", async () => {
     resetGM();
@@ -106,15 +121,7 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 42, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("caption");
     const active = gm.getActiveGameMessages(addr)?.get(1);
@@ -137,22 +144,25 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" } }),
+      completedCoinflipDb(),
     );
     const ctx = ctxStub();
     const addr = new PublicKey("11111111111111111111111111111112").toBase58();
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 43, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinnerPubkey",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinnerPubkey",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -183,15 +193,7 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 44, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "giveaway",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "giveaway", 1_000_000_000, "@creator", "Active", "TOK");
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("text");
   });
@@ -219,15 +221,7 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 45, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("text");
     const active = gm.getActiveGameMessages(addr)?.get(1);
@@ -269,15 +263,7 @@ describe("GameManager.updateGameMessage routing", () => {
       msgMap.set(chatId, { chatId, messageId: 49, usesVideo: true });
       (gm as any).activeGameMessages.set(addr, msgMap);
 
-      await gm.updateGameMessage(
-        ctx as any,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      );
+      await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
       const calls = (ctx as any).__calls;
       expect(calls.map((call: any[]) => call[0])).toEqual(["caption", "text"]);
@@ -305,7 +291,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" } }),
+      completedCoinflipDb(),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -314,15 +300,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -348,7 +337,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" }, extra: { saveGameMessage } }),
+      completedCoinflipDb({ saveGameMessage }),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -359,15 +348,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -398,7 +390,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" }, extra: { saveGameMessage } }),
+      completedCoinflipDb({ saveGameMessage }),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -408,15 +400,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -446,7 +441,7 @@ describe("GameManager.updateGameMessage routing", () => {
       makeWalletStub({
         tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0),
       }),
-      makeDbStub({ gameOverride: { game_type: "coinflip" }, extra: { saveGameMessage } }),
+      completedCoinflipDb({ saveGameMessage }),
     );
     const ctx = ctxStub({
       failMedia: { description: "Bad Request: wrong file identifier/HTTP URL specified" },
@@ -458,15 +453,18 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Completed",
-      "TOK",
-      "SomeWinner",
+    await withinTestDeadline(
+      gm.updateGameMessage(
+        ctx,
+        addr,
+        "coinflip",
+        1_000_000_000,
+        "@creator",
+        "Completed",
+        "TOK",
+        "SomeWinner",
+      ),
+      "updateGameMessage",
     );
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("media");
@@ -481,13 +479,23 @@ describe("GameManager.updateGameMessage routing", () => {
   });
 
   const deleteGone = { description: "Bad Request: message to delete not found" };
+  const editGone = { description: "Bad Request: message to edit not found" };
   const notModified = { description: "Bad Request: message is not modified" };
-  for (const [label, failDelete, strandReplacement, originalAlreadyCleared] of [
-    ["", undefined, false, false],
-    [" (delete fails)", new Error("synthetic delete unavailable"), false, false],
-    [" (replacement already gone)", deleteGone, false, false],
-    [" (replacement stranded)", new Error("synthetic delete unavailable"), true, false],
-    [" (original keyboard already cleared)", undefined, false, true],
+  const deleteUnavailable = new Error("synthetic delete unavailable");
+  for (const [
+    label,
+    failDelete,
+    strandReplacement,
+    originalAlreadyCleared,
+    replacementRetireError,
+  ] of [
+    ["", undefined, false, false, undefined],
+    [" (delete fails)", deleteUnavailable, false, false, undefined],
+    [" (replacement already gone)", deleteGone, false, false, editGone],
+    [" (replacement removed before editing)", deleteUnavailable, false, false, editGone],
+    [" (replacement keyboard already cleared)", deleteUnavailable, false, false, notModified],
+    [" (replacement stranded)", deleteUnavailable, true, false, undefined],
+    [" (original keyboard already cleared)", undefined, false, true, undefined],
   ] as const) {
     test(`coinflip retires the replacement card when persisting it fails${label}`, async () => {
       resetGM();
@@ -518,23 +526,15 @@ describe("GameManager.updateGameMessage routing", () => {
         failRetireMessageIds: strandReplacement ? [777] : undefined,
         retireErrorsOnce: originalAlreadyCleared
           ? new Map([[46, notModified]])
-          : failDelete === deleteGone
-            ? new Map([[777, { description: "Bad Request: message to edit not found" }]])
+          : replacementRetireError
+            ? new Map([[777, replacementRetireError]])
             : undefined,
       });
       const addr = new PublicKey("11111111111111111111111111111115").toBase58();
       const msgMap = new Map();
       msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
       (gm as any).activeGameMessages.set(addr, msgMap);
-      await gm.updateGameMessage(
-        ctx as any,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      );
+      await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
       const calls = (ctx as any).__calls;
       const sendIndex = calls.findIndex((c: any[]) => c[0] === "send");
       expect(sendIndex).toBeGreaterThan(-1);
@@ -593,15 +593,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
     const calls = (ctx as any).__calls;
     const sendCall = calls.find((call: any[]) => call[0] === "send");
@@ -651,24 +643,8 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
 
     await Promise.all([
-      gm.updateGameMessage(
-        ctx as any,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      ),
-      gm.updateGameMessage(
-        ctx as any,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      ),
+      gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK"),
+      gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK"),
     ]);
 
     expect((database as any).__savedMessages).toHaveLength(1);
@@ -724,15 +700,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
     // Should have attempted video first (text edit failed, then recreate with video)
     const videoCalls = calls.filter((call: any[]) => call[0] === "video");
@@ -795,15 +763,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
     // Find the send call and check it includes reply_to_message_id
     const sendCall = calls.find((call: any[]) => call[0] === "send");
@@ -862,15 +822,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx as any,
-      addr,
-      "giveaway",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "giveaway", 1_000_000_000, "@creator", "Active", "TOK");
 
     // Should have tried to recreate the message (either video or text depending on config)
     // In test env, video IDs may not be configured, so we just verify the message was recreated

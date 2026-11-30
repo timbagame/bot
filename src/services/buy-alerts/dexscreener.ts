@@ -7,6 +7,14 @@ const DEXSCREENER_TOKEN_URL = "https://api.dexscreener.com/latest/dex/tokens";
 const PAIR_CACHE_TTL_MS = 30_000;
 const PAIR_FETCH_TIMEOUT_MS = 5_000;
 
+const tokenSchema = z
+  .object({
+    address: z.string().optional(),
+    name: z.string().optional(),
+    symbol: z.string().optional(),
+  })
+  .passthrough();
+
 const pairSchema = z
   .object({
     chainId: z.string().optional(),
@@ -28,22 +36,8 @@ const pairSchema = z
       .passthrough()
       .optional(),
     pairAddress: z.string().optional(),
-    quoteToken: z
-      .object({
-        address: z.string().optional(),
-        name: z.string().optional(),
-        symbol: z.string().optional(),
-      })
-      .passthrough()
-      .optional(),
-    baseToken: z
-      .object({
-        name: z.string().optional(),
-        symbol: z.string().optional(),
-        address: z.string().optional(),
-      })
-      .passthrough()
-      .optional(),
+    quoteToken: tokenSchema.optional(),
+    baseToken: tokenSchema.optional(),
   })
   .passthrough();
 
@@ -56,8 +50,7 @@ const tokenResponseSchema = z
 const pairCache = createExpiringCache<PairStats[]>(PAIR_CACHE_TTL_MS);
 
 function toFiniteNumber(value: number | string | null | undefined): number | null {
-  if (value == null) return null;
-  const numeric = typeof value === "number" ? value : Number(value);
+  const numeric = Number(value ?? NaN);
   return Number.isFinite(numeric) ? numeric : null;
 }
 
@@ -65,10 +58,7 @@ function liquidityUsd(pair: z.infer<typeof pairSchema>): number {
   return toFiniteNumber(pair.liquidity?.usd) ?? 0;
 }
 
-function mapPairStats(pair: z.infer<typeof pairSchema>, mint?: string): PairStats {
-  const normalizedMint = mint?.trim() ?? "";
-  const targetIsQuote =
-    normalizedMint.length > 0 && pair.quoteToken?.address?.trim() === normalizedMint;
+function mapPairStats(pair: z.infer<typeof pairSchema>, targetIsQuote: boolean): PairStats {
   const token = targetIsQuote ? pair.quoteToken : pair.baseToken;
   const counterToken = targetIsQuote ? pair.baseToken : pair.quoteToken;
 
@@ -93,36 +83,20 @@ export function selectSolanaPairs(
   pairs: Array<z.infer<typeof pairSchema>> | null | undefined,
   mint?: string,
 ): PairStats[] {
-  if (!pairs || pairs.length === 0) {
-    return [];
+  if (pairs == null) return [];
+  const target = mint?.trim();
+  const ranked: Array<{ pair: z.infer<typeof pairSchema>; base: boolean; quote: boolean }> = [];
+  for (const pair of pairs) {
+    if (pair.chainId?.toLowerCase() !== "solana") continue;
+    const base = !target || pair.baseToken?.address?.trim() === target;
+    const quote = Boolean(target) && pair.quoteToken?.address?.trim() === target;
+    if (base || quote) ranked.push({ pair, base, quote });
   }
 
-  const normalizedMint = mint?.trim() ?? "";
-  const ranked = pairs.filter((pair) => {
-    if ((pair.chainId ?? "").toLowerCase() !== "solana") {
-      return false;
-    }
-    if (!normalizedMint) {
-      return true;
-    }
-    return (
-      pair.baseToken?.address?.trim() === normalizedMint ||
-      pair.quoteToken?.address?.trim() === normalizedMint
-    );
-  });
-
-  ranked.sort((a, b) => {
-    if (normalizedMint) {
-      const aIsBase = a.baseToken?.address?.trim() === normalizedMint;
-      const bIsBase = b.baseToken?.address?.trim() === normalizedMint;
-      if (aIsBase !== bIsBase) {
-        return aIsBase ? -1 : 1;
-      }
-    }
-    return liquidityUsd(b) - liquidityUsd(a);
-  });
-
-  return ranked.map((pair) => mapPairStats(pair, normalizedMint));
+  ranked.sort(
+    (a, b) => Number(b.base) - Number(a.base) || liquidityUsd(b.pair) - liquidityUsd(a.pair),
+  );
+  return ranked.map(({ pair, quote }) => mapPairStats(pair, quote));
 }
 
 export function selectSolanaPair(
@@ -147,13 +121,12 @@ export async function fetchDexScreenerPoolStats(
   }
 
   try {
-    const response = await withTimeout(
-      (signal) =>
-        fetchImpl(`${DEXSCREENER_TOKEN_URL}/${encodeURIComponent(normalizedMint)}`, {
-          method: "GET",
-          signal,
-        }),
-      PAIR_FETCH_TIMEOUT_MS,
+    const response = await fetchImpl(
+      `${DEXSCREENER_TOKEN_URL}/${encodeURIComponent(normalizedMint)}`,
+      {
+        method: "GET",
+        signal: AbortSignal.timeout(PAIR_FETCH_TIMEOUT_MS),
+      },
     );
     if (!response.ok) {
       pairCache.setWithTTL(normalizedMint, []);
@@ -161,22 +134,12 @@ export async function fetchDexScreenerPoolStats(
     }
 
     const payload = tokenResponseSchema.parse(await response.json());
-    const stats = selectSolanaPairs(payload.pairs ?? [], normalizedMint);
+    const stats = selectSolanaPairs(payload.pairs, normalizedMint);
     pairCache.setWithTTL(normalizedMint, stats);
     return stats;
   } catch {
     const stale = pairCache.peek(normalizedMint);
     return stale ?? [];
-  }
-}
-
-async function withTimeout<T>(factory: (signal: AbortSignal) => Promise<T>, timeoutMs: number) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await factory(controller.signal);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

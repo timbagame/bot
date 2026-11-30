@@ -7,6 +7,7 @@ import {
   __test_runReferralSweep,
   __test_resolveFeeSweepTokens,
   sweepFees,
+  type FeeSweepOptions,
 } from "../src/services/fee-sweeper";
 import type { SwapRequest } from "../src/utils/swap/types";
 import { WSOL_MINT, parseEnableFeeSweeperFlag } from "../src/utils/constants";
@@ -180,6 +181,22 @@ describe("WSOL unwrap helper", async () => {
     );
 
     expect(unwrapCalls).toEqual([6_000_000_000]);
+  });
+
+  test("skips the unwrap when the WSOL price lookup returns nothing", async () => {
+    type UnwrapInputs = Parameters<typeof __test_unwrapWsolBalance>;
+    const unwrapCalls: number[] = [];
+
+    await __test_unwrapWsolBalance(
+      buildWallet((lamports) => unwrapCalls.push(lamports)) as unknown as UnwrapInputs[0],
+      {} as UnwrapInputs[1],
+      owner.publicKey,
+      payer,
+      async () => null,
+      async () => 6_000_000_000n,
+    );
+
+    expect(unwrapCalls).toEqual([]);
   });
 
   test("skips unwrap when lamports exceed safe integer range", async () => {
@@ -557,47 +574,85 @@ describe("sweepFees integration hooks", async () => {
     expect(swapRuns).toBe(1);
   });
 
-  test("skips swaps when SOL balance exceeds threshold", async () => {
-    let swapRuns = 0;
-
-    await sweepFees({
+  test.each([
+    { name: "one lamport below the reserve", threshold: 12, balance: 11_999_999_999, swap: 12 },
+    { name: "at the reserve", threshold: 12, balance: 12_000_000_000, swap: null },
+    { name: "above the reserve", threshold: 12, balance: 12_000_000_001, swap: null },
+    { name: "zero reserve uses the default", threshold: 0, balance: 14_999_999_999, swap: 15 },
+    {
+      name: "negative reserve uses the default",
+      threshold: -1,
+      balance: 15_000_000_000,
+      swap: null,
+    },
+    { name: "NaN reserve uses the default", threshold: NaN, balance: 14_999_999_999, swap: 15 },
+    {
+      name: "infinite reserve uses the default",
+      threshold: Infinity,
+      balance: 15_000_000_000,
+      swap: null,
+    },
+    {
+      name: "unspecified reserve uses the default",
+      threshold: undefined,
+      balance: 14_999_999_999,
+      swap: 15,
+    },
+    {
+      name: "swaps disabled before the price and balance reads",
+      threshold: 12,
+      balance: 0,
+      swap: null,
+      enabled: false,
+    },
+  ])("checks the SOL balance $name", async ({ threshold, balance, swap, enabled }) => {
+    const calls: unknown[][] = [];
+    const programContext = fakeContext();
+    programContext.provider.connection.getBalance = async (owner?: PublicKey) => {
+      calls.push(["balance", owner?.toBase58()]);
+      return balance;
+    };
+    const result = await sweepFees({
       walletManager: wallet,
-      tokenConfigs: tokens,
+      tokenConfigs: [],
       referralAccount: "referral",
-      solUsdThreshold: 15,
-      priceResolver: async () => ({
-        price: 30,
-        identifier: "SOL",
-        resolvedAt: Date.now(),
-      }),
-      contextFactory: (() => ({
-        provider: { connection: { getBalance: async () => 1_000_000_000 } },
-        program: { programId: { toBase58: () => "test-program" } },
-      })) as any,
-      referralSweeper: async () => 0,
-      tokenToSolSweeper: async () => {
-        swapRuns += 1;
+      solUsdThreshold: threshold,
+      enableSwapToSol: enabled,
+      priceResolver: async ({ tokenMint }) => {
+        calls.push(["price", tokenMint]);
+        return { price: 1, identifier: "SOL", resolvedAt: Date.now() };
+      },
+      contextFactory: () =>
+        programContext as unknown as ReturnType<NonNullable<FeeSweepOptions["contextFactory"]>>,
+      referralSweeper: async (_connection, payer, referral) => {
+        calls.push(["referral", payer.publicKey.toBase58(), referral]);
+        return 2;
+      },
+      tokenToSolSweeper: async (_wallet, _connection, _tokens, _factory, reserve) => {
+        calls.push(["swap", reserve]);
+      },
+      balanceFetcher: async (_connection, owner, mint) => {
+        calls.push(["unwrap balance", owner.toBase58(), mint.toBase58()]);
+        return 0n;
       },
     });
 
-    expect(swapRuns).toBe(0);
-  });
-
-  test("can disable swaps explicitly", async () => {
-    let swapRuns = 0;
-
-    await sweepFees({
-      walletManager: wallet,
-      tokenConfigs: tokens,
-      referralAccount: "referral",
-      enableSwapToSol: false,
-      contextFactory: fakeContext as any,
-      referralSweeper: async () => 0,
-      tokenToSolSweeper: async () => {
-        swapRuns += 1;
-      },
-    });
-
-    expect(swapRuns).toBe(0);
+    const payer = admin.publicKey.toBase58();
+    expect(result).toEqual({ tokenWithdrawals: 0, referralClaims: 2 });
+    expect(calls).toEqual([
+      ["referral", payer, "referral"],
+      ...(enabled === false
+        ? []
+        : [
+            ["balance", payer],
+            ["price", WSOL_MINT],
+          ]),
+      ...(swap === null
+        ? []
+        : [
+            ["swap", swap],
+            ["unwrap balance", payer, WSOL_MINT],
+          ]),
+    ]);
   });
 });

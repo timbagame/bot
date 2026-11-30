@@ -5,6 +5,7 @@ import {
   formatRate,
   formatSignedPercent,
   formatUsdValue,
+  trimFixed,
 } from "../utils/format-amount";
 import { WALLET_RPC_CACHE_TTL_MS, WSOL_MINT } from "../utils/constants";
 import {
@@ -12,6 +13,7 @@ import {
   getBuiltinTokenMetadataByTicker,
 } from "../utils/token-registry";
 import type { SwapStatRecord } from "../utils/transaction-history";
+import { isMintDecimals } from "../utils/token-decimals";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -119,7 +121,7 @@ export function createDecimalResolver(
   const byMint = new Map<string, number>();
   for (const token of known) {
     const mint = token.mint ?? token.token_mint;
-    if (mint && Number.isFinite(token.decimals) && token.decimals >= 0 && token.decimals <= 18) {
+    if (mint && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 18) {
       byMint.set(mint, token.decimals);
     }
   }
@@ -127,7 +129,7 @@ export function createDecimalResolver(
 }
 
 export function rawAmountToNumber(raw: string | undefined, decimals: number): number {
-  if (!raw || decimals < 0) {
+  if (!raw || !isMintDecimals(decimals)) {
     return 0;
   }
 
@@ -136,7 +138,8 @@ export function rawAmountToNumber(raw: string | undefined, decimals: number): nu
     const base = 10n ** BigInt(decimals);
     const whole = value / base;
     const frac = value % base;
-    return Number(whole) + Number(frac) / Number(base);
+    const amount = Number(whole) + Number(frac) / Number(base);
+    return Number.isFinite(amount) ? amount : 0;
   } catch {
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) {
@@ -147,10 +150,7 @@ export function rawAmountToNumber(raw: string | undefined, decimals: number): nu
 }
 
 export function quoteAmountToSol(quoteMint: string, quoteAmount: number): number {
-  if (quoteAmount <= 0 || quoteMint !== WSOL_MINT) {
-    return 0;
-  }
-  return quoteAmount;
+  return quoteMint === WSOL_MINT && Number.isFinite(quoteAmount) ? Math.max(quoteAmount, 0) : 0;
 }
 
 export function fillsFromSwaps(
@@ -424,10 +424,18 @@ export function buildTokenPositions(args: {
 
     const { qty, costSol, costUsdc, costUsdt, buyCount, sellCount } = lot;
     const costUsd = costUsdc + costUsdt;
-    const markedUsd = costUsd + (solPriceUsd > 0 ? costSol * solPriceUsd : 0);
+    // A USD average must include all costs. A missing SOL price is not zero cost:
+    // NaN marks it, so the marked cost is NaN and fails the finite check below.
+    const solCostUsd =
+      costSol > 0
+        ? solPriceUsd > 0 && Number.isFinite(solPriceUsd)
+          ? costSol * solPriceUsd
+          : Number.NaN
+        : 0;
+    const markedUsd = costUsd + solCostUsd;
     const avgEntrySol = costSol > 0 ? costSol / qty : null;
     const priceUsd = args.pricesUsd[holding.mint] ?? 0;
-    const avgEntryUsd = markedUsd > 0 ? markedUsd / qty : null;
+    const avgEntryUsd = Number.isFinite(markedUsd) && markedUsd > 0 ? markedUsd / qty : null;
     const pnlPercent =
       avgEntryUsd != null && avgEntryUsd > 0 && priceUsd > 0
         ? (priceUsd - avgEntryUsd) / avgEntryUsd
@@ -490,7 +498,7 @@ function formatQuoteSpent(amount: number, ticker: string): string | null {
   if (!Number.isFinite(amount) || amount <= 0) {
     return null;
   }
-  const text = amount.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  const text = trimFixed(amount.toFixed(4));
   return `${text} ${ticker}`;
 }
 
@@ -516,7 +524,7 @@ function formatExactTokenAmount(value: number, decimals: number): string {
     return "0";
   }
   const places = Math.min(Math.max(0, Math.trunc(decimals)), 18);
-  return value.toFixed(places).replace(/0+$/, "").replace(/\.$/, "") || "0";
+  return trimFixed(value.toFixed(places));
 }
 
 function formatPositionBag(position: TokenPosition): string {
@@ -682,23 +690,27 @@ async function resolvePositionWork(
   const fillKnownMints = collectKnownMints(args.knownTokens, holdings);
   const cached = positionWorkCache.get(args.walletAddress);
   const now = Date.now();
-  const cacheFresh = Boolean(cached && cached.expiresAt > now);
+  const cacheFresh = cached !== undefined && cached.expiresAt > now;
 
-  let fills = cached?.fills;
-  if (
-    !cacheFresh ||
-    !cached ||
-    cached.swapFingerprint !== swapFingerprint ||
-    !fills ||
-    knownMintsGrew(cached.fillKnownMints, fillKnownMints)
-  ) {
-    fills = buildFillsForHoldings(swaps, args.knownTokens, holdings);
-  }
+  // Reuse fills only when they were built from the same swaps and at least these mints.
+  const reusable =
+    cacheFresh &&
+    cached.swapFingerprint === swapFingerprint &&
+    !knownMintsGrew(cached.fillKnownMints, fillKnownMints)
+      ? cached
+      : undefined;
+  // Fills stay paired with the mints they were built with: a rebuild knows only the current ones.
+  const fillWork = reusable ?? {
+    fills: buildFillsForHoldings(swaps, args.knownTokens, holdings),
+    fillKnownMints,
+  };
+  const { fills } = fillWork;
 
   const neededPrices = collectPositionPriceMints(fills, holdings);
 
-  const pricesUsd = { ...(cacheFresh && cached ? cached.pricesUsd : {}) };
-  const pricedMints = new Set(cacheFresh && cached ? cached.pricedMints : []);
+  const pricesUsd = { ...(cacheFresh ? cached.pricesUsd : {}) };
+  // A Set built from null is empty, like one built from an empty list.
+  const pricedMints = new Set(cacheFresh ? cached.pricedMints : null);
   const missingPrices = neededPrices.filter((mint) => !pricedMints.has(mint));
   if (missingPrices.length > 0) {
     mergePricedMints(
@@ -709,19 +721,14 @@ async function resolvePositionWork(
     );
   }
 
-  const next: PositionWorkCache = {
+  return {
     expiresAt: now + POSITION_SNAPSHOT_TTL_MS,
     fills,
     swapFingerprint,
-    fillKnownMints:
-      cacheFresh && cached
-        ? new Set([...cached.fillKnownMints, ...fillKnownMints])
-        : fillKnownMints,
+    fillKnownMints: fillWork.fillKnownMints,
     pricesUsd,
     pricedMints,
   };
-  positionWorkCache.set(args.walletAddress, next);
-  return next;
 }
 
 export function clearPositionSnapshot(walletAddress?: string): void {
@@ -760,8 +767,12 @@ export async function loadTokenPositionsForWallet(
   pendingPositionWork.set(cacheKey, workPromise);
   try {
     const work = await workPromise;
+    // Refresh can replace this request while prices are loading.
+    if (pendingPositionWork.get(cacheKey) === workPromise) {
+      positionWorkCache.set(cacheKey, work);
+    }
     return buildTokenPositions({ fills: work.fills, holdings, pricesUsd: work.pricesUsd });
   } finally {
-    pendingPositionWork.delete(cacheKey);
+    if (pendingPositionWork.get(cacheKey) === workPromise) pendingPositionWork.delete(cacheKey);
   }
 }

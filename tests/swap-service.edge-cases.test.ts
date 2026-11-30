@@ -2,19 +2,22 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
 import { SwapService, type SwapBackend } from "../src/utils/swap/service";
 import { TransactionHistory } from "../src/utils/transaction-history";
+import { fake } from "./helpers/fakes";
+import type { WalletManager } from "../src/utils/wallet";
 
 const formatSol = (lamports: number) => `${lamports / 1e9}`;
 
-const makeWallet = (balance: number, fee: number | null = 5_000) => ({
-  getConnection: () => ({
-    rpcEndpoint: "http://test-swap-service",
-    getBalance: async () => balance,
-    getAccountInfo: async () => null,
-    getMinimumBalanceForRentExemption: async () => 2_039_280,
-    getTransaction: async () => (fee === null ? null : { meta: { fee } }),
-  }),
-  formatSolBalance: formatSol,
-});
+const makeWallet = (balance: number, fee: number | bigint | null = 5_000) =>
+  fake<WalletManager>({
+    getConnection: () => ({
+      rpcEndpoint: "http://test-swap-service",
+      getBalance: async () => balance,
+      getAccountInfo: async () => null,
+      getMinimumBalanceForRentExemption: async () => 2_039_280,
+      getTransaction: async () => (fee === null ? null : { meta: { fee } }),
+    }),
+    formatSolBalance: formatSol,
+  });
 
 const makeBackend = (signature = "sig-test") => {
   const executed: unknown[] = [];
@@ -59,7 +62,7 @@ describe("SwapService", () => {
 
   test("treats an amount beyond the safe integer range as exceeding the balance", async () => {
     const { backend } = makeBackend();
-    const service = new SwapService(makeWallet(1_000_000) as any, backend);
+    const service = new SwapService(makeWallet(1_000_000), backend);
     const user = await Keypair.generate();
     const hugeAmount = (BigInt(Number.MAX_SAFE_INTEGER) * 4n).toString();
 
@@ -74,7 +77,7 @@ describe("SwapService", () => {
   test("clamps the reported deficit when the shortfall exceeds the safe integer range", async () => {
     const { backend } = makeBackend();
     const maxSafe = Number.MAX_SAFE_INTEGER;
-    const service = new SwapService(makeWallet(maxSafe) as any, backend);
+    const service = new SwapService(makeWallet(maxSafe), backend);
     const user = await Keypair.generate();
     const hugeAmount = (BigInt(maxSafe) * 4n).toString();
 
@@ -88,9 +91,11 @@ describe("SwapService", () => {
 
   test("records sponsor cost from the confirmed fee and omits an absent reimbursement", async () => {
     const { backend, executed } = makeBackend("sig-sponsor");
-    const service = new SwapService(makeWallet(10_000_000, 7_500) as any, backend);
+    const service = new SwapService(makeWallet(10_000_000, 7_500n), backend);
     const user = await Keypair.generate();
-    const quote = adminQuote();
+    const quote = adminQuote({
+      providerQuote: { signatureFeeLamports: 5_000, prioritizationFeeLamports: 1_000 },
+    });
 
     expect(await service.execute(quote, user)).toBe("sig-sponsor");
 
@@ -105,7 +110,7 @@ describe("SwapService", () => {
 
   test("estimates sponsor cost from the quote when the confirmed fee is unavailable", async () => {
     const { backend } = makeBackend("sig-estimated");
-    const service = new SwapService(makeWallet(10_000_000, null) as any, backend);
+    const service = new SwapService(makeWallet(10_000_000, null), backend);
     const user = await Keypair.generate();
 
     await service.execute(
@@ -124,7 +129,7 @@ describe("SwapService", () => {
 
   test("still returns the signature when recording swap statistics fails", async () => {
     const { backend } = makeBackend("sig-recorded-badly");
-    const service = new SwapService(makeWallet(10_000_000) as any, backend);
+    const service = new SwapService(makeWallet(10_000_000), backend);
     const user = await Keypair.generate();
     const failure = new Error("history db locked");
     recordSpy.mockImplementation(() => {

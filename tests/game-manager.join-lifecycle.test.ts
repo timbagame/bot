@@ -361,7 +361,12 @@ describe("GameManager join lifecycle", () => {
         saveGameParticipant: (...args: any[]) => participantCalls.push(args),
       } as any;
       const gm = GameManager.getInstance({ account: { game } } as any, {} as any, gameDb);
-      (gm as any).isPlayerInGame = async () => false;
+      let reads = 0;
+      gm["isPlayerInGame"] = async () => {
+        reads += 1;
+        if (reads > 1) throw new Error("Unexpected second membership check");
+        return false;
+      };
       const success = await (gm as any).verifyParticipantJoin(
         new PublicKey("BPFLoader3111111111111111111111111111111111"),
         (await Keypair.generate()).publicKey,

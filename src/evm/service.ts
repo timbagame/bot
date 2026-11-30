@@ -67,7 +67,7 @@ export class EvmBotService {
     });
     this.transport = fallback(
       config.rpcUrls.map((url) => http(url, { timeout: 3_000, retryCount: 0 })),
-      { rank: false, retryCount: 0 },
+      { retryCount: 0 }, // Viem preserves the configured order unless ranking is enabled.
     );
     this.client = createPublicClient({ chain: this.chain, transport: this.transport });
   }
@@ -85,7 +85,7 @@ export class EvmBotService {
     const response = await fetch(new URL(path, this.config.oracleUrl), {
       method: input === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${this.apiToken}`, "content-type": "application/json" },
-      body: input === undefined ? undefined : json(input),
+      body: json(input),
       signal: AbortSignal.timeout(12_000),
     });
     if (!response.ok) throw new Error("EVM oracle request failed");
@@ -125,18 +125,24 @@ export class EvmBotService {
     });
   }
   async step(action: EvmAction) {
-    const wallet = this.wallet(action.user);
+    const { phase, raw: savedRaw, hash: savedHash } = action;
     const body = JSON.parse(action.body) as ActionBody;
-    if (action.raw && action.hash) {
+    if (
+      phase === "approval" ||
+      phase === "transaction" ||
+      savedRaw !== null ||
+      savedHash !== null
+    ) {
+      if (!savedRaw || !savedHash) throw new Error("Incomplete saved EVM transaction");
       const receipt = await this.client
-        .getTransactionReceipt({ hash: action.hash })
+        .getTransactionReceipt({ hash: savedHash })
         .catch((error) => {
           if (error?.name === "TransactionReceiptNotFoundError") return null;
           throw error;
         });
       if (!receipt) {
         await this.client
-          .sendRawTransaction({ serializedTransaction: action.raw })
+          .sendRawTransaction({ serializedTransaction: savedRaw })
           .catch(() => undefined);
         return;
       }
@@ -155,9 +161,10 @@ export class EvmBotService {
         this.store.update(action);
         return;
       }
-      if (action.phase === "approval") {
+      if (phase === "approval") {
         if (!body.token || body.approvalAmount === undefined)
           throw new Error("Missing durable approval context");
+        const wallet = this.wallet(action.user);
         const approved = await this.client.readContract({
           address: body.token,
           abi: erc20Abi,
@@ -188,6 +195,7 @@ export class EvmBotService {
       this.store.finish(action);
       return;
     }
+    const wallet = this.wallet(action.user);
     let tx: { to: Address; data: Hex; value?: bigint };
     let spend = 0n;
     if (action.kind === "create") {

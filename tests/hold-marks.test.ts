@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { WSOL_MINT } from "../src/utils/constants";
 import { USDC_MINT } from "../src/services/positions";
 import {
@@ -20,6 +20,26 @@ test("applyHoldMarks stores the first mark and does not invent a percent", () =>
 
   expect(first.size).toBe(0);
   expect(store.get(WALLET, TIMBA)).toBeCloseTo(0.00000551, 12);
+});
+
+test("normalizes a copied wallet and mint and ignores invalid stored prices", () => {
+  const store = createMemoryHoldMarkStore();
+  for (const invalid of [0, -1, NaN, Infinity]) store.set(WALLET, TIMBA, invalid);
+  expect(store.get(WALLET, TIMBA)).toBeUndefined();
+  expect(
+    applyHoldMarks({
+      walletAddress: ` ${WALLET} `,
+      marks: [{ mint: ` ${TIMBA} `, priceUsd: 2 }],
+      store,
+    }),
+  ).toEqual(new Map());
+  store.set(WALLET, TIMBA, 9);
+  expect(store.get(WALLET, TIMBA)).toBe(2);
+  expect(
+    applyHoldMarks({ walletAddress: WALLET, marks: [{ mint: TIMBA, priceUsd: 3 }], store }).get(
+      TIMBA,
+    ),
+  ).toBe(0.5);
 });
 
 test("applyHoldMarks reports price change since the first hold mark", () => {
@@ -45,10 +65,7 @@ test("applyHoldMarks does not prime a mark on a failed or zero price", () => {
   expect(
     applyHoldMarks({
       walletAddress: WALLET,
-      marks: [
-        { mint: TIMBA, priceUsd: 0 },
-        { mint: TIMBA, priceUsd: Number.NaN },
-      ],
+      marks: [{ priceUsd: 2 }, { mint: TIMBA, priceUsd: 0 }, { mint: TIMBA, priceUsd: Number.NaN }],
       store,
     }).size,
   ).toBe(0);
@@ -105,15 +122,17 @@ test("pruneHoldMarks drops marks for tokens that left the wallet", () => {
 
 test("pruneHoldMarks does not treat an empty list as a full exit", () => {
   const store = createMemoryHoldMarkStore();
+  const listMints = mock(store.listMints);
   applyHoldMarks({
     walletAddress: WALLET,
     marks: [{ mint: TIMBA, priceUsd: 0.00000551069 }],
     store,
   });
 
-  pruneHoldMarks(WALLET, [], store);
+  pruneHoldMarks(WALLET, [], { ...store, listMints }, { scannedMints: [" "] });
 
   expect(store.get(WALLET, TIMBA)).toBeCloseTo(0.00000551069, 12);
+  expect(listMints).not.toHaveBeenCalled();
 });
 
 test("a successful empty or partial holdings list does not re-anchor a hold mark", () => {
@@ -152,6 +171,17 @@ test("pruneHoldMarks only drops marks for mints this fetch scanned", () => {
 
   expect(store.get(WALLET, TIMBA)).toBeCloseTo(0.00000551, 12);
   expect(store.get(WALLET, USDC_MINT)).toBeUndefined();
+});
+
+test("a partial scan with padded mints keeps held marks and drops a confirmed exit", () => {
+  const store = createMemoryHoldMarkStore();
+  store.set(WALLET, TIMBA, 2);
+  store.set(WALLET, "confirmed-sold", 4);
+  store.set(WALLET, "unscanned", 6);
+  pruneHoldMarks(` ${WALLET} `, [` ${TIMBA} `], store, {
+    scannedMints: [` ${TIMBA} `, " confirmed-sold ", " "],
+  });
+  expect(store.listMints(WALLET).sort()).toEqual([TIMBA, "unscanned"].sort());
 });
 
 test("a complete empty census drops the mark so the next hold starts fresh", () => {

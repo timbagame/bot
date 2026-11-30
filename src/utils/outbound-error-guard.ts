@@ -5,9 +5,11 @@ export const GENERIC_USER_ERROR_MESSAGE =
 
 const EXCEPTION_NAME =
   /\b(?:Aggregate|Assertion|Eval|Internal|ProtocolHttp|ProtocolResponse|Range|Reference|Syntax|Type|URI|Zod)?Error\b|\bException\b/i;
-const STACK_FRAME = /(?:^|\n)\s*(?:at\s+(?:async\s+)?\S+|caused by\s*:)/im;
-const SOURCE_LOCATION =
-  /(?:file:\/\/|\/(?:[^\s/:]+\/)+[^\s/:]+\.(?:[cm]?[jt]sx?|rs|py)):\d+(?::\d+)?/i;
+// "at async name" also starts with "at" and a non-space, so the frame check needs no async case.
+const STACK_FRAME = /^\s*(?:at\s+\S|caused by\s*:)/im;
+// Only the start of a source location is needed. Column numbers are optional. A deeper path
+// always ends with one "/dir/file.ext" part, so the check needs only the last folder.
+const SOURCE_LOCATION = /(?:file:\/\/|\/[^\s/:]+\/[^\s/:]+\.(?:[cm]?[jt]sx?|rs|py)):\d/i;
 const VALIDATOR_DIAGNOSTIC =
   /\b(?:invalid_type|invalid_union|invalid_value|unrecognized_keys|too_small|too_big)\b|"(?:expected|received|code|path|issues)"\s*:/i;
 const NETWORK_DIAGNOSTIC =
@@ -26,11 +28,13 @@ const looksLikeSerializedDiagnostic = (text: string): boolean => {
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return false;
 
   try {
+    // That opening delimiter ensures valid JSON is an object or an array.
     const parsed: unknown = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== "object") return false;
 
     const inspect = (value: unknown, depth = 0): boolean => {
-      if (!value || typeof value !== "object" || depth > 5) return false;
+      if (depth > 5) return false;
+      // Primitives, null included, have no keys to inspect.
+      if (Object(value) !== value) return false;
       if (Array.isArray(value)) return value.some((entry) => inspect(entry, depth + 1));
 
       const record = value as Record<string, unknown>;

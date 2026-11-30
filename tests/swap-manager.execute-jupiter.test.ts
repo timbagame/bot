@@ -51,9 +51,13 @@ describe("SwapManager.executeJupiterSwap", () => {
       { connection, timeNow: () => Date.now() },
     );
     const sm = new SwapManager(connection, wallet);
-    const user = await Keypair.generate();
-    const admin = await Keypair.generate();
-    const inputMint = (await Keypair.generate()).publicKey.toBase58();
+    const user = {
+      publicKey: new PublicKey("11111111111111111111111111111112"),
+    } as unknown as Keypair;
+    const admin = {
+      publicKey: new PublicKey("11111111111111111111111111111113"),
+    } as unknown as Keypair;
+    const inputMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const fallbackQuote = {
       inputMint,
       outputMint: "So11111111111111111111111111111111111111112",
@@ -88,7 +92,7 @@ describe("SwapManager.executeJupiterSwap", () => {
       inputTicker: "TIMBA",
       outputTicker: "SOL",
       integrator: {
-        referralAccount: (await Keypair.generate()).publicKey.toBase58(),
+        referralAccount: "11111111111111111111111111111114",
         referralFee: 100,
         payer: admin.publicKey.toBase58(),
         closeAuthority: admin.publicKey.toBase58(),

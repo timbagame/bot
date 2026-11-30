@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "#solana";
 
 import { OracleClient, OraclePolicyError, formatOraclePolicyError } from "../src/utils/oracle";
@@ -117,6 +117,108 @@ describe("Oracle token policy", () => {
     expect(requests).toBe(1);
     expect(first).toEqual(second);
     expect(cached).toEqual(first);
+  });
+
+  const replyWithRevision = (revision: number) =>
+    Response.json(oracleResponse({ policies: [tokenPolicy({ revision })] }));
+  const waitForReply = (reply: Promise<Response>): typeof globalThis.fetch =>
+    Object.assign(() => reply, { preconnect: realFetch.preconnect });
+
+  test("reloads policies exactly five seconds after a successful response", async () => {
+    let now = 1_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const fetch = spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected Oracle policy request"))
+      .mockResolvedValueOnce(replyWithRevision(3))
+      .mockResolvedValueOnce(replyWithRevision(4));
+    const client = newOracleClient();
+    client.setOracleUrl("http://oracle.test");
+    try {
+      expect((await client.getTokenPolicies())[0]?.revision).toBe(3);
+      now += 4_999;
+      expect((await client.getTokenPolicies())[0]?.revision).toBe(3);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      now++;
+      expect((await client.getTokenPolicies())[0]?.revision).toBe(4);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  test.each(["before", "after"] as const)(
+    "discards a superseded response that arrives %s the new policy",
+    async (order) => {
+      const firstReply = Promise.withResolvers<Response>();
+      const otherReply = Promise.withResolvers<Response>();
+      const newReply = Promise.withResolvers<Response>();
+      const fetch = spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("Unexpected Oracle policy request"))
+        .mockImplementationOnce(waitForReply(firstReply.promise))
+        .mockImplementationOnce(waitForReply(otherReply.promise))
+        .mockImplementationOnce(waitForReply(newReply.promise));
+      const client = newOracleClient();
+      client.setOracleUrl("http://first.test");
+      const older = client.getTokenPolicies();
+      client.setOracleUrl("http://other.test");
+      const other = client.getTokenPolicies();
+      client.setOracleUrl("http://first.test");
+      const newest = client.getTokenPolicies();
+      try {
+        for (let tick = 0; tick < 12; tick++) await Promise.resolve();
+        expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+          "http://first.test/token-policies",
+          "http://other.test/token-policies",
+          "http://first.test/token-policies",
+        ]);
+        otherReply.resolve(replyWithRevision(4));
+        await other;
+
+        if (order === "before") {
+          firstReply.resolve(replyWithRevision(3));
+          await older;
+          const follower = client.getTokenPolicies();
+          newReply.resolve(replyWithRevision(5));
+          expect((await follower)[0]?.revision).toBe(5);
+        } else {
+          newReply.resolve(replyWithRevision(5));
+          await newest;
+          firstReply.resolve(replyWithRevision(3));
+          await older;
+        }
+        expect((await client.getTokenPolicies())[0]?.revision).toBe(5);
+        expect(fetch).toHaveBeenCalledTimes(3);
+      } finally {
+        firstReply.resolve(replyWithRevision(3));
+        otherReply.resolve(replyWithRevision(4));
+        newReply.resolve(replyWithRevision(5));
+        await Promise.allSettled([older, other, newest]);
+        fetch.mockRestore();
+      }
+    },
+  );
+
+  test("refreshes pending policies when setting the same Oracle URL again", async () => {
+    const olderReply = Promise.withResolvers<Response>();
+    const fetch = spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected Oracle policy request"))
+      .mockImplementationOnce(waitForReply(olderReply.promise))
+      .mockResolvedValueOnce(replyWithRevision(5));
+    const client = newOracleClient();
+    client.setOracleUrl("http://oracle.test");
+    const older = client.getTokenPolicies();
+    client.setOracleUrl("http://oracle.test");
+    const newer = client.getTokenPolicies();
+    try {
+      olderReply.resolve(replyWithRevision(3));
+      expect((await newer)[0]?.revision).toBe(5);
+      expect((await client.getTokenPolicies())[0]?.revision).toBe(5);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await Promise.allSettled([older, newer]);
+      fetch.mockRestore();
+    }
   });
 
   test("preserves a typed signing rejection without exposing server text", async () => {

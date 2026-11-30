@@ -3,6 +3,7 @@ import { Bot, type Context } from "grammy";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import fc from "fast-check";
 import type { Address, Hex } from "viem";
 import { callbackGame, gameCallback, registerEvmBot } from "../src/evm/bot";
 import { registerEvmSetup } from "../src/evm/setup";
@@ -36,6 +37,42 @@ describe("evm callbackGame validation", () => {
     // but would re-encode to a different string.
     const forged = `${"A".repeat(42)}B`;
     expect(() => callbackGame(forged)).toThrow("Invalid game callback");
+  });
+
+  test("encodes a zero game id as the fixed-length Telegram button", () => {
+    const zero = `0x${"00".repeat(32)}` as Hex;
+    const encoded = "A".repeat(43);
+    expect(gameCallback("j", zero)).toBe(`evm:j:${encoded}`);
+    expect(callbackGame(encoded)).toBe(zero);
+  });
+
+  test("rejects non-canonical and oversized button data", () => {
+    const encoded = "A".repeat(43);
+    for (const invalid of [
+      "",
+      "A".repeat(42),
+      "A".repeat(44),
+      `${encoded}=`,
+      ` ${encoded}`,
+      `${encoded}\n`,
+      `${"A".repeat(42)}+`,
+      "é".repeat(43),
+      "A".repeat(10_000),
+    ]) {
+      expect(() => callbackGame(invalid)).toThrow("Invalid game callback");
+    }
+  });
+
+  test("keeps every byte of an ABI game id through the button encoding", () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ minLength: 32, maxLength: 32 }), (bytes) => {
+        const id = `0x${Buffer.from(bytes).toString("hex")}` as Hex;
+        const callback = gameCallback("j", id);
+        expect(Buffer.byteLength(callback)).toBe(49);
+        expect(callbackGame(callback.slice("evm:j:".length))).toBe(id);
+      }),
+      { seed: 451, numRuns: 192 },
+    );
   });
 });
 
@@ -209,6 +246,40 @@ describe("EVM setup custom players prompt", () => {
       );
       expect(after.input).toBe("players");
       expect(after.prompt).toBe(100 + sent.length);
+
+      const readSetup = () => {
+        const current = store.db
+          .query<{ body: string }, [string]>("SELECT body FROM setups WHERE id=?")
+          .get(row.id);
+        if (!current) throw new Error("The saved game setup is missing");
+        return JSON.parse(current.body);
+      };
+      let updateId = 3;
+      const replyWith = (text: string) =>
+        bot.handleUpdate({
+          update_id: updateId,
+          message: {
+            message_id: updateId++,
+            date: 1,
+            chat,
+            from,
+            text,
+            reply_to_message: {
+              message_id: after.prompt,
+              date: 1,
+              chat,
+              text: "player prompt",
+              reply_to_message: undefined,
+            },
+          },
+        });
+      for (const invalid of ["2.5", "2e1", "0x10", "7players"]) {
+        await replyWith(invalid);
+        expect(readSetup()).toMatchObject({ input: "players", prompt: after.prompt, players: 2 });
+      }
+      await replyWith(" +07 ");
+      expect(readSetup()).toMatchObject({ screen: "confirm", players: 7 });
+      expect(readSetup().input).toBeUndefined();
     } finally {
       store.db.close();
     }

@@ -34,6 +34,9 @@ export interface ReferralFeeCalculationOptions {
   maxFeeBps?: number;
 }
 
+export const hasUsableReferralFeeValues = (tradeUsd: number, deficitUsd: number): boolean =>
+  Number.isFinite(tradeUsd) && tradeUsd > 0 && Number.isFinite(deficitUsd) && deficitUsd > 0;
+
 export const calculateReferralFeeBps = (options: ReferralFeeCalculationOptions): number => {
   const {
     baseFeeBps,
@@ -44,7 +47,7 @@ export const calculateReferralFeeBps = (options: ReferralFeeCalculationOptions):
     maxFeeBps = MAX_REFERRAL_FEE_BPS,
   } = options;
 
-  if (tradeUsd <= 0 || deficitUsd <= 0) {
+  if (!hasUsableReferralFeeValues(tradeUsd, deficitUsd)) {
     throw new Error(
       "Cannot estimate referral surcharge for gas payer. Please top up SOL or try a larger trade.",
     );
@@ -78,22 +81,31 @@ export function calculateAdminPayerFeeBps(options: AdminPayerSurchargeOptions): 
     maxFeeBps = MAX_REFERRAL_FEE_BPS,
   } = options;
 
+  const fallback = clampBps(
+    Number.isFinite(baseFeeBps) ? baseFeeBps : minFeeBps,
+    minFeeBps,
+    maxFeeBps,
+  );
+  const pricesAndAmounts = [
+    tradeAmountRaw,
+    tradePriceUsd,
+    deficitLamports,
+    solPriceUsd,
+    baseFeeBps,
+  ];
   if (
-    tradeAmountRaw <= 0 ||
+    !Number.isInteger(tradeDecimals) ||
     tradeDecimals < 0 ||
-    tradePriceUsd <= 0 ||
-    deficitLamports <= 0 ||
-    solPriceUsd <= 0 ||
-    baseFeeBps <= 0
+    !pricesAndAmounts.every((value) => Number.isFinite(value) && value > 0)
   ) {
-    return clampBps(baseFeeBps, minFeeBps, maxFeeBps);
+    return fallback;
   }
 
   const tradeUsd = (tradeAmountRaw / Math.pow(10, tradeDecimals)) * tradePriceUsd;
   const deficitUsd = (deficitLamports / LAMPORTS_PER_SOL) * solPriceUsd;
 
-  if (tradeUsd <= 0 || deficitUsd <= 0) {
-    return clampBps(baseFeeBps, minFeeBps, maxFeeBps);
+  if (!Number.isFinite(tradeUsd) || tradeUsd === 0 || !Number.isFinite(deficitUsd)) {
+    return fallback;
   }
 
   const extraBps = Math.ceil((deficitUsd / tradeUsd) * 10_000);

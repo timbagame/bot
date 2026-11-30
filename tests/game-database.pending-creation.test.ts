@@ -52,6 +52,30 @@ describe("GameDatabase pending game creation lifecycle", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  test("audit lookup returns an exact game or none and includes failed creations in order", () => {
+    db.savePendingGameCreation({ ...pendingInput(), state: "submitted" });
+    db.savePendingGameCreation({
+      ...pendingInput({
+        gameAddress: "FAILED_GAME",
+        transactionSignature: "FAILED_SIG",
+        now: NOW + 1,
+      }),
+      state: "failed",
+    });
+
+    expect(db.getPendingGameCreationAuditRecords("MISSING_GAME")).toEqual([]);
+    expect(db.getPendingGameCreationAuditRecords("FAILED_GAME")).toMatchObject([
+      { game_address: "FAILED_GAME", transaction_signature: "FAILED_SIG", state: "failed" },
+    ]);
+    expect(db.getPendingGameCreationAuditRecords().map((record) => record.game_address)).toEqual([
+      "FAILED_GAME",
+      "PENDING_1",
+    ]);
+    expect(db.getPendingGameCreations(NOW + 1).map((record) => record.game_address)).toEqual([
+      "PENDING_1",
+    ]);
+  });
+
   describe("savePendingGameCreation", () => {
     test("rejects a second game for a creation request that already has a game", () => {
       db.savePendingGameCreation(pendingInput({ replyToMessageId: 7 }) as never);
@@ -176,6 +200,75 @@ describe("GameDatabase pending game creation lifecycle", () => {
       expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("prepared");
     });
 
+    test.each([null, NOW + 1])(
+      "reports an active competing lease with expiry %p without a write",
+      (expiry) => {
+        db.savePendingGameCreation({ ...pendingInput(), state: "submitted" });
+        raw
+          .query(
+            "UPDATE pending_game_creations SET submission_lease_id = ?, submission_lease_expires_at = ? WHERE game_address = ?",
+          )
+          .run("lease-other", expiry, "PENDING_1");
+        raw.exec("PRAGMA query_only = ON");
+        try {
+          expect(
+            db.claimPendingGameCreationSubmission("PENDING_1", "lease-new", NOW + 2, NOW),
+          ).toEqual({
+            acquired: false,
+            reason: "in-flight",
+            state: "submitted",
+            leaseExpiresAt: expiry,
+          });
+        } finally {
+          raw.exec("PRAGMA query_only = OFF");
+        }
+      },
+    );
+
+    test.each([-1, 0, 1] as const)(
+      "fences a competing worker at lease expiry offset %i",
+      (offset) => {
+        db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+        expect(
+          db.claimPendingGameCreationSubmission("PENDING_1", "lease-a", NOW + offset, NOW - 2),
+        ).toEqual({ acquired: true });
+
+        const result = db.claimPendingGameCreationSubmission("PENDING_1", "lease-b", NOW + 10, NOW);
+        if (offset <= 0) {
+          expect(result).toEqual({ acquired: true });
+          expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+            submission_lease_id: "lease-b",
+            submission_lease_expires_at: NOW + 10,
+          });
+        } else {
+          expect(result).toEqual({
+            acquired: false,
+            reason: "in-flight",
+            state: "submitted",
+            leaseExpiresAt: NOW + 1,
+          });
+          expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+            submission_lease_id: "lease-a",
+            submission_lease_expires_at: NOW + 1,
+          });
+        }
+      },
+    );
+
+    test("allows only the current owner to renew a lease without waiting for expiry", () => {
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission("PENDING_1", "lease-a", NOW + 10, NOW)).toEqual({
+        acquired: true,
+      });
+      expect(
+        db.claimPendingGameCreationSubmission("PENDING_1", "lease-a", NOW + 20, NOW + 1),
+      ).toEqual({ acquired: true });
+      expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+        submission_lease_id: "lease-a",
+        submission_lease_expires_at: NOW + 20,
+      });
+    });
+
     describe("when another writer wins the race after the pre-check", () => {
       let runSpy: ReturnType<typeof spyOn>;
 
@@ -281,18 +374,258 @@ describe("GameDatabase pending game creation lifecycle", () => {
       );
       expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("failed");
     });
+
+    test("treats a stale snapshot as a no-op even when another worker started submission", () => {
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission("PENDING_1", "owner", NOW + 1_000, NOW)).toEqual(
+        { acquired: true },
+      );
+      expect(
+        db.failPreparedGameCreationIfCurrent("PENDING_1", "stale prepared row", NOW + 2_000),
+      ).toBe(false);
+      expect(db.clearPendingGameCreationIfState("PENDING_1", ["failed"])).toBe(false);
+      expect(
+        db.setPendingGameCreationStateIfCurrent("PENDING_1", [], "failed", { now: NOW + 2_000 }),
+      ).toBe(false);
+      expect(db.clearPendingGameCreationIfState("PENDING_1", [])).toBe(false);
+      expect(db.getPendingGameCreation("PENDING_1")).toMatchObject({
+        state: "submitted",
+        submission_lease_id: "owner",
+        submission_lease_expires_at: NOW + 1_000,
+        transaction_signature: "SIG_ONE",
+        last_error: null,
+      });
+      expect(
+        db.setPendingGameCreationStateIfCurrent("PENDING_1", ["prepared", "submitted"], "failed", {
+          now: NOW + 1_000,
+          expectedSignature: "SIG_ONE",
+          clearSubmissionLease: true,
+          error: "confirmed failure",
+        }),
+      ).toBe(true);
+      expect(db.clearPendingGameCreationIfState("PENDING_1", ["failed"])).toBe(true);
+      expect(db.getPendingGameCreation("PENDING_1")).toBeNull();
+    });
+
+    test("caps a recovery error without releasing the current sender's lease", () => {
+      const game = "PENDING_1";
+      const leaseEnds = NOW + 500;
+      const error = "provider timeout ".repeat(40);
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission(game, "owner", leaseEnds, NOW)).toEqual({
+        acquired: true,
+      });
+
+      expect(
+        db.setPendingGameCreationStateIfCurrent(game, ["submitted"], "unknown", {
+          submissionLeaseId: "owner",
+          error,
+          now: NOW + 1,
+          nextAttemptAt: NOW + 20,
+        }),
+      ).toBe(true);
+      expect(db.getPendingGameCreation(game)).toMatchObject({
+        state: "unknown",
+        submission_lease_id: "owner",
+        submission_lease_expires_at: leaseEnds,
+        last_error: error.slice(0, 500),
+        next_attempt_at: NOW + 20,
+        updated_at: NOW + 1,
+      });
+      expect(db.claimPendingGameCreationSubmission(game, "other", leaseEnds + 1, NOW + 2)).toEqual({
+        acquired: false,
+        reason: "in-flight",
+        state: "unknown",
+        leaseExpiresAt: leaseEnds,
+      });
+    });
+
+    test("deletes only the requested row if either terminal state still matches", () => {
+      const game = "PENDING_1";
+      db.savePendingGameCreation({ ...pendingInput(), state: "failed" });
+      db.savePendingGameCreation({
+        ...pendingInput(),
+        gameAddress: "OTHER_GAME",
+        transactionSignature: "OTHER_SIG",
+        state: "confirmed",
+      });
+
+      expect(db.clearPendingGameCreationIfState(game, ["confirmed", "failed"])).toBe(true);
+      expect(db.clearPendingGameCreationIfState(game, ["confirmed", "failed"])).toBe(false);
+      expect(db.getPendingGameCreation(game)).toBeNull();
+      expect(db.getPendingGameCreation("OTHER_GAME")?.state).toBe("confirmed");
+    });
+  });
+
+  describe("replacing a proven-absent game transaction", () => {
+    const game = "PENDING_1";
+    const replacement = {
+      signature: "SIG_TWO",
+      blockhash: "new-blockhash",
+      lastValidBlockHeight: 250,
+      wire: "bmV3LXRyYW5zYWN0aW9u",
+    };
+
+    beforeEach(() => {
+      db.savePendingGameCreation({
+        ...pendingInput(),
+        state: "unknown",
+        transactionBlockhash: "old-blockhash",
+        lastValidBlockHeight: 100,
+      });
+    });
+
+    test.each([
+      ["missing record", "OTHER_GAME", "SIG_ONE", "SIG_TWO"],
+      ["stale signature", game, "SIG_STALE", "SIG_TWO"],
+      ["unchanged signature", game, "SIG_ONE", "SIG_ONE"],
+    ] as const)("leaves the transaction intact for a %s", (_label, address, previous, next) => {
+      const original = db.getPendingGameCreation(game);
+      expect(
+        db.replaceExpiredGameCreation(
+          address,
+          previous,
+          { ...replacement, signature: next },
+          NOW + 1,
+        ),
+      ).toBe(false);
+      expect(db.getPendingGameCreation(game)).toEqual(original);
+      expect(db.getPendingGameCreationAuditRecords()).toHaveLength(1);
+    });
+
+    test("fences replacement at the exact end of the game deadline", () => {
+      expect(db.replaceExpiredGameCreation(game, "SIG_ONE", replacement, NOW + 60_000)).toBe(false);
+      expect(db.getPendingGameCreation(game)?.transaction_signature).toBe("SIG_ONE");
+    });
+
+    test("releases an expired lease and preserves the full proof of the previous attempt", () => {
+      const leaseEnds = NOW + 20_000;
+      expect(db.claimPendingGameCreationSubmission(game, "sender", leaseEnds, NOW)).toEqual({
+        acquired: true,
+      });
+      expect(db.replaceExpiredGameCreation(game, "SIG_ONE", replacement, leaseEnds - 1)).toBe(
+        false,
+      );
+      expect(db.replaceExpiredGameCreation(game, "SIG_ONE", replacement, leaseEnds)).toBe(true);
+
+      const record = db.getPendingGameCreation(game);
+      expect(record).toMatchObject({
+        state: "prepared",
+        transaction_signature: replacement.signature,
+        transaction_blockhash: replacement.blockhash,
+        last_valid_block_height: replacement.lastValidBlockHeight,
+        signed_transaction_base64: replacement.wire,
+        replacement_count: 1,
+        submission_lease_id: null,
+        submission_lease_expires_at: null,
+        next_attempt_at: leaseEnds,
+        updated_at: leaseEnds,
+        transaction_prepared_at: leaseEnds,
+      });
+      expect(JSON.parse(record?.replacement_history ?? "null")).toEqual([
+        {
+          signature: "SIG_ONE",
+          blockhash: "old-blockhash",
+          lastValidBlockHeight: 100,
+          resolvedAt: leaseEnds,
+          reason:
+            "Absent from complete finalized blockhash lifetime; independent anchor corroborated",
+        },
+      ]);
+    });
+  });
+
+  describe("finishing a pending game submission", () => {
+    test("truncates only the stored error and uses the supplied zero epoch and retry time", () => {
+      const game = "PENDING_1";
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission(game, "worker", NOW + 1, NOW)).toEqual({
+        acquired: true,
+      });
+
+      const diagnostic = "x".repeat(500);
+      expect(
+        db.finishPendingGameCreationSubmission(game, "another-worker", "failed", { now: 0 }),
+      ).toBe(false);
+      expect(db.getPendingGameCreation(game)?.submission_lease_id).toBe("worker");
+      expect(
+        db.finishPendingGameCreationSubmission(game, "worker", "unknown", {
+          error: `${diagnostic}omitted`,
+          nextAttemptAt: 123,
+          now: 0,
+        }),
+      ).toBe(true);
+      expect(db.getPendingGameCreation(game)).toMatchObject({
+        state: "unknown",
+        submission_lease_id: null,
+        submission_lease_expires_at: null,
+        last_error: diagnostic,
+        updated_at: 0,
+        next_attempt_at: 123,
+      });
+    });
   });
 
   describe("resolvePendingGameCreation", () => {
-    test("keeps a confirmed record that has recovery evidence on the automatic path", () => {
-      db.savePendingGameCreation(
-        pendingInput({ state: "confirmed", transactionBlockhash: "FAKE_BLOCKHASH" }) as never,
-      );
+    test.each([
+      ["blockhash", { transactionBlockhash: "FAKE_BLOCKHASH" }],
+      ["signed transaction", { signedTransactionBase64: "ZmFrZS13aXJl" }],
+      ["last valid height zero", { lastValidBlockHeight: 0 }],
+      ["chain creation time zero", { onChainCreatedAt: 0 }],
+    ] as const)(
+      "keeps a confirmed record with %s on the automatic recovery path",
+      (_label, evidence) => {
+        db.savePendingGameCreation({ ...pendingInput(), state: "confirmed", ...evidence });
 
-      expect(db.resolvePendingGameCreation("PENDING_1", "confirmed", "reason", "admin", NOW)).toBe(
-        false,
-      );
-      expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("confirmed");
+        expect(
+          db.resolvePendingGameCreation("PENDING_1", "confirmed", "reason", "admin", NOW),
+        ).toBe(false);
+        expect(db.getPendingGameCreation("PENDING_1")?.state).toBe("confirmed");
+      },
+    );
+
+    test.each([
+      ["blank reason", "PENDING_1", "unknown", " \t ", "operator"],
+      ["blank operator", "PENDING_1", "unknown", "checked", " \n "],
+      ["stale state", "PENDING_1", "confirmed", "checked", "operator"],
+      ["missing record", "MISSING", "unknown", "checked", "operator"],
+    ] as const)("leaves recovery untouched for a %s", (_label, game, state, reason, operator) => {
+      db.savePendingGameCreation({ ...pendingInput(), state: "unknown" });
+      const original = db.getPendingGameCreation("PENDING_1");
+
+      expect(db.resolvePendingGameCreation(game, state, reason, operator, NOW)).toBe(false);
+      expect(db.getPendingGameCreation("PENDING_1")).toEqual(original);
+    });
+
+    test("allows an operator resolution only after the active lease ends", () => {
+      const game = "PENDING_1";
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      const leaseEnds = NOW + 500;
+      expect(db.claimPendingGameCreationSubmission(game, "worker", leaseEnds, NOW)).toEqual({
+        acquired: true,
+      });
+      expect(
+        db.resolvePendingGameCreation(game, "submitted", "verified", "operator", leaseEnds - 1),
+      ).toBe(false);
+      expect(db.getPendingGameCreation(game)?.submission_lease_id).toBe("worker");
+
+      const reason = "verified ".repeat(100).trim();
+      const operator = "agent ".repeat(50).trim();
+      expect(
+        db.resolvePendingGameCreation(game, "submitted", ` ${reason} `, ` ${operator} `, leaseEnds),
+      ).toBe(true);
+      expect(db.getPendingGameCreation(game)).toMatchObject({
+        state: "failed",
+        resolved_at: leaseEnds,
+        next_attempt_at: leaseEnds,
+        updated_at: leaseEnds,
+        resolution_reason: reason.slice(0, 500),
+        resolved_by: operator.slice(0, 200),
+        last_error: `operator resolution: ${reason}`.slice(0, 500),
+        submission_lease_id: null,
+        submission_lease_expires_at: null,
+      });
+      expect(db.getPendingGameCreationForCreator("1001")).toBeNull();
     });
 
     test("resolves a legacy confirmed record that has no evidence", () => {

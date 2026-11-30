@@ -5,6 +5,8 @@
  * Implements per-chat throttling and callback answer queuing.
  */
 
+import { MAX_TIMER_DELAY_MS, retrySecondsToMilliseconds } from "./retry-delay";
+
 // ================================
 // Constants
 // ================================
@@ -58,6 +60,9 @@ export class CallbackAnswerQueue {
     this.answerFn = options.answerFn;
     this.throttleMs = options.throttleMs ?? CALLBACK_ANSWER_THROTTLE_MS;
     this.maxSize = options.maxSize ?? CALLBACK_ANSWER_QUEUE_MAX_SIZE;
+    if (!Number.isSafeInteger(this.maxSize) || this.maxSize <= 0) {
+      throw new Error("Callback queue capacity must be a positive integer");
+    }
   }
 
   /**
@@ -65,9 +70,8 @@ export class CallbackAnswerQueue {
    */
   enqueue(callbackQueryId: string, text?: string, showAlert?: boolean): void {
     // Drop oldest if queue is full
-    while (this.queue.length >= this.maxSize) {
-      this.queue.shift();
-    }
+    // splice treats a negative count as 0.
+    this.queue.splice(0, this.queue.length + 1 - this.maxSize);
 
     this.queue.push({
       callbackQueryId,
@@ -120,7 +124,7 @@ export class CallbackAnswerQueue {
 
         const entry = this.queue.shift();
         if (!entry) {
-          continue;
+          break;
         }
 
         try {
@@ -204,8 +208,13 @@ export class TelegramRateLimiter {
    * Record a rate limit error and set the blocked period.
    */
   recordRateLimit(retryAfterSeconds: number, chatId?: number): void {
-    const retryAfterMs = Math.max(0, retryAfterSeconds * 1000);
+    // Math.max(0, x) turns -Infinity, null, false and [] into 0, which would clear an
+    // existing block, so reject every value that is not a finite number first.
+    if (!Number.isFinite(retryAfterSeconds)) return;
+    const retryAfterMs = retrySecondsToMilliseconds(Math.max(0, retryAfterSeconds));
+    if (retryAfterMs === null) return;
     const blockedUntil = Date.now() + retryAfterMs;
+    if (!Number.isSafeInteger(Math.ceil(blockedUntil))) return;
 
     if (chatId !== undefined) {
       this.chatStates.set(chatId, { retryAfterMs, blockedUntil });
@@ -246,11 +255,11 @@ export class TelegramRateLimiter {
     fn: () => Promise<T>,
     options: { maxWait?: number } = {},
   ): Promise<T> {
-    const maxWait = options.maxWait ?? DEFAULT_RATE_LIMIT_TIMEOUT_MS;
+    const maxWait = Math.min(options.maxWait ?? DEFAULT_RATE_LIMIT_TIMEOUT_MS, MAX_TIMER_DELAY_MS);
     const waitTime = this.getWaitTimeMs(chatId);
 
     if (waitTime > 0) {
-      if (waitTime > maxWait) {
+      if (!(waitTime <= maxWait)) {
         throw new Error(
           `Rate limited for ${Math.ceil(waitTime / 1000)}s, exceeds max wait of ${Math.ceil(maxWait / 1000)}s`,
         );
@@ -418,18 +427,21 @@ export const extractRetryAfter = (error: unknown): number | null => {
   // Check for GrammyError pattern
   if ("parameters" in error) {
     const params = (error as any).parameters;
-    if (params && typeof params.retry_after === "number") {
-      return params.retry_after;
+    const seconds = params?.retry_after;
+    if (
+      // Number.isFinite is false for every non-number.
+      Number.isFinite(seconds) &&
+      retrySecondsToMilliseconds(Math.max(0, seconds)) !== null
+    ) {
+      return seconds;
     }
   }
 
   // Try to parse from message
   const match = error.message.match(/retry after (\d+)/i);
-  if (match && match[1]) {
-    return parseInt(match[1], 10);
-  }
-
-  return null;
+  // Stryker disable next-line StringLiteral: parseInt returns NaN for any text without leading digits.
+  const seconds = Number.parseInt(match?.[1] ?? "", 10);
+  return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
 
 /**

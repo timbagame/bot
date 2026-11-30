@@ -72,7 +72,9 @@ export const createExpiredGameScanner = (deps: ExpiredGameScanDeps) => {
     try {
       const accounts = await api.fetchMultiple(candidates.map((candidate) => candidate.gamePda));
       candidates.forEach((candidate, index) => {
-        loaded.set(candidate.game.game_address, accounts[index] ?? null);
+        const account = accounts[index];
+        // Only an explicit null reports absence. Retry omitted entries individually.
+        if (account !== undefined) loaded.set(candidate.game.game_address, account);
       });
     } catch (error) {
       console.warn("Batch expired-game lookup failed; checking games individually:", error);
@@ -91,10 +93,9 @@ export const createExpiredGameScanner = (deps: ExpiredGameScanDeps) => {
       const cutoffMs = nowMs + deps.lookaheadMs;
       const processedAddresses: string[] = [];
       const blockTime = await deps.getBlockchainTime();
-      const currentTime =
-        typeof blockTime === "number" && Number.isFinite(blockTime) ? blockTime : undefined;
+      const currentTime = Number.isFinite(blockTime) ? blockTime : undefined;
       let batchCount = 0;
-      let expiringGames: GameData[] = [];
+      let expiringGames: GameData[];
 
       do {
         expiringGames = deps.getGamesExpiringBefore(cutoffMs, batchSize, processedAddresses);

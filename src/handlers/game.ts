@@ -24,12 +24,12 @@ export type GameTokenOverride = {
 export type CoinflipDeps = {
   isGroupChat: (ctx: Context) => boolean;
   showInteractiveSetup: (
-    ctx: Context & { message?: any },
+    ctx: Context,
     telegramId: bigint,
     tokenOverride?: GameTokenOverride,
   ) => Promise<void>;
   createGameViaCommand: (
-    ctx: Context & { message?: any },
+    ctx: Context,
     args: string[],
     telegramId: bigint,
     challenge?: ChallengedPlayer[],
@@ -40,10 +40,10 @@ export type CoinflipDeps = {
   getMaxPlayers: () => number;
 };
 
-export async function handleCoinflipCommand(ctx: Context & { message?: any }, deps: CoinflipDeps) {
+export async function handleCoinflipCommand(ctx: Context, deps: CoinflipDeps) {
   // DM games are allowed but will be forced to public visibility
 
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "coinflip command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx, handleCoinflipCommand.name);
   if (telegramId == null) {
     return;
   }
@@ -80,10 +80,11 @@ export async function handleCoinflipCommand(ctx: Context & { message?: any }, de
     await replyEphemeralToSender(ctx, replyRefusal);
     return;
   }
-  const args = findNamedUsers(ctx.message)?.args ?? ctx.message?.text?.trim().split(/\s+/) ?? [];
+  const message = ctx.message;
+  const args = findNamedUsers(message)?.args ?? (message?.text ?? "").trim().split(/\s+/);
   // Replies to another chat or forum topic name no one here, so they cannot be
   // challenges; refuse them instead of opening a game anyone could join.
-  if (ctx.message?.external_reply) {
+  if (message?.external_reply) {
     await replyEphemeralToSender(ctx, CHALLENGE_SAME_CHAT_MESSAGE);
     return;
   }
@@ -95,9 +96,10 @@ export async function handleCoinflipCommand(ctx: Context & { message?: any }, de
       await replyEphemeralToSender(ctx, CHALLENGE_NEEDS_AMOUNT_MESSAGE, { parse_mode: "HTML" });
       return;
     }
-    const override = input.token
-      ? await deps.resolveTokenOverride(input.token, ctx.chat?.id)
-      : undefined;
+    const override =
+      input.token && message
+        ? await deps.resolveTokenOverride(input.token, message.chat.id)
+        : undefined;
     if (input.token && !override) {
       await replyEphemeralToSender(ctx, "Token unavailable. Check its symbol or address.");
       return;

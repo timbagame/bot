@@ -76,6 +76,18 @@ describe("redactRpcEndpoint", () => {
     expect(redactRpcEndpoint(DEFAULT_MAINNET_ENDPOINT)).toBe(DEFAULT_MAINNET_ENDPOINT);
     expect(redactRpcEndpoint("not a url secret")).toBe("<invalid RPC URL>");
   });
+
+  test.each([
+    ["https://rpc.example///", "https://rpc.example"],
+    ["https://rpc.example///secret///", "https://rpc.example/…"],
+    ["https://rpc.example/%2F", "https://rpc.example/…"],
+    ["https://rpc.example/#fragment", "https://rpc.example"],
+    ["https://rpc.example///?secret=yes", "https://rpc.example/…"],
+    ["file:///", "null"],
+    ["mailto:wallet@example.com", "null/…"],
+  ] as const)("redacts path and query data for %s", (url, expected) => {
+    expect(redactRpcEndpoint(url)).toBe(expected);
+  });
 });
 
 describe("RpcEndpointManager", () => {
@@ -112,6 +124,9 @@ describe("RpcEndpointManager", () => {
 
     const logged = JSON.stringify(lines.map((args) => args.map(String)));
     expect(logged).not.toContain("secret");
+    expect(lines).toContainEqual([
+      "RPC call getSlot failed on https://rpc-primary.example/…; trying next endpoint (1/2).",
+    ]);
     expect(lines.at(-1)).toEqual([
       "RPC call getBlockTime rejected by https://rpc-secondary.example/…: Block not available for slot 1",
     ]);
@@ -327,17 +342,61 @@ test("subscription removals retain their owner while new listeners follow HTTP f
   });
   const connection = manager.getConnection();
   const id = connection.onLogs("all", () => {});
-  expect(typeof id).toBe("number");
+  expect(id).toBe(1);
   await connection.getSlot();
   expect(manager.getActiveEndpoint()).toBe(endpoints[1]);
   const replacementId = connection.onLogs("all", () => {});
-  expect(typeof replacementId).toBe("number");
-  expect(replacementId).not.toBe(id);
+  expect(replacementId).toBe(2);
   await connection.removeOnLogsListener(id);
   await connection.removeOnLogsListener(replacementId);
+  // Removal of a retired local ID falls back to the active connection.
+  await connection.removeOnLogsListener(id);
   expect(registrations).toEqual([endpoints[0], endpoints[1]]);
   expect(removals).toEqual([
     [endpoints[0], 7],
     [endpoints[1], 7],
+    [endpoints[1], id],
   ]);
+});
+
+test("a failed subscription removal keeps the original owner for the retry", async () => {
+  const removals: Array<[string, number]> = [];
+  const failure = new Error("connection has not closed the subscription");
+  let attempt = 0;
+  const primary = "https://rpc-primary";
+  const secondary = "https://rpc-secondary";
+  const manager = new RpcEndpointManager([primary, secondary], {
+    connectionFactory: (endpoint, commitment) =>
+      Object.assign(new FakeConnection(endpoint, commitment, endpoint === primary), {
+        onLogs: () => 31,
+        async removeOnLogsListener(id: number) {
+          removals.push([endpoint, id]);
+          if (++attempt === 1) throw failure;
+        },
+      }) as unknown as Connection,
+  });
+  const connection = manager.getConnection();
+  const subscription = connection.onLogs("all", () => {});
+  await connection.getSlot();
+  expect(manager.getActiveEndpoint()).toBe(secondary);
+  await expect(connection.removeOnLogsListener(subscription)).rejects.toBe(failure);
+  await connection.removeOnLogsListener(subscription);
+  expect(removals).toEqual([
+    [primary, 31],
+    [primary, 31],
+  ]);
+});
+
+test("an underlying listener without a numeric ID does not consume a proxy ID", () => {
+  const endpoint = "https://rpc-primary";
+  let requests = 0;
+  const manager = new RpcEndpointManager([endpoint], {
+    connectionFactory: (_endpoint, commitment) =>
+      Object.assign(new FakeConnection(endpoint, commitment, false), {
+        onLogs: () => (++requests === 1 ? undefined : 31),
+      }) as unknown as Connection,
+  });
+  const connection = manager.getConnection();
+  expect(connection.onLogs("all", () => {})).toBeUndefined();
+  expect(connection.onLogs("all", () => {})).toBe(1);
 });

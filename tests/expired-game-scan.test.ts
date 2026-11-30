@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "bun:test";
+import { describe, expect, spyOn, test, vi } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { createExpiredGameScanner, type ExpiredGameScanDeps } from "../src/bot/expired-game-scan";
 import { DEFAULT_NULL_ADDRESS } from "../src/utils/constants";
@@ -150,6 +150,91 @@ describe("createExpiredGameScanner", () => {
     expect(deps.handleExpiredGame).toHaveBeenCalledTimes(1);
   });
 
+  test("does not query the chain or clean up when all stored addresses are unusable", async () => {
+    const fetch = vi.fn(async () => ({ expired: true }));
+    const fetchMultiple = vi.fn(async () => [{ expired: true }]);
+    const deps = createDeps({
+      getGamesExpiringBefore: () => [game(""), game("not-a-public-key")],
+      gameAccounts: () => ({ fetch, fetchMultiple }),
+    });
+    await createExpiredGameScanner(deps).scan();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(fetchMultiple).not.toHaveBeenCalled();
+    expect(deps.cleanupOrphanedGame).not.toHaveBeenCalled();
+    expect(deps.updateGameMessage).not.toHaveBeenCalled();
+  });
+
+  test("stops on an empty database page without reading game accounts again", async () => {
+    const key = await address();
+    const getGamesExpiringBefore = vi
+      .fn(() => [] as ReturnType<ExpiredGameScanDeps["getGamesExpiringBefore"]>)
+      .mockImplementationOnce(() => [game(key)]);
+    const deps = createDeps({ batchSize: 1, getGamesExpiringBefore });
+    await createExpiredGameScanner(deps).scan();
+    expect(getGamesExpiringBefore).toHaveBeenCalledTimes(2);
+    expect(deps.gameAccounts).toHaveBeenCalledTimes(1);
+    expect(deps.completeGame).toHaveBeenCalledWith(key);
+  });
+
+  test.each([
+    ["epoch zero", 0, 0],
+    ["finite negative", -5, -5],
+    ["infinite", Infinity, undefined],
+    ["nonnumeric", "123", undefined],
+  ] as const)("passes the expected time on a %s response", async (_label, blockTime, expected) => {
+    const key = await address();
+    const account = { expired: true };
+    const isExpired = vi.fn(() => false);
+    const deps = createDeps({
+      getGamesExpiringBefore: () => [game(key)],
+      gameAccounts: () => ({ fetch: async () => account }),
+      // Model a malformed RPC value as well as valid numeric responses.
+      getBlockchainTime: async () => blockTime as number,
+      isExpired,
+    });
+    await createExpiredGameScanner(deps).scan();
+    expect(isExpired).toHaveBeenCalledWith(account, expected);
+    expect(deps.handleExpiredGame).not.toHaveBeenCalled();
+  });
+
+  test("falls back for an omitted batch entry without deleting the stored game", async () => {
+    const [present, omitted] = await Promise.all([address(), address()]);
+    const api = {
+      fetchMultiple: vi.fn(async (_keys: PublicKey[]) => [{ expired: true }]),
+      fetch: vi.fn(async (_key: PublicKey) => ({ expired: true })),
+    };
+    const deps = createDeps({
+      getGamesExpiringBefore: vi.fn(() => [game(present), game(omitted)]),
+      gameAccounts: () => api,
+    });
+
+    await createExpiredGameScanner(deps).scan();
+
+    expect(api.fetchMultiple).toHaveBeenCalledWith([
+      new PublicKey(present),
+      new PublicKey(omitted),
+    ]);
+    expect(api.fetch.mock.calls.map(([key]) => key.toBase58())).toEqual([omitted]);
+    expect(deps.cleanupOrphanedGame).not.toHaveBeenCalled();
+    expect(deps.handleExpiredGame).toHaveBeenCalledTimes(2);
+  });
+
+  test("passes the exact exclusion list and stops after the default ten batches", async () => {
+    const addresses = await Promise.all(Array.from({ length: 11 }, address));
+    const snapshots: string[][] = [];
+    const deps = createDeps({
+      batchSize: 1,
+      getGamesExpiringBefore: (_cutoff, _limit, exclude) => {
+        const key = addresses[snapshots.length];
+        snapshots.push([...exclude]);
+        return key ? [game(key)] : [];
+      },
+    });
+    await createExpiredGameScanner(deps).scan();
+    expect(snapshots).toEqual(Array.from({ length: 10 }, (_, index) => addresses.slice(0, index)));
+    expect(deps.handleExpiredGame).toHaveBeenCalledTimes(10);
+  });
+
   test("skips a tick while the previous scan is still running", async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -163,25 +248,43 @@ describe("createExpiredGameScanner", () => {
     });
     const scanner = createExpiredGameScanner(deps);
 
+    const announce = spyOn(console, "log").mockImplementation(() => {});
     const first = scanner.scan();
-    await scanner.scan();
-    expect(deps.getBlockchainTime).toHaveBeenCalledTimes(1);
-
-    release();
-    await first;
+    const overlapping = scanner.scan();
+    try {
+      await Promise.resolve();
+      expect(deps.getBlockchainTime).toHaveBeenCalledTimes(1);
+      expect(announce.mock.calls).toEqual([
+        ["⏭️ Expired-game scan still running; skipping this tick"],
+      ]);
+    } finally {
+      release();
+      await Promise.all([first, overlapping]);
+      announce.mockRestore();
+    }
     await scanner.scan();
     expect(deps.getBlockchainTime).toHaveBeenCalledTimes(2);
   });
 
   test("logs and recovers from an unexpected scan failure", async () => {
+    const failure = new Error("db locked");
     const deps = createDeps({
       getGamesExpiringBefore: vi.fn(() => {
-        throw new Error("db locked");
+        throw failure;
       }),
     });
     const scanner = createExpiredGameScanner(deps);
-    await scanner.scan();
-    await scanner.scan();
-    expect(deps.getGamesExpiringBefore).toHaveBeenCalledTimes(2);
+    const report = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await scanner.scan();
+      await scanner.scan();
+      expect(deps.getGamesExpiringBefore).toHaveBeenCalledTimes(2);
+      expect(report.mock.calls).toEqual([
+        ["Error in periodic game check:", failure],
+        ["Error in periodic game check:", failure],
+      ]);
+    } finally {
+      report.mockRestore();
+    }
   });
 });

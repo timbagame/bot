@@ -11,67 +11,50 @@ export interface ExpiringCache<TValue> {
   clear(): void;
 }
 
-const NO_TTL = 0;
-
 class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
   private readonly entries = new Map<string, { value: TValue; expiresAt: number }>();
-  private readonly staleEntries = new Map<string, TValue>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly defaultTtlMs: number) {}
 
   setWithTTL(key: string, value: TValue, ttlMs: number = this.defaultTtlMs): void {
-    this.clearTimer(key);
-    this.staleEntries.delete(key);
-
-    const ttl = ttlMs > NO_TTL ? ttlMs : this.defaultTtlMs;
-    const expiresAt = ttl > NO_TTL ? Date.now() + ttl : Number.POSITIVE_INFINITY;
-
-    if (ttl > NO_TTL) {
-      const timer = setTimeout(() => {
-        const entry = this.entries.get(key);
-        if (entry && entry.expiresAt <= Date.now()) {
-          this.entries.delete(key);
-          this.staleEntries.set(key, entry.value);
-        }
-        this.timers.delete(key);
-      }, ttl);
-      if (typeof (timer as NodeJS.Timeout).unref === "function") {
-        (timer as NodeJS.Timeout).unref();
-      }
-      this.timers.set(key, timer);
-    }
-
-    this.entries.set(key, { value, expiresAt });
+    this.cancelTimer(key);
+    const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : this.defaultTtlMs;
+    this.entries.set(key, { value, expiresAt: Date.now() + ttl });
+    const timer = setTimeout(() => {
+      this.freshEntry(key);
+      this.timers.delete(key);
+    }, ttl);
+    if (typeof timer.unref === "function") timer.unref();
+    this.timers.set(key, timer);
   }
 
-  get(key: string): TValue | undefined {
+  private freshEntry(key: string): { value: TValue; expiresAt: number } | undefined {
     const entry = this.entries.get(key);
     if (!entry) {
       return undefined;
     }
 
     if (entry.expiresAt <= Date.now()) {
-      this.entries.delete(key);
-      this.staleEntries.set(key, entry.value);
+      // Keep the stale value for peek(). A clock adjustment must not revive it.
+      entry.expiresAt = Number.NEGATIVE_INFINITY;
       return undefined;
     }
 
-    return entry.value;
+    return entry;
+  }
+
+  get(key: string): TValue | undefined {
+    return this.freshEntry(key)?.value;
   }
 
   peek(key: string): TValue | undefined {
-    const entry = this.entries.get(key);
-    if (entry) {
-      return entry.value;
-    }
-    return this.staleEntries.get(key);
+    return this.entries.get(key)?.value;
   }
 
   delete(key: string): boolean {
-    const existed = this.entries.delete(key) || this.staleEntries.delete(key);
-    this.clearTimer(key);
-    return existed;
+    this.cancelTimer(key);
+    return this.entries.delete(key);
   }
 
   has(key: string): boolean {
@@ -79,14 +62,12 @@ class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
   }
 
   clear(): void {
-    for (const key of this.timers.keys()) {
-      this.clearTimer(key);
-    }
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
     this.entries.clear();
-    this.staleEntries.clear();
   }
 
-  private clearTimer(key: string): void {
+  private cancelTimer(key: string): void {
     const timer = this.timers.get(key);
     if (timer) {
       clearTimeout(timer);
@@ -96,7 +77,7 @@ class ExpiringCacheImpl<TValue> implements ExpiringCache<TValue> {
 }
 
 export const createExpiringCache = <TValue>(defaultTtlMs: number): ExpiringCache<TValue> => {
-  if (defaultTtlMs <= NO_TTL) {
+  if (!Number.isFinite(defaultTtlMs) || defaultTtlMs <= 0) {
     throw new Error("ExpiringCache requires a positive default TTL");
   }
 

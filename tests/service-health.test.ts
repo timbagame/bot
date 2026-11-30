@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test, vi } from "bun:test";
 import { checkServiceHealth } from "../src/utils/service-health";
 
 test("checkServiceHealth returns true on ok: true", async () => {
@@ -19,6 +19,34 @@ test("checkServiceHealth handles errors and returns false", async () => {
   };
   const res = await checkServiceHealth("https://example.com/health", 100, throwingFetch as any);
   expect(res).toBe(false);
+});
+
+test("uses HEAD and aborts an unanswered health request at the default deadline", async () => {
+  vi.useFakeTimers();
+  const handleResult = Promise.withResolvers<Response>();
+  const probe = mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const signal = init?.signal;
+    if (signal) {
+      signal.addEventListener("abort", () => handleResult.reject(signal.reason), { once: true });
+    }
+    return handleResult.promise;
+  });
+  const url = "https://example.test/health";
+  const health = checkServiceHealth(url, undefined, probe);
+  try {
+    const signal = probe.mock.calls[0]?.[1]?.signal ?? undefined;
+    expect(probe.mock.calls).toEqual([[url, { method: "HEAD", signal }]]);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    vi.advanceTimersByTime(4_999);
+    expect(signal?.aborted).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(signal?.aborted).toBe(true);
+    expect(await health).toBe(false);
+  } finally {
+    handleResult.resolve(new Response(null, { status: 200 }));
+    await health;
+    vi.useRealTimers();
+  }
 });
 
 test("checkServiceHealth clears timeout when fetch rejects", async () => {

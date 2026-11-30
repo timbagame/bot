@@ -2,14 +2,15 @@ import { describe, test, expect } from "bun:test";
 import { GameManager } from "../src/utils/game";
 import { PublicKey, Keypair } from "#solana";
 import { formatUserFriendlyError } from "../src/utils/errors";
-import { TRANSACTION_RESUBMIT_ATTEMPTS } from "../src/utils/constants";
+import { useInstantRecoveryBackoff } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 const DEFAULT_GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const DEFAULT_PLAYER_PUBKEY = new PublicKey("BPFLoader2111111111111111111111111111111111");
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 const createDefaultProgram = () =>
@@ -69,9 +70,13 @@ describe("GameManager confirm/reload helpers", () => {
   });
 
   test("confirmTransactionWithRecovery resubmits using the latest failed signature", async () => {
+    const confirmationAttempts: string[] = [];
     const wallet = {
-      confirmTransaction: async () => {
-        throw new Error("transaction confirmation timeout");
+      confirmTransaction: async (signature: string) => {
+        confirmationAttempts.push(signature);
+        if (confirmationAttempts.length <= 2) {
+          throw new Error("transaction confirmation timeout");
+        }
       },
     } as any;
     const { gm } = setupGameManager({ wallet });
@@ -94,6 +99,7 @@ describe("GameManager confirm/reload helpers", () => {
     );
 
     expect(finalSignature).toBe("SIG_SUCCESS");
+    expect(confirmationAttempts).toEqual(["SIG_ORIGINAL", "SIG_SUCCESS"]);
     expect(resubmitAttempts).toEqual([
       { attempt: 0, previousSignature: "SIG_ORIGINAL" },
       { attempt: 1, previousSignature: "SIG_FROM_ERROR" },
@@ -111,22 +117,25 @@ describe("GameManager confirm/reload helpers", () => {
       },
     } as any;
     const { gm } = setupGameManager({ wallet });
-    const resubmittedFrom: string[] = [];
+    const resubmittedFrom: Array<[number, string]> = [];
 
     const finalSignature = await (gm as any).confirmTransactionWithRecovery(
       "SIG_ORIGINAL",
       DEFAULT_GAME_PDA,
       "Game creation",
       undefined,
-      async (_attempt: number, previousSignature: string) => {
-        resubmittedFrom.push(previousSignature);
+      async (attempt: number, previousSignature: string) => {
+        resubmittedFrom.push([attempt, previousSignature]);
         return resubmittedFrom.length === 1 ? "SIG_RETRY_1" : "SIG_RETRY_2";
       },
     );
 
     expect(finalSignature).toBe("SIG_RETRY_2");
     expect(confirmationAttempts).toEqual(["SIG_ORIGINAL", "SIG_RETRY_1", "SIG_RETRY_2"]);
-    expect(resubmittedFrom).toEqual(["SIG_ORIGINAL", "SIG_RETRY_1"]);
+    expect(resubmittedFrom).toEqual([
+      [0, "SIG_ORIGINAL"],
+      [1, "SIG_RETRY_1"],
+    ]);
   });
 
   test("confirmTransactionWithRecovery treats expirations as recoverable", async () => {
@@ -322,8 +331,8 @@ describe("GameManager confirm/reload helpers", () => {
 
   test("confirmTransactionWithRecovery preserves last resubmit error after max attempts", async () => {
     const wallet = {
-      confirmTransaction: async () => {
-        throw new Error("transaction confirmation timeout");
+      confirmTransaction: async (signature: string) => {
+        if (signature !== "EXTRA_SIGNATURE") throw new Error("transaction confirmation timeout");
       },
       getConnection: () => ({
         getSignatureStatuses: async () => ({ value: [null] }),
@@ -346,6 +355,7 @@ describe("GameManager confirm/reload helpers", () => {
         DEFAULT_PLAYER_PUBKEY,
         async () => {
           attempts += 1;
+          if (attempts > 2) return "EXTRA_SIGNATURE";
           const err = new Error(`resubmit attempt ${attempts}`);
           throw err;
         },
@@ -355,10 +365,10 @@ describe("GameManager confirm/reload helpers", () => {
     } catch (error: any) {
       expect(error.message).toMatch(/transaction confirmation timeout/);
       expect(error.cause).toBeInstanceOf(Error);
-      expect((error.cause as Error).message).toMatch(/resubmit attempt/);
+      expect((error.cause as Error).message).toBe("resubmit attempt 2");
     }
 
-    expect(attempts).toBe(TRANSACTION_RESUBMIT_ATTEMPTS);
+    expect(attempts).toBe(2);
   });
 
   test("confirmTransactionWithRecovery preserves timeout message when recovery fails", async () => {

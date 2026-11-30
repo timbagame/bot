@@ -105,7 +105,35 @@ describe("GameDatabase schema upgrades and failure handling", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  const brokenViews: Array<[string, string, string]> = [
+  test("reopening preserves the migrated target without retrying the old insert", () => {
+    const db = open();
+    db.saveGame("TRACKED_GAME", "111", 5, "coinflip");
+    db.saveGameMessage("TRACKED_GAME", 9, 77);
+    const raw = (db as unknown as RawDb).db;
+    raw
+      .query("UPDATE games SET chat_id = ?, message_id = ? WHERE game_address = ?")
+      .run(77, 8, "TRACKED_GAME");
+
+    const reopened = open();
+
+    expect(reopened.getGameMessages("TRACKED_GAME")).toEqual([{ chatId: 77, messageId: 9 }]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("identifies the failed row count when the message table cannot be read", () => {
+    seedLegacy("CREATE VIEW game_messages AS SELECT * FROM missing_game_messages;");
+
+    const db = open();
+
+    expect(errorSpy.mock.calls.map(([message]) => message)).toEqual([
+      "[Game DB] Error during counting game messages:",
+      "Failed to ensure game_messages schema:",
+    ]);
+    db.saveGame("AFTER_READ_ERROR", "111", 5, "coinflip");
+    expect(db.getGame("AFTER_READ_ERROR")?.creator_telegram_id).toBe("111");
+  });
+
+  const brokenViews: Array<[string, string, string, string?]> = [
     [
       "game_participants",
       "CREATE VIEW game_participants AS SELECT game_address, game_address AS telegram_id FROM backing",
@@ -125,16 +153,19 @@ describe("GameDatabase schema upgrades and failure handling", () => {
       "chat_membership_cache",
       "CREATE VIEW chat_membership_cache AS SELECT game_address AS chat_id FROM backing",
       "Failed to ensure membership cache schema:",
+      "[Game DB] Error during creating membership cache index:",
     ],
   ];
 
-  for (const [name, createView, message] of brokenViews) {
+  for (const [name, createView, message, sqlError] of brokenViews) {
     test(`reports but survives a ${name} object that cannot be migrated`, () => {
       seedLegacy(`CREATE TABLE backing (game_address TEXT); ${createView};`);
 
       const db = open();
 
-      expect(errorSpy.mock.calls.map((call) => call[0])).toContain(message);
+      const messages = errorSpy.mock.calls.map(([result]) => result);
+      expect(messages).toContain(message);
+      if (sqlError) expect(messages).toContain(sqlError);
       // The rest of the database still works.
       db.saveGame("G_AFTER", "1", 1, "coinflip");
       expect(db.getGame("G_AFTER")?.game_address).toBe("G_AFTER");
@@ -150,7 +181,9 @@ describe("GameDatabase schema upgrades and failure handling", () => {
     open();
 
     const messages = errorSpy.mock.calls.map((call) => call[0]);
+    expect(messages).toContain("[Game DB] Error during adding timeout_seconds column to games:");
     expect(messages).toContain("Failed to ensure games schema:");
+    expect(messages).toContain("[Game DB] Error during migrating game messages:");
     expect(messages).toContain("Failed to ensure game_messages schema:");
   });
 });

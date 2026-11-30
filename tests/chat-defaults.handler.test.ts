@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Bot } from "grammy";
 import {
   createChatDefaultsModule,
@@ -12,6 +12,7 @@ import { resetTestDatabase } from "./helpers/database";
 import {
   clearAllInputSessions,
   findInputSession,
+  getInputSession,
   type InputSessionState,
 } from "../src/utils/user-state";
 
@@ -238,6 +239,48 @@ describe("chat defaults module", () => {
     expect(updated.timeout_seconds).toBe(7200);
     expect(replies.some((text) => text.includes("Default game timeout"))).toBe(true);
   });
+
+  test.each([
+    ["coinflip count", { setting: "coinflip" }, "coinflip_max_players", " +08 ", 8],
+    ["giveaway count", { setting: "giveaway" }, "giveaway_max_players", " 07 ", 7],
+    ["timeout", { setting: "timeout" }, "timeout_seconds", " +7200 ", 7200],
+    ["join rate", { target: "join_rate_custom" }, "join_notifications_per_minute", " +05 ", 5],
+  ] as const)(
+    "changes %s only for a complete decimal integer",
+    async (_label, setting, key, valid, expected) => {
+      type ModuleInputs = Parameters<typeof createChatDefaultsModule>[0];
+      const { ctx } = buildMockContext();
+      const errors: string[] = [];
+      const module = createChatDefaultsModule({
+        bot: new Bot("test-token"),
+        chatDb,
+        gameDb,
+        getTokenManager: baseTokenManager,
+        getGameManager: () => ({}) as ReturnType<ModuleInputs["getGameManager"]>,
+        wrapCallbackHandler: (handler) => async (context, next) => await handler(context, next),
+        getOracleMaxPlayers: () => 25,
+        isUserGroupAdmin: async () => true,
+        replyToMessage: async () => {},
+        replyErrorToMessage: async (_context, text) => {
+          errors.push(text);
+        },
+      });
+      const session: InputSessionState = {
+        type: "chat_defaults",
+        chatId: 99,
+        initiatorId: "123",
+        ...setting,
+      };
+
+      await module.handleSettingsInput(ctx, session, valid);
+      expect(chatDb.getChatGameSettings(99)?.[key]).toBe(expected);
+      for (const invalid of ["2.5", "2e3", "0x10", "12players", "9007199254740992"]) {
+        await module.handleSettingsInput(ctx, session, invalid);
+        expect(chatDb.getChatGameSettings(99)?.[key]).toBe(expected);
+      }
+      expect(errors).toHaveLength(5);
+    },
+  );
 
   test("displays username from gameDb when available", async () => {
     const tokenManager = baseTokenManager();
@@ -1313,7 +1356,13 @@ describe("chat defaults menus and inputs", () => {
     gameDb = GameDatabase.getInstance();
   });
 
-  const setup = (options: { admin?: boolean; tokenManager?: any } = {}) => {
+  const setup = (
+    options: {
+      admin?: boolean;
+      tokenManager?: any;
+      network?: Parameters<typeof createChatDefaultsModule>[0]["network"];
+    } = {},
+  ) => {
     const mockBot = createMockBot();
     const tokenManager = options.tokenManager ?? baseTokenManager();
     const replies: string[] = [];
@@ -1324,6 +1373,7 @@ describe("chat defaults menus and inputs", () => {
       bot: mockBot as any,
       chatDb,
       gameDb,
+      network: options.network,
       getTokenManager: () => tokenManager,
       getGameManager: () => ({ getUsernameFromTelegramId: async () => null }) as any,
       wrapCallbackHandler: (handler) => async (ctx) => await handler(ctx, async () => {}),
@@ -1512,6 +1562,211 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatGameSettings(99)).toBeNull();
   });
 
+  test("a command without a chat does not attempt to clear a default token", async () => {
+    const h = setup();
+    h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
+    const ctx = h.ctxFor();
+    delete ctx.chat;
+
+    await h.module.handleDefaultCommand(ctx, ["/default", "CLEAR"]);
+
+    expect(h.tokenManager.getChatDefaultToken(99)?.token_ticker).toBe("AAA");
+    expect(h.refreshes()).toBe(0);
+    expect(h.replies).toEqual([]);
+  });
+
+  test.each(["cLeAr", "rEmOvE"])(
+    "the group command %s resets the token and refreshes feeds once",
+    async (alias) => {
+      const h = setup();
+      h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
+
+      await h.module.handleDefaultCommand(h.ctxFor(), ["/default", alias]);
+
+      expect(h.tokenManager.getChatDefaultToken(99)).toBeNull();
+      expect(h.refreshes()).toBe(1);
+      expect(h.replies).toEqual([
+        "✅ Default token cleared for this chat. Using bot default token now.",
+      ]);
+      expect(h.menus).toEqual([]);
+    },
+  );
+
+  test("resets each game privacy to its own default and acknowledges only the affected setting", async () => {
+    const h = setup();
+    await h.press("chat_defaults_game_coinflip");
+    expect(h.lastMenu().text).toContain("👁️ Privacy: Public 🌍");
+    await h.press("chat_defaults_game_giveaway");
+    expect(h.lastMenu().text).toContain("👁️ Privacy: Private 🔒");
+
+    await h.press("chat_defaults_set_privacy_coinflip_private");
+    await h.press("chat_defaults_set_privacy_giveaway_public");
+    await h.press("chat_defaults_set_privacy_coinflip_clear");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_default_privacy: null,
+      giveaway_default_privacy: "public",
+    });
+    await h.press("chat_defaults_set_privacy_giveaway_clear");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_default_privacy: null,
+      giveaway_default_privacy: null,
+    });
+    expect(h.answers).toEqual([
+      undefined,
+      undefined,
+      "Privacy setting updated",
+      "Privacy setting updated",
+      "Privacy setting reset",
+      "Privacy setting reset",
+    ]);
+  });
+
+  test.each([
+    "chat_defaults_set_privacy_giveaway_private_stale",
+    "old_chat_defaults_set_privacy_coinflip_clear",
+    "old_chat_defaults_set_join_external_off",
+    "chat_defaults_set_join_external_off_stale",
+  ])("does not apply a partially matching settings callback %s", async (data) => {
+    const h = setup();
+    chatDb.upsertChatGameSettings(99, {
+      coinflip_default_privacy: "private",
+      giveaway_default_privacy: "public",
+      join_notifications_external: true,
+      set_by_telegram_id: "456",
+    });
+    const prior = chatDb.getChatGameSettings(99);
+
+    expect(await h.press(data)).toBe(false);
+    expect(chatDb.getChatGameSettings(99)).toEqual(prior);
+    expect(h.answers).toEqual([]);
+    expect(h.menus).toEqual([]);
+  });
+
+  test("without a usable actor the group command leaves settings intact", async () => {
+    const h = setup();
+    h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "1");
+    const ctx = h.ctxFor();
+    delete ctx.from;
+
+    await h.module.handleDefaultCommand(ctx, ["/default", "CLEAR"]);
+
+    expect(h.tokenManager.getChatDefaultToken(99)?.token_ticker).toBe("AAA");
+    expect(h.refreshes()).toBe(0);
+    expect(h.replies).toEqual([]);
+  });
+
+  test("does not consume a reply to a different kind of prompt", async () => {
+    const h = setup();
+    expect(
+      await h.module.handleSettingsInput(h.ctxFor(), { type: "withdraw", chatId: 99 }, "5"),
+    ).toBe(false);
+    expect(h.replies).toEqual([]);
+    expect(h.menus).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+  });
+
+  test("all guarded callbacks reject a missing chat before editing settings", async () => {
+    const h = setup();
+    const actions = [
+      "chat_defaults_game_coinflip",
+      "chat_defaults_clear_token",
+      "chat_defaults_token",
+      "chat_defaults_set_public_game_feed_on",
+      "chat_defaults_set_buy_alerts_on",
+      "chat_defaults_set_buy_alerts_min_05",
+      "chat_defaults_set_buy_alerts_min_custom",
+      "chat_defaults_buy_alerts_media",
+      "chat_defaults_set_video_coinflip",
+      "chat_defaults_set_privacy_giveaway_public",
+      "chat_defaults_set_join_external_on",
+      "chat_defaults_set_join_rate_5",
+      "chat_defaults_set_join_rate_custom",
+      "chat_defaults_clear_join_notifications",
+      "chat_defaults_cancel",
+    ];
+    for (const action of actions) {
+      const ctx = h.ctxFor(action);
+      delete ctx.chat;
+      await h.mockBot.dispatch(action, ctx);
+    }
+    expect(h.menus).toEqual([]);
+    expect(h.replies).toEqual([]);
+    expect(h.answers).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+    expect(chatDb.getChatBuyAlerts(99)).toBeNull();
+  });
+
+  test("routes the token and network buttons to their enabled settings", () => {
+    const original = process.env["EVM_BOT_CONFIG_FILE"];
+    const callbacks = (isEvm: boolean) =>
+      __test_buildMenuKeyboard(isEvm)
+        .inline_keyboard.flat()
+        .flatMap((button) => ("callback_data" in button ? [button.callback_data] : []));
+    try {
+      delete process.env["EVM_BOT_CONFIG_FILE"];
+      expect(callbacks(false)).toContain("chat_defaults_token");
+      expect(callbacks(false)).not.toContain("game_network");
+      process.env["EVM_BOT_CONFIG_FILE"] = "test-only-evm-settings";
+      expect(callbacks(false)).toContain("game_network");
+      expect(callbacks(true)).toContain("game_network_token");
+      expect(callbacks(true)).not.toContain("chat_defaults_token");
+    } finally {
+      if (original === undefined) delete process.env["EVM_BOT_CONFIG_FILE"];
+      else process.env["EVM_BOT_CONFIG_FILE"] = original;
+    }
+  });
+
+  test.each([
+    ["evm", "game_network_token", "Network: Base &amp; Test\n🪙 Token: T&lt;ST&gt;"],
+    ["solana", "chat_defaults_token", "🪙 Token: DEF\n🏷️ Mint: <code>mint</code>"],
+  ] as const)(
+    "routes the live /default menu to the chat's %s token settings",
+    async (chain, callback, tokenLine) => {
+      const configKey = "EVM_BOT_CONFIG_FILE";
+      const original = process.env[configKey];
+      const chats: number[] = [];
+      const h = setup({
+        network: (chatId) => {
+          chats.push(chatId);
+          return { chain, name: "Base & Test", token: "T<ST>" };
+        },
+      });
+      process.env[configKey] = "test-only-evm-settings";
+      try {
+        await h.module.handleDefaultCommand(h.ctxFor(), ["/default"]);
+
+        expect(new Set(chats)).toEqual(new Set([99]));
+        expect(h.lastMenu().text).toContain(tokenLine);
+        expect(h.lastMenu().options).toMatchObject({ parse_mode: "HTML" });
+        const keyboard = h.lastMenu().options.reply_markup.inline_keyboard;
+        expect(keyboard[0][0]).toEqual({ text: "🪙 Default token", callback_data: callback });
+        expect(keyboard.at(-1)).toEqual([{ text: "⛓️ Network", callback_data: "game_network" }]);
+      } finally {
+        if (original === undefined) delete process.env[configKey];
+        else process.env[configKey] = original;
+      }
+    },
+  );
+
+  test("the join notification menu shows the current cap and the opposite action", async () => {
+    const h = setup();
+    chatDb.upsertChatGameSettings(99, {
+      join_notifications_per_minute: 5,
+      join_notifications_external: true,
+    });
+
+    await h.press("chat_defaults_join_notifications");
+    expect(h.lastMenu().text).toContain("<b>Limit:</b> up to 5/min");
+    expect(h.lastMenu().text).toContain("<b>Games from other groups:</b> On");
+    expect(h.lastCallbacks()).toContain("chat_defaults_set_join_external_off");
+    expect(h.lastCallbacks()).not.toContain("chat_defaults_set_join_external_on");
+    await h.press("chat_defaults_set_join_external_off");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      join_notifications_per_minute: 5,
+      join_notifications_external: 0,
+    });
+  });
+
   test("the public game feed can be toggled", async () => {
     const h = setup();
 
@@ -1568,7 +1823,9 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(250_000_000);
     expect(h.replies.at(-1)).toBe("✅ Min buy set to 0.25 SOL");
 
-    await h.module.handleSettingsInput(h.ctxFor(), { ...session, chatId: undefined } as any, "1");
+    const withoutChat = { ...session };
+    delete withoutChat.chatId;
+    await h.module.handleSettingsInput(h.ctxFor(), withoutChat, "1");
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
   });
 
@@ -1590,19 +1847,101 @@ describe("chat defaults menus and inputs", () => {
     await h.press("chat_defaults_set_join_rate_custom");
     expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
     const session = promptSession()!;
-    await h.module.handleSettingsInput(h.ctxFor(), session, "31");
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session, "31")).toBe(true);
     expect(h.replies.at(-1)).toBe("❌ Invalid rate. Please enter a number between 0 and 30.");
     await h.module.handleSettingsInput(h.ctxFor(), session, "0");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to disabled");
     await h.module.handleSettingsInput(h.ctxFor(), session, "12");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to 12/min");
-    await h.module.handleSettingsInput(h.ctxFor(), { ...session, chatId: "x" } as any, "3");
+    const withoutChat = { ...session };
+    delete withoutChat.chatId;
+    expect(await h.module.handleSettingsInput(h.ctxFor(), withoutChat, "3")).toBe(true);
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
 
     await h.press("chat_defaults_clear_join_notifications");
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       join_notifications_external: null,
       join_notifications_per_minute: null,
+    });
+  });
+
+  test("a join-rate prompt without a known chat opens no input session", async () => {
+    const h = setup();
+    const callback = "chat_defaults_set_join_rate_custom";
+    const ctx = h.ctxFor(callback);
+    // Neither the update nor the sent reply carries a chat id.
+    ctx.chat = { type: "supergroup" };
+    ctx.callbackQuery.message = { message_id: 11 };
+    ctx.editMessageText = async () => {
+      throw new Error("message cannot be edited");
+    };
+    ctx.reply = async (text: string) => {
+      h.menus.push({ text, options: undefined });
+      return { message_id: 50 };
+    };
+
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await h.mockBot.dispatch(callback, ctx)).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
+    expect(getInputSession("null_50")).toBeUndefined();
+    expect(getInputSession("99_50")).toBeUndefined();
+  });
+
+  test.each([
+    { label: "an editable menu", edited: true, delivered: true, id: 11 },
+    { label: "a fallback reply", edited: false, delivered: true, id: 50 },
+    { label: "a missing reply receipt", edited: false, delivered: false, id: null },
+  ])("routes the join-rate input after $label", async ({ edited, delivered, id }) => {
+    const h = setup();
+    const callback = "chat_defaults_set_join_rate_custom";
+    const ctx = h.ctxFor(callback);
+    if (edited) {
+      ctx.editMessageText = (text: string, options: unknown) =>
+        ctx.api.editMessageText(99, 11, text, options);
+    } else {
+      ctx.api.editMessageText = async () => {
+        throw new Error("message cannot be edited");
+      };
+      ctx.editMessageText = ctx.api.editMessageText;
+    }
+    if (!delivered) ctx.reply = async () => ({});
+
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await h.mockBot.dispatch(callback, ctx)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(edited ? 0 : 1);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(h.answers).toEqual([undefined]);
+    if (id !== 11) expect(getInputSession("99_11")).toBeUndefined();
+    if (id === null) {
+      expect(promptSession()).toBeUndefined();
+      expect(chatDb.getChatGameSettings(99)).toBeNull();
+      return;
+    }
+
+    expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
+    expect(h.lastCallbacks()).toEqual(["chat_defaults_cancel"]);
+    const input = getInputSession(`99_${id}`);
+    expect(input).toMatchObject({
+      type: "chat_defaults",
+      target: "join_rate_custom",
+      chatId: 99,
+      messageId: id,
+      initiatorId: "123",
+    });
+    if (!input) throw new Error("Expected the confirmed prompt to have an input session");
+    await h.module.handleSettingsInput(h.ctxFor(), input, "12");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      join_notifications_per_minute: 12,
+      set_by_telegram_id: "123",
     });
   });
 
@@ -1620,8 +1959,13 @@ describe("chat defaults menus and inputs", () => {
     expect(h.lastMenu().text).toContain("⚙️ Chat settings");
   });
 
-  const session = (setting: string) =>
-    ({ type: "chat_defaults", chatId: 99, messageId: 11, setting, initiatorId: "123" }) as any;
+  const session = (setting: string): InputSessionState => ({
+    type: "chat_defaults",
+    chatId: 99,
+    messageId: 11,
+    setting,
+    initiatorId: "123",
+  });
 
   test("media replies store the file id and media type for each target", async () => {
     const h = setup();
@@ -1711,6 +2055,67 @@ describe("chat defaults menus and inputs", () => {
     await h.module.handleSettingsInput(h.ctxFor(), session("timeout"), "remove");
     expect(h.replies.at(-1)).toBe("✅ Reset timeout to bot default.");
     expect(chatDb.getChatGameSettings(99)?.timeout_seconds).toBeNull();
+  });
+
+  test.each([
+    ["coinflip", "1", { coinflip_max_players: 2 }],
+    ["coinflip", "49", { coinflip_max_players: 49 }],
+    ["coinflip", "51", { coinflip_max_players: 50 }],
+    ["giveaway", "0", { giveaway_max_players: 1 }],
+    ["giveaway", " 50 ", { giveaway_max_players: 50 }],
+    ["timeout", "299", { timeout_seconds: 300 }],
+    ["timeout", "301", { timeout_seconds: 301 }],
+    ["timeout", "86401", { timeout_seconds: 86_400 }],
+  ] as const)("stores only the %s setting when given %s", async (setting, input, changed) => {
+    const h = setup();
+    const previous = { coinflip_max_players: 3, giveaway_max_players: 7, timeout_seconds: 900 };
+    chatDb.upsertChatGameSettings(99, previous);
+
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session(setting), input)).toBe(true);
+
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      ...previous,
+      ...changed,
+      set_by_telegram_id: "123",
+    });
+  });
+
+  test.each(["coinflip", "timeout"] as const)(
+    "does not clear %s on a partial reset command",
+    async (setting) => {
+      const h = setup();
+      chatDb.upsertChatGameSettings(99, { coinflip_max_players: 4, timeout_seconds: 900 });
+
+      for (const rejected of ["please clear", "remove this"]) {
+        await h.module.handleSettingsInput(h.ctxFor(), session(setting), rejected);
+        expect(chatDb.getChatGameSettings(99)).toMatchObject({
+          coinflip_max_players: 4,
+          timeout_seconds: 900,
+        });
+      }
+      expect(h.replies).toHaveLength(2);
+      expect(h.replies.every((reply) => reply.includes("❌"))).toBe(true);
+
+      await h.module.handleSettingsInput(h.ctxFor(), session(setting), "  ReMoVe  ");
+      expect(chatDb.getChatGameSettings(99)).toMatchObject({
+        coinflip_max_players: setting === "coinflip" ? null : 4,
+        timeout_seconds: setting === "timeout" ? null : 900,
+      });
+    },
+  );
+
+  test("persists exactly 30 join notices per minute but rejects negative and higher rates", async () => {
+    const h = setup();
+    const input = { ...session(""), target: "join_rate_custom" };
+    await h.module.handleSettingsInput(h.ctxFor(), input, "30");
+    expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
+    for (const rejected of ["-1", "31"]) {
+      await h.module.handleSettingsInput(h.ctxFor(), input, rejected);
+      expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
+      expect(h.replies.at(-1)).toContain("Invalid rate");
+    }
+    await h.module.handleSettingsInput(h.ctxFor(), input, "0");
+    expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(0);
   });
 
   test("unknown tokens list at most ten supported tokens", async () => {

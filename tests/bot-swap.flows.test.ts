@@ -184,6 +184,31 @@ describe("quoting and confirming a swap", () => {
     expect(answers().at(-1)).toBe("✅ Swap submitted");
   });
 
+  test("a percentage uses the balance of the resolved mint, not another token with the same ticker", async () => {
+    stub(wallet, "getAllWalletTokenBalances", async () => [
+      {
+        mint: "FakeBonk1111111111111111111111111111111111",
+        ticker: "BONK",
+        balance: 9_000_000_000,
+        decimals: 9,
+        rawBalance: "9000000000",
+      },
+      { mint: BONK, ticker: "BONK", balance: 1_000_000, decimals: 5, rawBalance: "1000000" },
+    ]);
+    prepareSwap.mockImplementation(async () =>
+      quote({ inputMint: BONK, outputMint: WSOL_MINT, inputAmountRaw: "500000", inputDecimals: 5 }),
+    );
+
+    await at("swap_amount_BONK_SOL_50%");
+
+    expect(prepareSwap).toHaveBeenCalledTimes(1);
+    expect(prepareSwap.mock.calls[0]?.[0]).toMatchObject({
+      inputMint: BONK,
+      amount: "500000",
+      inputDecimals: 5,
+    });
+  });
+
   test("a failed execution explains the error", async () => {
     execute.mockImplementation(async () => {
       throw new Error("Jupiter error: no route found");

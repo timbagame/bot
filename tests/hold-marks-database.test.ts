@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { createHoldMarksDatabaseStore, HoldMarksDatabase } from "../src/utils/hold-marks-database";
 import { applyHoldMarks } from "../src/services/hold-marks";
 import { resetTestDatabase } from "./helpers/database";
+import { resolveDatabaseFilename } from "../src/utils/base-database";
 
 const TIMBA = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 const WALLET = "wallet-db-1";
@@ -64,6 +66,28 @@ test("hold marks ignore non-positive and non-finite prices", () => {
 
   expect(db.getPrice(WALLET, TIMBA)).toBeUndefined();
   expect(db.listMints(WALLET)).toEqual([]);
+});
+
+test("a valid quote replaces invalid legacy marks in SQLite", () => {
+  const db = HoldMarksDatabase.getInstance();
+  const seed = new Database(resolveDatabaseFilename("hold-marks.sqlite"));
+  try {
+    const insert = seed.query(
+      "INSERT INTO hold_marks (wallet,mint,price_usd,seen_at) VALUES (?,?,?,0)",
+    );
+    insert.run(WALLET, TIMBA, 0);
+    insert.run("another-wallet", TIMBA, Infinity);
+  } finally {
+    seed.close();
+  }
+  for (const walletAddress of [WALLET, "another-wallet"]) {
+    const store = createHoldMarksDatabaseStore();
+    expect(store.get(walletAddress, TIMBA)).toBeUndefined();
+    expect(
+      applyHoldMarks({ walletAddress, marks: [{ mint: TIMBA, priceUsd: 2 }], store }).size,
+    ).toBe(0);
+    expect(db.getPrice(walletAddress, TIMBA)).toBe(2);
+  }
 });
 
 test("deleting a missing hold mark is a no-op", () => {

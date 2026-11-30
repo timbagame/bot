@@ -245,6 +245,46 @@ describe("joining a game", () => {
     expect(h.program.account.game.fetch).toHaveBeenCalledTimes(1);
   });
 
+  test("uses the reported ticket count and the capacity from the post-join account", async () => {
+    const h = setup();
+    const gameAccount = { ticketsCount: 9n, maxTickets: 12n };
+    h.gameManager.joinGame.mockResolvedValue({ success: true, ticketsCount: 2, gameAccount });
+
+    expect((await run(h, `join_${GAME}`)).answers).toEqual(["✅ Joined! (2/12)"]);
+    expect(h.program.account.game.fetch).not.toHaveBeenCalled();
+    expect(h.gameManager.updateGameMessageFromData.mock.calls[0]?.[6]).toEqual({ gameAccount });
+  });
+
+  test("confirms a successful last-seat join when settlement has already closed the account", async () => {
+    const h = setup();
+    h.gameManager.joinGame.mockResolvedValue({ success: true });
+    h.program.account.game.fetch.mockRejectedValue(
+      Object.assign(new Error("game is settled"), { code: "ACCOUNT_NOT_FOUND" }),
+    );
+
+    expect((await run(h, `join_${GAME}`, { id: 71 })).answers).toEqual(["✅ Joined!"]);
+    expect(h.gameManager.updateGameMessageFromData).not.toHaveBeenCalled();
+  });
+
+  test("answers before redrawing the game card after a successful join", async () => {
+    const h = setup();
+    const call = callbackCtx(`join_${GAME}`, { id: 72 });
+    const order: string[] = [];
+    call.ctx.answerCallbackQuery = async () => {
+      order.push("answer");
+    };
+    h.gameManager.updateGameMessageFromData.mockImplementation(async () => {
+      order.push("redraw");
+    });
+
+    await h.module.__test_handleGenericGameCallback(
+      call.ctx,
+      mock(async () => {}),
+    );
+
+    expect(order).toEqual(["answer", "redraw"]);
+  });
+
   test("recreates the game card when joining from another chat", async () => {
     const h = setup();
     h.gameManager.getActiveGameMessages.mockImplementation(() => new Map([[-999, 1]]));
@@ -280,11 +320,11 @@ describe("joining a game", () => {
   });
 
   test.each([
-    [{ id: 7, username: "@@bob" }, "@bob"],
-    [{ id: 7, first_name: "Ann", last_name: "Lee" }, "Ann Lee"],
-    [{ id: 7, username: "@", first_name: "Ann" }, null],
-    [{ id: 7, first_name: " ", last_name: "" }, null],
-  ])("derives the display name from %p", async (from, expected) => {
+    ["a repeated at sign", { id: 7, username: "@@bob" }, "@bob"],
+    ["a first and last name", { id: 7, first_name: "Ann", last_name: "Lee" }, "Ann Lee"],
+    ["an empty handle", { id: 7, username: "@", first_name: "Ann" }, null],
+    ["an empty name", { id: 7, first_name: " ", last_name: "" }, null],
+  ])("derives the display name from %s", async (_label, from, expected) => {
     const h = setup();
 
     await run(h, `join_${GAME}`, from);
@@ -522,7 +562,12 @@ describe("typed game setup input", () => {
     expect(result.replies).toEqual([
       "❌ Invalid number of players. Please enter a number between 2 and 50.",
     ]);
-    expect(getGameSetupSession(`${CHAT}_30`)?.waitingFor).toBe("players_input");
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)).toMatchObject({
+      waitingFor: "players_input",
+      messageId: 41,
+      chatId: CHAT,
+    });
   });
 
   test("a valid player count shows the confirmation and uses the session price", async () => {
@@ -532,8 +577,10 @@ describe("typed game setup input", () => {
     const result = await input(h, "4", { failEdits: true });
 
     expect(result.replies[0]).toContain("Confirm Coinflip");
-    expect(getGameSetupSession(`${CHAT}_30`)).toMatchObject({
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)).toMatchObject({
       waitingFor: "setup",
+      messageId: 41,
       players: 4,
       tokenPriceUSD: 2,
     });
@@ -555,6 +602,8 @@ describe("typed game setup input", () => {
 
     const replied = await input(h, text, { failEdits: true });
     expect(replied.replies.at(-1)).toBe(message);
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)?.waitingFor).toBe("amount_input");
   });
 
   test("converts USD amounts with the live price and moves to player selection", async () => {
@@ -564,8 +613,10 @@ describe("typed game setup input", () => {
     const result = await input(h, "10 usd", { failEdits: true });
 
     expect(result.replies[0]).toContain("Amount: <b>20");
-    expect(getGameSetupSession(`${CHAT}_30`)).toMatchObject({
+    expect(getGameSetupSession(`${CHAT}_30`)).toBeUndefined();
+    expect(getGameSetupSession(`${CHAT}_41`)).toMatchObject({
       waitingFor: "setup",
+      messageId: 41,
       amount: "20",
       tokenPriceUSD: 0.5,
     });
@@ -648,8 +699,49 @@ describe("registered setup callbacks", () => {
       }
       return call;
     };
-    return { ...h, dispatch, pendingGameCreations };
+    const matchedArguments = (data: string) =>
+      handlers.flatMap(({ trigger }) => {
+        if (typeof trigger === "string") return trigger === data ? [[]] : [];
+        const match = trigger.exec(data);
+        return match ? [match.slice(1)] : [];
+      });
+    return { ...h, dispatch, matchedArguments, pendingGameCreations };
   };
+
+  test.each([
+    ["amount_coinflip_123.45_777", ["coinflip", "123.45", "777"]],
+    ["players_giveaway_123.45_12_888", ["giveaway", "123.45", "12", "888"]],
+    ["ga|payload", []],
+    ["gp|payload", []],
+  ] as const)("registers exactly one route for %s with the expected arguments", (data, args) => {
+    expect(registered().matchedArguments(data)).toEqual([[...args]]);
+  });
+
+  test.each([
+    "prefixed_amount_coinflip_12.34_777",
+    "amount_coinflip_12.x_777",
+    "amount_coinflip_12.34_777extra",
+    "prefixed_players_giveaway_12.34_12_777",
+    "players_giveaway_12.x_12_777",
+    "players_giveaway_12.34_12_777extra",
+    "prefixedga|payload",
+    "prefixedgp|payload",
+    "prefixed_confirm_game_retired",
+  ])("does not dispatch malformed or prefixed callback data %s", (data) => {
+    expect(registered().matchedArguments(data)).toEqual([]);
+  });
+
+  test.each(["game", "timeout", "visibility", "min_players"] as const)(
+    "acknowledges an old %s confirmation without restoring game setup",
+    async (kind) => {
+      const h = registered();
+      const { answers } = await h.dispatch(`confirm_${kind}_old`);
+      expect(answers).toEqual([
+        "This setup uses retired buttons. Start a new game with /coinflip or /giveaway.",
+      ]);
+      expect(h.pendingGameCreations.size).toBe(0);
+    },
+  );
 
   test("a confirmation is refused while the same creator's game is being created", async () => {
     const h = registered();

@@ -100,7 +100,7 @@ describe("program event listener management", () => {
   test("retries removal and retains failed listener handles", async () => {
     await __test_registerProgramEventListeners();
 
-    const removalFailures = new Set([1]);
+    let remainingFailures = 3;
     __test_setProgram({
       addEventListener: async (eventName: string) => {
         addCalls.push(eventName);
@@ -108,7 +108,9 @@ describe("program event listener management", () => {
       },
       removeEventListener: async (id: number) => {
         removeCalls.push(id);
-        if (removalFailures.has(id)) {
+        // The fourth call succeeds so an incorrect retry loop fails the
+        // retained-handle assertion instead of starving the test deadline.
+        if (id === 1 && remainingFailures-- > 0) {
           throw new Error("remove failed");
         }
       },
@@ -127,7 +129,7 @@ describe("program event listener management", () => {
 
   test("retries failover restart when cleanup previously failed", async () => {
     const callbacks: Array<(change: ActiveEndpointChange) => void> = [];
-    let failCleanup = true;
+    let remainingFailures = 3;
 
     (wallet as any).onRpcEndpointChange = (listener: (change: ActiveEndpointChange) => void) => {
       callbacks.push(listener);
@@ -151,7 +153,7 @@ describe("program event listener management", () => {
       },
       removeEventListener: async (id: number) => {
         removeCalls.push(id);
-        if (failCleanup && id === 1) {
+        if (id === 1 && remainingFailures-- > 0) {
           throw new Error("remove failed");
         }
       },
@@ -180,7 +182,6 @@ describe("program event listener management", () => {
     expect(afterFailedRestart.playerJoinedListenerId).toBeNull();
     expect(afterFailedRestart.playerRefundedListenerId).toBeNull();
 
-    failCleanup = false;
     failoverCallback?.(change);
     await new Promise((resolve) => setTimeout(resolve, 0));
 

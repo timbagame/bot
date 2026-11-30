@@ -12,11 +12,12 @@ export function resolveBuyAlertToken(
   chatDefault: { token_mint: string; token_ticker: string } | null | undefined,
   botDefault: { tokenMint: string; tokenTicker: string },
 ): ResolvedBuyAlertToken {
-  const overrideMint = config?.token_mint?.trim();
+  const { token_mint, token_ticker } = config ?? {};
+  const overrideMint = token_mint?.trim();
   if (overrideMint) {
     return {
       mint: overrideMint,
-      ticker: config?.token_ticker?.trim() || "TOKEN",
+      ticker: token_ticker?.trim() || "TOKEN",
     };
   }
 
@@ -34,29 +35,27 @@ export function resolveBuyAlertToken(
 }
 
 export function formatMinSolLabel(minSolLamports: number | null | undefined): string {
-  if (minSolLamports == null || minSolLamports <= 0) {
+  const lamports = minSolLamports ?? 0;
+  if (lamports <= 0) {
     return "Off";
   }
 
-  const formatted = (minSolLamports / LAMPORTS_PER_SOL)
-    .toFixed(9)
-    .replace(/0+$/, "")
-    .replace(/\.$/, "");
+  const formatted = (lamports / LAMPORTS_PER_SOL).toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
   return `${formatted} SOL`;
 }
 
 export function parseMinSolInput(raw: string): ParsedMinSol {
   const trimmed = raw.trim().toLowerCase().replace(/,/g, ".");
-  if (!trimmed) {
-    return { ok: false };
-  }
   if (trimmed === "off" || trimmed === "none") {
     return { ok: true, minSolLamports: null };
   }
 
-  const numeric = trimmed.replace(/\s*sol\s*$/i, "").trim();
+  const numeric = trimmed.endsWith("sol") ? trimmed.slice(0, -3) : trimmed;
+  if (!numeric) {
+    return { ok: false };
+  }
   const sol = Number(numeric);
-  if (!Number.isFinite(sol) || sol < 0) {
+  if (!Number.isFinite(sol)) {
     return { ok: false };
   }
   if (sol === 0) {

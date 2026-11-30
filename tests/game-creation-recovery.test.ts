@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test, vi } from "bun:test";
 import {
   parseCreationProofCheckpoint,
   proveExpiredCreationAbsent,
@@ -49,41 +49,125 @@ describe("Finalized creation absence proof", () => {
     const { input, rpc } = fixture();
     expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(true);
   });
+
+  test("asks both RPCs for finalized proof with the exact anchor as the context floor", async () => {
+    const { input, rpc } = fixture();
+    const primary = mock(rpc);
+    const witness = mock(rpc);
+    expect(await proveExpiredCreationAbsent(input, primary, witness)).toBe(true);
+    expect(primary).toHaveBeenCalledWith("getSlot", [{ commitment: "finalized" }]);
+    for (const endpoint of [primary, witness]) {
+      expect(endpoint).toHaveBeenCalledWith("getGenesisHash", []);
+      expect(endpoint).toHaveBeenCalledWith("getBlock", [
+        14,
+        {
+          commitment: "finalized",
+          transactionDetails: "signatures",
+          rewards: false,
+          maxSupportedTransactionVersion: 0,
+        },
+      ]);
+      expect(endpoint).toHaveBeenCalledWith("isBlockhashValid", [
+        input.blockhash,
+        {
+          commitment: "finalized",
+          minContextSlot: 14,
+        },
+      ]);
+      expect(endpoint).toHaveBeenCalledWith("getSignatureStatuses", [
+        [input.signature],
+        { searchTransactionHistory: true },
+      ]);
+      expect(endpoint).toHaveBeenCalledWith("getAccountInfo", [
+        input.gameAddress,
+        {
+          commitment: "finalized",
+          minContextSlot: 14,
+          encoding: "base64",
+        },
+      ]);
+    }
+  });
+
+  test("height zero is a valid lifetime boundary", async () => {
+    const { input, rpc, blocks } = fixture();
+    for (const [slot, block] of blocks) block.blockHeight = slot - 10;
+    expect(await proveExpiredCreationAbsent({ ...input, lastValidBlockHeight: 0 }, rpc, rpc)).toBe(
+      true,
+    );
+  });
   test("a completed and closed game cannot be charged again when status indexes miss it", async () => {
     const { input, rpc, blocks } = fixture();
     blocks.get(12).signatures.push(input.signature);
     expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
   });
-  for (const mutate of [
-    (blocks: Map<number, any>) => blocks.delete(12),
-    (blocks: Map<number, any>) => {
-      blocks.get(12).signatures = undefined;
-    },
-    (blocks: Map<number, any>) => {
-      blocks.get(12).blockhash = "other-fork";
-    },
-    (blocks: Map<number, any>) => {
-      blocks.get(12).blockHeight = 1;
-    },
-    (blocks: Map<number, any>) => {
-      blocks.get(12).parentSlot = 12;
-    },
-  ])
-    test("incomplete or inconsistent history stays reserved", async () => {
+  const invalidBlocks: Array<[string, (blocks: ReturnType<typeof fixture>["blocks"]) => unknown]> =
+    [
+      ["a missing block", (blocks) => blocks.delete(12)],
+      [
+        "no signature list",
+        (blocks) => {
+          blocks.get(12).signatures = undefined;
+        },
+      ],
+      [
+        "a malformed signature",
+        (blocks) => {
+          blocks.get(12).signatures = [23];
+        },
+      ],
+      [
+        "a different fork",
+        (blocks) => {
+          blocks.get(12).blockhash = "other-fork";
+        },
+      ],
+      [
+        "an inconsistent block height",
+        (blocks) => {
+          blocks.get(12).blockHeight = 1;
+        },
+      ],
+      [
+        "a non-integer parent slot",
+        (blocks) => {
+          blocks.get(12).parentSlot = 11.5;
+        },
+      ],
+      [
+        "a parent equal to its child",
+        (blocks) => {
+          blocks.get(12).parentSlot = 12;
+        },
+      ],
+    ];
+  for (const [label, mutate] of invalidBlocks)
+    test(`history with ${label} leaves the original creation reserved`, async () => {
       const { input, rpc, blocks } = fixture();
       mutate(blocks);
       expect(await proveExpiredCreationAbsent(input, rpc, rpc)).toBe(false);
     });
-  for (const [method, result] of [
-    ["getGenesisHash", "other-chain"],
-    ["getBlock", { blockhash: "other-fork", blockHeight: 14 }],
-    ["getSignatureStatuses", { value: [{ confirmationStatus: "finalized", err: null }] }],
-    ["getSignatureStatuses", {}],
-    ["getAccountInfo", { context: { slot: 14 }, value: { data: "exists" } }],
-    ["getAccountInfo", { context: { slot: 12 }, value: null }],
-    ["isBlockhashValid", { context: { slot: 14 }, value: true }],
-  ])
-    test(`witness disagreement/lag in ${method} blocks replacement`, async () => {
+  for (const [label, method, result] of [
+    ["different chain", "getGenesisHash", "other-chain"],
+    ["different anchor hash", "getBlock", { blockhash: "other-fork", blockHeight: 14 }],
+    ["different anchor height", "getBlock", { blockhash: "hash14", blockHeight: 15 }],
+    [
+      "a finalized signature",
+      "getSignatureStatuses",
+      { value: [{ confirmationStatus: "finalized", err: null }] },
+    ],
+    ["missing status data", "getSignatureStatuses", {}],
+    ["no status entries", "getSignatureStatuses", { value: [] }],
+    ["multiple status entries", "getSignatureStatuses", { value: [null, null] }],
+    ["an existing account", "getAccountInfo", { context: { slot: 14 }, value: { data: "exists" } }],
+    ["absent account response", "getAccountInfo", null],
+    ["an old account context", "getAccountInfo", { context: { slot: 12 }, value: null }],
+    ["an invalid account context", "getAccountInfo", { context: { slot: "14" }, value: null }],
+    ["a still-valid blockhash", "isBlockhashValid", { context: { slot: 14 }, value: true }],
+    ["missing blockhash validity", "isBlockhashValid", null],
+    ["an old validity context", "isBlockhashValid", { context: { slot: 13 }, value: false }],
+  ] as const)
+    test(`witness reporting ${label} blocks replacement`, async () => {
       const { input, rpc } = fixture();
       const witness: RecoveryRpc = (m, p) => (m === method ? Promise.resolve(result) : rpc(m, p));
       expect(await proveExpiredCreationAbsent(input, rpc, witness)).toBe(false);
@@ -164,45 +248,56 @@ describe("Finalized creation absence proof", () => {
 });
 
 test("rebroadcasts before confirmation timeout and stops after success", async () => {
-  let sends = 0;
-  let confirm!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    confirm = resolve;
-  });
-  await withCreationRebroadcast(
-    () => pending,
-    async () => {
-      sends++;
-      if (sends === 2) confirm();
-    },
-    1,
-  );
-  expect(sends).toBe(2);
-  await Bun.sleep(10);
-  expect(sends).toBe(2);
+  vi.useFakeTimers();
+  const confirmation = Promise.withResolvers<string>();
+  const rebroadcast = mock(async () => {});
+  const result = withCreationRebroadcast(() => confirmation.promise, rebroadcast, 5);
+  try {
+    vi.advanceTimersByTime(4);
+    expect(rebroadcast).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(2);
+    confirmation.resolve("done");
+    expect(await result).toBe("done");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(10);
+    expect(rebroadcast).toHaveBeenCalledTimes(2);
+  } finally {
+    confirmation.resolve("cleanup");
+    await result;
+    vi.useRealTimers();
+  }
 });
 
 test("rebroadcast failures do not cancel confirmation or delay its result", async () => {
-  let sends = 0;
-  let finished = false;
-  let confirm!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    confirm = resolve;
-  });
-  await withCreationRebroadcast(
-    () => pending,
-    async () => {
-      if (++sends === 1) throw new Error("RPC down");
-      confirm();
-      await Bun.sleep(5);
-      finished = true;
-    },
-    1,
-  );
-  expect(sends).toBe(2);
-  expect(finished).toBe(false);
-  await Bun.sleep(10);
-  expect(finished).toBe(true);
+  vi.useFakeTimers();
+  const confirmation = Promise.withResolvers<string>();
+  const secondSend = Promise.withResolvers<void>();
+  const rebroadcast = mock(async () => {});
+  rebroadcast.mockRejectedValueOnce(new Error("RPC down")).mockReturnValue(secondSend.promise);
+  const result = withCreationRebroadcast(() => confirmation.promise, rebroadcast, 5);
+  try {
+    vi.advanceTimersByTime(5);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5);
+    await Promise.resolve();
+    expect(rebroadcast).toHaveBeenCalledTimes(2);
+    confirmation.resolve("done");
+    expect(await result).toBe("done");
+    secondSend.resolve();
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    confirmation.resolve("cleanup");
+    secondSend.resolve();
+    await result;
+    vi.useRealTimers();
+  }
 });
 
 test("restart recovery locates the expiry anchor instead of scanning all later blocks", async () => {
@@ -227,40 +322,36 @@ test("restart recovery locates the expiry anchor instead of scanning all later b
 });
 
 test("confirmation returns while a rebroadcast read is stalled and cancels its later send", async () => {
-  let confirm!: () => void;
-  let release!: () => void;
-  let entered!: () => void;
-  const confirmation = new Promise<void>((resolve) => {
-    confirm = resolve;
+  vi.useFakeTimers({ now: 1_000 });
+  const confirmation = Promise.withResolvers<string>();
+  const stalled = Promise.withResolvers<void>();
+  const send = mock(() => {});
+  const rebroadcast = mock(async (signal: AbortSignal) => {
+    await stalled.promise;
+    signal.throwIfAborted();
+    send();
   });
-  const stalled = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  let sends = 0;
-  const result = withCreationRebroadcast(
-    () => confirmation,
-    async (signal) => {
-      entered();
-      await stalled;
-      signal.throwIfAborted();
-      sends++;
-    },
-    1,
-  );
-  await started;
-  confirm();
+  const result = withCreationRebroadcast(() => confirmation.promise, rebroadcast);
   try {
-    expect(
-      await Promise.race([result.then(() => "confirmed"), Bun.sleep(30).then(() => "blocked")]),
-    ).toBe("confirmed");
+    vi.advanceTimersByTime(2_999);
+    expect(rebroadcast).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(rebroadcast).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10_000);
+    expect(rebroadcast).toHaveBeenCalledTimes(1);
+    confirmation.resolve("confirmed");
+    expect(await result).toBe("confirmed");
+    stalled.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
-    release();
+    confirmation.resolve("cleanup");
+    stalled.resolve();
+    await result;
+    vi.useRealTimers();
   }
-  await Bun.sleep(5);
-  expect(sends).toBe(0);
 });
 
 test("retry timing follows the current transaction lifetime and keeps failed notifications prompt", () => {
@@ -270,6 +361,8 @@ test("retry timing follows the current transaction lifetime and keeps failed not
     3_000,
   );
   expect(getCreationRecoveryDelay({ ...old, state: "failed" }, 1_000_000)).toBe(3_000);
+  expect(getCreationRecoveryDelay({ ...old, attempts: 1 }, 180_000)).toBe(3_000);
+  expect(getCreationRecoveryDelay({ ...old, attempts: 1 }, 180_001)).toBe(60_000);
 });
 
 describe("Checkpointed absence scans", () => {

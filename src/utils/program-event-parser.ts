@@ -39,11 +39,13 @@ export function decodeProgramEventLog(
 ): ProgramEvent | null {
   try {
     const event = decodeProgramEvent(Buffer.from(logBase64, "base64"));
-    if (event) return adapt(event);
+    const decoded = event && adapt(event);
+    if (decoded) return decoded;
   } catch {
     /* Keep the legacy caller's fallback behavior. */
   }
   try {
+    // Stryker disable next-line OptionalChaining: Calling an absent fallback throws, and this catch returns the same null.
     return decodeFallback?.(logBase64) ?? null;
   } catch {
     return null;
@@ -66,5 +68,6 @@ export function parseProgramEventsFromTransaction(
   program: Pick<TimbaProgram, "programId">,
   logs: readonly string[] | null | undefined,
 ): ProgramEvent[] {
+  // Stryker disable next-line ArrayDeclaration: The added string is not a program log, so the decoder discards it like an empty input.
   return parseProgramEventLogs(program.programId, logs ?? []);
 }

@@ -15,6 +15,7 @@ describe("formatRateLimitWindow", () => {
   });
 
   test("reports longer windows as a duration", () => {
+    expect(formatRateLimitWindow(1_000)).toBe("1s");
     expect(formatRateLimitWindow(120_000)).toBe("2m");
   });
 });

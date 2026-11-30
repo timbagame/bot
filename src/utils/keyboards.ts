@@ -153,12 +153,10 @@ export const createTradeConfirmKeyboard = ({
 // GAME SETUP KEYBOARDS
 // ================================
 
-const roundToPrecision = (value: number, precision: number): number => {
-  if (!Number.isFinite(value)) return 0;
-  if (precision <= 0) return Math.round(value);
-
-  const factor = Math.pow(10, precision);
-  return Math.round(value * factor) / factor;
+const roundStakeAmount = (value: number): number => {
+  const factor = 1_000_000;
+  const scaled = value * factor;
+  return Number.isFinite(scaled) ? Math.round(scaled) / factor : 0;
 };
 
 const withCreatorSuffix = (base: string, creatorId?: string): string =>
@@ -236,11 +234,11 @@ export const getSuggestedStakeAmounts = (
 
   const suggestions = hasValidPrice
     ? USD_STAKE_TARGETS.map((usdTarget) => ({
-        amount: roundToPrecision(usdTarget / tokenPriceUSD, 6),
+        amount: roundStakeAmount(usdTarget / tokenPriceUSD),
         usdTarget,
       }))
     : SUGGESTION_MULTIPLIERS.map((multiplier) => ({
-        amount: roundToPrecision(min * multiplier, 6),
+        amount: roundStakeAmount(min * multiplier),
       }));
 
   const unique: StakeSuggestion[] = [];
@@ -370,18 +368,24 @@ export const createAmountSelectionKeyboard = (
   return result;
 };
 
-const PLAYER_SELECTION_LAYOUTS: Record<string, number[][]> = {
-  coinflip: [
-    [2, 3, 4],
-    [5, 10, 15],
-    [20, 25, 50],
+const PLAYER_SELECTION_LAYOUTS = new Map<string, number[][]>([
+  [
+    "coinflip",
+    [
+      [2, 3, 4],
+      [5, 10, 15],
+      [20, 25, 50],
+    ],
   ],
-  giveaway: [
-    [1, 2, 3],
-    [5, 10, 15],
-    [20, 25, 50],
+  [
+    "giveaway",
+    [
+      [1, 2, 3],
+      [5, 10, 15],
+      [20, 25, 50],
+    ],
   ],
-};
+]);
 
 export const createPlayerSelectionKeyboard = (
   gameType: string,
@@ -391,7 +395,7 @@ export const createPlayerSelectionKeyboard = (
   const keyboard = new InlineKeyboard();
   const typedGameType = gameType as GameType;
   const { guard, hasOverflow } = createCallbackGuard();
-  const layout = PLAYER_SELECTION_LAYOUTS[gameType] ?? [];
+  const layout = PLAYER_SELECTION_LAYOUTS.get(gameType) ?? [];
 
   for (const row of layout) {
     for (const count of row) {

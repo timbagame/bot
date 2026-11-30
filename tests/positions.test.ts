@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { WSOL_MINT } from "../src/utils/constants";
+import { expect, spyOn, test } from "bun:test";
+import { WALLET_RPC_CACHE_TTL_MS, WSOL_MINT } from "../src/utils/constants";
 import {
   USDC_MINT,
   USDT_MINT,
@@ -140,6 +140,22 @@ test("resolveTokenDecimals does not invent 6 decimals for an unknown mint", () =
   expect(resolveTokenDecimals(UNKNOWN_MINT, "NOPE")).toBeNull();
   expect(fromSwaps([swap({ output_mint: UNKNOWN_MINT, output_ticker: "NOPE" })])).toEqual([]);
   expect(fillsFromSwaps([swap({ output_mint: UNKNOWN_MINT, output_ticker: "NOPE" })])).toEqual([]);
+});
+
+test("position metadata accepts the whole-number endpoints and skips invalid scales", () => {
+  const resolve = createDecimalResolver([
+    { mint: "zero", decimals: 0 },
+    { token_mint: "maximum", decimals: 18 },
+    { mint: "negative", decimals: -1 },
+    { mint: "fractional", decimals: 5.5 },
+    { mint: "too-large", decimals: 19 },
+    { mint: "infinite", decimals: Infinity },
+  ]);
+  expect(resolve("zero", "NOPE")).toBe(0);
+  expect(resolve("maximum", "NOPE")).toBe(18);
+  for (const invalid of ["negative", "fractional", "too-large", "infinite"]) {
+    expect(resolve(invalid, "NOPE")).toBeNull();
+  }
 });
 
 test("buildTokenPositions does not treat a small bot buy as the cost of a larger bag", () => {
@@ -635,6 +651,72 @@ test("mixed SOL and USDC buys share one weighted USD average", () => {
   expect(formatPositionMessage(position!)).toContain("Spent: 1 SOL + 50 USDC, 2 buys");
 });
 
+test("mixed-cost positions wait for the SOL quote instead of reporting a partial cost basis", async () => {
+  const address = "mixed-cost-quote-outage";
+  const requests: string[][] = [];
+  const loader = {
+    walletAddress: address,
+    getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 150, decimals: 6 }],
+    getSwaps: () => [
+      swap({
+        signature: "sol-buy",
+        amount_in: "1000000000",
+        amount_out: "100000000",
+        timestamp: 1,
+      }),
+      swap({
+        signature: "usdc-buy",
+        input_mint: USDC_MINT,
+        input_ticker: "USDC",
+        amount_in: "50000000",
+        amount_out: "50000000",
+        timestamp: 2,
+      }),
+    ],
+    fetchPricesUSD: async (mints: string[]): Promise<Record<string, number>> => {
+      requests.push(mints);
+      return requests.length === 1 ? { [TIMBA]: 2 } : { [WSOL_MINT]: 100 };
+    },
+  };
+
+  try {
+    const [incomplete] = await loadTokenPositionsForWallet(loader);
+    expect(incomplete).toMatchObject({
+      avgEntryUsd: null,
+      pnlPercent: null,
+      unrealizedUsd: null,
+      priceUsd: 2,
+      solSpent: 1,
+      usdcSpent: 50,
+    });
+    const incompleteCard = incomplete && formatPositionMessage(incomplete);
+    expect(incompleteCard).toContain("Avg entry: -");
+    expect(incompleteCard).toContain("Unrealized: -");
+
+    const [complete] = await loadTokenPositionsForWallet(loader);
+    expect(complete).toMatchObject({ avgEntryUsd: 1, pnlPercent: 1, unrealizedUsd: 150 });
+    expect(requests).toEqual([[WSOL_MINT, TIMBA], [WSOL_MINT]]);
+  } finally {
+    clearPositionSnapshot(address);
+  }
+});
+
+test("a stablecoin-only position has a complete USD cost basis without a SOL quote", () => {
+  const [position] = buildTokenPositions({
+    fills: fromSwaps([
+      swap({
+        input_mint: USDC_MINT,
+        input_ticker: "USDC",
+        amount_in: "50000000",
+        amount_out: "50000000",
+      }),
+    ]),
+    holdings: [{ mint: TIMBA, ticker: "TIMBA", balance: 50, decimals: 6 }],
+    pricesUsd: { [TIMBA]: 2 },
+  });
+  expect(position).toMatchObject({ avgEntryUsd: 1, pnlPercent: 1, unrealizedUsd: 50 });
+});
+
 test("selling more than the tracked lot just closes the books", () => {
   const fills = fromSwaps([
     swap({ signature: "buy", amount_in: "1000000000", amount_out: "100000000", timestamp: 1 }),
@@ -780,6 +862,13 @@ test("quoteAmountToSol only counts native SOL", () => {
   expect(quoteAmountToSol(WSOL_MINT, 0.42)).toBeCloseTo(0.42, 8);
 });
 
+test.each([0, -0, -1, Number.MIN_VALUE * -1, Infinity, -Infinity, NaN])(
+  "ignores invalid or empty SOL cost %p",
+  (amount) => {
+    expect(quoteAmountToSol(WSOL_MINT, amount)).toBe(0);
+  },
+);
+
 test("format helpers match the wallet PNL style", () => {
   expect(formatSignedPercent(0.184)).toBe("+18.4%");
   expect(formatSignedPercent(-0.0646)).toBe("-6.46%");
@@ -787,6 +876,7 @@ test("format helpers match the wallet PNL style", () => {
   expect(formatSolSpent(0.42)).toBe("0.42 SOL");
   expect(formatPositionSpent({ solSpent: 0.2, usdcSpent: 10 })).toBe("0.2 SOL + 10 USDC");
   expect(formatPositionSpent({ usdcSpent: 12 })).toBe("12 USDC");
+  expect(formatPositionSpent({ usdcSpent: 1.23e30 })).toBe("1.23e+30 USDC");
   expect(formatPositionSpent({})).toBe("-");
 });
 
@@ -946,6 +1036,38 @@ test("loadTokenPositionsForWallet reuses fills and prices across /start and Posi
   clearPositionSnapshot();
 });
 
+test.each([
+  [19_999, 1, 2],
+  [20_000, 2, 3],
+] as const)(
+  "uses the expected price at the %i ms wallet cache boundary",
+  async (age, calls, mark) => {
+    const address = `position-cache-boundary-${age}`;
+    const start = 1_730_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const requested: string[][] = [];
+    const loader = {
+      walletAddress: address,
+      getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 100, decimals: 6 }],
+      getSwaps: () => [swap({ amount_in: "1000000000", amount_out: "100000000" })],
+      fetchPricesUSD: async (mints: string[]) => {
+        requested.push(mints);
+        return { [WSOL_MINT]: 100, [TIMBA]: 1 + requested.length };
+      },
+    };
+    try {
+      expect((await loadTokenPositionsForWallet(loader))[0]?.priceUsd).toBe(2);
+      clock.mockReturnValue(start + age);
+      const [position] = await loadTokenPositionsForWallet(loader);
+      expect(position?.priceUsd).toBe(mark);
+      expect(requested).toEqual(Array.from({ length: calls }, () => [WSOL_MINT, TIMBA]));
+    } finally {
+      clock.mockRestore();
+      clearPositionSnapshot(address);
+    }
+  },
+);
+
 test("loadTokenPositionsForWallet skips price requests when no swaps are tracked", async () => {
   clearPositionSnapshot();
   let priceCalls = 0;
@@ -1040,6 +1162,19 @@ test("rawAmountToNumber handles missing, invalid and non-integer raw values", ()
   expect(rawAmountToNumber("not-a-number", 3)).toBe(0);
 });
 
+test("rawAmountToNumber preserves zero-decimal balances and signed amounts", () => {
+  expect(rawAmountToNumber("9007199254740991", 0)).toBe(9_007_199_254_740_991);
+  expect(rawAmountToNumber("-100", 2)).toBe(-1);
+});
+
+test.each([NaN, Infinity, 8.5, 256])("rawAmountToNumber rejects unusable scale %p", (decimals) => {
+  expect(rawAmountToNumber("100", decimals)).toBe(0);
+});
+
+test("rawAmountToNumber does not return infinity for a malformed provider amount", () => {
+  expect(rawAmountToNumber("9".repeat(400), 0)).toBe(0);
+});
+
 test("same-timestamp rotations apply the sell before the buy", () => {
   const buy = {
     mint: TIMBA,
@@ -1123,6 +1258,56 @@ test("position cards cope with unusual balances and decimals", () => {
   ).toContain("Balance: <code>0</code>");
 });
 
+test.each([
+  ["whole amount without raw units", { balance: 120, decimals: 0, rawBalance: undefined }, "120"],
+  [
+    "rounded whole amount without raw units",
+    { balance: 119.9, decimals: 0, rawBalance: undefined },
+    "120",
+  ],
+  ["zero", { balance: 0, decimals: 0, rawBalance: undefined }, "0"],
+  ["fractional trailing zeros", { balance: 12.25, decimals: 4, rawBalance: undefined }, "12.25"],
+  [
+    "huge amount without raw units",
+    { balance: 1.23e30, decimals: 6, rawBalance: undefined },
+    "1.23e+30",
+  ],
+  ["exact raw units with spaces", { balance: 12, decimals: 0, rawBalance: " 1200 " }, "1200"],
+  ["negative raw units", { balance: -5, decimals: 2, rawBalance: "-454" }, "-4.54"],
+  ["partially numeric raw units", { balance: 6.7, decimals: 2, rawBalance: "89units" }, "6.7"],
+  ["nondecimal prefix in raw units", { balance: 6.7, decimals: 2, rawBalance: "units89" }, "6.7"],
+  ["negative decimal precision", { balance: 1.25, decimals: -1, rawBalance: "50" }, "1.25"],
+] as const)("position card copies the expected value for %s", (_label, amounts, expected) => {
+  const text = formatPositionMessage(card({ ...amounts, priceUsd: null }));
+  expect(text.split("\n").find((line) => line.startsWith("Balance:"))).toBe(
+    `Balance: <code>${expected}</code>`,
+  );
+});
+
+test("position scope keeps whole tokens in the tracked amount", () => {
+  expect(
+    formatUnrealizedScopeLine(
+      card({ balance: 150, trackedBalance: 120, decimals: 0, priceUsd: null }),
+    ),
+  ).toBe("on 120");
+});
+
+test("position scope suppresses the USD estimate for zero and only applies below 99 percent tracked", () => {
+  expect(
+    formatUnrealizedScopeLine(card({ balance: 100, trackedBalance: 99, priceUsd: 2 })),
+  ).toBeNull();
+  expect(formatUnrealizedScopeLine(card({ balance: 100, trackedBalance: 98.9, priceUsd: 0 }))).toBe(
+    "on 98.9",
+  );
+});
+
+test("multipage positions have the exact heading and card spacing", () => {
+  const [a, b] = [card({ ticker: "AAA" }), card({ ticker: "BBB" })];
+  expect(formatPositionsPage([a, b], { pageCount: 2 })).toBe(
+    ["📊 Positions (1/2)", "", formatPositionMessage(a), "", formatPositionMessage(b)].join("\n"),
+  );
+});
+
 test("formatUnrealizedScopeLine ignores invalid tracked balances", () => {
   expect(formatUnrealizedScopeLine(card({ trackedBalance: 0 }))).toBeNull();
   expect(formatUnrealizedScopeLine(card({ trackedBalance: Number.NaN }))).toBeNull();
@@ -1202,6 +1387,58 @@ test("a concurrent load with nothing new to price reuses the shared prices", asy
   clearPositionSnapshot();
 });
 
+test.each(["old quote finishes first", "new quote finishes first"] as const)(
+  "keeps the refreshed wallet snapshot when the %s",
+  async (order) => {
+    const address = `refresh-${order}`;
+    const oldQuote = Promise.withResolvers<Record<string, number>>();
+    const newQuote = Promise.withResolvers<Record<string, number>>();
+    const older = { [WSOL_MINT]: 100, [TIMBA]: 1 };
+    const newer = { [WSOL_MINT]: 100, [TIMBA]: 2 };
+    let priceCalls = 0;
+    const loader = {
+      walletAddress: address,
+      getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 100, decimals: 6 }],
+      getSwaps: () => [swap({ amount_in: "1000000000", amount_out: "100000000" })],
+      fetchPricesUSD: () => (++priceCalls === 1 ? oldQuote.promise : newQuote.promise),
+    };
+    const flush = async () => {
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+    };
+    const read = async () => (await loadTokenPositionsForWallet(loader))[0]?.priceUsd;
+    const initial = read();
+    let updated: ReturnType<typeof read> | undefined;
+    let concurrent: ReturnType<typeof read> | undefined;
+    try {
+      await flush();
+      expect(priceCalls).toBe(1);
+      clearPositionSnapshot(address);
+      updated = read();
+      await flush();
+      expect(priceCalls).toBe(2);
+      if (order === "old quote finishes first") {
+        oldQuote.resolve(older);
+        await initial;
+        concurrent = read();
+        await flush();
+        expect(priceCalls).toBe(2);
+      }
+      newQuote.resolve(newer);
+      expect(await updated).toBe(2);
+      if (concurrent) expect(await concurrent).toBe(2);
+      oldQuote.resolve(older);
+      await initial;
+      expect(await read()).toBe(2);
+      expect(priceCalls).toBe(2);
+    } finally {
+      oldQuote.resolve(older);
+      newQuote.resolve(newer);
+      await Promise.allSettled([initial, updated, concurrent]);
+      clearPositionSnapshot(address);
+    }
+  },
+);
+
 test("newly known token metadata rebuilds cached fills", async () => {
   clearPositionSnapshot();
   const swaps = [
@@ -1231,4 +1468,143 @@ test("newly known token metadata rebuilds cached fills", async () => {
   expect(before).toEqual([]);
   expect(after.map((position) => position.mint)).toEqual([UNKNOWN_MINT]);
   clearPositionSnapshot();
+});
+
+test("rebuilt fills forget a mint that left, so its return rebuilds them again", async () => {
+  clearPositionSnapshot();
+  const newBuy = swap({
+    signature: "buy-new",
+    output_mint: UNKNOWN_MINT,
+    output_ticker: "NEW",
+    amount_in: "1000000000",
+    amount_out: "1000",
+  });
+  const timbaBuy = swap({ signature: "buy-timba", timestamp: 2 });
+  let swaps = [newBuy];
+  const newHolding = { mint: UNKNOWN_MINT, ticker: "NEW", balance: 10, decimals: 2 };
+  const timbaHolding = { mint: TIMBA, ticker: "TIMBA", balance: 123, decimals: 6 };
+  let holdings = [newHolding];
+  const loader = {
+    walletAddress: "wallet-known-left",
+    getSwaps: () => swaps,
+    getHoldings: async () => holdings,
+    fetchPricesUSD: async (mints: string[]) =>
+      Object.fromEntries(mints.map((mint) => [mint, mint === WSOL_MINT ? 100 : 1])),
+  };
+  const mints = async () =>
+    (await loadTokenPositionsForWallet(loader)).map((position) => position.mint).sort();
+
+  try {
+    expect(await mints()).toEqual([UNKNOWN_MINT]);
+    // A new swap rebuilds the fills while NEW is not held, so its decimals are unknown.
+    swaps = [newBuy, timbaBuy];
+    holdings = [timbaHolding];
+    expect(await mints()).toEqual([TIMBA]);
+    // NEW comes back with no new swap. The fills must be rebuilt to include it.
+    holdings = [timbaHolding, newHolding];
+    expect(await mints()).toEqual([UNKNOWN_MINT, TIMBA].sort());
+  } finally {
+    clearPositionSnapshot();
+  }
+});
+
+test("reused fills keep the mints they were built with", async () => {
+  clearPositionSnapshot();
+  const first = swap({ signature: "first", timestamp: 1 });
+  const last = swap({ signature: "last", timestamp: 3 });
+  const middle = (amountOut: string) =>
+    swap({ signature: "middle", timestamp: 2, amount_out: amountOut });
+  let swaps = [first, middle("123000000"), last];
+  const timba = { mint: TIMBA, ticker: "TIMBA", balance: 1_000, decimals: 6 };
+  const other = { mint: UNKNOWN_MINT, ticker: "NEW", balance: 1, decimals: 2 };
+  let holdings = [timba, other];
+  const clock = spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+  const loader = {
+    walletAddress: "wallet-fill-mints",
+    getSwaps: () => swaps,
+    getHoldings: async () => holdings,
+    fetchPricesUSD: async (mints: string[]) =>
+      Object.fromEntries(mints.map((mint) => [mint, mint === WSOL_MINT ? 100 : 1])),
+  };
+  const tracked = async () =>
+    (await loadTokenPositionsForWallet(loader)).find((position) => position.mint === TIMBA)
+      ?.trackedBalance;
+
+  try {
+    expect(await tracked()).toBe(369);
+    holdings = [timba];
+    expect(await tracked()).toBe(369);
+    // NEW was known when the fills were built, so its return is not new and the fills stay.
+    swaps = [first, middle("246000000"), last];
+    holdings = [timba, other];
+    expect(await tracked()).toBe(369);
+  } finally {
+    clock.mockRestore();
+    clearPositionSnapshot();
+  }
+});
+
+test("cached fills are reused only while fresh and for the same swaps", async () => {
+  clearPositionSnapshot();
+  const first = swap({ signature: "first", timestamp: 1 });
+  const last = swap({ signature: "last", timestamp: 3 });
+  const middle = (amountOut: string) =>
+    swap({ signature: "middle", timestamp: 2, amount_out: amountOut });
+  let swaps = [first, middle("123000000"), last];
+  let now = 1_800_000_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const loader = {
+    walletAddress: "wallet-fill-reuse",
+    getSwaps: () => swaps,
+    getHoldings: async () => [{ mint: TIMBA, ticker: "TIMBA", balance: 1_000, decimals: 6 }],
+    fetchPricesUSD: async (mints: string[]) =>
+      Object.fromEntries(mints.map((mint) => [mint, mint === WSOL_MINT ? 100 : 1])),
+  };
+  const tracked = async () => (await loadTokenPositionsForWallet(loader))[0]?.trackedBalance;
+
+  try {
+    expect(await tracked()).toBe(369);
+    // The same length, first and last swap give the same fingerprint, so fresh fills are kept.
+    swaps = [first, middle("246000000"), last];
+    expect(await tracked()).toBe(369);
+    // A new swap changes the fingerprint.
+    swaps = [...swaps, swap({ signature: "fourth", timestamp: 4 })];
+    expect(await tracked()).toBe(615);
+    // An expired cache rebuilds the fills even with the same fingerprint.
+    swaps = [first, middle("123000000"), last, swap({ signature: "fourth", timestamp: 4 })];
+    expect(await tracked()).toBe(615);
+    now += WALLET_RPC_CACHE_TTL_MS + 1;
+    expect(await tracked()).toBe(492);
+  } finally {
+    clock.mockRestore();
+    clearPositionSnapshot();
+  }
+});
+
+test.each([
+  ["overflows to infinity", 1e300, 1e10],
+  ["rounds to zero", 5e-324, 0.5],
+])("a USD cost that %s gives no USD entry or profit", (_label, quoteAmount, solPrice) => {
+  const [position] = buildTokenPositions({
+    fills: [
+      {
+        mint: TIMBA,
+        ticker: "TIMBA",
+        side: "buy",
+        tokenAmount: 1,
+        quoteMint: WSOL_MINT,
+        quoteAmount,
+        timestamp: 1,
+      },
+    ],
+    holdings: [{ mint: TIMBA, ticker: "TIMBA", balance: 1, decimals: 6 }],
+    pricesUsd: { [WSOL_MINT]: solPrice, [TIMBA]: 2 },
+  });
+
+  expect(position).toMatchObject({
+    avgEntrySol: quoteAmount,
+    avgEntryUsd: null,
+    pnlPercent: null,
+    unrealizedUsd: null,
+  });
 });

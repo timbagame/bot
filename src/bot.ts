@@ -186,7 +186,7 @@ import { getContractCapitalLamports } from "./services/contract-capital";
 import { TransactionHistory } from "./utils/transaction-history";
 import { getConfirmedTransactionFeeLamports } from "./utils/transaction-fee";
 import { generateTransactionId } from "./utils/transaction-id";
-import type { TokenBalanceLike } from "./types/wallet";
+import type { TradeTokenBalanceSnapshot } from "./utils/amount";
 import { refreshDynamicFeeBudgets } from "./utils/fee-budget-refresh";
 import { SlidingWindowRateLimiter } from "./utils/rate-limiter";
 import { sweepFees } from "./services/fee-sweeper";
@@ -197,6 +197,8 @@ import { getRetryAfterSeconds, isMessageNotModified, isRateLimited } from "./uti
 import { FaucetDatabase } from "./utils/faucet-database";
 import { outboundErrorGuard } from "./utils/outbound-error-guard";
 import { sendMediaWithFallback } from "./utils/media";
+import { MAX_TIMER_DELAY_MS } from "./utils/retry-delay";
+import { isMintDecimals } from "./utils/token-decimals";
 export type { CreateGameViaCommandOptions } from "./handlers/game-commands";
 
 // ================================
@@ -395,9 +397,8 @@ const setTokenMetadataCacheEntry = (mint: string, entry: CachedTokenMetadata): v
   cachedTokenMetadata.delete(mint);
   cachedTokenMetadata.set(mint, entry);
 
-  while (cachedTokenMetadata.size > TOKEN_METADATA_CACHE_MAX_ENTRIES) {
-    const oldestKey = cachedTokenMetadata.keys().next().value;
-    if (!oldestKey) {
+  for (const oldestKey of cachedTokenMetadata.keys()) {
+    if (!(cachedTokenMetadata.size > TOKEN_METADATA_CACHE_MAX_ENTRIES) || !oldestKey) {
       break;
     }
     cachedTokenMetadata.delete(oldestKey);
@@ -427,8 +428,9 @@ const getCachedTokenMetadata = async (mint: string) => {
 
   const fetchPromise = (async () => {
     try {
+      // getTokenMetadata always resolves to an object or throws.
       const metadata = await wallet.getTokenMetadata(normalizedMint);
-      if (!metadata || typeof metadata.decimals !== "number") {
+      if (!isMintDecimals(metadata.decimals)) {
         throw new Error("Token metadata missing decimals");
       }
       const entry: CachedTokenMetadata = {
@@ -1054,7 +1056,7 @@ type ResolvedTradeAsset = {
   ticker: string;
   mint: string;
   decimals: number;
-  tokenBalance?: TokenBalanceLike;
+  tokenBalance?: TradeTokenBalanceSnapshot;
   applySolFeeBuffer?: boolean;
   metadata?: Record<string, unknown>;
 };
@@ -1784,15 +1786,17 @@ const getGameMessageTargets = (gameAddress: string): GameMessageTarget[] => {
     console.warn(`Error getting game messages from DB for ${gameAddress}`, error);
   }
 
-  // Check legacy fallback
-  const gameRecord = gameDb.getGame(gameAddress);
-  if (gameRecord && gameRecord.chat_id && gameRecord.message_id) {
-    if (!uniqueTargets.has(gameRecord.chat_id)) {
+  // Keep the other targets when the legacy lookup is unavailable.
+  try {
+    const gameRecord = gameDb.getGame(gameAddress);
+    if (gameRecord?.chat_id && gameRecord.message_id && !uniqueTargets.has(gameRecord.chat_id)) {
       uniqueTargets.set(gameRecord.chat_id, {
         chatId: gameRecord.chat_id,
         messageId: gameRecord.message_id,
       });
     }
+  } catch (error) {
+    console.warn(`Error getting legacy game message for ${gameAddress}`, error);
   }
 
   return Array.from(uniqueTargets.values());
@@ -1956,6 +1960,16 @@ const scheduleGameMessageUpdate = (
       : gameMessageUpdateDebounceMs,
   );
   state.nextDelayMs = undefined;
+
+  if (delayMs > MAX_TIMER_DELAY_MS) {
+    // Keep the pending update without giving the timer an out-of-range delay.
+    state.nextDelayMs = delayMs - MAX_TIMER_DELAY_MS;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      scheduleGameMessageUpdate(gameAddress, state.referenceChatId, state.latestTotalPot);
+    }, MAX_TIMER_DELAY_MS);
+    return;
+  }
 
   // cancelPendingGameMessageUpdate() clears this timer, so it only fires for a
   // pending, non-cancelled update.
@@ -2185,15 +2199,14 @@ async function flushPendingPlayerEvents(
   }
   state.timer = undefined;
 
+  state.events = prunePendingPlayerEvents(state);
+  if (state.events.length === 0) {
+    pendingPlayerEvents.delete(gameAddress);
+    return;
+  }
+
   const targets = getGameMessageTargets(gameAddress);
   if (targets.length === 0) {
-    state.events = prunePendingPlayerEvents(state);
-
-    if (state.events.length === 0) {
-      pendingPlayerEvents.delete(gameAddress);
-      return;
-    }
-
     pendingPlayerEvents.set(gameAddress, state);
     if (reason === "notify") {
       console.warn(
@@ -2206,9 +2219,7 @@ async function flushPendingPlayerEvents(
 
   pendingPlayerEvents.delete(gameAddress);
 
-  if (state.events.length > 0) {
-    console.log(`📬 Flushing ${state.events.length} pending player event(s) for ${gameAddress}`);
-  }
+  console.log(`📬 Flushing ${state.events.length} pending player event(s) for ${gameAddress}`);
 
   for (const payload of state.events) {
     await processPlayerEvent(payload.event, payload.eventName, targets);
@@ -3409,7 +3420,8 @@ const recoverPendingGameCreations = async (): Promise<void> => {
   recoveringGameCreations = true;
   try {
     const pending = gameDb.getPendingGameCreations(Date.now(), 25);
-    for (let offset = 0; offset < pending.length; offset += 4) {
+    for (const offset of pending.keys()) {
+      if (offset % 4 !== 0) continue;
       await Promise.all(
         pending.slice(offset, offset + 4).map(async (record) => {
           try {
@@ -5911,9 +5923,8 @@ const showSwapQuoteAndConfirmation = async (
         const balanceEntry =
           fromToken === "SOL"
             ? undefined
-            : tokenBalances.find(
-                (token) => token.mint === overrides.fromMint || token.ticker === fromToken,
-              );
+            : // Match the resolved mint only. Two tokens can share a ticker.
+              tokenBalances.find((token) => token.mint === inputMint);
         const decimals =
           overrides.fromDecimals ??
           (fromToken === "SOL"
@@ -5924,9 +5935,7 @@ const showSwapQuoteAndConfirmation = async (
           ticker: fromToken,
           mint: inputMint,
           decimals,
-          tokenBalance: balanceEntry
-            ? { balance: balanceEntry.balance, decimals: balanceEntry.decimals }
-            : undefined,
+          tokenBalance: balanceEntry ? { balance: balanceEntry.balance } : undefined,
           applySolFeeBuffer: fromToken === "SOL",
         };
       },
@@ -6069,8 +6078,6 @@ bot.on("message:text", async (ctx, next) => {
 
   const userMessage = ctx.message.text.trim();
 
-  const previousSessionType = inputSession.type;
-
   try {
     if (inputSession.type === "send_custom_amount") {
       await handleCustomAmountInput(ctx, inputSession, userMessage);
@@ -6086,16 +6093,10 @@ bot.on("message:text", async (ctx, next) => {
       await chatDefaultsModule.handleSettingsInput(ctx, inputSession, userMessage);
     }
 
-    const updatedSession = getInputSession(sessionKey);
-    const sessionTransitioned = updatedSession && updatedSession.type !== previousSessionType;
-
-    // Clear session after successful processing unless a new session replaced it
-    if (!sessionTransitioned) {
-      clearInputSession(sessionKey);
-    }
+    clearInputSession(sessionKey, lockerId);
   } catch (error) {
     // Clear session even on error to prevent stuck states
-    clearInputSession(sessionKey);
+    clearInputSession(sessionKey, lockerId);
     console.error("Error handling user input:", error);
 
     // Try to update the original message with error
@@ -6111,7 +6112,8 @@ bot.on("message:text", async (ctx, next) => {
       });
     }
   } finally {
-    clearInputSessionProcessing(sessionKey);
+    // Stryker disable next-line CallExpression: every try and catch path above already ran clearInputSession(sessionKey, lockerId), which deletes the session while this locker owns it, and setInputSession strips the lock fields, so no session locked by lockerId is left here.
+    clearInputSessionProcessing(sessionKey, lockerId);
   }
 });
 
@@ -6184,7 +6186,7 @@ const handleMediaForChatDefaults = async (
           "Files sent as documents are not supported.",
         { parse_mode: "HTML" },
       );
-      clearInputSession(sessionKey);
+      clearInputSession(sessionKey, lockerId);
       return;
     }
 
@@ -6192,15 +6194,16 @@ const handleMediaForChatDefaults = async (
     (ctx as any).__mediaType = mediaType;
     await chatDefaultsModule.handleSettingsInput(ctx, inputSession, "");
 
-    clearInputSession(sessionKey);
+    clearInputSession(sessionKey, lockerId);
   } catch (error) {
-    clearInputSession(sessionKey);
+    clearInputSession(sessionKey, lockerId);
     console.error("Error handling media input for chat defaults:", error);
     await replyEphemeralToSender(ctx, "❌ <b>Error processing media</b>\n\nPlease try again.", {
       parse_mode: "HTML",
     });
   } finally {
-    clearInputSessionProcessing(sessionKey);
+    // Stryker disable next-line CallExpression: every try and catch path above already ran clearInputSession(sessionKey, lockerId), which deletes the session while this locker owns it, and setInputSession strips the lock fields, so no session locked by lockerId is left here.
+    clearInputSessionProcessing(sessionKey, lockerId);
   }
 };
 

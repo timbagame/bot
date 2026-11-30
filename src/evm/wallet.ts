@@ -6,5 +6,6 @@ import { mnemonicToAccount } from "viem/accounts";
 export function evmAccount(mnemonic: string, telegramId: string) {
   if (!/^[1-9][0-9]*$/.test(telegramId) || BigInt(telegramId) > BigInt(Number.MAX_SAFE_INTEGER))
     throw new Error("Invalid Telegram wallet identity");
+  // Stryker disable next-line StringLiteral: An empty path uses Viem's same BIP-44 default. Keep wallet restore independent of that default.
   return mnemonicToAccount(mnemonic, { passphrase: telegramId, path: "m/44'/60'/0'/0/0" });
 }

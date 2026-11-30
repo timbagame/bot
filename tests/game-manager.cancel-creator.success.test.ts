@@ -4,11 +4,12 @@ import { PublicKey, Keypair } from "#solana";
 import { WalletManager } from "../src/utils/wallet";
 import { TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "#token";
 import { contractCapabilities } from "../src/utils/contract-idl";
+import { useInstantRecoveryBackoff } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 function resetGM() {
-  // reset singleton
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 const MNEMONIC =

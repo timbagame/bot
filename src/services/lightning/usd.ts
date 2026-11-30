@@ -13,13 +13,15 @@ export function depositUsdLimits(market: DepositMarket) {
 
 export function usdToSats(input: string, market: DepositMarket): string {
   const normalized = input.trim().replace(/^\$/, "");
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized) || Number(normalized) <= 0)
-    throw new DepositInputError("Enter a positive USD amount, such as 20 or 20.50.");
   const usd = Number(normalized);
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized) || usd <= 0)
+    throw new DepositInputError("Enter a positive USD amount, such as 20 or 20.50.");
   const { min, max } = depositUsdLimits(market);
   if (usd < min || usd > max)
     throw new DepositInputError(`Choose an amount between ${usdLabel(min)} and ${usdLabel(max)}.`);
-  const sats = Math.ceil((usd * 1e8) / market.btcUsd);
+  // Convert the decimal input to cents before scaling to avoid one extra sat at a boundary.
+  const cents = Math.round(usd * 100);
+  const sats = Math.ceil((cents * 1e6) / market.btcUsd);
   if (!Number.isSafeInteger(sats) || sats < market.minSats || sats > market.maxSats)
     throw new DepositInputError("The deposit limits have changed. Choose another amount.");
   return String(sats);
@@ -27,12 +29,22 @@ export function usdToSats(input: string, market: DepositMarket): string {
 
 export function depositUsdPresets(market: DepositMarket): number[] {
   const { min, max } = depositUsdLimits(market);
-  const presets = [10, 25, 50].filter((amount) => amount >= min && amount <= max);
-  if (presets.length === 3) return presets;
-  const candidates = [Math.ceil(min / 5) * 5, 100, 250, 500, 1000, 2500, 5000, 10000, 25000];
-  for (const amount of candidates) {
-    if (amount >= min && amount <= max && !presets.includes(amount)) presets.push(amount);
-    if (presets.length === 3) break;
-  }
-  return presets.sort((a, b) => a - b);
+  const candidates = [
+    10,
+    25,
+    50,
+    Math.ceil(min / 5) * 5,
+    100,
+    250,
+    500,
+    1000,
+    2500,
+    5000,
+    10000,
+    25000,
+  ];
+  return [...new Set(candidates)]
+    .filter((amount) => amount >= min && amount <= max)
+    .slice(0, 3)
+    .sort((a, b) => a - b);
 }

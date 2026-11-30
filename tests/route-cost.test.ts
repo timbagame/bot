@@ -10,6 +10,68 @@ const buildCosts = (routeLamports: number) => ({
 });
 
 describe("calculateRouteCosts", () => {
+  test("uses the default ceil rounding and max strategy without a config", () => {
+    expect(calculateRouteCosts({ rentFeeLamports: 3, prioritizationFeeLamports: 2 })).toEqual({
+      routeLamports: 5,
+      paddingLamports: 2,
+      requiredLamports: 5,
+    });
+    expect(calculateRouteCosts(null)).toEqual({
+      routeLamports: 0,
+      paddingLamports: 0,
+      requiredLamports: 0,
+    });
+  });
+
+  test("supports nearest rounding and applies the minimum only for a nonzero route", () => {
+    expect(
+      calculateRouteCosts(buildCosts(5), {
+        paddingRounding: "round",
+        requiredStrategy: "sum",
+        baseRequiredLamports: 10,
+      }),
+    ).toEqual({ routeLamports: 5, paddingLamports: 1, requiredLamports: 16 });
+    expect(calculateRouteCosts(buildCosts(5), { minPaddingLamports: 9 })).toEqual({
+      routeLamports: 5,
+      paddingLamports: 9,
+      requiredLamports: 9,
+    });
+    expect(calculateRouteCosts(buildCosts(0), { minPaddingLamports: 9 })).toEqual({
+      routeLamports: 0,
+      paddingLamports: 0,
+      requiredLamports: 0,
+    });
+  });
+
+  test("keeps omitted and explicit defaults at the same fee boundary", () => {
+    for (const options of [
+      undefined,
+      {},
+      { paddingRounding: "ceil", requiredStrategy: "max" },
+    ] as const) {
+      expect(calculateRouteCosts(buildCosts(1), options)).toEqual({
+        routeLamports: 1,
+        paddingLamports: 1,
+        requiredLamports: 1,
+      });
+      expect(calculateRouteCosts(buildCosts(-10), options)).toEqual({
+        routeLamports: 0,
+        paddingLamports: 0,
+        requiredLamports: 0,
+      });
+    }
+    expect(
+      calculateRouteCosts(
+        { signatureFeeLamports: null },
+        { requiredStrategy: "sum", baseRequiredLamports: 10 },
+      ),
+    ).toEqual({
+      routeLamports: 0,
+      paddingLamports: 0,
+      requiredLamports: 10,
+    });
+  });
+
   test("handles rent-heavy routes for user payer", () => {
     const costs = calculateRouteCosts(buildCosts(2_310_000), {
       paddingRatio: 0.25,

@@ -12,6 +12,8 @@ on:
       - src/**
       - coverage-scope.json
       - stryker.conf.mjs
+      - scripts/stryker-ignorers.mjs
+      - scripts/stryker-ignorers.test.ts
       - scripts/mutants.ts
       - scripts/mutants.test.ts
       - scripts/mutants-post.sh
@@ -68,7 +70,7 @@ jobs:
         run: bun run scripts/mutants.ts diff HEAD^1 --out build/mutants
       - name: Try one part of everything
         run: |
-          if git diff --quiet HEAD^1 -- stryker.conf.mjs scripts/mutants.ts .github/workflows/mutants.yml; then
+          if git diff --quiet HEAD^1 -- stryker.conf.mjs scripts/stryker-ignorers.mjs scripts/mutants.ts .github/workflows/mutants.yml; then
             echo "The setup didn't change."
           else
             bun run scripts/mutants.ts part 0 64 --out build/mutants-part

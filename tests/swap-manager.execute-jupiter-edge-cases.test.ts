@@ -151,6 +151,17 @@ describe("SwapManager.executeJupiterSwap admin payer flow", () => {
     expect(s.integrator).toHaveProperty("adminRouteLamports", 5000);
   });
 
+  test("does not execute a sponsored swap on an unconfirmed fractional fee", async () => {
+    const s = await setup({
+      orderOverrides: { platformFee: { amount: "1000", feeBps: 120.5, feeMint: SOL } },
+    });
+
+    await expect(run(s)).rejects.toThrow(
+      "The sponsored route changed. Request a new quote before confirming.",
+    );
+    expect(s.executeCalls).toHaveLength(0);
+  });
+
   test("logs a rent-shortage execution failure with the route context", async () => {
     const s = await setup({
       orderOverrides: { rentFeeLamports: 2_000, prioritizationFeeLamports: 300 },

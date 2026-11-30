@@ -5,10 +5,20 @@ import { join } from "node:path";
 import { Bot } from "grammy";
 import { patchReplyBehavior } from "../src/utils/reply-patch";
 import type { Update } from "grammy/types";
-import { depositMessage, registerLightningDeposits } from "../src/handlers/lightning";
-import { FixedFloatClient } from "../src/services/lightning/fixedfloat";
-import { DepositStore } from "../src/services/lightning/store";
-import { clearAllInputSessions } from "../src/utils/user-state";
+import {
+  depositAmountMessage,
+  depositMessage,
+  depositMethodsMessage,
+  registerLightningDeposits,
+} from "../src/handlers/lightning";
+import { FixedFloatClient, type FixedFloatOrder } from "../src/services/lightning/fixedfloat";
+import { DepositStore, type Deposit } from "../src/services/lightning/store";
+import {
+  clearAllInputSessions,
+  getInputSession,
+  markInputSessionProcessing,
+  setInputSession,
+} from "../src/utils/user-state";
 import type { WalletManager } from "../src/utils/wallet";
 
 const address = "So11111111111111111111111111111111111111112";
@@ -292,6 +302,45 @@ describe("deposit access", () => {
       expect(h.text()).toBe("Lightning deposits are temporarily unavailable.");
     });
   });
+
+  test.each(["private callback", "private command", "group callback"] as const)(
+    "only private deposit navigation removes the owner's pending quotes via a %s",
+    async (navigation) => {
+      await withHarness({}, async (h) => {
+        const ownerId = String(owner.id);
+        for (const [key, initiatorId, type] of [
+          ["321_40", ownerId, "deposit_usd"],
+          ["321_41", ownerId, "deposit_usd"],
+          ["999_42", "999", "deposit_usd"],
+          ["321_43", ownerId, "wrap_custom_amount"],
+        ] as const) {
+          setInputSession(key, { type, initiatorId });
+        }
+        expect(markInputSessionProcessing("321_41", "old-request")).toBe(true);
+        const otherDeposit = getInputSession("999_42");
+        const wrap = getInputSession("321_43");
+
+        if (navigation === "private command") await h.send("/deposit");
+        else
+          await h.click(
+            "wallet_lightning",
+            navigation === "group callback" ? groupChat : privateChat,
+          );
+
+        if (navigation === "group callback") {
+          expect(getInputSession("321_40")).toMatchObject({ type: "deposit_usd" });
+          expect(getInputSession("321_41")).toMatchObject({ processingBy: "old-request" });
+          expect(h.answers()).toEqual(["Open a private chat with the bot to deposit."]);
+        } else {
+          expect(getInputSession("321_40")).toBeUndefined();
+          expect(getInputSession("321_41")).toBeUndefined();
+        }
+        expect(getInputSession("999_42")).toEqual(otherDeposit);
+        expect(getInputSession("321_43")).toEqual(wrap);
+        expect(h.store?.active(ownerId)).toBeNull();
+      });
+    },
+  );
 });
 
 describe("quote failures", () => {
@@ -334,7 +383,242 @@ describe("quote failures", () => {
   });
 });
 
+describe("custom amount replies", () => {
+  const promptKey = `${privateChat.id}_10`;
+
+  test("an accepted amount closes its prompt session", async () => {
+    await withHarness({}, async (h) => {
+      await h.click("ln_custom");
+      expect(getInputSession(promptKey)).toMatchObject({ type: "deposit_usd" });
+      await h.send("25");
+      expect(h.store?.active(String(owner.id))?.sats).toBe("25000");
+      expect(getInputSession(promptKey)).toBeUndefined();
+    });
+  });
+
+  test("a reply while another reply is processing is ignored", async () => {
+    await withHarness({}, async (h) => {
+      await h.click("ln_custom");
+      expect(markInputSessionProcessing(promptKey, "other-reply")).toBe(true);
+      await h.send("25");
+      expect(h.store?.active(String(owner.id))).toBeNull();
+      expect(getInputSession(promptKey)).toMatchObject({ processingBy: "other-reply" });
+    });
+  });
+
+  test("a rejected amount whose prompt moved keeps the old prompt open and unlocked", async () => {
+    await withHarness({}, async (h) => {
+      await h.click("ln_custom");
+      h.calls.length = 0;
+      h.failNext("editMessageText", () => new Error("message to edit not found"));
+      h.failNext("editMessageCaption", () => new Error("message to edit not found"));
+      await h.send("5");
+      const movedPrompt = h.calls.findLast((call) => call.method === "sendMessage");
+      expect(movedPrompt?.payload.text).toContain("Reply with an amount in USD.");
+      const oldSession = getInputSession(promptKey);
+      expect(oldSession).toMatchObject({ type: "deposit_usd" });
+      expect(oldSession).not.toHaveProperty("processing");
+      expect(oldSession).not.toHaveProperty("processingBy");
+    });
+  });
+});
+
 describe("deposit cards", () => {
+  const expiration = Date.UTC(2026, 10, 28, 12, 34);
+  const providerOrder: FixedFloatOrder = {
+    id: "TEST01",
+    type: "float",
+    status: "NEW",
+    time: { expiration: expiration / 1_000 },
+    from: { code: "BTCLN", amount: "0.00025", address: "lnbc<&invoice", usd: "26" },
+    to: { code: "SOL", amount: "0.36", address, usd: "30" },
+  };
+  const card = (state: Deposit["state"], order: FixedFloatOrder | null): Deposit => ({
+    id: "private-card",
+    owner: "1",
+    destination: address,
+    sats: "25000",
+    quotedSol: "0.24",
+    payUsd: "25",
+    receiveUsd: "24",
+    state,
+    created: 0,
+    order,
+    nextPoll: 0,
+    attempts: 0,
+    notified: "",
+    messageId: null,
+  });
+  const exchangeDisclosure =
+    'Exchange provided by <a href="https://ff.io/terms-of-service">FixedFloat service rules</a>.';
+
+  test("quotes the stored price and offers exactly one way to create the invoice", () => {
+    const { text, keyboard } = depositMessage(card("quoted", null));
+    expect(text).toBe(
+      [
+        "⚡ <b>Deposit via Lightning</b>",
+        "",
+        "You pay: 25,000 sats (≈ $25.00)",
+        "You receive: ≈ 0.24 SOL (≈ $24.00)",
+        "Fee: 1%",
+        "",
+        "Quote valid for one minute.",
+        "",
+        exchangeDisclosure,
+      ].join("\n"),
+    );
+    expect(keyboard.inline_keyboard).toEqual([
+      [{ text: "Create invoice", callback_data: "ln_create:private-card" }],
+      [
+        { text: "Change amount", callback_data: "ln_cancel:private-card" },
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+      ],
+    ]);
+  });
+
+  test("prints the escaped invoice before expiry, and no invoice at the exact expiry", () => {
+    const clock = spyOn(Date, "now").mockReturnValue(expiration - 1);
+    try {
+      const active = depositMessage(card("active", providerOrder));
+      expect(active.text).toBe(
+        [
+          "⚡ <b>Pay with Lightning</b>",
+          "",
+          "You pay: 25,000 sats (≈ $26.00)",
+          "You receive: ≈ 0.36 SOL (≈ $30.00)",
+          "Fee: 1%",
+          "",
+          "<code>lnbc&lt;&amp;invoice</code>",
+          "",
+          "Tap the invoice to copy. Pay once before 12:34 UTC.",
+          "",
+          exchangeDisclosure,
+        ].join("\n"),
+      );
+      expect(active.keyboard.inline_keyboard.flat()).toEqual([
+        { text: "Open FixedFloat order", url: "https://ff.io/order/TEST01" },
+        { text: "🔁 Refresh", callback_data: "ln_status:private-card" },
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ]);
+
+      clock.mockReturnValue(expiration);
+      const expired = depositMessage(card("active", providerOrder)).text;
+      expect(expired).toBe(
+        `This invoice has expired. Do not pay it. Checking the final order status…\n\n${exchangeDisclosure}`,
+      );
+      expect(expired).not.toContain(providerOrder.from.address);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("uses the settlement amount and proportionate USD value in a completed card", () => {
+    const completed = depositMessage(
+      card("completed", {
+        ...providerOrder,
+        status: "DONE",
+        to: { ...providerOrder.to, tx: { id: "settled/1", amount: "0.18" } },
+      }),
+    );
+    expect(completed.text).toBe(
+      "✅ <b>Deposit received</b>\n\n0.18 SOL (≈ $15.00) arrived in your wallet.",
+    );
+    expect(completed.keyboard.inline_keyboard.flat()).toEqual([
+      { text: "View transaction", url: "https://solscan.io/tx/settled%2F1" },
+      { text: "← Deposit", callback_data: "wallet_deposit" },
+      { text: "← Wallet", callback_data: "main_wallet" },
+    ]);
+  });
+
+  test("a completed payout with a zero quote shows the settlement without a USD estimate", () => {
+    const completed = depositMessage(
+      card("completed", {
+        ...providerOrder,
+        status: "DONE",
+        to: { ...providerOrder.to, amount: "0", tx: { id: "settled", amount: "0.18" } },
+      }),
+    );
+    expect(completed.text).toBe("✅ <b>Deposit received</b>\n\n0.18 SOL arrived in your wallet.");
+    expect(completed.keyboard.inline_keyboard).toEqual([
+      [{ text: "View transaction", url: "https://solscan.io/tx/settled" }],
+      [
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ],
+    ]);
+  });
+
+  test("a completed saved deposit without an order shows the stored SOL amount", () => {
+    const completed = depositMessage(card("completed", null));
+    expect(completed.text).toBe("✅ <b>Deposit received</b>\n\n0.24 SOL arrived in your wallet.");
+    expect(completed.keyboard.inline_keyboard).toEqual([
+      [
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ],
+    ]);
+  });
+
+  test.each(["active", "settling"] as const)(
+    "a provider exchange in the %s state does not offer a second payment",
+    (state) => {
+      const { text, keyboard } = depositMessage(
+        card(state, { ...providerOrder, status: "EXCHANGE" }),
+      );
+      expect(text).toBe(
+        "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.36 SOL (≈ $30.00)\n\nThis card updates automatically.",
+      );
+      expect(keyboard.inline_keyboard.flat()).toEqual([
+        { text: "Open FixedFloat order", url: "https://ff.io/order/TEST01" },
+        { text: "🔁 Refresh", callback_data: "ln_status:private-card" },
+        { text: "← Deposit", callback_data: "wallet_deposit" },
+        { text: "← Wallet", callback_data: "main_wallet" },
+      ]);
+    },
+  );
+
+  test.each(["unknown", "creating", "failed", "expired"] as const)(
+    "never displays payment instructions in the %s state",
+    (state) => {
+      const { text, keyboard } = depositMessage(card(state, providerOrder));
+      expect(text).not.toContain("Pay with Lightning");
+      expect(text).not.toContain("lnbc");
+      const callbacks = keyboard.inline_keyboard
+        .flat()
+        .flatMap((button) => ("callback_data" in button ? [button.callback_data] : []));
+      expect(callbacks).toEqual([
+        state === "unknown" || state === "creating" ? "ln_status:private-card" : "wallet_deposit",
+        "wallet_deposit",
+        "main_wallet",
+      ]);
+    },
+  );
+
+  test("lists only available deposit methods and escapes a provider error on the amount menu", () => {
+    const disabled = depositMethodsMessage(false);
+    expect(disabled.text).toBe("💰 <b>Deposit</b>\n\nChoose a deposit method.");
+    expect(disabled.keyboard.inline_keyboard).toEqual([
+      [{ text: "◎ Solana", callback_data: "deposit_solana" }],
+      [{ text: "← Wallet", callback_data: "main_wallet" }],
+    ]);
+    expect(depositMethodsMessage(true).keyboard.inline_keyboard[0]).toEqual([
+      { text: "◎ Solana", callback_data: "deposit_solana" },
+      { text: "⚡ Lightning", callback_data: "wallet_lightning" },
+    ]);
+    const limited = depositAmountMessage(
+      { btcUsd: 100_000, minSats: 25_001, maxSats: 25_999 },
+      "Quote moved <again>",
+    );
+    expect(limited.text).toBe(
+      "⚡ <b>Deposit via Lightning</b>\n\nQuote moved &lt;again&gt;\n\nChoose an amount in USD.\nLimits: $25.01 to $25.99",
+    );
+    expect(limited.keyboard.inline_keyboard).toEqual([
+      [{ text: "✏️ Custom Amount", callback_data: "ln_custom" }],
+      [{ text: "← Deposit", callback_data: "wallet_deposit" }],
+    ]);
+  });
+
   test("a card that cannot be shown offers to go back", async () => {
     await withHarness({}, async (h) => {
       await h.click("ln_usd:25");
@@ -476,6 +760,18 @@ describe("status polling", () => {
       });
 
       expect(h.store!.notifications().some((entry) => entry.id === deposit.id)).toBe(!notified);
+    });
+  });
+
+  test("a private click on the card message detaches the card, so polling does not edit it", async () => {
+    await withHarness({}, async (h) => {
+      const deposit = await activeDeposit(h);
+      const store = h.store;
+      if (!store) throw new Error("the harness has no deposit store");
+      expect(store.get(deposit.id)?.messageId).toBe(10);
+      // A button of another menu on the same message replaces the card.
+      await h.click("unrelated_menu");
+      expect(store.get(deposit.id)?.messageId).toBeNull();
     });
   });
 

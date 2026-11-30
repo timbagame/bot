@@ -6,23 +6,14 @@ export const mapWithConcurrency = async <TItem, TResult>(
   limit: number,
   mapper: (item: TItem, index: number) => Promise<TResult>,
 ): Promise<TResult[]> => {
-  if (items.length === 0) {
-    return [];
-  }
-
   const safeLimit = Number.isFinite(limit) ? Math.trunc(limit) : 0;
-  const workerCount = Math.max(1, Math.min(items.length, safeLimit || 1));
-  const results = new Array<TResult>(items.length);
-  let nextIndex = 0;
+  const workerCount = Math.min(items.length, Math.max(1, safeLimit));
+  const results = Array<TResult>(items.length);
+  const entries = items.entries();
 
   const workers = Array.from({ length: workerCount }, async () => {
-    while (true) {
-      const index = nextIndex;
-      nextIndex += 1;
-      if (index >= items.length) {
-        return;
-      }
-      results[index] = await mapper(items[index]!, index);
+    for (const [index, item] of entries) {
+      results[index] = await mapper(item, index);
     }
   });
 

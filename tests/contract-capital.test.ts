@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { TOKEN_PROGRAM_ID } from "#token";
-import { Keypair, PublicKey } from "#solana";
+import { describe, expect, mock, test } from "bun:test";
+import { getAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "#token";
+import { Keypair, PublicKey, type Connection } from "#solana";
 
 import { getContractCapitalLamports } from "../src/services/contract-capital";
+import { PDAManager } from "../src/utils/pda";
 
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
@@ -161,6 +162,33 @@ describe("contract capital verification failures", () => {
     );
   });
 
+  test("rejects an RPC response with fewer accounts than requested", async () => {
+    const { programId, programDataBytes } = await setup();
+    const getAccountInfo = mock<Connection["getAccountInfo"]>(async () => ({
+      owner: LOADER,
+      data: programDataBytes,
+      lamports: 1n,
+      executable: true,
+      rentEpoch: 0n,
+      space: 36n,
+    }));
+    // The answer leaves out the last target, the required oracle account.
+    const getMultipleAccountsInfo = mock<Connection["getMultipleAccountsInfo"]>(async (addresses) =>
+      addresses.slice(0, -1).map(() => ({
+        owner: LOADER,
+        data: programDataBytes,
+        lamports: 1n,
+        executable: true,
+        rentEpoch: 0n,
+        space: 36n,
+      })),
+    );
+
+    await expect(
+      getContractCapitalLamports({ getAccountInfo, getMultipleAccountsInfo }, { programId }, []),
+    ).rejects.toThrow("Unable to verify contract accounts: asked for 3, got 2");
+  });
+
   test("rejects a required account that does not exist", async () => {
     const { programId, programDataBytes } = await setup();
     const tokenMint = (await Keypair.generate()).publicKey;
@@ -187,6 +215,46 @@ describe("contract capital verification failures", () => {
     );
   });
 
+  test("reads each permanent account at confirmed commitment and requires program data", async () => {
+    const { programId, programData, programDataBytes } = await setup();
+    const mint = (await Keypair.generate()).publicKey;
+    const oracle = await PDAManager.getOraclePDA(programId);
+    const vault = await PDAManager.getGameVaultPDA(mint, programId);
+    const vaultAta = await getAssociatedTokenAddress(mint, vault, true, TOKEN_PROGRAM_ID);
+    const getAccountInfo = mock<Connection["getAccountInfo"]>(async () => ({
+      owner: LOADER,
+      data: programDataBytes,
+      lamports: 100n,
+      executable: true,
+      rentEpoch: 0n,
+      space: 36n,
+    }));
+    const getMultipleAccountsInfo = mock<Connection["getMultipleAccountsInfo"]>(async () => [
+      {
+        owner: LOADER,
+        data: programDataBytes,
+        lamports: 100n,
+        executable: true,
+        rentEpoch: 0n,
+        space: 36n,
+      },
+      null,
+      null,
+      null,
+    ]);
+
+    await expect(
+      getContractCapitalLamports({ getAccountInfo, getMultipleAccountsInfo }, { programId }, [
+        mint.toBase58(),
+      ]),
+    ).rejects.toThrow(`Unable to verify contract account ${programData.toBase58()}`);
+    expect(getAccountInfo).toHaveBeenCalledWith(programId, "confirmed");
+    expect(getMultipleAccountsInfo).toHaveBeenCalledWith(
+      [programId, programData, oracle, vaultAta],
+      "confirmed",
+    );
+  });
+
   test("rejects an RPC response with more accounts than requested", async () => {
     const { programId, programDataBytes } = await setup();
     const connection = {
@@ -198,7 +266,7 @@ describe("contract capital verification failures", () => {
     };
 
     await expect(getContractCapitalLamports(connection as any, { programId }, [])).rejects.toThrow(
-      "Unable to verify contract account 3",
+      "Unable to verify contract accounts: asked for 3, got 4",
     );
   });
 });

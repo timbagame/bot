@@ -33,6 +33,7 @@ import type { SwapRequest } from "../utils/swap/types";
 import { TransactionHistory } from "../utils/transaction-history";
 import { referralDeltaFromTransaction } from "./finance-ledger";
 import { OracleClient } from "../utils/oracle";
+import { isMintDecimals } from "../utils/token-decimals";
 import { sanitizeTokenSymbol } from "../utils/token-display";
 import type { TokenPolicy } from "@timbagame/protocol/oracle";
 
@@ -120,6 +121,11 @@ async function resolveFeeSweepTokens(
 const MIN_USD_THRESHOLD = 5;
 const SOL_DECIMALS = 9;
 
+const finiteUsdValue = (amount: number, price?: number): number => {
+  const value = amount * (price ?? 0);
+  return Number.isFinite(value) ? value : 0;
+};
+
 const normalizeTimestampMs = (timestamp: number): number => {
   if (!Number.isFinite(timestamp)) return timestamp;
   return timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp;
@@ -143,19 +149,20 @@ const validateSolPriceData = (
       ? priceData.resolvedAt
       : typeof priceData?.timestamp === "number"
         ? priceData.timestamp
-        : null;
+        : Number.NaN;
 
-  if (timestamp === null) {
+  // A missing timestamp is NaN here, so one finite check rejects it.
+  if (!Number.isFinite(timestamp)) {
     return { isValid: false, reason: "missing timestamp" };
   }
 
   const { maxAgeMs, previousPrice, maxDriftRatio } = options;
-  if (maxAgeMs) {
-    const now = Date.now();
-    const normalizedTimestamp = normalizeTimestampMs(timestamp);
-    if (now - normalizedTimestamp > maxAgeMs) {
-      return { isValid: false, reason: "stale timestamp" };
-    }
+  const ageMs = Date.now() - normalizeTimestampMs(timestamp);
+  if (ageMs < 0) {
+    return { isValid: false, reason: "future timestamp" };
+  }
+  if (maxAgeMs && ageMs > maxAgeMs) {
+    return { isValid: false, reason: "stale timestamp" };
   }
 
   if (
@@ -189,9 +196,10 @@ const getSolBalanceUsdValue = async (
     connection.getBalance(owner).then(Number),
     priceResolver({ tokenMint: WSOL_MINT }),
   ]);
-  const solPrice = solPriceData?.price ?? 0;
-  const usdValue = lamports > 0 && solPrice > 0 ? (lamports / LAMPORTS_PER_SOL) * solPrice : 0;
-  return { lamports, usdValue, solPrice, solPriceData };
+  // The caller uses usdValue only after validateSolPriceData accepts a positive finite price,
+  // and an RPC balance is never negative.
+  const usdValue = finiteUsdValue(lamports / LAMPORTS_PER_SOL, solPriceData?.price);
+  return { lamports, usdValue, solPriceData };
 };
 
 const shouldSkipTokenToSolSweeps = async (options: {
@@ -245,7 +253,7 @@ const shouldWithdrawToken = async (
   const formattedPending = wallet.formatTokenBalance(Number(pendingFees), decimals);
   const tokenAmount = Number(pendingFees) / 10 ** decimals;
   const priceData = await priceResolver({ tokenMint: config.mint });
-  const tokenUsdValue = tokenAmount * (priceData?.price ?? 0);
+  const tokenUsdValue = finiteUsdValue(tokenAmount, priceData?.price);
   if (tokenUsdValue < MIN_USD_THRESHOLD) {
     console.log(
       `ℹ️  Skipping ${config.ticker} withdrawal: ${formattedPending} ≈ $${tokenUsdValue.toFixed(
@@ -279,7 +287,7 @@ const shouldSwapTokenBalance = async (
   const price = await priceResolver({
     tokenMint: config.mint,
   });
-  const usdValue = amountDecimal * (price?.price ?? 0);
+  const usdValue = finiteUsdValue(amountDecimal, price?.price);
   if (usdValue < MIN_USD_THRESHOLD) {
     console.log(
       `ℹ️  ${config.ticker} balance ${amountDecimal.toFixed(6)} ≈ $${usdValue.toFixed(
@@ -311,7 +319,7 @@ const unwrapWsolBalance = async (
   const metadata = await wallet.getTokenMetadata(WSOL_MINT);
   const amountDecimal = Number(wsolBalanceLamports) / 10 ** metadata.decimals;
   const price = await priceResolver({ tokenMint: WSOL_MINT });
-  const usdValue = amountDecimal * (price?.price ?? 0);
+  const usdValue = finiteUsdValue(amountDecimal, price?.price);
 
   if (usdValue < MIN_USD_THRESHOLD) {
     console.log(
@@ -482,23 +490,21 @@ async function runReferralSweep(
     if (amount === 0n) continue;
 
     // Try to get price for this token
-    const priceData = await priceResolver({ tokenMint: mint });
-    if (!priceData?.price) continue;
+    const unitPrice = (await priceResolver({ tokenMint: mint }))?.price ?? 0;
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) continue;
 
     // Fetch decimals for this token
-    const mintInfo = await connection.getParsedAccountInfo(tokenAccount.account.mint);
-    const decimals =
-      mintInfo.value &&
-      "parsed" in mintInfo.value.data &&
-      mintInfo.value.data.parsed?.info?.decimals != null
-        ? mintInfo.value.data.parsed.info.decimals
-        : 9;
+    const { value } = await connection.getParsedAccountInfo(tokenAccount.account.mint);
+    const mintData = value?.data;
+    const parsedDecimals =
+      mintData && "parsed" in mintData ? mintData.parsed?.info?.decimals : undefined;
+    const decimals = isMintDecimals(parsedDecimals) ? parsedDecimals : SOL_DECIMALS;
 
     const tokenAmount = Number(amount) / 10 ** decimals;
-    totalUsdValue += tokenAmount * priceData.price;
+    totalUsdValue += finiteUsdValue(tokenAmount, unitPrice);
   }
 
-  if (totalUsdValue < MIN_USD_THRESHOLD) {
+  if (!Number.isFinite(totalUsdValue) || totalUsdValue < MIN_USD_THRESHOLD) {
     console.log(
       `ℹ️  Skipping referral claim: total value ≈ $${totalUsdValue.toFixed(2)} (< $${MIN_USD_THRESHOLD}).`,
     );
@@ -520,8 +526,7 @@ async function runReferralSweep(
   console.log(`🧾 Found ${transactions.length} referral transaction(s). Processing...`);
 
   let processedClaims = 0;
-  for (let i = 0; i < transactions.length; i++) {
-    const tx = transactions[i];
+  for (const [i, tx] of transactions.entries()) {
     if (!tx) continue;
     const latestBlockhash = await connection.getLatestBlockhash("confirmed");
     tx.message.recentBlockhash = asBlockhash(String(latestBlockhash.blockhash));
@@ -537,7 +542,8 @@ async function runReferralSweep(
         commitment: "confirmed",
         maxSupportedTransactionVersion: 0,
       });
-      if (confirmed) {
+      // A delta needs the token balances in meta, so a claim without meta records nothing.
+      if (confirmed?.meta) {
         for (const tokenAccount of allTokenAccounts) {
           const address = tokenAccount.pubkey.toBase58();
           const delta = referralDeltaFromTransaction(confirmed, address);
@@ -551,7 +557,7 @@ async function runReferralSweep(
             account: address,
             mint: delta.mint,
             amountRaw: (-delta.delta).toString(),
-            networkFeeLamports: String(confirmed.meta?.fee ?? 0),
+            networkFeeLamports: String(confirmed.meta.fee ?? 0),
             timestamp: Number(confirmed.blockTime ?? Math.floor(Date.now() / 1000)) * 1_000,
             slot: Number(confirmed.slot),
           });

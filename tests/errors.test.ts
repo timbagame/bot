@@ -15,6 +15,112 @@ test("truncateMessage truncates long message and appends ellipsis", () => {
   expect(truncateMessage(longMessage, { maxLength: 10 })).toBe("a".repeat(7) + "...");
 });
 
+test.each(["❌", "⚠️", "Error:", "Failed:", "Invalid:"])(
+  "keeps the complete first sentence for the %s prefix",
+  (prefix) => {
+    const sentence = `${prefix} Stop.`;
+    expect(
+      truncateMessage(`${sentence} Use another token in this wallet.`, {
+        maxLength: 21,
+        preserveSentences: true,
+      }),
+    ).toBe(sentence);
+  },
+);
+
+test("only prefers sentence and word breaks when enabled and before their cutoffs", () => {
+  expect(truncateMessage("12345678901234567890", { maxLength: 20 })).toBe("12345678901234567890");
+  expect(truncateMessage("Error: Stop. More troublesome detail", { maxLength: 20 })).toBe(
+    "Error: Stop. More...",
+  );
+  expect(
+    truncateMessage("Error: 1234567890. More detail", { maxLength: 20, preserveSentences: true }),
+  ).toBe("Error: 1234567890...");
+  expect(
+    truncateMessage("Start. Text has no recognized prefix", {
+      maxLength: 20,
+      preserveSentences: true,
+    }),
+  ).toBe("Start. Text has n...");
+  expect(
+    truncateMessage("12345678901234 xyz additional details", { maxLength: 20, wordBoundary: true }),
+  ).toBe("12345678901234 xy...");
+  expect(
+    truncateMessage("123456789012345 xyz additional details", {
+      maxLength: 20,
+      wordBoundary: true,
+    }),
+  ).toBe("123456789012345...");
+  expect(truncateMessage("123456789012345 xyz additional details", { maxLength: 20 })).toBe(
+    "123456789012345 x...",
+  );
+});
+
+test.each([
+  [
+    "insufficient lamports 42, need 3043",
+    "💰 Not enough SOL\nThis needs about 0.000004 SOL more. Top up with /deposit and try again.",
+  ],
+  [
+    "insufficient funds for rent",
+    "💰 Not enough SOL\nOpening a token account needs a small deposit. Keep at least 0.000405 SOL in your wallet and try again.",
+  ],
+  [
+    "insufficient for fees",
+    "💰 Not enough SOL for fees\nKeep at least 0.00004 SOL in your wallet, or top up with /deposit.",
+  ],
+  [
+    "account does not exist",
+    "🏗️ Account setup needed\nKeep at least 0.00004 SOL in your wallet to cover the setup fee.",
+  ],
+  [
+    "failed to wrap sol automatically",
+    "🪙 Couldn't convert SOL\nTry again in a moment, or add more SOL if it keeps happening.",
+  ],
+  [
+    "custom program error",
+    "❌ Transaction failed\nThe network rejected it. Try again shortly, or ask an admin if it keeps happening.",
+  ],
+  [
+    "simulation failed",
+    "❌ Transaction failed\nThe network rejected it. Try again shortly, or ask an admin if it keeps happening.",
+  ],
+  [
+    "no route found",
+    "🛣️ No swap route\nThere's no way to trade this pair right now. Try a smaller amount, another pair, or later.\nKeep some SOL in your wallet for fees.",
+  ],
+  [
+    "slippage",
+    "📊 Price moved\nThe price changed too much while swapping. Try a smaller amount or a slightly higher tolerance.",
+  ],
+  [
+    "price impact",
+    "💹 Price impact too high\nThis swap would move the price too much. Try a smaller amount or split it into several trades.",
+  ],
+  [
+    "quote failed",
+    "📋 No price available\nWe couldn't price this swap. Try again shortly or pick another pair.",
+  ],
+  [
+    "circular_arbitrage_is_disabled",
+    "🔄 Same token\nYou can't swap a token for itself. Pick a different token to receive.",
+  ],
+  ...["address table account", "lookup table", "addresstablelookup"].map((input) => [
+    input,
+    "🔗 No swap route\nThis trade needs a route we can't use here. Try a smaller amount or another pair.",
+  ]),
+  [
+    "transaction confirmation timeout",
+    "⏳ Still confirming\nThe network is slow, so this may still go through.\nCheck it on Solscan before you retry.",
+  ],
+  [
+    "transaction expired before confirmation",
+    "⛔ Transaction dropped\nThe network dropped it before it was confirmed.\nTry again to send a fresh transaction.",
+  ],
+])("gives actionable wording for %s", async (input, expected) => {
+  expect(await parseTransactionError(input)).toBe(expected);
+});
+
 test("parseTransactionError formats insufficient lamports message", async () => {
   const error = new Error("insufficient lamports 100, need 200");
   const message = await parseTransactionError(error);
@@ -35,6 +141,14 @@ test("parseTransactionError handles transaction timeout without signature", asyn
   const error = new Error("transaction was not confirmed");
   const message = await parseTransactionError(error);
   expect(message).not.toContain("/checktx");
+});
+
+test("parseTransactionError reads an Error's message, not its name", async () => {
+  const error = new Error("quote request rejected");
+  error.name = "SlippageGuardError";
+  const message = await parseTransactionError(error);
+  expect(message).toContain("Something went wrong");
+  expect(message).not.toContain("slippage");
 });
 
 test("parseTransactionError handles Jupiter no route errors", async () => {
@@ -251,6 +365,12 @@ test("parseTransactionError still formats errors when the fee budget cannot be r
 });
 
 describe("buildFriendlyShortfallMessage", () => {
+  test("does not trim trailing digits from scientific notation", () => {
+    expect(buildFriendlyShortfallMessage({ missingLamports: 1.23e39 })).toBe(
+      "💰 Not enough SOL\nYou need about 1.23e+30 SOL more.\nAdd SOL or reduce the amount and try again.",
+    );
+  });
+
   test("uses the wallet formatter for a zero shortfall and the default action", () => {
     const msg = buildFriendlyShortfallMessage({
       missingLamports: -5,
@@ -272,6 +392,17 @@ describe("buildFriendlyShortfallMessage", () => {
     });
     expect(reasoned).toBe(
       "💰 Not enough SOL\nGame entry needs a fee buffer. You need about 0.001 SOL more.\nDeposit SOL first.",
+    );
+  });
+
+  test("keeps sentence punctuation inside a reason", () => {
+    expect(
+      buildFriendlyShortfallMessage({
+        missingLamports: 1_000,
+        reason: "Wallet not found. Retry after setup?!",
+      }),
+    ).toBe(
+      "💰 Not enough SOL\nWallet not found. Retry after setup. You need about 0.000001 SOL more.\nAdd SOL or reduce the amount and try again.",
     );
   });
 });

@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
 import { registerEvmBot, gameCallback } from "./bot";
+import type { EvmAction } from "./store";
+import { itemAt } from "../../tests/helpers/fakes";
 
 const address = `0x${"11".repeat(20)}` as Address;
 const tokenAddress = `0x${"22".repeat(20)}` as Address;
@@ -268,7 +270,9 @@ describe("EVM token choice between networks", () => {
           ? { address: "sol-default", symbol: "SOL" }
           : value.toLowerCase() === "usdc"
             ? { address: "sol-usdc", symbol: "USDC" }
-            : null,
+            : value.toLowerCase() === "only"
+              ? { address: "sol-only", symbol: "ONLY" }
+              : null,
     });
   });
 
@@ -333,7 +337,7 @@ describe("EVM token choice between networks", () => {
     const { keyboard } = await askChoice();
     await h.click(keyboard[1].callback_data);
     expect(h.store.pending()).toHaveLength(1);
-    expect(JSON.parse(h.store.pending()[0]!.body).token).toBe(usdcAddress);
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body).token).toBe(usdcAddress);
 
     await h.click(keyboard[0].callback_data);
     expect(h.solanaDispatched).toEqual([]);
@@ -345,6 +349,29 @@ describe("EVM token choice between networks", () => {
     await h.text("/cf 1 usdc");
     expect(h.replies()).not.toContain("Choose the token for this game:");
     expect(h.store.pending()).toHaveLength(1);
+  });
+
+  test("a Solana-only withdrawal stays on Solana even when EVM is preferred", async () => {
+    useEvm();
+    const command = `/withdraw ${recipient} 1 ONLY`;
+
+    await h.text(command);
+
+    expect(h.fallthrough).toEqual([command]);
+    expect(h.replies()).toEqual([]);
+    expect(h.calls.some(({ method }) => method === "editMessageReplyMarkup")).toBe(false);
+  });
+
+  test("withdrawals of a token available on both networks follow the chat preference", async () => {
+    const command = `/withdraw ${recipient} 1 USDC`;
+    await h.text(command);
+    expect(h.fallthrough).toEqual([command]);
+    expect(h.replies()).toEqual([]);
+
+    useEvm();
+    await h.text(command);
+    expect(h.fallthrough).toEqual([command]);
+    expect(h.replies().at(-1)).toContain(`Withdraw 1 USDC on Anvil to ${recipient}?`);
   });
 });
 
@@ -443,6 +470,37 @@ describe("EVM wallet commands", () => {
     expect(h.store.action(confirmSecond.split(":")[2])!.phase).toBe("new");
   });
 
+  test.each([
+    ["eTh", "0.000000000000000001", "ETH", true],
+    ["uSdC", "0.000001", "USDC", false],
+  ] as const)(
+    "a mixed-case %s withdrawal keeps one exact base unit",
+    async (inputTicker, amount, ticker, native) => {
+      useEvm();
+      await h.text(`/withdraw ${recipient} ${amount} ${inputTicker}`);
+      expect(h.replies().at(-1)).toBe(
+        `Withdraw ${amount} ${ticker} on Anvil to ${recipient}? Network fees are paid from this wallet's ETH balance.`,
+      );
+      const markup = h.calls.filter(({ method }) => method === "editMessageReplyMarkup").at(-1);
+      const confirmation = markup?.payload.reply_markup.inline_keyboard[0][0].callback_data;
+      if (!confirmation) throw new Error("Expected a withdrawal confirmation button");
+      const proposal = h.store.action(confirmation.split(":")[2]);
+      if (!proposal) throw new Error("Expected a withdrawal proposal");
+      expect(proposal).toMatchObject({
+        kind: "withdraw",
+        phase: "proposal",
+        raw: null,
+        hash: null,
+      });
+      expect(JSON.parse(proposal.body)).toMatchObject({
+        recipient,
+        native,
+        amount: "1",
+        ...(native ? {} : { token: usdcAddress }),
+      });
+    },
+  );
+
   test("expired withdrawal proposals fail instead of sending", async () => {
     useEvm();
     await h.text(`/withdraw ${recipient} 1 ETH`);
@@ -455,6 +513,26 @@ describe("EVM wallet commands", () => {
     });
     await h.click(confirm);
     expect(h.store.action(action.id)!.phase).toBe("failed");
+  });
+
+  test.each([
+    [300_000, "new"],
+    [300_001, "failed"],
+  ] as const)("an unsigned withdrawal has the expected state at %i ms", async (age, phase) => {
+    const start = 1_730_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    try {
+      useEvm();
+      await h.text(`/withdraw ${recipient} 1 ETH`);
+      const markup = h.calls.filter(({ method }) => method === "editMessageReplyMarkup").at(-1);
+      const confirm = markup?.payload.reply_markup.inline_keyboard[0][0].callback_data;
+      if (!confirm) throw new Error("Expected a withdrawal confirmation button");
+      clock.mockReturnValue(start + age);
+      await h.click(confirm);
+      expect(h.store.action(confirm.split(":")[2])).toMatchObject({ phase, raw: null, hash: null });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("a busy wallet cannot confirm another withdrawal", async () => {
@@ -482,6 +560,11 @@ describe("EVM wallet commands", () => {
     for (const command of [
       `/withdraw ${recipient} abc ETH`,
       `/withdraw ${recipient} 0 ETH`,
+      `/withdraw ${recipient} -1 ETH`,
+      `/withdraw ${recipient} +1 ETH`,
+      `/withdraw ${recipient} .1 ETH`,
+      `/withdraw ${recipient} 1. ETH`,
+      `/withdraw ${recipient} 1e-3 ETH`,
       `/withdraw ${recipient} 1.1234567 USDC`,
       `/withdraw not-an-address 1 ETH`,
     ]) {
@@ -501,6 +584,7 @@ describe("EVM wallet commands", () => {
       signature: "0x12",
     });
     await h.text(`/invite ${gameId} 202`);
+    expect(invite).toHaveBeenCalledWith(gameId, "1", "202");
     expect(h.replies().at(-1)).toContain("Invitation saved for five minutes");
     expect(h.store.invitation(gameId, "202")).toEqual({
       body: JSON.stringify({ deadline: "1300", signature: "0x12" }),
@@ -509,6 +593,29 @@ describe("EVM wallet commands", () => {
     await h.text("/invite nope");
     expect(h.replies().at(-1)).toContain("Only the creator can invite");
     invite.mockRestore();
+  });
+
+  test.each([
+    ["extra prefix", `extra${gameId}`, "202"],
+    ["extra suffix", `${gameId}a`, "202"],
+    ["non-hex digits", `0x${"g".repeat(64)}`, "202"],
+    ["a short ID", `0x${"a".repeat(63)}`, "202"],
+    ["missing player", gameId, ""],
+  ] as const)("does not call the invitation service with %s", async (_label, game, player) => {
+    useEvm();
+    const invite = spyOn(h.runtime.service, "invite").mockResolvedValue({
+      deadline: "1300",
+      signature: "0x12",
+    });
+    try {
+      await h.text(`/invite ${game} ${player}`);
+      expect(invite).not.toHaveBeenCalled();
+      expect(h.replies().at(-1)).toBe(
+        "Only the creator can invite a Telegram ID to an open private game. Use /invite GAME_ID TELEGRAM_ID.",
+      );
+    } finally {
+      invite.mockRestore();
+    }
   });
 });
 
@@ -582,7 +689,10 @@ describe("EVM game commands", () => {
         from: { id: 5150, is_bot: false, first_name: "Ana" },
       },
     });
-    expect(JSON.parse(h.store.pending()[0]!.body)).toMatchObject({ gameType: 1, maxPlayers: 5 });
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({
+      gameType: 1,
+      maxPlayers: 5,
+    });
   });
 
   test("a wallet with a pending transaction cannot start another game", async () => {
@@ -594,11 +704,18 @@ describe("EVM game commands", () => {
     );
   });
 
-  test("USD amounts are refused on EVM tokens", async () => {
-    useEvm();
-    await h.text("/cf $5 TEST");
-    expect(h.replies().at(-1)).toContain("USD pricing is unavailable");
-  });
+  test.each(["/cf $5 TEST", "/cf 5 TEST UsD", "/ga 5 uSd TEST 2"])(
+    "refuses EVM USD pricing in %s before looking up the balance",
+    async (command) => {
+      useEvm();
+      await h.text(command);
+      expect(h.replies()).toEqual([
+        "USD pricing is unavailable for this token on this network. Enter the amount in token units.",
+      ]);
+      expect(h.readContract).not.toHaveBeenCalled();
+      expect(h.store.pending()).toEqual([]);
+    },
+  );
 
   test("insufficient balances stop game creation", async () => {
     useEvm();
@@ -607,17 +724,155 @@ describe("EVM game commands", () => {
     expect(h.replies().at(-1)).toContain("Insufficient TEST");
   });
 
+  test("the setup can retry creation when its balance reaches the exact stake", async () => {
+    const account = h.runtime.service.account("1").address;
+    h.balances.set(account, 0n);
+    const button = (label: string): string => {
+      const menu = h.calls.findLast(
+        (call) => call.method === "editMessageText" && call.payload.reply_markup,
+      );
+      const data: unknown = menu?.payload.reply_markup.inline_keyboard
+        .flat()
+        .find((entry: { text: string }) => entry.text === label)?.callback_data;
+      if (typeof data !== "string") throw new Error(`Missing setup button ${label}`);
+      return data;
+    };
+    await h.text("/ecf TEST");
+    await h.click(button("0.000000000000000001"));
+    await h.click(button("👥 2"));
+    const create = button("✅ Create Game");
+
+    await h.click(create);
+    expect(h.answers().at(-1)).toBe(
+      "Unable to continue. Check the amount, players and wallet balance.",
+    );
+    expect(h.store.pending()).toEqual([]);
+
+    h.balances.set(account, 1n);
+    await h.click(create);
+    expect(h.store.pending()).toHaveLength(1);
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({
+      token: tokenAddress,
+      amount: "1",
+      maxPlayers: 2,
+    });
+  });
+
+  test.each([
+    ["unknown token", "/egiveaway 1 TKN"],
+    ["unknown token with a USD amount", "/egiveaway $1 TKN"],
+    ["too many players", "/egiveaway 1 TEST 101"],
+  ] as const)("gives the giveaway usage and creates nothing for %s", async (_case, text) => {
+    await h.text(text);
+    expect(h.replies()).toEqual([
+      "Use /ga AMOUNT [TOKEN] [PLAYERS] [private]. Check the token minimum and your wallet balance.",
+    ]);
+    expect(h.store.pending()).toEqual([]);
+    expect(h.readContract).not.toHaveBeenCalled();
+  });
+
+  test.each(["/egiveaway", "/egiveaway TEST"])(
+    "the exact EVM command %s opens setup without reading a balance",
+    async (command) => {
+      await h.text(command);
+
+      const menu = h.calls.find((call) => call.method === "editMessageText");
+      expect(menu?.payload.text).toContain("Token: <b>TEST</b> (Anvil)");
+      expect(h.store.pending()).toEqual([]);
+      expect(h.readContract).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(["", " TEST"])(
+    "a direct EVM amount with token suffix %p keeps the first raw unit and player index",
+    async (tokenSuffix) => {
+      const amount = "0.000000000000000001";
+      const account = h.runtime.service.account("1").address;
+      h.balances.set(account, 1n);
+      const createdAt = 1_700_000_000_001;
+      const clock = spyOn(Date, "now").mockReturnValue(createdAt);
+      try {
+        await h.text(`/egiveaway ${amount}${tokenSuffix} 1 public`);
+      } finally {
+        clock.mockRestore();
+      }
+
+      const actions = h.store.pending();
+      expect(actions).toHaveLength(1);
+      const [pending] = actions;
+      if (!pending) throw new Error("Expected a single queued giveaway");
+      expect(JSON.parse(pending.body)).toEqual({
+        token: tokenAddress,
+        amount: "1",
+        gameType: 1,
+        createdAt,
+        minPlayers: 1,
+        maxPlayers: 1,
+        isPrivate: false,
+        timeout: 3_600,
+      });
+      expect(h.replies()).toEqual(["⏳ Creating game…"]);
+    },
+  );
+
+  test.each(["0", "-1", "1e2"])(
+    "the direct EVM route refuses amount %s before reading a balance",
+    async (amount) => {
+      await h.text(`/egiveaway ${amount} TEST 1`);
+
+      expect(h.replies()).toEqual([
+        "Use /ga AMOUNT [TOKEN] [PLAYERS] [private]. Check the token minimum and your wallet balance.",
+      ]);
+      expect(h.store.pending()).toEqual([]);
+      expect(h.readContract).not.toHaveBeenCalled();
+    },
+  );
+
   test("giveaways record players, visibility and the chat default token", async () => {
     useEvm();
     h.store.setToken("1", usdcAddress);
     await h.text("/ga 2 5 public");
-    const body = JSON.parse(h.store.pending()[0]!.body);
+    const body = JSON.parse(itemAt(h.store.pending(), 0).body);
     expect(body).toMatchObject({
       token: usdcAddress,
       amount: "2000000",
       gameType: 1,
       maxPlayers: 5,
       isPrivate: false,
+    });
+  });
+
+  test("a coinflip without a token reads the player count right after the amount", async () => {
+    useEvm();
+    h.store.setToken("1", usdcAddress);
+    await h.text("/cf 2 7");
+    const body = JSON.parse(itemAt(h.store.pending(), 0).body);
+    expect(body).toMatchObject({ token: usdcAddress, gameType: 0, maxPlayers: 7 });
+  });
+
+  test("accepts two-digit giveaway limits while an unrelated wallet is busy", async () => {
+    useEvm();
+    h.store.add({
+      id: "another-wallet",
+      user: "2",
+      chat: 2,
+      message: 56,
+      kind: "join",
+      body: "{}",
+      phase: "new",
+      raw: null,
+      hash: null,
+    });
+    await h.text(`/ga 2\t${usdcAddress} 12 private`);
+    const action = h.store.pending().find(({ user }) => user === "1");
+    if (!action) throw new Error("Expected a giveaway to be queued for the requesting wallet");
+    expect(JSON.parse(action.body)).toMatchObject({
+      token: usdcAddress,
+      amount: "2000000",
+      gameType: 1,
+      maxPlayers: 12,
+      isPrivate: true,
+      timeout: 3_600,
     });
   });
 
@@ -631,7 +886,8 @@ describe("EVM game commands", () => {
 });
 
 describe("EVM game buttons", () => {
-  const openGame = (overrides: Record<string, unknown> = {}) => ({
+  type Game = Awaited<ReturnType<Harness["runtime"]["service"]["game"]>>;
+  const openGame = (overrides: Partial<Game> = {}): Game => ({
     creator: h.runtime.service.account("2").address,
     token: tokenAddress,
     gameType: 0,
@@ -641,13 +897,15 @@ describe("EVM game buttons", () => {
     totalAmount: 10n,
     minPlayers: 2,
     maxPlayers: 2,
-    expiresAt: 5_000n,
+    expiresAt: 5_000,
+    lastEntryBlock: 1,
+    commitment: gameId,
     participants: [h.runtime.service.account("2").address],
     ...overrides,
   });
 
   test("joining an open game queues a join", async () => {
-    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame() as any);
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame());
     await h.click(gameCallback("j", gameId), { chat: "group" });
     expect(h.answers().at(-1)).toBeUndefined();
     expect(h.store.pending()[0]).toMatchObject({ kind: "join", chat: -100 });
@@ -655,15 +913,13 @@ describe("EVM game buttons", () => {
   });
 
   test("private games require an invitation", async () => {
-    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
-      openGame({ isPrivate: true }) as any,
-    );
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame({ isPrivate: true }));
     await h.click(gameCallback("j", gameId));
     expect(h.answers().at(-1)).toContain("Action unavailable");
 
     h.store.invite(gameId, "1", JSON.stringify({ deadline: "1300", signature: "0x12" }));
     await h.click(gameCallback("j", gameId));
-    expect(JSON.parse(h.store.pending()[0]!.body).invitation).toEqual({
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body).invitation).toEqual({
       deadline: "1300",
       signature: "0x12",
     });
@@ -671,7 +927,7 @@ describe("EVM game buttons", () => {
   });
 
   test("unavailable actions and malformed callbacks are refused", async () => {
-    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame() as any);
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame());
     await h.click(gameCallback("r", gameId));
     expect(h.answers().at(-1)).toContain("Action unavailable");
     await h.click(gameCallback("z", gameId));
@@ -686,10 +942,62 @@ describe("EVM game buttons", () => {
     const creator = h.runtime.service.account("1").address;
     const player = h.runtime.service.account("3").address;
     const game = spyOn(h.runtime.service, "game").mockResolvedValue(
-      openGame({ creator, participants: [player], expiresAt: 0n }) as any,
+      openGame({ creator, participants: [player], expiresAt: 0 }),
     );
     await h.click(gameCallback("c", gameId));
     expect(h.store.pending()[0]).toMatchObject({ kind: "close" });
+    game.mockRestore();
+  });
+
+  test("a timed-out participant queues a refund, not a close", async () => {
+    const participant = h.runtime.service.account("1").address;
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
+      openGame({ participants: [participant], expiresAt: 1_000 }),
+    );
+
+    await h.click(gameCallback("r", gameId), { chat: "group", message: 91 });
+
+    expect(h.answers()).toEqual([undefined]);
+    expect(h.store.pending()).toHaveLength(1);
+    expect(h.store.pending()[0]).toMatchObject({ kind: "refund", chat: -100, message: 91 });
+    expect(JSON.parse(itemAt(h.store.pending(), 0).body)).toMatchObject({ game: gameId });
+    game.mockRestore();
+  });
+
+  test("coinflip cleanup does not let the creator join or refund someone else's ticket", async () => {
+    const creator = h.runtime.service.account("1").address;
+    const player = h.runtime.service.account("3").address;
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
+      openGame({ creator, participants: [player], expiresAt: 1_000 }),
+    );
+
+    await h.click(gameCallback("j", gameId));
+    await h.click(gameCallback("r", gameId));
+
+    expect(h.answers()).toEqual([
+      "Action unavailable. Check your wallet, invitation or pending transaction.",
+      "Action unavailable. Check your wallet, invitation or pending transaction.",
+    ]);
+    expect(h.store.pending()).toEqual([]);
+    game.mockRestore();
+  });
+
+  test.each([
+    ["from a non-creator", 2, 1_000, [3]],
+    ["before the refund buffer", 1, 500, [3, 4]],
+  ] as const)("refuses a close %s", async (_case, creatorId, expiresAt, playerIds) => {
+    const creator = h.runtime.service.account(String(creatorId)).address;
+    const participants = playerIds.map((id) => h.runtime.service.account(String(id)).address);
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
+      openGame({ creator, participants, expiresAt }),
+    );
+
+    await h.click(gameCallback("c", gameId));
+
+    expect(h.answers()).toEqual([
+      "Action unavailable. Check your wallet, invitation or pending transaction.",
+    ]);
+    expect(h.store.pending()).toEqual([]);
     game.mockRestore();
   });
 });
@@ -716,7 +1024,7 @@ describe("EVM refresh loop", () => {
     expect((step.mock.calls[0] as any[])[0].id).toBe("timer");
   });
 
-  const addAction = (overrides: Record<string, unknown>) =>
+  const addAction = (overrides: Partial<EvmAction>) =>
     h.store.add({
       id: crypto.randomUUID(),
       user: "1",
@@ -728,7 +1036,7 @@ describe("EVM refresh loop", () => {
       raw: null,
       hash: null,
       ...overrides,
-    } as any);
+    });
 
   test("stale unsigned actions fail and every outcome is announced once", async () => {
     const step = spyOn(h.runtime.service, "step").mockRejectedValue(new Error("rpc"));
@@ -737,19 +1045,73 @@ describe("EVM refresh loop", () => {
     addAction({ id: "create", user: "3", kind: "create", phase: "failed" });
     addAction({ id: "withdraw-done", user: "4", kind: "withdraw", phase: "done", hash: "0xab" });
     addAction({ id: "withdraw-failed", user: "5", kind: "withdraw", phase: "failed" });
+    addAction({ id: "join-done", user: "6", kind: "join", phase: "done" });
+    addAction({ id: "create-done", user: "7", kind: "create", phase: "done" });
 
     await h.runtime.refresh();
 
     expect(h.store.action("old")!.phase).toBe("failed");
     expect(h.store.action("fresh")!.phase).toBe("new");
     const edits = h.calls.filter((c) => c.method === "editMessageText").map((c) => c.payload.text);
-    expect(edits).toContain("Game creation failed. Check your Anvil wallet balance.");
-    expect(edits).toContain("Withdrawal confirmed on Anvil. Transaction: 0xab");
-    expect(edits).toContain("Withdrawal failed. Check your token and ETH balances.");
-    expect(h.replies()).toContain(
+    expect(edits.sort()).toEqual([
+      "Game creation failed. Check your Anvil wallet balance.",
+      "Withdrawal confirmed on Anvil. Transaction: 0xab",
+      "Withdrawal failed. Check your token and ETH balances.",
+    ]);
+    expect(h.replies()).toEqual([
       "Your Anvil join could not complete. Use /balance to check your wallet and try the game button again.",
-    );
+    ]);
     expect(h.store.unnotified()).toHaveLength(0);
+    const telegramCalls = h.calls.length;
+    await h.runtime.refresh();
+    expect(h.calls).toHaveLength(telegramCalls);
+    step.mockRestore();
+  });
+
+  test("failed unsigned actions expire only after two minutes and signed actions stay pending", async () => {
+    const now = 1_700_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    const step = spyOn(h.runtime.service, "step").mockRejectedValue(new Error("RPC offline"));
+    try {
+      addAction({ id: "known-boundary", body: JSON.stringify({ createdAt: now - 120_000 }) });
+      addAction({ id: "expired", user: "2", body: JSON.stringify({ createdAt: now - 120_001 }) });
+      addAction({
+        id: "signed",
+        user: "3",
+        body: JSON.stringify({ createdAt: now - 120_001 }),
+        phase: "transaction",
+        raw: "0x12",
+        hash: "0x34",
+      });
+
+      await h.runtime.refresh();
+
+      expect(h.store.action("known-boundary")).toMatchObject({ phase: "new" });
+      expect(h.store.action("expired")).toMatchObject({ phase: "failed" });
+      expect(h.store.action("signed")).toMatchObject({
+        phase: "transaction",
+        raw: "0x12",
+        hash: "0x34",
+      });
+    } finally {
+      step.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  test("does not run another refresh while one is in flight or after stop", async () => {
+    addAction({ id: "in-flight" });
+    const rpc = Promise.withResolvers<void>();
+    const step = spyOn(h.runtime.service, "step").mockReturnValue(rpc.promise);
+    const first = h.runtime.refresh();
+    const duplicate = h.runtime.refresh();
+    rpc.resolve();
+    await Promise.all([first, duplicate]);
+
+    expect(step).toHaveBeenCalledTimes(1);
+    h.runtime.stop();
+    await h.runtime.refresh();
+    expect(step).toHaveBeenCalledTimes(1);
     step.mockRestore();
   });
 
@@ -767,33 +1129,60 @@ describe("EVM refresh loop", () => {
     expect(h.store.unnotified()).toHaveLength(0);
 
     addAction({ id: "transient", user: "2", phase: "failed" });
+    h.failApi(
+      new GrammyError(
+        "Rate limited",
+        { ok: false, error_code: 429, description: "Too Many Requests" },
+        "sendMessage",
+        {},
+      ),
+    );
+    await h.runtime.refresh();
+    expect(h.store.unnotified().map((row) => row.id)).toEqual(["transient"]);
     h.failApi(new Error("network"));
     await h.runtime.refresh();
     expect(h.store.unnotified().map((row) => row.id)).toEqual(["transient"]);
     h.failApi(undefined);
+    const retryCount = h.replies().length;
+    await h.runtime.refresh();
+    expect(h.replies()).toHaveLength(retryCount + 1);
+    expect(h.store.unnotified()).toHaveLength(0);
   });
 
   test("game messages are rendered, deferred when unchanged and show winners", async () => {
     h.store.message({ game: gameId, chat: 1, message: 9, body: "", creator: "1" });
     const player = h.runtime.service.account("2").address;
+    const players = Array.from(
+      { length: 12 },
+      (_, index): Address => `0x${(index + 1).toString(16).padStart(40, "0")}`,
+    );
     const game = spyOn(h.runtime.service, "game").mockResolvedValue({
       creator: player,
       token: tokenAddress,
       gameType: 0,
       status: 1,
       ticketAmount: 10n ** 18n,
-      totalAmount: 10n ** 18n,
+      totalAmount: 3n * 10n ** 18n,
       minPlayers: 2,
-      maxPlayers: 2,
-      participants: [player],
+      maxPlayers: 20,
+      participants: players,
     } as any);
 
     await h.runtime.refresh();
     const open = h.calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(open.payload.text.split("\n")[0]).toBe("<b>🪙 Coinflip 🔎 • 1 TEST</b>");
+    expect(open.payload.text).toContain(`Creator: ${player} • 12/20 players`);
     expect(open.payload.text).toContain("Network: Anvil");
+    expect(open.payload.text).toContain("Prize pool: 3 TEST");
     expect(open.payload.text).toContain(`Game: ${gameId}`);
+    expect(open.payload.text.split("\n").filter((line: Address) => players.includes(line))).toEqual(
+      players.slice(0, 10),
+    );
     const buttons = open.payload.reply_markup.inline_keyboard.flat().map((b: any) => b.text);
     expect(buttons).toEqual(["View game", "Join", "Refund", "Close"]);
+    expect(open.payload.reply_markup.inline_keyboard[0][0].url).toBe(
+      `http://localhost/en/play/games/${gameId}?chainId=31337&deployment=${address}`,
+    );
 
     // Unchanged text is deferred instead of edited again.
     const editsBefore = h.calls.filter((c) => c.method === "editMessageText").length;
@@ -820,9 +1209,18 @@ describe("EVM refresh loop", () => {
     h.store.db.query("UPDATE game_messages SET next_check=0").run();
     await h.runtime.refresh();
     const completed = h.calls.filter((c) => c.method === "editMessageText").at(-1)!;
+    expect(completed.payload.text.split("\n")[0]).toBe("<b>🎁 Giveaway 🔎 • 2 TEST</b>");
     expect(completed.payload.text).toContain("Status: Completed");
     expect(completed.payload.text).toContain(`Winner: ${player}`);
     expect(completed.payload.text).toContain("Prize: 2 TEST");
+    expect(completed.payload.reply_markup.inline_keyboard).toEqual([
+      [
+        {
+          text: "View game",
+          url: `http://localhost/en/play/games/${gameId}?chainId=31337&deployment=${address}`,
+        },
+      ],
+    ]);
     oracle.mockRestore();
 
     game.mockResolvedValue({
@@ -842,6 +1240,121 @@ describe("EVM refresh loop", () => {
     await h.runtime.refresh();
     expect(h.store.messages()).toHaveLength(0);
     game.mockRestore();
+  });
+
+  test.each([
+    { label: "open", status: 1, withPrize: false, delay: 2_000, followUp: false },
+    {
+      label: "completed without a result",
+      status: 2,
+      withPrize: false,
+      delay: 2_000,
+      followUp: true,
+    },
+    {
+      label: "completed with a result",
+      status: 2,
+      withPrize: true,
+      delay: 3_600_000,
+      followUp: true,
+    },
+    { label: "closed", status: 3, withPrize: false, delay: 3_600_000, followUp: false },
+  ])(
+    "defers the unchanged $label game until its next check",
+    async ({ status, withPrize, delay, followUp }) => {
+      const start = 1_800_000_000_000;
+      const clock = spyOn(Date, "now").mockReturnValue(start);
+      const player = h.runtime.service.account("2").address;
+      const onChainGame = {
+        creator: player,
+        token: tokenAddress,
+        gameType: 1,
+        status,
+        ticketAmount: 0n,
+        totalAmount: 2n * 10n ** 18n,
+        minPlayers: 1,
+        maxPlayers: 5,
+        participants: [player],
+      } as unknown as Awaited<ReturnType<typeof h.runtime.service.game>>;
+      const game = spyOn(h.runtime.service, "game").mockResolvedValue(onChainGame);
+      const oracle = spyOn(h.runtime.service, "oracle").mockResolvedValue({
+        events: withPrize
+          ? [{ event: { kind: "completed", winner: player, prize: "2000000000000000000" } }]
+          : [{ event: { kind: "joined" } }],
+      });
+      try {
+        h.store.message({ game: gameId, chat: -100, message: 9, body: "", creator: "1" });
+        await h.runtime.refresh();
+        await h.runtime.refresh();
+        const edits = h.calls.filter((call) => call.method === "editMessageText");
+        expect(edits).toHaveLength(1);
+        expect(edits[0]?.payload).toMatchObject({
+          chat_id: -100,
+          message_id: 9,
+          parse_mode: "HTML",
+        });
+        if (status === 2) expect(edits[0]?.payload.text).toContain("Status: Completed");
+        if (status === 3) expect(edits[0]?.payload.text).toContain("Status: Closed");
+        if (withPrize) expect(edits[0]?.payload.text).toContain(`Winner: ${player}\nPrize: 2 TEST`);
+        else expect(edits[0]?.payload.text).not.toContain("Winner:");
+        expect(oracle.mock.calls).toEqual(
+          followUp ? [[`/evm/games/${gameId}`], [`/evm/games/${gameId}`]] : [],
+        );
+
+        clock.mockReturnValue(start + delay - 1);
+        expect(h.store.messages()).toEqual([]);
+        clock.mockReturnValue(start + delay);
+        expect(h.store.messages()).toEqual([
+          expect.objectContaining({ game: gameId, chat: -100, message: 9 }),
+        ]);
+      } finally {
+        oracle.mockRestore();
+        game.mockRestore();
+        clock.mockRestore();
+      }
+    },
+  );
+
+  test("retries a game card exactly thirty seconds after a failed edit", async () => {
+    const start = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const player = h.runtime.service.account("2").address;
+    const onChainGame = {
+      creator: player,
+      token: tokenAddress,
+      gameType: 0,
+      status: 1,
+      ticketAmount: 10n ** 18n,
+      totalAmount: 2n * 10n ** 18n,
+      minPlayers: 2,
+      maxPlayers: 4,
+      participants: [player],
+    } as unknown as Awaited<ReturnType<typeof h.runtime.service.game>>;
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(onChainGame);
+    try {
+      h.store.message({ game: gameId, chat: -100, message: 9, body: "old card", creator: "1" });
+      h.failApi(new Error("Telegram offline"));
+      await h.runtime.refresh();
+      h.failApi();
+
+      clock.mockReturnValue(start + 29_999);
+      await h.runtime.refresh();
+      expect(game).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(start + 30_000);
+      expect(h.store.messages()).toEqual([expect.objectContaining({ body: "old card" })]);
+      await h.runtime.refresh();
+
+      const edits = h.calls.filter((call) => call.method === "editMessageText");
+      expect(edits).toHaveLength(2);
+      expect(edits[1]?.payload.text).toBe(edits[0]?.payload.text);
+      expect(h.store.messages()).toEqual([
+        expect.objectContaining({ body: edits[1]?.payload.text }),
+      ]);
+    } finally {
+      h.failApi();
+      game.mockRestore();
+      clock.mockRestore();
+    }
   });
 
   test("an unavailable oracle is logged once per minute", async () => {

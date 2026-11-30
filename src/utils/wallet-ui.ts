@@ -419,9 +419,7 @@ export const showCustomAmountPrompt = async <State extends InputSessionState>({
   appendSection(lines, instructions);
 
   if (examples && examples.length > 0) {
-    if (lines.length > 0) {
-      lines.push("");
-    }
+    lines.push("");
     if (examplesHeading) {
       lines.push(examplesHeading);
     }
@@ -628,18 +626,16 @@ export const buildQuickAmountRows = (
   buttons: QuickAmountKeyboardButton[],
   columns = 2,
 ): QuickAmountKeyboardButton[][] => {
-  if (!Number.isFinite(columns) || columns <= 0) {
-    return [];
-  }
-
+  if (!Number.isFinite(columns)) return [];
   const normalizedColumns = Math.trunc(columns);
+  if (normalizedColumns < 1) return [];
+
   const rows: QuickAmountKeyboardButton[][] = [];
 
-  for (let i = 0; i < buttons.length; i += normalizedColumns) {
-    const row = buttons.slice(i, i + normalizedColumns);
-    if (row.length > 0) {
-      rows.push(row);
-    }
+  for (const offset of buttons.keys()) {
+    if (offset % normalizedColumns !== 0) continue;
+    // offset is below buttons.length and normalizedColumns is at least 1, so the row is never empty.
+    rows.push(buttons.slice(offset, offset + normalizedColumns));
   }
 
   return rows;
@@ -836,9 +832,12 @@ const buildWrapKeyboard = (
 
 const trimTrailingEmptyRows = (keyboard: InlineKeyboard): InlineKeyboard => {
   const rows = keyboard.inline_keyboard;
-  while (rows.length > 0 && (rows[rows.length - 1]?.length ?? 0) === 0) {
-    rows.pop();
-  }
+  let lastButtonRow = -1;
+  // forEach skips holes, so every row it gives is an array.
+  rows.forEach((row, index) => {
+    if (row.length !== 0) lastButtonRow = index;
+  });
+  rows.splice(lastButtonRow + 1);
   return keyboard;
 };
 

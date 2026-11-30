@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import BN from "bn.js";
 import { PublicKey } from "#solana";
 import { FinanceLedgerService } from "../src/services/finance-ledger";
 import { EVENT_DISCRIMINATORS } from "@timbagame/protocol/contracts/events";
@@ -141,6 +142,7 @@ const serviceFor = (
     referralReader?: any;
     resolveGameMint?: (game: string) => string | null;
     batchSize?: number;
+    sleep?: (milliseconds: number) => Promise<void>;
     gameTokens?: unknown[] | (() => Promise<unknown[]>);
   } = {},
 ) =>
@@ -163,6 +165,7 @@ const serviceFor = (
     {
       batchSize: options.batchSize ?? 5,
       requestDelayMs: 0,
+      sleep: options.sleep,
       now: () => 999_000,
       resolveGameMint: options.resolveGameMint,
     },
@@ -247,6 +250,51 @@ describe("program finance events", () => {
     });
   });
 
+  test.each([
+    ["preTokenBalances", "postTokenBalances"],
+    ["postTokenBalances", "preTokenBalances"],
+  ] as const)(
+    "infers a mint from %s alone and uses wall time when both block times are missing",
+    async (balanceSide, absentSide) => {
+      const history = createHistory(programSource);
+      const { meta, ...transaction } = programTransaction([gameCompleted(5n, 0n)], {
+        blockTime: null,
+      });
+      const clock = spyOn(Date, "now").mockReturnValue(1_800_000_000_321);
+      try {
+        const ledgerTransaction = {
+          ...transaction,
+          meta: {
+            ...meta,
+            [absentSide]: undefined,
+            [balanceSide]: [
+              { accountIndex: 1, mint: "", uiTokenAmount: { amount: "0" } },
+              { accountIndex: 2, mint: MINT.toBase58(), uiTokenAmount: { amount: "5" } },
+            ],
+          },
+        };
+        await serviceFor(history, singleTransaction(ledgerTransaction, null)).backfillNextBatch(0);
+        expect(history.events).toEqual([
+          {
+            eventId: `program:sig-1:game:${GAME.toBase58()}`,
+            source: "program",
+            category: "game_fee",
+            kind: "earned",
+            signature: "sig-1",
+            account: GAME.toBase58(),
+            mint: MINT.toBase58(),
+            amountRaw: "5",
+            networkFeeLamports: null,
+            timestamp: 1_800_000_000_000,
+            slot: 7,
+          },
+        ]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
   test("skips a completed game whose mint cannot be determined", async () => {
     const history = createHistory(programSource);
     const transaction = programTransaction([gameCompleted(5n, 1n)], {
@@ -298,6 +346,121 @@ describe("program finance events", () => {
     expect(history.advances).toEqual([
       [programSource.sourceKey, "sig-1", false, 1],
       [programSource.sourceKey, "sig-1", true, 0],
+    ]);
+  });
+});
+
+describe("Jupiter finance events", () => {
+  const address = REFERRAL_TOKEN.toBase58();
+  const source: Source = {
+    ...programSource,
+    sourceKey: `jupiter:${address}`,
+    sourceType: "jupiter",
+    address,
+  };
+  const balance = (amount: string) => ({
+    accountIndex: 1,
+    mint: MINT.toBase58(),
+    uiTokenAmount: { amount },
+  });
+
+  test.each([
+    [
+      "earnings use the transaction timestamp",
+      "100",
+      "125",
+      PAYER,
+      200,
+      150,
+      "earned",
+      "25",
+      null,
+      200_000,
+    ],
+    [
+      "a claim uses the signature timestamp and fee of the configured payer",
+      "125",
+      "100",
+      PAYER,
+      null,
+      150,
+      "claimed",
+      "25",
+      "5",
+      150_000,
+    ],
+    [
+      "a claim can use the clock but not another payer's fee",
+      "25",
+      "0",
+      PLAYER,
+      null,
+      null,
+      "claimed",
+      "25",
+      null,
+      999_000,
+    ],
+  ] as const)(
+    "records %s",
+    async (
+      _label,
+      pre,
+      post,
+      payer,
+      blockTime,
+      signatureTime,
+      kind,
+      amountRaw,
+      networkFeeLamports,
+      timestamp,
+    ) => {
+      const history = createHistory(source);
+      const transaction = {
+        blockTime,
+        transaction: { message: { staticAccountKeys: [payer] } },
+        meta: {
+          err: null,
+          fee: 5,
+          loadedAddresses: { writable: [REFERRAL_TOKEN], readonly: [] },
+          preTokenBalances: [balance(pre)],
+          postTokenBalances: [balance(post)],
+        },
+      };
+      await serviceFor(history, singleTransaction(transaction, signatureTime), {
+        payer: PAYER,
+      }).backfillNextBatch(0);
+
+      expect(history.events).toEqual([
+        {
+          eventId: `jupiter:sig-1:${address}:${kind}`,
+          source: "jupiter",
+          category: "swap_fee",
+          kind,
+          signature: "sig-1",
+          account: address,
+          mint: MINT.toBase58(),
+          amountRaw,
+          networkFeeLamports,
+          timestamp,
+          slot: 7,
+        },
+      ]);
+    },
+  );
+
+  test("advances the cursor without recording a fee when the balance did not change", async () => {
+    const history = createHistory(source);
+    const transaction = {
+      transaction: { message: { staticAccountKeys: [PAYER, REFERRAL_TOKEN] } },
+      meta: { err: null, preTokenBalances: [balance("20")], postTokenBalances: [balance("20")] },
+    };
+    await serviceFor(history, singleTransaction(transaction)).backfillNextBatch(0);
+
+    expect(history.events).toEqual([]);
+    expect(history.advances).toEqual([
+      [source.sourceKey, "sig-1", false, 1],
+      [source.sourceKey, "sig-1", true, 0],
     ]);
   });
 });
@@ -381,30 +544,65 @@ describe("backfill source handling", () => {
     expect(history.errors).toEqual(["Error: 429"]);
   });
 
-  test("a source with no more signatures is completed", async () => {
-    const history = createHistory({ ...programSource, beforeSignature: "cursor" });
+  test.each([
+    [0, 0, false],
+    [3, 2, false],
+    [3, 3, true],
+  ] as const)(
+    "an empty page keeps the cursor and reports progress with %i sources and %i complete",
+    async (total, completed, complete) => {
+      const history = createHistory(
+        { ...programSource, beforeSignature: "cursor" },
+        {
+          total,
+          completed,
+        },
+      );
+      const result = await serviceFor(history, {
+        getSignaturesForAddress: async () => [],
+        getTransaction: async () => {
+          throw new Error("An empty page has no transaction to load");
+        },
+      }).backfillNextBatch(0);
 
-    const result = await serviceFor(history, {
-      getSignaturesForAddress: async () => [],
-    }).backfillNextBatch(0);
-
-    expect(result.processedTransactions).toBe(0);
-    expect(history.advances).toEqual([[programSource.sourceKey, "cursor", true, 0]]);
-  });
+      expect(result).toEqual({
+        complete,
+        processedTransactions: 0,
+        progress: {
+          totalSources: total,
+          completedSources: completed,
+          processedTransactions: 0,
+          lastError: null,
+        },
+      });
+      expect(history.advances).toEqual([[programSource.sourceKey, "cursor", true, 0]]);
+    },
+  );
 
   test("stops at signatures older than the backfill start", async () => {
     const history = createHistory({ ...programSource, startTimeMs: 100_000 });
+    const loadedSignatures: string[] = [];
+    const delays: number[] = [];
     const connection = {
       getSignaturesForAddress: async () => [
         { signature: "new", blockTime: 150, slot: 2 },
         { signature: "old", blockTime: 50, slot: 1 },
       ],
-      getTransaction: async () => programTransaction([]),
+      getTransaction: async (signature: string) => {
+        loadedSignatures.push(signature);
+        return programTransaction([]);
+      },
     };
 
-    const result = await serviceFor(history, connection).backfillNextBatch(0);
+    const result = await serviceFor(history, connection, {
+      sleep: async (milliseconds) => {
+        delays.push(milliseconds);
+      },
+    }).backfillNextBatch(0);
 
     expect(result.processedTransactions).toBe(1);
+    expect(loadedSignatures).toEqual(["new"]);
+    expect(delays).toEqual([]);
     expect(history.advances).toEqual([
       [programSource.sourceKey, "new", false, 1],
       [programSource.sourceKey, "new", true, 0],
@@ -445,8 +643,10 @@ describe("finance snapshot", () => {
     const snapshot = await serviceFor(history, connection, {
       referralReader,
       gameTokens: [
-        { account: { tokenMint: MINT, feeAmount: { toString: () => "12" } } },
-        { account: { tokenMint: PLAYER, feeAmount: 0 } },
+        { account: { tokenMint: MINT, feeAmount: new BN("9007199254740993") } },
+        { account: { tokenMint: PLAYER, feeAmount: new BN(0) } },
+        { account: { tokenMint: PAYER, feeAmount: new BN(-1) } },
+        { account: { tokenMint: GAME, feeAmount: "not-an-integer" } },
       ],
     }).getSnapshot();
 
@@ -456,7 +656,9 @@ describe("finance snapshot", () => {
       { mint: GAME.toBase58(), amountRaw: 9n },
     ]);
     expect(snapshot.gameClaimable).toEqual(
-      contractCapabilities.gameTokenAccount ? [{ mint: MINT.toBase58(), amountRaw: 12n }] : [],
+      contractCapabilities.gameTokenAccount
+        ? [{ mint: MINT.toBase58(), amountRaw: 9_007_199_254_740_993n }]
+        : [],
     );
   });
 
@@ -472,6 +674,51 @@ describe("finance snapshot", () => {
 
     expect(snapshot.coverage).toBe("partial");
     expect(snapshot.swapClaimable).toEqual([{ mint: MINT.toBase58(), amountRaw: 25n }]);
+  });
+
+  test("uses listed legacy and Token-2022 balances without fetching the same account again", async () => {
+    __test_setReferralConfig({
+      referralAccount: REFERRAL.toBase58(),
+      buildFeeAccount: BUILD_FEE.toBase58(),
+    });
+    const history = createHistory(null, { total: 2, completed: 2 });
+    const requestedAccounts: string[] = [];
+    const directlyFetched: string[] = [];
+    const snapshot = await serviceFor(
+      history,
+      {
+        getParsedAccountInfo: async (account: PublicKey) => {
+          directlyFetched.push(account.toBase58());
+          return { value: null };
+        },
+      },
+      {
+        referralReader: {
+          getReferralTokenAccountsV2: async (referral: string) => {
+            requestedAccounts.push(referral);
+            return {
+              tokenAccounts: [
+                { pubkey: REFERRAL_TOKEN, account: { mint: MINT, amount: 25n } },
+                { pubkey: PLAYER, account: { mint: PLAYER, amount: 0n } },
+              ],
+              token2022Accounts: [
+                { pubkey: BUILD_FEE, account: { mint: GAME, amount: 9_007_199_254_740_993n } },
+              ],
+            };
+          },
+        },
+      },
+    ).getSnapshot();
+
+    expect(requestedAccounts).toEqual([REFERRAL.toBase58()]);
+    expect(directlyFetched).toEqual([]);
+    expect(snapshot).toMatchObject({
+      coverage: "complete",
+      swapClaimable: [
+        { mint: MINT.toBase58(), amountRaw: 25n },
+        { mint: GAME.toBase58(), amountRaw: 9_007_199_254_740_993n },
+      ],
+    });
   });
 
   test("falls back to empty balances when claimable lookups fail", async () => {

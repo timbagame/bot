@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { GameDatabase } from "../utils/game-database";
 import { formatDuration } from "../utils/format-time";
+import { parseDecimalInteger } from "../utils/arg-parsing";
 
 import {
   DEFAULT_COINFLIP_MAX_PLAYERS,
@@ -229,7 +230,6 @@ const ensureAdmin = async (ctx: Context, deps: ChatDefaultsModuleDeps) => {
 };
 
 const checkCallbackAdmin = async (ctx: Context, deps: ChatDefaultsModuleDeps): Promise<boolean> => {
-  if (!ctx.chat) return false;
   const isAdmin = await ensureAdmin(ctx, deps);
   if (!isAdmin) {
     await safeAnswerCallbackQuery(ctx, "Only admins can change chat defaults");
@@ -519,9 +519,10 @@ const handlePlayersUpdate = async (
     return;
   }
 
-  const parsed = Number.parseInt(input.trim(), 10);
+  const parsed = parseDecimalInteger(input);
+  // clampChatPlayers returns null for a null candidate.
   const clamped = clampChatPlayers(parsed, target, maxLimit);
-  if (clamped === null || Number.isNaN(parsed)) {
+  if (clamped === null) {
     await deps.replyErrorToMessage(
       ctx,
       `❌ Invalid number. Please enter a value between ${minValue}-${maxLimit}.`,
@@ -566,8 +567,8 @@ const handleTimeoutUpdate = async (
     return;
   }
 
-  const parsed = Number.parseInt(input.trim(), 10);
-  if (!Number.isFinite(parsed)) {
+  const parsed = parseDecimalInteger(input);
+  if (parsed === null) {
     await deps.replyErrorToMessage(ctx, "❌ Please enter a valid number of seconds.");
     return;
   }
@@ -689,7 +690,9 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
   };
 
   const handleDefaultCommand = async (ctx: Context, args: string[] = []): Promise<void> => {
-    if (ctx.chat?.type === "private") {
+    const chat = ctx.chat;
+    if (!chat) return;
+    if (chat.type === "private") {
       await deps.replyToMessage(ctx, "🚫 Default tokens can only be set in groups or channels.");
       return;
     }
@@ -709,7 +712,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     }
 
     if (tokenInput.toUpperCase() === "CLEAR" || tokenInput.toUpperCase() === "REMOVE") {
-      deps.getTokenManager().removeChatDefaultToken(ctx.chat!.id);
+      deps.getTokenManager().removeChatDefaultToken(chat.id);
       notifyBuyAlertsChanged(deps);
       await deps.replyToMessage(
         ctx,
@@ -1150,19 +1153,20 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
       const keyboard = new InlineKeyboard().text("← Back", "chat_defaults_cancel");
-      await respondWithMenu(ctx, {
+      const { messageId, chatId } = await respondWithMenu(ctx, {
         text: `Enter a custom rate limit (0-${MAX_JOIN_NOTIFICATIONS_PER_MINUTE} per minute):`,
         keyboard,
       });
 
-      const telegramIdStr = getTelegramIdString(ctx);
-      setInputSession(`${ctx.chat.id}_${ctx.callbackQuery?.message?.message_id}`, {
-        type: "chat_defaults",
-        target: "join_rate_custom",
-        chatId: ctx.chat.id,
-        messageId: ctx.callbackQuery?.message?.message_id,
-        initiatorId: telegramIdStr,
-      });
+      if (messageId != null && chatId != null) {
+        setInputSession(`${chatId}_${messageId}`, {
+          type: "chat_defaults",
+          target: "join_rate_custom",
+          chatId,
+          messageId,
+          initiatorId: getTelegramIdString(ctx),
+        });
+      }
       await safeAnswerCallbackQuery(ctx);
     }),
   );
@@ -1270,8 +1274,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
         return true;
       }
 
-      const rate = parseInt(userMessage.trim(), 10);
-      if (isNaN(rate) || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
+      const rate = parseDecimalInteger(userMessage);
+      if (rate === null || rate < 0 || rate > MAX_JOIN_NOTIFICATIONS_PER_MINUTE) {
         await deps.replyErrorToMessage(
           ctx,
           `❌ Invalid rate. Please enter a number between 0 and ${MAX_JOIN_NOTIFICATIONS_PER_MINUTE}.`,

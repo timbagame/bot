@@ -2,6 +2,7 @@ import { InlineKeyboard, type Bot, type Context, type MiddlewareFn } from "gramm
 import type { NextFunction } from "grammy";
 import { PublicKey } from "#solana";
 import { isMissingAccountError } from "../utils/account-errors";
+import { parseDecimalInteger } from "../utils/arg-parsing";
 
 import {
   DEFAULT_GAME_TIMEOUT,
@@ -44,7 +45,7 @@ import {
   restoreConfirmMessage,
   snapshotConfirmMessage,
 } from "./game-callbacks/confirm-restore";
-import { respondWithMenu } from "../utils/menu-response";
+import { respondWithMenu, type MenuResponseResult } from "../utils/menu-response";
 import {
   getRequiredTelegramIdForContext,
   requireTelegramId,
@@ -116,6 +117,28 @@ export type GameCallbacksModule = {
 
 export const JOIN_PENDING_TOAST = "⏳ Joining…";
 const ALREADY_JOINED_TOAST = "You already joined this game.";
+
+const storeSetupPromptSession = (
+  ctx: Context,
+  creatorContext: CreatorCallbackContext,
+  response: MenuResponseResult,
+  updates: Partial<GameSetupSessionState>,
+): void => {
+  const originalChatId = ctx.chat?.id ?? 0;
+  const originalMessageId = ctx.callbackQuery?.message?.message_id ?? 0;
+  const chatId = response.chatId ?? originalChatId;
+  const messageId = response.messageId ?? originalMessageId;
+  if (chatId === originalChatId && messageId === originalMessageId) {
+    creatorContext.updateSession({ ...updates, chatId, messageId });
+    return;
+  }
+  // The reply middleware identifies a setup by the message the user replies to.
+  creatorContext.updateSession(
+    { ...creatorContext.session, ...updates, chatId, messageId },
+    `${chatId}_${messageId}`,
+  );
+  creatorContext.clearSession();
+};
 
 /**
  * After the "Joining…" toast, a join result can no longer be shown as a toast.
@@ -210,6 +233,35 @@ const shouldSkipGenericGameCallback = (callbackData: string): boolean => {
 export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCallbacksModule => {
   const getGameManager = () => deps.getGameManager();
   const isFromDM = (ctx: Context): boolean => ctx.chat?.type === "private";
+
+  /**
+   * Returns the stored positive balance, or reads the wallet balance in token units.
+   * A failed read is logged and gives 0, so the setup can continue.
+   */
+  const resolveSetupBalance = async (
+    creatorContext: Pick<CreatorCallbackContext, "session" | "tokenContext">,
+    telegramId: bigint,
+  ): Promise<number> => {
+    const { session, tokenContext } = creatorContext;
+    const storedBalance = session?.userBalance ?? 0;
+    if (storedBalance > 0) return storedBalance;
+    try {
+      const tokenBalance = await deps.wallet.getTokenBalance(telegramId, tokenContext.tokenMint);
+      return tokenBalance / Math.pow(10, tokenContext.tokenDecimals);
+    } catch (error) {
+      console.error("Error getting balance:", error);
+      return 0;
+    }
+  };
+
+  /** Returns the stored contract minimum, or the token policy minimum when none is stored. */
+  const resolveSetupMinimum = async (
+    tokenContext: CreatorCallbackContext["tokenContext"],
+  ): Promise<number> =>
+    tokenContext.contractMinimum !== undefined
+      ? tokenContext.contractMinimum
+      : (await deps.getTokenPolicyMinimumAmount(tokenContext.tokenMint, tokenContext.tokenDecimals))
+          .formatted;
 
   const resolveTokenPriceUSDForSetup = async (input: {
     tokenMint: string;
@@ -617,13 +669,32 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       }
 
       const sessionSnapshot = { ...userSession };
-      const restoreSession = (overrides: Partial<GameSetupSessionState> = {}) => {
-        upsertGameSetupSession(sessionKey, {
-          ...sessionSnapshot,
-          ...overrides,
-        });
-      };
       clearGameSetupSession(sessionKey);
+
+      const editOrReply = async (
+        text: string,
+        options: { parse_mode: "HTML"; reply_markup?: InlineKeyboard },
+      ) => {
+        const chatId = userSession.chatId ?? ctx.chat?.id ?? 0;
+        const messageId = userSession.messageId ?? replyToMessageId;
+        try {
+          await ctx.api.editMessageText(chatId, messageId, text, options);
+          return { chatId, messageId };
+        } catch {
+          const sent = await ctx.reply(text, options);
+          return { chatId: sent?.chat?.id ?? chatId, messageId: sent?.message_id ?? messageId };
+        }
+      };
+      const saveAtPrompt = (
+        target: { chatId: number; messageId: number },
+        state: Partial<GameSetupSessionState>,
+      ) => {
+        upsertGameSetupSession(`${target.chatId}_${target.messageId}`, { ...state, ...target });
+      };
+      const retryAtPrompt = async (text: string) => {
+        const target = await editOrReply(text, { parse_mode: "HTML" });
+        saveAtPrompt(target, sessionSnapshot);
+      };
 
       const defaultMetadata = await deps.getDefaultTokenMetadata();
       const tokenTicker = userSession.tokenTicker ?? DEFAULT_TOKEN_TICKER;
@@ -640,7 +711,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       const inputText = ctx.message.text.trim();
 
       if (userSession.waitingFor === "players_input") {
-        const players = Number.parseInt(inputText, 10);
+        const players = parseDecimalInteger(inputText);
         const minPlayers = getMinPlayersFloor(userSession.gameType as "coinflip" | "giveaway");
         const maxPlayers = Math.max(
           minPlayers,
@@ -651,19 +722,10 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           `🔍 Custom players input: "${inputText}" -> ${players} (gameType: ${userSession.gameType}, min: ${minPlayers}, max: ${maxPlayers})`,
         );
 
-        if (Number.isNaN(players) || players < minPlayers || players > maxPlayers) {
-          const errorMessage = `❌ Invalid number of players. Please enter a number between ${minPlayers} and ${maxPlayers}.`;
-          try {
-            await ctx.api.editMessageText(
-              userSession.chatId!,
-              userSession.messageId!,
-              errorMessage,
-              { parse_mode: "HTML" },
-            );
-          } catch (error) {
-            await ctx.reply(errorMessage, { parse_mode: "HTML" });
-          }
-          restoreSession({ waitingFor: "players_input" });
+        if (players === null || players < minPlayers || players > maxPlayers) {
+          await retryAtPrompt(
+            `❌ Invalid number of players. Please enter a number between ${minPlayers} and ${maxPlayers}.`,
+          );
           return;
         }
 
@@ -703,23 +765,11 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           ui: ctx.chat?.type === "private" ? { lockVisibilityToPublic: true } : undefined,
         });
 
-        try {
-          await ctx.api.editMessageText(
-            userSession.chatId!,
-            userSession.messageId!,
-            confirmMessage,
-            confirmMenu.replyMarkup,
-          );
-        } catch (error) {
-          await ctx.reply(confirmMessage, confirmMenu.replyMarkup);
-        }
-
-        upsertGameSetupSession(sessionKey, {
+        const target = await editOrReply(confirmMessage, confirmMenu.replyMarkup);
+        saveAtPrompt(target, {
           waitingFor: "setup",
           gameType: userSession.gameType,
           userBalance: userSession.userBalance,
-          messageId: userSession.messageId,
-          chatId: userSession.chatId,
           amount: userSession.amount,
           players,
           creatorId: userSession.creatorId,
@@ -749,18 +799,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
 
       if (isUsdInput) {
         if (digits > 18 || usdAmount! <= 0) {
-          const errorMessage = "❌ Invalid USD amount. Try something like <code>$10</code>.";
-          try {
-            await ctx.api.editMessageText(
-              userSession.chatId!,
-              userSession.messageId!,
-              errorMessage,
-              { parse_mode: "HTML" },
-            );
-          } catch (error) {
-            await ctx.reply(errorMessage, { parse_mode: "HTML" });
-          }
-          restoreSession({ waitingFor: "amount_input" });
+          await retryAtPrompt("❌ Invalid USD amount. Try something like <code>$10</code>.");
           return;
         }
 
@@ -769,18 +808,9 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
         });
 
         if (tokenPriceUSD == null || !Number.isFinite(tokenPriceUSD) || tokenPriceUSD <= 0) {
-          const errorMessage = `❌ USD pricing unavailable for ${tokenTicker}. Please enter the amount in ${tokenTicker}.`;
-          try {
-            await ctx.api.editMessageText(
-              userSession.chatId!,
-              userSession.messageId!,
-              errorMessage,
-              { parse_mode: "HTML" },
-            );
-          } catch (error) {
-            await ctx.reply(errorMessage, { parse_mode: "HTML" });
-          }
-          restoreSession({ waitingFor: "amount_input" });
+          await retryAtPrompt(
+            `❌ USD pricing unavailable for ${tokenTicker}. Please enter the amount in ${tokenTicker}.`,
+          );
           return;
         }
 
@@ -799,41 +829,17 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       }
 
       if (Number.isNaN(resolvedAmount) || resolvedAmount <= 0) {
-        const errorMessage = "❌ Invalid amount. Please use /coinflip or /giveaway to try again.";
-        try {
-          await ctx.api.editMessageText(userSession.chatId!, userSession.messageId!, errorMessage, {
-            parse_mode: "HTML",
-          });
-        } catch (error) {
-          await ctx.reply(errorMessage, { parse_mode: "HTML" });
-        }
-        restoreSession({ waitingFor: "amount_input" });
+        await retryAtPrompt("❌ Invalid amount. Please use /coinflip or /giveaway to try again.");
         return;
       }
 
       if (resolvedAmount > userSession.userBalance) {
-        const errorMessage = "❌ Amount too high. Please try a lower amount.";
-        try {
-          await ctx.api.editMessageText(userSession.chatId!, userSession.messageId!, errorMessage, {
-            parse_mode: "HTML",
-          });
-        } catch (error) {
-          await ctx.reply(errorMessage, { parse_mode: "HTML" });
-        }
-        restoreSession({ waitingFor: "amount_input" });
+        await retryAtPrompt("❌ Amount too high. Please try a lower amount.");
         return;
       }
 
       if (resolvedAmount < minAllowed) {
-        const errorMessage = `❌ Amount below current minimum of ${minAllowed} ${tokenTicker}.`;
-        try {
-          await ctx.api.editMessageText(userSession.chatId!, userSession.messageId!, errorMessage, {
-            parse_mode: "HTML",
-          });
-        } catch (error) {
-          await ctx.reply(errorMessage, { parse_mode: "HTML" });
-        }
-        restoreSession({ waitingFor: "amount_input" });
+        await retryAtPrompt(`❌ Amount below current minimum of ${minAllowed} ${tokenTicker}.`);
         return;
       }
 
@@ -850,32 +856,18 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
         usdApproximation,
       );
 
-      try {
-        await ctx.api.editMessageText(userSession.chatId!, userSession.messageId!, playerMessage, {
-          parse_mode: "HTML",
-          reply_markup: createPlayerSelectionKeyboard(
-            userSession.gameType,
-            resolvedAmount.toString(),
-            userSession.creatorId,
-          ),
-        });
-      } catch (error) {
-        await ctx.reply(playerMessage, {
-          parse_mode: "HTML",
-          reply_markup: createPlayerSelectionKeyboard(
-            userSession.gameType,
-            resolvedAmount.toString(),
-            userSession.creatorId,
-          ),
-        });
-      }
-
-      upsertGameSetupSession(sessionKey, {
+      const target = await editOrReply(playerMessage, {
+        parse_mode: "HTML",
+        reply_markup: createPlayerSelectionKeyboard(
+          userSession.gameType,
+          resolvedAmount.toString(),
+          userSession.creatorId,
+        ),
+      });
+      saveAtPrompt(target, {
         waitingFor: "setup",
         gameType: userSession.gameType,
         userBalance: userSession.userBalance,
-        messageId: userSession.messageId,
-        chatId: userSession.chatId,
         amount: resolvedAmount.toString(),
         creatorId: userSession.creatorId,
         tokenMint: userSession.tokenMint,
@@ -1778,35 +1770,17 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           resolveCreatorId: (ctx) => ctx.match?.[2],
           failureText: "❌ Only the game creator can modify this setup!",
         },
-        async (ctx, { session, tokenContext, updateSession, creatorId }) => {
+        async (ctx, creatorContext) => {
+          const { session, tokenContext, creatorId } = creatorContext;
           try {
             const gameType = ctx.match![1] as "coinflip" | "giveaway";
             // withCreatorSessionContext already refused callbacks without a sender id.
             const telegramId = requireTelegramId(ctx, "type amount prompt");
 
-            let userBalance =
-              session?.userBalance && session.userBalance > 0 ? session.userBalance : 0;
-            if (userBalance <= 0) {
-              try {
-                const tokenBalance = await deps.wallet.getTokenBalance(
-                  telegramId,
-                  tokenContext.tokenMint,
-                );
-                userBalance = tokenBalance / Math.pow(10, tokenContext.tokenDecimals);
-              } catch (error) {
-                console.error("Error getting balance:", error);
-              }
-            }
+            const userBalance = await resolveSetupBalance({ session, tokenContext }, telegramId);
+            const contractMin = await resolveSetupMinimum(tokenContext);
 
-            const { formatted: contractMin } =
-              tokenContext.contractMinimum !== undefined
-                ? { formatted: tokenContext.contractMinimum }
-                : await deps.getTokenPolicyMinimumAmount(
-                    tokenContext.tokenMint,
-                    tokenContext.tokenDecimals,
-                  );
-
-            await presentCustomAmountPrompt({
+            const response = await presentCustomAmountPrompt({
               ctx,
               gameType,
               tokenTicker: tokenContext.tokenTicker,
@@ -1814,17 +1788,14 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               creatorId,
             });
 
-            await safeAnswerCallbackQuery(ctx, "Type your amount...");
-
-            updateSession({
+            storeSetupPromptSession(ctx, creatorContext, response, {
               waitingFor: "amount_input",
               gameType,
               userBalance,
-              messageId: ctx.callbackQuery?.message?.message_id || 0,
-              chatId: ctx.chat?.id || 0,
               contractMinimum: contractMin,
               amount: session?.amount,
             });
+            await safeAnswerCallbackQuery(ctx, "Type your amount...");
           } catch (error) {
             console.error("Error in creator-protected custom_amount callback:", error);
             await safeAnswerCallbackQuery(ctx, "❌ Error setting up text input");
@@ -1841,7 +1812,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           resolveCreatorId: (ctx) => ctx.match?.[3],
           failureText: "❌ Only the game creator can modify this setup!",
         },
-        async (ctx, { session, tokenContext, updateSession, creatorId }) => {
+        async (ctx, creatorContext) => {
+          const { session, tokenContext, creatorId } = creatorContext;
           try {
             const gameType = ctx.match![1] as "coinflip" | "giveaway";
             const amount = ctx.match![2] as string;
@@ -1866,7 +1838,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               `Range: ${minPlayers}-${maxPlayers} players`,
             ].join("\n");
 
-            await respondWithMenu(ctx, {
+            const response = await respondWithMenu(ctx, {
               text: playersMessage,
               parseMode: "HTML",
               keyboard: new InlineKeyboard()
@@ -1874,15 +1846,11 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
                 .row(),
             });
 
-            await safeAnswerCallbackQuery(ctx, "Type the number of players...");
-
-            updateSession({
+            storeSetupPromptSession(ctx, creatorContext, response, {
               waitingFor: "players_input",
               gameType,
               userBalance: 0,
               amount,
-              messageId: ctx.callbackQuery?.message?.message_id || 0,
-              chatId: ctx.chat?.id || 0,
               contractMinimum: session?.contractMinimum,
               tokenMint: session?.tokenMint,
               tokenTicker: session?.tokenTicker,
@@ -1891,6 +1859,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               timeoutSeconds: session?.timeoutSeconds ?? DEFAULT_GAME_TIMEOUT,
               isPrivate: session?.isPrivate ?? false,
             });
+            await safeAnswerCallbackQuery(ctx, "Type the number of players...");
           } catch (error) {
             console.error("Error in creator-protected custom_players callback:", error);
             await safeAnswerCallbackQuery(ctx, "❌ Error setting up players input");
@@ -1935,7 +1904,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             `Range: ${minPlayers}-${maxPlayers} players`,
           ].join("\n");
 
-          await respondWithMenu(ctx, {
+          const response = await respondWithMenu(ctx, {
             text: playersMessage,
             parseMode: "HTML",
             keyboard: new InlineKeyboard()
@@ -1943,9 +1912,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               .row(),
           });
 
-          await safeAnswerCallbackQuery(ctx, "Type the number of players...");
-
-          creatorContext.updateSession({
+          storeSetupPromptSession(ctx, creatorContext, response, {
             ...(creatorContext.session ?? {}),
             waitingFor: "players_input",
             gameType,
@@ -1953,6 +1920,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             minPlayers,
             maxPlayersLimit: maxPlayers,
           });
+          await safeAnswerCallbackQuery(ctx, "Type the number of players...");
         },
       ),
     );
@@ -2004,27 +1972,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             // before any wallet, contract, price, or Telegram request.
             clearSession();
 
-            let userBalance =
-              session?.userBalance && session.userBalance > 0 ? session.userBalance : 0;
-            if (userBalance <= 0) {
-              try {
-                const tokenBalance = await deps.wallet.getTokenBalance(
-                  telegramId,
-                  tokenContext.tokenMint,
-                );
-                userBalance = tokenBalance / Math.pow(10, tokenContext.tokenDecimals);
-              } catch (error) {
-                console.error("Error getting balance:", error);
-              }
-            }
-
-            const { formatted: contractMin } =
-              tokenContext.contractMinimum !== undefined
-                ? { formatted: tokenContext.contractMinimum }
-                : await deps.getTokenPolicyMinimumAmount(
-                    tokenContext.tokenMint,
-                    tokenContext.tokenDecimals,
-                  );
+            const userBalance = await resolveSetupBalance({ session, tokenContext }, telegramId);
+            const contractMin = await resolveSetupMinimum(tokenContext);
 
             const tokenPriceUSD = await deps.fetchTokenPriceUSD({
               tokenMint: tokenContext.tokenMint,

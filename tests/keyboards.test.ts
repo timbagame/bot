@@ -7,10 +7,12 @@ import {
   createConfirmWrapKeyboard,
   createConfirmUnwrapKeyboard,
   createTradeConfirmKeyboard,
+  createAmountMenuKeyboard,
   createAmountSelectionKeyboard,
   createPlayerSelectionKeyboard,
   createGameConfirmKeyboard,
   getFeeWarningMessage,
+  getSuggestedStakeAmounts,
 } from "../src/utils/keyboards";
 import {
   decodeGameConfirmPayload,
@@ -114,6 +116,10 @@ describe("keyboards: main and wallet", () => {
 
 test("positions keyboard pages tokens without a DexScreener button", () => {
   const onePage = createPositionsKeyboard({ page: 0, pageCount: 1 });
+  expect(onePage.inline_keyboard[0]).toEqual([
+    expect.objectContaining({ callback_data: "cmd_swap" }),
+    expect.objectContaining({ callback_data: "wallet_pos_r_0" }),
+  ]);
   expect(extractCallbacks(onePage)).not.toContain("wallet_pos_1");
   expect(extractCallbacks(onePage)).toContain("wallet_pos_r_0");
   expect(extractTexts(onePage)).toContain("🔁 Refresh");
@@ -151,11 +157,41 @@ test("wallet keyboard adds page arrows only when more than one page exists", () 
   expect(last.at(-1)).toEqual(["wallet_page_1"]);
 });
 
-test("positions keyboard shows a back arrow on later pages", () => {
-  const callbacks = extractCallbacks(createPositionsKeyboard({ page: 1, pageCount: 2 }));
-  expect(callbacks).toContain("wallet_pos_0");
-  expect(callbacks).not.toContain("wallet_pos_2");
-  expect(callbacks).toContain("wallet_pos_r_1");
+test.each([
+  [0, [{ text: "→", callback_data: "wallet_pos_1" }]],
+  [
+    1,
+    [
+      { text: "←", callback_data: "wallet_pos_0" },
+      { text: "→", callback_data: "wallet_pos_2" },
+    ],
+  ],
+  [2, [{ text: "←", callback_data: "wallet_pos_1" }]],
+])("positions page %i keeps navigation and actions on separate rows", (page, navigation) => {
+  const keyboard = createPositionsKeyboard({ page, pageCount: 3 });
+  expect(keyboard.inline_keyboard[0]).toEqual(navigation);
+  expect(keyboard.inline_keyboard[1]).toEqual([
+    expect.objectContaining({ callback_data: "cmd_swap" }),
+    expect.objectContaining({ callback_data: `wallet_pos_r_${page}` }),
+  ]);
+  expect(keyboard.inline_keyboard[2]).toEqual([
+    expect.objectContaining({ callback_data: "main_wallet" }),
+  ]);
+});
+
+test("wallet actions do not offer Solana callbacks on the EVM wallet", () => {
+  const keyboard = createWalletKeyboard(undefined, {
+    swap: "",
+    positions: "",
+    withdraw: "evm_wallet_withdraw",
+    refresh: "evm_wallet_refresh",
+    settings: "game_network",
+  });
+  expect(keyboard.inline_keyboard).toEqual([
+    [expect.objectContaining({ callback_data: "evm_wallet_withdraw" })],
+    [expect.objectContaining({ callback_data: "evm_wallet_refresh" })],
+    [expect.objectContaining({ callback_data: "game_network" })],
+  ]);
 });
 
 test("back to settings keyboard returns wallet_settings callback", () => {
@@ -317,6 +353,97 @@ describe("keyboards: amount selection", () => {
     expect(callbacks).toEqual(expected);
   });
 
+  test.each([undefined, 0, -0, -0.01, NaN, Infinity])(
+    "uses the exact token minimum and multipliers when the USD price is %p",
+    (tokenPriceUSD) => {
+      const keyboard = createAmountSelectionKeyboard("coinflip", undefined, undefined, 20, {
+        tokenPriceUSD,
+      });
+      expect(
+        extractCallbacks(keyboard).filter((value) => value.startsWith("amount_coinflip_")),
+      ).toEqual(expectedDefaultCallbacks);
+      expect(extractTexts(keyboard).filter((value) => value.includes("$"))).toEqual([]);
+    },
+  );
+
+  test("offers only the minimum when rounding USD tiers overflows", () => {
+    const tokenPriceUSD = 1e-308;
+    expect(getSuggestedStakeAmounts(20, undefined, tokenPriceUSD)).toEqual([{ amount: 20 }]);
+    const keyboard = createAmountSelectionKeyboard("coinflip", undefined, undefined, 20, {
+      tokenPriceUSD,
+    });
+    expect(extractCallbacks(keyboard)).toEqual([
+      "amount_coinflip_20",
+      "custom_amount_coinflip",
+      "cancel_game_setup",
+    ]);
+  });
+
+  test("keeps two stake tiers exactly one millionth apart", () => {
+    expect(getSuggestedStakeAmounts(0, undefined, 250_000)).toEqual([
+      { amount: 0.000001, usdTarget: 0.25 },
+      { amount: 0.000002, usdTarget: 0.5 },
+      { amount: 0.000004, usdTarget: 1 },
+      { amount: 0.000008, usdTarget: 2 },
+      { amount: 0.000012, usdTarget: 3 },
+      { amount: 0.00002, usdTarget: 5 },
+      { amount: 0.00003, usdTarget: 7.5 },
+      { amount: 0.00004, usdTarget: 10 },
+      { amount: 0.00006, usdTarget: 15 },
+      { amount: 0.00008, usdTarget: 20 },
+      { amount: 0.0001, usdTarget: 25 },
+    ]);
+  });
+
+  test("drops zero tiers and keeps the first USD label when two tiers round to one amount", () => {
+    const suggestions = getSuggestedStakeAmounts(20, undefined, 1_000_000);
+    expect(suggestions.slice(0, 3)).toEqual([
+      { amount: 0.000001, usdTarget: 0.5 },
+      { amount: 0.000002, usdTarget: 2 },
+      { amount: 0.000003, usdTarget: 3 },
+    ]);
+    expect(suggestions.find((s) => s.usdTarget === 0.25 || s.usdTarget === 1)).toBeUndefined();
+  });
+
+  test.each([
+    ["zero", 0, 0],
+    ["negative", -5, 0],
+    ["below half a unit", 0.0000000001, 0.0000000001],
+    ["invalid", Number.NaN, Number.NaN],
+    ["infinite", Infinity, Infinity],
+  ] as const)(
+    "keeps the existing suggestion fallback when the minimum is %s",
+    (_case, min, amount) => {
+      expect(getSuggestedStakeAmounts(min)).toEqual([{ amount }]);
+    },
+  );
+
+  test.each([2, 3, 4])("lays out %i exact stakes without an extra row before custom", (count) => {
+    const amounts = Array.from({ length: count }, (_, index) => ({
+      text: `Stake ${index + 1}`,
+      callback: `stake-${index + 1}`,
+    }));
+    const controls = createAmountMenuKeyboard(amounts, "custom", "cancel").inline_keyboard;
+    const expected = [
+      [
+        { text: "Stake 1", callback_data: "stake-1" },
+        { text: "Stake 2", callback_data: "stake-2" },
+      ],
+    ];
+    if (count === 3) expected.push([{ text: "Stake 3", callback_data: "stake-3" }]);
+    if (count === 4)
+      expected.push([
+        { text: "Stake 3", callback_data: "stake-3" },
+        { text: "Stake 4", callback_data: "stake-4" },
+      ]);
+    expect(controls).toEqual([
+      ...expected,
+      [{ text: "✏️ Custom Amount", callback_data: "custom" }],
+      [{ text: "❌ Cancel", callback_data: "cancel" }],
+      [],
+    ]);
+  });
+
   test("minimum bet button renders USD equivalent when price is provided", () => {
     const kb = createAmountSelectionKeyboard("coinflip", undefined, undefined, 20, {
       decimals: 2,
@@ -408,6 +535,50 @@ describe("keyboards: player selection and confirm", () => {
     expect(minPlayersDeltas).toEqual(expect.arrayContaining([1, 2]));
     expect(texts).toContain("Min 2");
     expect(texts).toContain("MAX");
+  });
+
+  test.each([
+    [5, [null, null, null, 5, 5], [55, 355, 715, 1435]],
+    [10, [-5, null, null, 5, 10], [50, 350, 710, 1430]],
+    [15, [-5, -5, null, 5, 15], [45, 345, 705, 1425]],
+    [60, [-30, -15, null, 30, 60], [null, 300, 660, 1380]],
+    [1080, [-600, -360, null, 360, 360], [-1020, -720, -360, 360]],
+    [1440, [-720, -360, null, null, null], [-1380, -1080, -720, null]],
+  ] as const)("encodes the timeout controls at %i minutes", (minutes, multipliers, presets) => {
+    const keyboard = createGameConfirmKeyboard("coinflip", "30", "6", "318", {
+      timeoutSeconds: minutes * 60,
+    });
+    const [confirm, multiplierRow, presetRow] = keyboard.inline_keyboard;
+    expect(confirm).toHaveLength(1);
+    expect(multiplierRow).toHaveLength(multipliers.length);
+    expect(presetRow).toHaveLength(presets.length);
+
+    const create = confirm?.[0];
+    if (!create || !("callback_data" in create)) throw new Error("Missing game confirmation");
+    expect(decodeGameConfirmPayload(create.callback_data)).toMatchObject({
+      timeoutSeconds: minutes * 60,
+      creatorId: "318",
+    });
+
+    for (const [row, deltas] of [
+      [multiplierRow, multipliers],
+      [presetRow, presets],
+    ] as const) {
+      for (const [index, deltaMinutes] of deltas.entries()) {
+        const button = row?.[index];
+        if (!button || !("callback_data" in button)) throw new Error("Missing timeout control");
+        if (deltaMinutes === null) expect(button.callback_data).toBe("noop");
+        else {
+          expect(decodeTimeoutChangePayload(button.callback_data)).toEqual({
+            gameType: "coinflip",
+            amount: "30",
+            players: 6,
+            deltaMinutes,
+            creatorId: "318",
+          });
+        }
+      }
+    }
   });
 });
 

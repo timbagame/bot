@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Connection } from "#solana";
 import {
   collectErrorLogs,
   extractLamportsInfo,
@@ -6,9 +7,11 @@ import {
   extractSignature,
   isTransactionExpiredError,
   isTransactionTimeoutError,
+  stringifyErrorDetail,
+  stringifyUnknownError,
 } from "../src/utils/errors/parser";
 
-const connection = {} as any;
+const connection = new Connection("http://localhost:8899");
 const throwingGetter = (key: string, message = `cannot read ${key}`) =>
   Object.defineProperty({}, key, {
     enumerable: true,
@@ -23,13 +26,39 @@ beforeEach(() => {
 });
 afterEach(() => debugSpy.mockRestore());
 
+test.each([
+  ["null", null, "null", "Unknown error"],
+  ["undefined", undefined, "undefined", "Unknown error"],
+  ["an empty string", "", "", "Unknown error"],
+  ["an explicit zero", 0, "0", "0"],
+  ["an opaque symbol", Symbol("status"), "Symbol(status)", "Symbol(status)"],
+  ["an object with no conversion", Object.create(null), "Unknown error", "Unknown error"],
+  ["an object with empty text", { toString: () => "" }, "", "Unknown error"],
+])("handles %s according to the caller's diagnostic policy", (_label, value, detail, fallback) => {
+  expect(stringifyErrorDetail(value)).toBe(detail);
+  expect(stringifyUnknownError(value)).toBe(fallback);
+});
+
 describe("collectErrorLogs", () => {
   test("ignores non-object errors", async () => {
-    expect(await collectErrorLogs(null)).toEqual([]);
+    expect(await collectErrorLogs(null, new Set(), connection)).toEqual([]);
+    expect(await collectErrorLogs(undefined, new Set(), connection)).toEqual([]);
     expect(await collectErrorLogs("insufficient lamports 1, need 2")).toEqual([]);
+    const notAnError = Object.assign(() => {}, { logs: ["not an object"] });
+    expect(await collectErrorLogs(notAnError)).toEqual([]);
   });
 
   test("collects string logs from every known field and skips other entries", async () => {
+    const error = {
+      logs: ["a", 1, "b"],
+      logMessages: ["c"],
+      transactionLogs: [false, "d"],
+    };
+
+    expect(await collectErrorLogs(error)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("skips a log field that is not an array", async () => {
     const error = {
       logs: ["a", 1, "b"],
       logMessages: ["c"],
@@ -40,12 +69,33 @@ describe("collectErrorLogs", () => {
   });
 
   test("walks data, error and cause chains without looping on cycles", async () => {
-    const root: any = { logs: ["root"] };
-    root.data = { logs: ["data"] };
-    root.error = { logs: ["error"], cause: root };
-    root.cause = { logs: ["cause"] };
+    let rootReads = 0;
+    const shared = { logs: ["cause"] };
+    const nested = { logs: ["error"], cause: undefined as unknown };
+    const root = {
+      logs: ["root"],
+      data: { logs: ["data"], cause: shared },
+      get error() {
+        // Bound the test even when a mutant removes the cycle guard.
+        if (rootReads > 1) throw new Error("would follow the cycle again");
+        return nested;
+      },
+      cause: shared,
+      getLogs: () => {
+        rootReads += 1;
+        return [];
+      },
+    };
+    nested.cause = root;
 
-    expect(await collectErrorLogs(root)).toEqual(["root", "data", "error", "cause"]);
+    expect(await collectErrorLogs(root, new Set(), connection)).toEqual([
+      "root",
+      "data",
+      "cause",
+      "error",
+    ]);
+    expect(rootReads).toBe(1);
+    expect(debugSpy).not.toHaveBeenCalled();
   });
 
   test("asks the error for logs only when a connection is supplied", async () => {
@@ -98,6 +148,46 @@ describe("collectErrorLogs", () => {
 
     expect(await collectErrorLogs({ logs: hostile, logMessages: ["kept"] })).toEqual(["kept"]);
     expect(debugSpy).toHaveBeenCalledWith("Failed to process extracted logs", expect.any(Error));
+  });
+
+  test("does not read an empty nested field twice", async () => {
+    const readFields: string[] = [];
+    const error = {
+      get data() {
+        readFields.push("data");
+        return null;
+      },
+      get cause() {
+        readFields.push("cause");
+        return false;
+      },
+      get error() {
+        readFields.push("error");
+        return "";
+      },
+    };
+    expect(await collectErrorLogs(error)).toEqual([]);
+    expect(readFields).toEqual(["data", "error", "cause"]);
+  });
+
+  test("reads each nested field once and follows the value it read", async () => {
+    const readFields: string[] = [];
+    const once = (key: string, value: { logs: string[] }) => () => {
+      readFields.push(key);
+      // A getter that gives its value only once, like a consumed cause.
+      return readFields.filter((field) => field === key).length === 1 ? value : undefined;
+    };
+    const error = Object.defineProperties(
+      {},
+      {
+        data: { get: once("data", { logs: ["from data"] }) },
+        error: { get: once("error", { logs: ["from error"] }) },
+        cause: { get: once("cause", { logs: ["from cause"] }) },
+      },
+    );
+
+    expect(await collectErrorLogs(error)).toEqual(["from data", "from error", "from cause"]);
+    expect(readFields).toEqual(["data", "error", "cause"]);
   });
 
   test.each([
@@ -161,6 +251,12 @@ describe("message helpers", () => {
     const bare = "A".repeat(86);
 
     expect(extractSignature(`failed: signature ${sig}`)).toBe(sig);
+    expect(extractSignature(`failed: Check signature ${sig}, or inspect ${bare}`)).toBe(sig);
+    expect(extractSignature(`failed: Check signature ${"5".repeat(43)}, or inspect ${bare}`)).toBe(
+      bare,
+    );
+    expect(extractSignature(`failed: Check signature ${"-".repeat(44)}`)).toBeNull();
+    expect(extractSignature(`bare over the limit: ${"A".repeat(89)}`)).toBeNull();
     expect(extractSignature(`see ${bare} for details`)).toBe(bare);
     expect(extractSignature("short 123")).toBeNull();
   });

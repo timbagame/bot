@@ -49,23 +49,21 @@ beforeAll(async () => {
   api.editMessageText = async () => ({ ok: true, result: true });
   api.deleteMessage = async () => ({ ok: true, result: true });
   api.answerCallbackQuery = async () => ({ ok: true, result: true });
-  api.config.use(
-    async (prev: any, method: string, payload: any, signal: AbortSignal | undefined) => {
-      if (method === "sendMessage") {
-        sendMessagePayloads.push(payload);
-        return {
-          ok: true,
-          result: {
-            message_id: Math.trunc(Math.random() * 10_000) + 1,
-            chat: { id: payload.chat_id },
-            date: Math.floor(Date.now() / 1000),
-          },
-        };
-      }
+  api.config.use(async (_prev: unknown, method: string, payload: any) => {
+    if (method === "sendMessage") {
+      sendMessagePayloads.push(payload);
+      return {
+        ok: true,
+        result: {
+          message_id: Math.trunc(Math.random() * 10_000) + 1,
+          chat: { id: payload.chat_id },
+          date: Math.floor(Date.now() / 1000),
+        },
+      };
+    }
 
-      return prev(method, payload, signal);
-    },
-  );
+    throw new Error(`Unexpected Telegram API call in the input-lock test: ${method}`);
+  });
 });
 
 const clearInputSessions = () => {
@@ -156,6 +154,6 @@ test("ignores duplicate replies while another handler is processing", async () =
   expect(sessionEntry.processing).toBe(true);
   expect(sessionEntry.processingBy).toBe(lockerId);
 
-  clearInputSessionProcessing(sessionKey);
+  clearInputSessionProcessing(sessionKey, lockerId);
   __test_clearRawState(`${INPUT_NAMESPACE_PREFIX}${sessionKey}`);
 });

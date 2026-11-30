@@ -12,7 +12,7 @@ test("presentSpendAmount rejects inputs exceeding Number.MAX_SAFE_INTEGER", () =
       assetTicker: "TOK",
       decimals: 0,
       solBalance: 0,
-      tokenBalance: { balance: Number.MAX_SAFE_INTEGER, decimals: 0 },
+      tokenBalance: { balance: Number.MAX_SAFE_INTEGER },
       formatSol: () => "",
       formatToken: () => "",
       applySolFeeBuffer: false,

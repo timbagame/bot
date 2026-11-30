@@ -1,5 +1,5 @@
 import { Buffer } from "buffer";
-import { describe, test, expect } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction } from "#solana";
 import { AccountLayout, AccountState, TOKEN_PROGRAM_ID } from "#token";
 import type { IntegratorSwapParams } from "../src/utils/integrator-fees";
@@ -181,6 +181,63 @@ describe("SwapManager.ensureAdminCanCoverRoute", () => {
 
     expect(integrator.adminRouteLamports).toBe(helperCosts.routeLamports);
   });
+
+  test.each([
+    ["base", 0, 0, 0, 0, 0, 10_000_000],
+    ["rent-heavy", 2_000_000, 300_000, 10_000, 2_310_000, 577_500, 12_887_500],
+  ] as const)(
+    "accepts the exact %s requirement and logs its route costs",
+    async (
+      kind,
+      rentFeeLamports,
+      prioritizationFeeLamports,
+      signatureFeeLamports,
+      routeLamports,
+      paddingLamports,
+      requiredLamports,
+    ) => {
+      const manager = buildSwapManagerWithBalance(requiredLamports);
+      const integrator = { ...baseIntegrator };
+      const order = buildBaseOrder({
+        rentFeeLamports,
+        prioritizationFeeLamports,
+        signatureFeeLamports,
+      });
+      const log = spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await expect(
+          manager["ensureAdminCanCoverRoute"](integrator, order, PublicKey.default),
+        ).resolves.toBeUndefined();
+
+        expect(integrator.adminRouteLamports).toBe(routeLamports);
+        expect(log.mock.calls).toEqual([
+          [
+            kind === "base"
+              ? "Admin payer route check"
+              : "Admin payer route check (rent-heavy path)",
+            {
+              adminBalance: requiredLamports,
+              requiredLamports,
+              routeLamports,
+              paddingLamports,
+              routeRequestId: "route-rent",
+              router: "iris",
+              payerKind: "admin",
+            },
+          ],
+          ...(kind === "base"
+            ? []
+            : [
+                [
+                  "Route iris needs 2310000 lamports SOL for rent/priority. Admin payer will cover it (adds 577500 lamports padding).",
+                ],
+              ]),
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
 
   test("throws when the admin wallet balance is below the total requirement", async () => {
     const swapManager = buildSwapManagerWithBalance(5_000_000);

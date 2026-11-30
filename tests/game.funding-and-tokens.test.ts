@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { PublicKey } from "#solana";
 import { WSOL_MINT } from "../src/utils/constants";
 import { GameManager } from "../src/utils/game";
 import { __test_clearPriceServiceCache } from "../src/utils/price-service";
 import { __test_resetPriceCache } from "../src/utils/prices";
-import { stubInstantTimers } from "./helpers/timers";
+import { stubInstantTimers, useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 const GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const PLAYER_PUBKEY = new PublicKey("BPFLoader2111111111111111111111111111111111");
 
 const makeManager = (
   options: { wallet?: any; program?: any; gameDb?: any; connection?: any } = {},
+  Manager = GameManager,
 ): any => {
   const wallet = {
     formatSolBalance: (value: number | bigint | string) => `${value}`,
@@ -18,7 +22,7 @@ const makeManager = (
       `${value}@${decimals}`,
     ...options.wallet,
   };
-  const gm: any = GameManager.getInstance(
+  const gm: any = Manager.getInstance(
     options.program ?? { account: { game: {} } },
     wallet,
     options.gameDb ?? {},
@@ -43,8 +47,12 @@ describe("GameManager ensureWrappedSolBalance", () => {
     GameManager.resetForTest();
   });
 
-  const setup = (wallet: Record<string, unknown>, buffers = { wrap: 10, min: 100 }) => {
-    const gm = makeManager({ wallet });
+  const setup = (
+    wallet: Record<string, unknown>,
+    buffers = { wrap: 10, min: 100 },
+    Manager = GameManager,
+  ) => {
+    const gm = makeManager({ wallet }, Manager);
     gm.feeBudget = {
       getWrapFeeBufferLamports: async () => buffers.wrap,
       getGameSafetyBufferLamports: async () => buffers.min,
@@ -52,16 +60,19 @@ describe("GameManager ensureWrappedSolBalance", () => {
     return gm;
   };
 
-  test("returns the current balances untouched when the WSOL balance already covers the stake", async () => {
-    const wrapSol = async () => {
-      throw new Error("should not wrap");
-    };
-    const gm = setup({ wrapSol });
+  test.each([1_000, 1_500])(
+    "does not wrap when %i WSOL already covers the stake",
+    async (balance) => {
+      const wrapSol = async () => {
+        throw new Error("should not wrap");
+      };
+      const gm = setup({ wrapSol });
 
-    const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 1_500, 777, "create");
+      const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, balance, 777, "create");
 
-    expect(result).toEqual({ success: true, tokenBalance: 1_500, solBalance: 777 });
-  });
+      expect(result).toEqual({ success: true, tokenBalance: balance, solBalance: 777 });
+    },
+  );
 
   describe("when the WSOL balance covers only part of the stake", () => {
     const CURRENT = 400;
@@ -167,12 +178,16 @@ describe("GameManager ensureWrappedSolBalance", () => {
       wrapSol: async () => "wrap-sig",
       getTokenBalance: async () => {
         tokenReads += 1;
+        if (tokenReads > 7) throw new Error("Unexpected eighth WSOL lookup");
         return 10;
       },
       getBalance: async () => 50_000,
     });
 
-    const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 50_000, "create");
+    const result = await withinTestDeadline(
+      gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 50_000, "create"),
+      "ensureWrappedSolBalance",
+    );
 
     expect(result).toEqual({
       success: false,
@@ -201,27 +216,88 @@ describe("GameManager ensureWrappedSolBalance", () => {
     ).toBe(true);
   });
 
-  test("polls with the production backoff schedule outside the test environment", async () => {
+  test("uses the complete production backoff and accepts the exact stake and SOL reserve", async () => {
     const previousEnv = process.env.NODE_ENV;
+    const previousDebug = process.env["TIMBA_DEBUG"];
+    const debug = spyOn(console, "debug").mockImplementation(() => undefined);
+    try {
+      process.env["TIMBA_DEBUG"] = "true";
+      const module: typeof import("../src/utils/game") = await import(
+        `../src/utils/game?${"test-production-wrap-debug"}`
+      );
+      const wrapScope = new AsyncLocalStorage<boolean>();
+      // Ignore timers scheduled by the manager's separate fee budget warmup.
+      const timers = stubInstantTimers(() => wrapScope.getStore() === true);
+      let reads = 0;
+      try {
+        const gm = setup(
+          {
+            wrapSol: async () => "wrap-sig",
+            getTokenBalance: async () => {
+              reads += 1;
+              if (reads > 7) throw new Error("Unexpected eighth WSOL lookup");
+              return reads === 7 ? REQUIRED : 0;
+            },
+            getBalance: async () => 100,
+          },
+          undefined,
+          module.GameManager,
+        );
+        process.env.NODE_ENV = "production";
+        const result = await wrapScope.run(true, () =>
+          withinTestDeadline(
+            gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create"),
+            "ensureWrappedSolBalance",
+          ),
+        );
+
+        expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 100 });
+        expect(timers.delays).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000]);
+        const progress = debug.mock.calls.flatMap(([message]) => {
+          const match = /^⏳ Waiting for WSOL balance propagation \(attempt (\d+)\/(\d+)\)$/.exec(
+            String(message),
+          );
+          return match ? [`${match[1]}/${match[2]}`] : [];
+        });
+        expect(progress).toEqual(["1/7", "2/7", "3/7", "4/7", "5/7", "6/7"]);
+        expect(reads).toBe(7);
+      } finally {
+        timers.restore();
+        module.GameManager.resetForTest();
+      }
+    } finally {
+      process.env.NODE_ENV = previousEnv;
+      if (previousDebug === undefined) delete process.env["TIMBA_DEBUG"];
+      else process.env["TIMBA_DEBUG"] = previousDebug;
+      debug.mockRestore();
+    }
+  });
+
+  test("stops on the first complete wrapped balance without a delay or another read", async () => {
     const timers = stubInstantTimers();
-    let reads = 0;
+    const requests: string[] = [];
     const gm = setup({
       wrapSol: async () => "wrap-sig",
       getTokenBalance: async () => {
-        reads += 1;
-        return reads >= 3 ? REQUIRED : 0;
+        requests.push("WSOL");
+        if (requests.length > 2) throw new Error("unexpected repeated balance read");
+        return REQUIRED;
       },
-      getBalance: async () => 90_000,
+      getBalance: async () => {
+        requests.push("SOL");
+        return 100;
+      },
     });
 
     try {
-      process.env.NODE_ENV = "production";
-      const result = await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create");
-
-      expect(result).toEqual({ success: true, tokenBalance: REQUIRED, solBalance: 90_000 });
-      expect(timers.delays).toEqual([250, 500]);
+      expect(await gm.ensureWrappedSolBalance(1n, REQUIRED, 0, 90_000, "create")).toEqual({
+        success: true,
+        tokenBalance: REQUIRED,
+        solBalance: 100,
+      });
+      expect(requests).toEqual(["WSOL", "SOL"]);
+      expect(timers.delays).toEqual([]);
     } finally {
-      process.env.NODE_ENV = previousEnv;
       timers.restore();
     }
   });
