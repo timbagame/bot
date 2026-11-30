@@ -424,18 +424,18 @@ export function buildTokenPositions(args: {
 
     const { qty, costSol, costUsdc, costUsdt, buyCount, sellCount } = lot;
     const costUsd = costUsdc + costUsdt;
-    // A USD average must include all costs. A missing SOL price is not zero cost.
+    // A USD average must include all costs. A missing SOL price is not zero cost:
+    // NaN marks it, so the marked cost is NaN and fails the finite check below.
     const solCostUsd =
       costSol > 0
         ? solPriceUsd > 0 && Number.isFinite(solPriceUsd)
           ? costSol * solPriceUsd
-          : null
+          : Number.NaN
         : 0;
-    const markedUsd = solCostUsd === null ? null : costUsd + solCostUsd;
+    const markedUsd = costUsd + solCostUsd;
     const avgEntrySol = costSol > 0 ? costSol / qty : null;
     const priceUsd = args.pricesUsd[holding.mint] ?? 0;
-    const avgEntryUsd =
-      markedUsd !== null && Number.isFinite(markedUsd) && markedUsd > 0 ? markedUsd / qty : null;
+    const avgEntryUsd = Number.isFinite(markedUsd) && markedUsd > 0 ? markedUsd / qty : null;
     const pnlPercent =
       avgEntryUsd != null && avgEntryUsd > 0 && priceUsd > 0
         ? (priceUsd - avgEntryUsd) / avgEntryUsd
@@ -690,12 +690,12 @@ async function resolvePositionWork(
   const fillKnownMints = collectKnownMints(args.knownTokens, holdings);
   const cached = positionWorkCache.get(args.walletAddress);
   const now = Date.now();
-  const cacheFresh = Boolean(cached && cached.expiresAt > now);
+  const cacheFresh = cached !== undefined && cached.expiresAt > now;
 
   // Reuse fills only when they were built from the same swaps and at least these mints.
   const reusable =
     cacheFresh &&
-    cached?.swapFingerprint === swapFingerprint &&
+    cached.swapFingerprint === swapFingerprint &&
     !knownMintsGrew(cached.fillKnownMints, fillKnownMints)
       ? cached
       : undefined;
@@ -708,8 +708,8 @@ async function resolvePositionWork(
 
   const neededPrices = collectPositionPriceMints(fills, holdings);
 
-  const pricesUsd = { ...(cacheFresh && cached ? cached.pricesUsd : {}) };
-  const pricedMints = new Set(cacheFresh && cached ? cached.pricedMints : []);
+  const pricesUsd = { ...(cacheFresh ? cached.pricesUsd : {}) };
+  const pricedMints = new Set(cacheFresh ? cached.pricedMints : []);
   const missingPrices = neededPrices.filter((mint) => !pricedMints.has(mint));
   if (missingPrices.length > 0) {
     mergePricedMints(
