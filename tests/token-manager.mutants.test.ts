@@ -272,6 +272,16 @@ describe("parseAmount", () => {
     expect(await tm.parseAmount(["1.5", "   "], 0)).toEqual(expected);
   });
 
+  test("reads a token mint that starts with a digit as a token, not as a number", async () => {
+    const tm = makeManager();
+    const digitMint = "9FakeTokenMintAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    expect(await tm.parseAmount(["2", digitMint], 0, undefined, "tip")).toMatchObject({
+      success: true,
+      data: { amount: 2_000_000, tokenMint: digitMint, tokenWasSpecified: true },
+    });
+  });
+
   test("formats a native SOL amount with nine decimals and the SOL ticker", async () => {
     const tm = makeManager();
 
