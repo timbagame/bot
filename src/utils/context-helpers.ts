@@ -410,10 +410,13 @@ export const replyErrorToMessage = async (ctx: Context, text: string): Promise<v
 /**
  * Safe callback query answering with fallback
  */
+/** showAlert shows the text as an alert that the user closes, not as a short toast. */
+type CallbackAnswerOptions = { useQueue?: boolean; showAlert?: boolean };
+
 export const safeAnswerCallbackQuery = async (
   ctx: any,
   text?: string,
-  options: { useQueue?: boolean } = {},
+  options: CallbackAnswerOptions = {},
 ): Promise<void> => {
   const grace = getCallbackGraceState(ctx);
   if (grace) {
@@ -438,7 +441,7 @@ export const safeAnswerCallbackQuery = async (
 const answerCallbackQueryNow = async (
   ctx: any,
   text?: string,
-  options: { useQueue?: boolean } = {},
+  options: CallbackAnswerOptions = {},
 ): Promise<void> => {
   const callbackId = ctx?.callbackQuery?.id;
   const chatId = ctx?.chat?.id;
@@ -462,9 +465,12 @@ const answerCallbackQueryNow = async (
 
   try {
     const hasText = typeof text === "string" && text.length > 0;
+    const alert = hasText && options.showAlert === true;
 
     if (typeof ctx?.answerCallbackQuery === "function") {
-      if (hasText) {
+      if (alert) {
+        await ctx.answerCallbackQuery({ text, show_alert: true });
+      } else if (hasText) {
         await ctx.answerCallbackQuery(text);
       } else {
         await ctx.answerCallbackQuery();
@@ -473,7 +479,7 @@ const answerCallbackQueryNow = async (
     }
 
     if (ctx?.api && callbackId) {
-      const payload = hasText ? { text } : {};
+      const payload = alert ? { text, show_alert: true } : hasText ? { text } : {};
       await ctx.api.answerCallbackQuery(callbackId, payload);
       return;
     }

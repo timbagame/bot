@@ -3765,7 +3765,7 @@ const faucetModule = createFaucetModule({
       result,
       "Usage: <code>/faucet &lt;amount&gt; [USD|TOKEN] [users]</code>",
     ),
-  answerCallback: (ctx, text) => safeAnswerCallbackQuery(ctx, text),
+  answerCallback: (ctx, text, showAlert) => safeAnswerCallbackQuery(ctx, text, { showAlert }),
 });
 faucetModule.registerCallbacks();
 export const __test_faucetModule = faucetModule;
