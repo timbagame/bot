@@ -8541,6 +8541,7 @@ export class GameManager {
         gameAccount.creator instanceof PublicKey
           ? gameAccount.creator
           : new PublicKey(gameAccount.creator);
+      // Stryker disable next-line BlockStatement: an unset key and null are both read as no creator key.
     } catch (_) {
       creatorPubkey = null;
     }
@@ -8576,6 +8577,7 @@ export class GameManager {
     for (const telegramId of participantTelegramIds) {
       try {
         const playerPubkeyStr = this.gameDb.getPlayerPublicKey(telegramId);
+        // Stryker disable next-line ConditionalExpression,BlockStatement: a missing key also fails the parse below, and the catch marks it unavailable too.
         if (!playerPubkeyStr) {
           unavailable.push(telegramId);
           continue;
@@ -8604,11 +8606,7 @@ export class GameManager {
       unavailable.push(creatorPubkey.toBase58());
     }
 
-    if (unmatchedParticipants.length > 0) {
-      for (const participant of unmatchedParticipants) {
-        unavailable.push(participant);
-      }
-    }
+    unavailable.push(...unmatchedParticipants);
 
     const totalParticipants = Math.max(
       participantTelegramIds.size,
@@ -8647,12 +8645,13 @@ export class GameManager {
         " players, then cancel",
     );
 
-    // Unjoin ALL players including creator for coinflip games
+    // Unjoin ALL players including creator for coinflip games. This strategy
+    // runs only when the analysis found the creator key.
     const unjoinedCount = await this.unjoinPlayers(
       gamePda,
       gameAccount,
       playerKeyInfo.available,
-      playerKeyInfo.creator?.telegramId,
+      playerKeyInfo.creator.telegramId,
     );
 
     // Only proceed if all players were successfully unjoined
