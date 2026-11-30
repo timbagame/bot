@@ -520,7 +520,8 @@ const handlePlayersUpdate = async (
   }
 
   const parsed = parseDecimalInteger(input);
-  const clamped = parsed === null ? null : clampChatPlayers(parsed, target, maxLimit);
+  // clampChatPlayers returns null for a null candidate.
+  const clamped = clampChatPlayers(parsed, target, maxLimit);
   if (clamped === null) {
     await deps.replyErrorToMessage(
       ctx,
