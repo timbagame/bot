@@ -1,0 +1,346 @@
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import type { Connection } from "#solana";
+import { TransactionOutcomeUnknownError, WalletManager } from "../src/utils/wallet";
+import type { RpcEndpointManager } from "../src/utils/rpc-endpoints";
+import { fake, type FakeMembers } from "./helpers/fakes";
+import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
+import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
+
+const mnemonic =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const signature = "confirmation-mutants-signature";
+const context = { slot: 1n };
+type StatusResponse = Awaited<ReturnType<Connection["getSignatureStatuses"]>>;
+type SignatureStatus = NonNullable<StatusResponse["value"][number]>;
+
+let timers: ReturnType<typeof stubInstantTimers>;
+let originalFetch: typeof fetch;
+beforeEach(() => {
+  timers = stubInstantTimers();
+  originalFetch = globalThis.fetch;
+});
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  timers.restore();
+});
+
+const walletWith = (rpc: Partial<Connection>) =>
+  WalletManager.createForTest(mnemonic, { connection: rpc as Connection });
+
+const status = (members: FakeMembers<SignatureStatus>): SignatureStatus =>
+  fake<SignatureStatus>({ slot: 1n, confirmations: null, err: null, ...members });
+
+const statusesOf = (value: SignatureStatus | null): StatusResponse => ({ context, value: [value] });
+
+/** A JSON-RPC status result, which carries plain numbers instead of bigints. */
+const witnessStatus = (confirmationStatus: string) => ({
+  context: { slot: 1 },
+  value: [{ slot: 1, confirmations: null, err: null, confirmationStatus }],
+});
+
+/** No transaction is found after the timeout, so the outcome stays unknown. */
+const missingAfterTimeout: Partial<Connection> = {
+  getTransaction: async () => null,
+  getSignatureStatus: async () => ({ context, value: null }),
+};
+
+type RecordedRequest = { url: string; method: string; params: unknown };
+
+/** Answers every recovery RPC request with `result` and records it. */
+function stubRecoveryFetch(result: (request: RecordedRequest) => unknown) {
+  const requests: RecordedRequest[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { method: string; params: unknown };
+      const request = { url: String(input), method: body.method, params: body.params };
+      requests.push(request);
+      return Response.json({ jsonrpc: "2.0", id: 1, result: result(request) });
+    },
+    { preconnect: originalFetch.preconnect },
+  );
+  return requests;
+}
+
+/** A tracked game creation with a primary and an independent witness RPC. */
+function gameCreationWallet(rpc: Partial<Connection>) {
+  const wallet = walletWith({ rpcEndpoint: "http://primary.confirm.test", ...rpc });
+  wallet["rpcEndpointManager"] = fake<RpcEndpointManager>({
+    getAllEndpoints: () => ["http://primary.confirm.test", "http://witness.confirm.test"],
+  });
+  wallet["pendingSignatures"].set(signature, {
+    blockhash: "blockhash",
+    lastValidBlockHeight: 100,
+    recordedAt: Date.now(),
+    gameCreation: true,
+  });
+  wallet["confirmationTimeoutMs"] = 0;
+  return wallet;
+}
+
+test("a game creation keeps a failed primary status when another RPC reports it confirmed", async () => {
+  const requests = stubRecoveryFetch(() => witnessStatus("confirmed"));
+  const err = { InstructionError: [0, "Custom"] };
+  const wallet = gameCreationWallet({
+    getSignatureStatuses: async () => statusesOf(status({ confirmationStatus: "confirmed", err })),
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "failed game creation"),
+    ).rejects.toThrow(`Transaction failed: ${JSON.stringify(err)}`);
+    expect(requests).toEqual([]);
+    expect(error.mock.calls).toContainEqual([`❌ Transaction ${signature} failed:`, err]);
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+    clock.restore();
+  }
+});
+
+test("a game creation confirms from another RPC's history when the primary has no status", async () => {
+  const requests = stubRecoveryFetch(() => witnessStatus("confirmed"));
+  const wallet = gameCreationWallet({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async () => statusesOf(null),
+    getBlockHeight: async () => 100n,
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "witness confirmation"),
+    ).resolves.toBeUndefined();
+    expect(requests).toEqual([
+      {
+        url: "http://witness.confirm.test",
+        method: "getSignatureStatuses",
+        params: [[signature], { searchTransactionHistory: true }],
+      },
+    ]);
+    expect(log.mock.calls.at(-1)).toEqual([
+      `✅ Transaction ${signature} confirmed on final check (polls=0, history=not-used, firstStatus=0ms, networkRetries=0)`,
+    ]);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test("a processed status from another RPC does not skip the expiry check", async () => {
+  stubRecoveryFetch(() => witnessStatus("processed"));
+  const wallet = gameCreationWallet({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async () => statusesOf(null),
+    getBlockHeight: async () => 103n,
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "processed witness status"),
+    ).rejects.toThrow(
+      `Transaction ${signature} expired before confirmation (last valid block height 100, current 103)`,
+    );
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test("a null single-status response counts as no status, not as a lookup failure", async () => {
+  // The web3 types do not allow a null response, but a broken provider adapter can return one.
+  const wallet = WalletManager.createForTest(mnemonic, {
+    connection: fake<Connection>({
+      getTransaction: async () => null,
+      getSignatureStatus: async () => null,
+    }),
+  });
+  wallet["confirmationTimeoutMs"] = 0;
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "null single status"),
+    ).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test("checks the block height exactly one check interval after the start", async () => {
+  let statusReads = 0;
+  let heightReads = 0;
+  const wallet = walletWith({
+    getSignatureStatuses: async () => {
+      statusReads++;
+      return statusesOf(null);
+    },
+    getBlockHeight: async () => {
+      heightReads++;
+      return 103n;
+    },
+  });
+  wallet["signaturePollIntervalMs"] = 1_000;
+  wallet["pendingSignatures"].set(signature, {
+    blockhash: "blockhash",
+    lastValidBlockHeight: 100,
+    recordedAt: Date.now(),
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  const expired = `Transaction ${signature} expired before confirmation (last valid block height 100, current 103)`;
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "block height interval"),
+    ).rejects.toThrow(expired);
+    expect(statusReads).toBe(2);
+    expect(heightReads).toBe(1);
+    expect(clock.delays).toEqual([1_000]);
+    expect(log.mock.calls[0]).toEqual([
+      `🔍 Confirming transaction ${signature} (timeout: 45000ms, poll interval: 1000ms)`,
+    ]);
+    expect(error.mock.calls).toContainEqual([`⛔ ${expired}`]);
+    expect(wallet["pendingSignatures"].has(signature)).toBe(false);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test("logs a failed status before rejecting it", async () => {
+  const err = { InstructionError: [1, "InvalidArgument"] };
+  const wallet = walletWith({
+    getSignatureStatuses: async () => statusesOf(status({ confirmationStatus: "processed", err })),
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "failed status"),
+    ).rejects.toThrow(`Transaction failed: ${JSON.stringify(err)}`);
+    expect(error.mock.calls).toEqual([[`❌ Transaction ${signature} failed:`, err]]);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test("reports a missing status once and skips the probe backoff when it is zero", async () => {
+  let statusReads = 0;
+  const wallet = walletWith({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async () => {
+      statusReads++;
+      return statusesOf(null);
+    },
+  });
+  wallet["confirmationTimeoutMs"] = 1_200;
+  wallet["signaturePollIntervalMs"] = 100;
+  wallet["postTimeoutProbeBackoffMs"] = 0;
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "missing status polling"),
+    ).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+    // Twelve polls and the final check.
+    expect(statusReads).toBe(13);
+    expect(
+      log.mock.calls.filter(([line]) => String(line).includes("returned no status result")),
+    ).toEqual([[`⚠️ Transaction ${signature} returned no status result (poll 5, 400ms)`]]);
+    expect(log.mock.calls).toContainEqual([
+      `🔄 Performing final status check for ${signature} after 12 polls`,
+    ]);
+    expect(timers.delays).toEqual([]);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
+test.each([
+  [
+    "processed",
+    "rejects",
+    `📊 Final status for ${signature}: processed (polls=3, history=enabled@8000ms, firstStatus=12000ms, networkRetries=0)`,
+  ],
+  [
+    "confirmed",
+    "resolves",
+    `✅ Transaction ${signature} confirmed on final check (polls=3, history=enabled@8000ms, firstStatus=12000ms, networkRetries=0)`,
+  ],
+] as const)(
+  "reports a final %s status after the history lookup started",
+  async (confirmationStatus, outcome, finalLine) => {
+    const responses = [null, null, null, status({ confirmationStatus })];
+    const wallet = walletWith({
+      ...missingAfterTimeout,
+      getSignatureStatuses: async () => {
+        const next = responses.shift();
+        if (next === undefined) throw new Error("Unexpected fifth status lookup");
+        return statusesOf(next);
+      },
+    });
+    wallet["confirmationTimeoutMs"] = 8_400;
+    wallet["signaturePollIntervalMs"] = 4_000;
+    const clock = useWalletConfirmationClock(wallet);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = withinTestDeadline(wallet.confirmTransaction(signature), "final status");
+      if (outcome === "resolves") {
+        await expect(result).resolves.toBeUndefined();
+        expect(log.mock.calls.at(-1)).toEqual([finalLine]);
+      } else {
+        await expect(result).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+        expect(log.mock.calls).toContainEqual([finalLine]);
+        expect(error.mock.calls).toContainEqual([
+          `⏰ Transaction confirmation timeout for ${signature} after 8400ms (3 polls, history=enabled@8000ms, firstStatus=12000ms, networkRetries=0, postTimeoutProbe=missing)`,
+        ]);
+      }
+      expect(responses).toEqual([]);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+      clock.restore();
+    }
+  },
+);
+
+test("logs a final status without a label or a confirmation count as unknown", async () => {
+  const wallet = walletWith({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async () => statusesOf(status({ confirmationStatus: undefined })),
+  });
+  wallet["confirmationTimeoutMs"] = 0;
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "unknown final status"),
+    ).rejects.toBeInstanceOf(TransactionOutcomeUnknownError);
+    expect(log.mock.calls).toContainEqual([
+      `📊 Final status for ${signature}: unknown (polls=0, history=not-used, firstStatus=0ms, networkRetries=0)`,
+    ]);
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+});

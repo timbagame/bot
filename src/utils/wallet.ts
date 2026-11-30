@@ -2329,7 +2329,7 @@ export class WalletManager {
       await this.rebroadcastTransaction(wire);
     };
 
-    const boundGetSignatureStatuses = (this.connection as any)?.getSignatureStatuses?.bind(
+    const boundGetSignatureStatuses = (this.connection as any).getSignatureStatuses?.bind(
       this.connection,
     );
     const hasStatusesMethod = typeof boundGetSignatureStatuses === "function";
@@ -2361,12 +2361,14 @@ export class WalletManager {
                     "getSignatureStatuses",
                     [[signature], { searchTransactionHistory: true }],
                   );
+                  // Stryker disable next-line OptionalChaining: a TypeError rejects this endpoint like the throw below, and Promise.any drops both.
                   const alternate = result?.value?.[0];
                   if (
                     !alternate ||
                     (alternate.confirmationStatus !== "confirmed" &&
                       alternate.confirmationStatus !== "finalized")
                   )
+                    // Stryker disable next-line StringLiteral: the catch below drops the Promise.any rejection and its message.
                     throw new Error("No confirmed fallback status");
                   return alternate;
                 }),
@@ -2620,18 +2622,17 @@ export class WalletManager {
     } = {},
   ): Promise<string> {
     const feePayer = signers[0];
-    await this.throttle(feePayer ? this.walletThrottleKey(feePayer.publicKey) : "system");
-
-    if (signers.length === 0) {
+    if (!feePayer) {
       throw new Error("No signers provided");
     }
+    await this.throttle(this.walletThrottleKey(feePayer.publicKey));
 
     const [latestBlockhash, computeBudget] = await Promise.all([
       this.getLatestBlockhash(),
-      options.priorityFee ? this.buildComputeBudget(instructions, signers[0]!.publicKey) : [],
+      options.priorityFee ? this.buildComputeBudget(instructions, feePayer.publicKey) : [],
     ]);
     const message = new TransactionMessage({
-      payerKey: signers[0]!.publicKey,
+      payerKey: feePayer.publicKey,
       recentBlockhash: asBlockhash(latestBlockhash.blockhash),
       instructions: [...computeBudget, ...instructions],
     }).compileToV0Message();
@@ -2643,6 +2644,7 @@ export class WalletManager {
 
     let signature: string;
     try {
+      // Stryker disable next-line ObjectLiteral: these are the callee's defaults; the options stay explicit for review.
       signature = await this.sendVersionedTransactionWithRetry(tx, {
         skipPreflight: false,
         preflightCommitment: "confirmed",
@@ -2662,7 +2664,7 @@ export class WalletManager {
 
           if (typeof error.getLogs === "function") {
             logs = await error.getLogs(this.connection);
-          } else if (error.logs) {
+          } else {
             logs = error.logs;
           }
 
@@ -2773,7 +2775,9 @@ export class WalletManager {
         this.connection.rpcEndpoint,
         AbortSignal.timeout(PRIORITY_FEE_ESTIMATE_TIMEOUT_MS),
       )("getPriorityFeeEstimate", [{ accountKeys, options: { priorityLevel: "High" } }]);
+      // Stryker disable next-line OptionalChaining: a TypeError reaches the same catch, which returns the minimum fee.
       const estimate = Number(result?.priorityFeeEstimate);
+      // Stryker disable next-line StringLiteral: the catch below drops this message and returns the minimum fee.
       if (!Number.isFinite(estimate)) throw new Error("No priority fee estimate");
       return Math.min(
         Math.max(Math.ceil(estimate), PRIORITY_FEE_MIN_MICRO_LAMPORTS),
@@ -2848,6 +2852,7 @@ export class WalletManager {
             maxRetries: 3,
           },
         ]);
+        // Stryker disable next-line StringLiteral: Promise.any drops this message; the caller reports an unknown outcome.
         if (result !== preparedSignature) throw new Error("Unexpected rebroadcast signature");
         return result;
       };
@@ -2886,7 +2891,7 @@ export class WalletManager {
   }
 
   private gameRecoveryEndpoints(): string[] {
-    const configured = this.rpcEndpointManager?.getAllEndpoints() ?? [this.connection.rpcEndpoint];
+    const configured = this.rpcEndpointManager?.getAllEndpoints() ?? [];
     return [...new Set([this.connection.rpcEndpoint, ...configured].filter(Boolean))];
   }
 
@@ -2904,17 +2909,14 @@ export class WalletManager {
     // cluster identity. Never broadcast a devnet/local transaction to mainnet.
     if (new URL(primary).hostname === new URL(DEFAULT_MAINNET_ENDPOINT).hostname) return endpoints;
     if (!this.recoveryFallback || this.recoveryFallback.expiresAt <= Date.now()) {
-      const endpoint = (async () => {
-        try {
-          const hashes = await Promise.all([
-            this.recoveryRpc(primary)("getGenesisHash", []),
-            this.recoveryRpc(DEFAULT_MAINNET_ENDPOINT)("getGenesisHash", []),
-          ]);
-          return hashes[0] && hashes[0] === hashes[1] ? DEFAULT_MAINNET_ENDPOINT : null;
-        } catch {
-          return null;
-        }
-      })();
+      const endpoint = Promise.all([
+        this.recoveryRpc(primary)("getGenesisHash", []),
+        this.recoveryRpc(DEFAULT_MAINNET_ENDPOINT)("getGenesisHash", []),
+      ]).then(
+        (hashes) => (hashes[0] && hashes[0] === hashes[1] ? DEFAULT_MAINNET_ENDPOINT : null),
+        // Stryker disable next-line ArrowFunction: the caller skips an undefined fallback like null.
+        () => null,
+      );
       this.recoveryFallback = { expiresAt: Date.now() + 60_000, endpoint };
     }
     const fallback = await this.recoveryFallback.endpoint;
@@ -2965,6 +2967,7 @@ export class WalletManager {
   ): Promise<boolean> {
     const endpoints = await this.gameRecoveryEndpointsWithFallback();
     const primary = endpoints[0];
+    // Stryker disable next-line ConditionalExpression: with no endpoints, the witness search below also returns false.
     if (!primary) return false;
     // Never assume two URLs on one provider are independent witnesses.
     const witness = endpoints.find(
@@ -3260,6 +3263,7 @@ export class WalletManager {
       }
     }
 
+    // Stryker disable next-line StringLiteral: any key that no other throttle call uses paces blockhash reads the same way.
     await this.throttle("blockhash");
     const result = await this.connection.getLatestBlockhash("confirmed");
     const normalized = {
@@ -3271,12 +3275,12 @@ export class WalletManager {
   }
 
   public formatSolBalance(lamports: number | bigint | string): string {
-    return formatAmount(lamports, 9, { trim: true });
+    return formatAmount(lamports, 9);
   }
 
   public formatTokenBalance(amount: number | bigint | string, decimals: number): string {
-    // Use shared formatter for consistent rounding and trimming
-    return formatAmount(amount, decimals, { trim: true });
+    // The shared formatter trims trailing zeros by default.
+    return formatAmount(amount, decimals);
   }
 
   public async wrapSol(telegramId: bigint, amountLamports: number): Promise<string> {
