@@ -1845,13 +1845,15 @@ describe("chat defaults menus and inputs", () => {
     await h.press("chat_defaults_set_join_rate_custom");
     expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
     const session = promptSession()!;
-    await h.module.handleSettingsInput(h.ctxFor(), session, "31");
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session, "31")).toBe(true);
     expect(h.replies.at(-1)).toBe("❌ Invalid rate. Please enter a number between 0 and 30.");
     await h.module.handleSettingsInput(h.ctxFor(), session, "0");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to disabled");
     await h.module.handleSettingsInput(h.ctxFor(), session, "12");
     expect(h.replies.at(-1)).toBe("✅ Rate limit set to 12/min");
-    await h.module.handleSettingsInput(h.ctxFor(), { ...session, chatId: "x" } as any, "3");
+    expect(
+      await h.module.handleSettingsInput(h.ctxFor(), { ...session, chatId: "x" } as any, "3"),
+    ).toBe(true);
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
 
     await h.press("chat_defaults_clear_join_notifications");
@@ -1859,6 +1861,33 @@ describe("chat defaults menus and inputs", () => {
       join_notifications_external: null,
       join_notifications_per_minute: null,
     });
+  });
+
+  test("a join-rate prompt without a known chat opens no input session", async () => {
+    const h = setup();
+    const callback = "chat_defaults_set_join_rate_custom";
+    const ctx = h.ctxFor(callback);
+    // Neither the update nor the sent reply carries a chat id.
+    ctx.chat = { type: "supergroup" };
+    ctx.callbackQuery.message = { message_id: 11 };
+    ctx.editMessageText = async () => {
+      throw new Error("message cannot be edited");
+    };
+    ctx.reply = async (text: string) => {
+      h.menus.push({ text, options: undefined });
+      return { message_id: 50 };
+    };
+
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await h.mockBot.dispatch(callback, ctx)).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
+    expect(getInputSession("null_50")).toBeUndefined();
+    expect(getInputSession("99_50")).toBeUndefined();
   });
 
   test.each([
