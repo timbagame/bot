@@ -228,6 +228,21 @@ describe("send flow", () => {
     expect(lastText()).toContain("Error processing input");
   });
 
+  test("a quick percentage of a token sends that share of its balance", async () => {
+    await press(`send_amount_${TOKEN_MINT}_50%`, { userId: USER });
+    await replyToPrompt(recipient);
+    await press(confirmButton("confirm_send_"), { userId: USER });
+    expect(transfers.find((entry) => entry.kind === "token")?.args[2]).toBe(1_250_000);
+  });
+
+  test("a typed percentage of a token sends that share of its balance", async () => {
+    await press(`send_amount_${TOKEN_MINT}_CUSTOM`, { userId: USER });
+    await replyToPrompt("50%");
+    await replyToPrompt(recipient);
+    await press(confirmButton("confirm_send_"), { userId: USER });
+    expect(transfers.find((entry) => entry.kind === "token")?.args[2]).toBe(1_250_000);
+  });
+
   test("MAX token sends use the full balance", async () => {
     await press(`send_amount_${TOKEN_MINT}_MAX`, { userId: USER });
     await replyToPrompt(recipient);
@@ -344,6 +359,7 @@ describe("wrap and unwrap flows", () => {
     ["an unsafe integer", "9007199254740993"],
     ["a negative value", "-1"],
     ["zero", "0"],
+    ["a repeated prefix", "confirm_wrap_100"],
   ])("rejects a wrap confirmation with %s before moving funds", async (_label, amount) => {
     const wraps: unknown[][] = [];
     stub(wallet, "wrapSol", async (...args: unknown[]) => {

@@ -906,6 +906,7 @@ export const createWalletTransactionsModule = (
 
     bot.callbackQuery(/^confirm_wrap_/, async (ctx) => {
       try {
+        // Stryker disable next-line OptionalChaining,StringLiteral: bot.callbackQuery(/^confirm_wrap_/) runs this handler only for a callback query whose data matches, so ctx.callbackQuery and its data are always set.
         const match = /^confirm_wrap_(\d+)$/.exec(ctx.callbackQuery?.data ?? "");
         const lamportsToWrap = Number(match?.[1]);
 
