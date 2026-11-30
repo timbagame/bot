@@ -413,8 +413,20 @@ describe("custom amount prompt", () => {
         return 3_000_000;
       },
     });
-    await invoke(amountData, false);
+    const { editMessageText } = await invoke(amountData, false);
     expect(reads).toBe(0);
+    expect(editMessageText.mock.calls).toEqual([
+      [
+        "✏️ <b>Type Custom Amount - Coinflip</b>\n\nPlease type the amount you want to use.\n\nMin: 1 TKN",
+        {
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_markup: new InlineKeyboard()
+            .text("❌ Cancel", `cancel_game_setup_${CREATOR}`)
+            .row(),
+        },
+      ],
+    ]);
     expect(getGameSetupSession(oldKey)).toMatchObject({
       waitingFor: "amount_input",
       userBalance: 10,
