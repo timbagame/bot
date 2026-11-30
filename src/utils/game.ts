@@ -548,7 +548,15 @@ const formatCompactAmount = (amount: number, decimals: number = 0): string => {
     const k = value / 1_000;
     return k >= 10 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
   }
-  return value >= 10 ? `${Math.round(value)}` : value.toFixed(1);
+  if (value >= 10) return `${Math.round(value)}`;
+  const oneDecimal = value.toFixed(1);
+  // One decimal place shows a stake below 0.05 as "0.0". Such a stake keeps two significant
+  // digits instead, so 0.01 SOL shows as "0.01".
+  if (value > 0 && oneDecimal === "0.0") {
+    const digits = Math.min(1 - Math.floor(Math.log10(value)), 100);
+    return value.toFixed(digits).replace(/0+$/, "");
+  }
+  return oneDecimal;
 };
 
 // ================================

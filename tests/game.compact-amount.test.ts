@@ -48,6 +48,19 @@ describe("compact amounts in a games history line", () => {
     expect(amountOf(10_000_000)).toBe("10M");
   });
 
+  test("a stake that one decimal place shows as 0.0 keeps two significant digits", () => {
+    // A lost 0.01 WSOL coinflip showed as "0.0 WSOL" in /games.
+    expect(amountOf(10_000_000, 9)).toBe("0.01");
+    expect(amountOf(9_900_000, 9)).toBe("0.0099");
+    expect(amountOf(49_999, 6)).toBe("0.05");
+    expect(amountOf(9_999_900, 9)).toBe("0.01");
+    expect(amountOf(1, 9)).toBe("0.000000001");
+    // A stake that one decimal place does not hide keeps one decimal place.
+    expect(amountOf(60_000, 6)).toBe("0.1");
+    expect(amountOf(250_000, 6)).toBe("0.3");
+    expect(amountOf(0)).toBe("0.0");
+  });
+
   test("only positive token decimals scale the raw amount", () => {
     expect(amountOf(1_500, 0)).toBe("1.5k");
     expect(amountOf(1_500, 3)).toBe("1.5");
