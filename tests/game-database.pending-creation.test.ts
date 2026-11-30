@@ -406,6 +406,55 @@ describe("GameDatabase pending game creation lifecycle", () => {
       expect(db.clearPendingGameCreationIfState("PENDING_1", ["failed"])).toBe(true);
       expect(db.getPendingGameCreation("PENDING_1")).toBeNull();
     });
+
+    test("caps a recovery error without releasing the current sender's lease", () => {
+      const game = "PENDING_1";
+      const leaseEnds = NOW + 500;
+      const error = "provider timeout ".repeat(40);
+      db.savePendingGameCreation({ ...pendingInput(), state: "prepared" });
+      expect(db.claimPendingGameCreationSubmission(game, "owner", leaseEnds, NOW)).toEqual({
+        acquired: true,
+      });
+
+      expect(
+        db.setPendingGameCreationStateIfCurrent(game, ["submitted"], "unknown", {
+          submissionLeaseId: "owner",
+          error,
+          now: NOW + 1,
+          nextAttemptAt: NOW + 20,
+        }),
+      ).toBe(true);
+      expect(db.getPendingGameCreation(game)).toMatchObject({
+        state: "unknown",
+        submission_lease_id: "owner",
+        submission_lease_expires_at: leaseEnds,
+        last_error: error.slice(0, 500),
+        next_attempt_at: NOW + 20,
+        updated_at: NOW + 1,
+      });
+      expect(db.claimPendingGameCreationSubmission(game, "other", leaseEnds + 1, NOW + 2)).toEqual({
+        acquired: false,
+        reason: "in-flight",
+        state: "unknown",
+        leaseExpiresAt: leaseEnds,
+      });
+    });
+
+    test("deletes only the requested row if either terminal state still matches", () => {
+      const game = "PENDING_1";
+      db.savePendingGameCreation({ ...pendingInput(), state: "failed" });
+      db.savePendingGameCreation({
+        ...pendingInput(),
+        gameAddress: "OTHER_GAME",
+        transactionSignature: "OTHER_SIG",
+        state: "confirmed",
+      });
+
+      expect(db.clearPendingGameCreationIfState(game, ["confirmed", "failed"])).toBe(true);
+      expect(db.clearPendingGameCreationIfState(game, ["confirmed", "failed"])).toBe(false);
+      expect(db.getPendingGameCreation(game)).toBeNull();
+      expect(db.getPendingGameCreation("OTHER_GAME")?.state).toBe("confirmed");
+    });
   });
 
   describe("replacing a proven-absent game transaction", () => {
