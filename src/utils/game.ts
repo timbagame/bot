@@ -6771,7 +6771,8 @@ export class GameManager {
   private async fetchGameAccountsBatch(addresses: string[]): Promise<Map<string, any | null>> {
     const accounts = new Map<string, any | null>();
     const accountApi = this.program.account.game;
-    if (addresses.length === 0 || typeof accountApi?.fetchMultiple !== "function") {
+    // An empty list ends below, after the address check finds nothing to read.
+    if (typeof accountApi?.fetchMultiple !== "function") {
       return accounts;
     }
 
@@ -6876,7 +6877,8 @@ export class GameManager {
           };
         } catch (error) {
           console.warn(
-            `Failed to format active game ${gameData?.game_address ?? "unknown"}:`,
+            // Rows without an address return before anything can throw.
+            `Failed to format active game ${gameData.game_address}:`,
             error,
           );
           return null;
