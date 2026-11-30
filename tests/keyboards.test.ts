@@ -7,6 +7,7 @@ import {
   createConfirmWrapKeyboard,
   createConfirmUnwrapKeyboard,
   createTradeConfirmKeyboard,
+  createAmountMenuKeyboard,
   createAmountSelectionKeyboard,
   createPlayerSelectionKeyboard,
   createGameConfirmKeyboard,
@@ -375,6 +376,58 @@ describe("keyboards: amount selection", () => {
       "amount_coinflip_20",
       "custom_amount_coinflip",
       "cancel_game_setup",
+    ]);
+  });
+
+  test("keeps two stake tiers exactly one millionth apart", () => {
+    expect(getSuggestedStakeAmounts(0, undefined, 250_000)).toEqual([
+      { amount: 0.000001, usdTarget: 0.25 },
+      { amount: 0.000002, usdTarget: 0.5 },
+      { amount: 0.000004, usdTarget: 1 },
+      { amount: 0.000008, usdTarget: 2 },
+      { amount: 0.000012, usdTarget: 3 },
+      { amount: 0.00002, usdTarget: 5 },
+      { amount: 0.00003, usdTarget: 7.5 },
+      { amount: 0.00004, usdTarget: 10 },
+      { amount: 0.00006, usdTarget: 15 },
+      { amount: 0.00008, usdTarget: 20 },
+      { amount: 0.0001, usdTarget: 25 },
+    ]);
+  });
+
+  test("drops zero tiers and keeps the first USD label when two tiers round to one amount", () => {
+    const suggestions = getSuggestedStakeAmounts(20, undefined, 1_000_000);
+    expect(suggestions.slice(0, 3)).toEqual([
+      { amount: 0.000001, usdTarget: 0.5 },
+      { amount: 0.000002, usdTarget: 2 },
+      { amount: 0.000003, usdTarget: 3 },
+    ]);
+    expect(suggestions.find((s) => s.usdTarget === 0.25 || s.usdTarget === 1)).toBeUndefined();
+  });
+
+  test.each([2, 3, 4])("lays out %i exact stakes without an extra row before custom", (count) => {
+    const amounts = Array.from({ length: count }, (_, index) => ({
+      text: `Stake ${index + 1}`,
+      callback: `stake-${index + 1}`,
+    }));
+    const controls = createAmountMenuKeyboard(amounts, "custom", "cancel").inline_keyboard;
+    const expected = [
+      [
+        { text: "Stake 1", callback_data: "stake-1" },
+        { text: "Stake 2", callback_data: "stake-2" },
+      ],
+    ];
+    if (count === 3) expected.push([{ text: "Stake 3", callback_data: "stake-3" }]);
+    if (count === 4)
+      expected.push([
+        { text: "Stake 3", callback_data: "stake-3" },
+        { text: "Stake 4", callback_data: "stake-4" },
+      ]);
+    expect(controls).toEqual([
+      ...expected,
+      [{ text: "✏️ Custom Amount", callback_data: "custom" }],
+      [{ text: "❌ Cancel", callback_data: "cancel" }],
+      [],
     ]);
   });
 
