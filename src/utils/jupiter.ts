@@ -916,11 +916,12 @@ export async function fetchJupiterTokenMetadata(
     }
 
     const parsed = z.array(jupiterTokenMetadataSchema).safeParse(await response.json());
-    if (!parsed.success || parsed.data.length === 0) {
+    const entries = parsed.data ?? [];
+    const [firstEntry] = entries;
+    if (!firstEntry) {
       return null;
     }
 
-    const entries = parsed.data;
     const exactId = entries.find((item) => item.id.trim() === trimmedQuery);
     // Mint addresses are case-sensitive. Text search can still use fuzzy results.
     if (!exactId && isCanonicalMintQuery(trimmedQuery)) return null;
@@ -929,7 +930,7 @@ export async function fetchJupiterTokenMetadata(
       exactId ??
       entries.find((item) => item.id.trim().toLowerCase() === normalizedQuery) ??
       entries.find((item) => item.symbol.trim().toLowerCase() === normalizedQuery) ??
-      entries[0]!;
+      firstEntry;
 
     return {
       id: candidate.id,

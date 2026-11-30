@@ -339,5 +339,7 @@ describe("fetchJupiterTokenMetadata", () => {
     expect(
       await fetchJupiterTokenMetadata("SOL", async () => Response.json([{ id: mint }])),
     ).toBeNull();
+    // These answers are expected, so they return null without the error log.
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
