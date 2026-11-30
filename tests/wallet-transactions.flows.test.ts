@@ -282,9 +282,32 @@ describe("wrap and unwrap flows", () => {
     await press("cmd_wrap", { userId: USER });
     expect(lastText()).toContain("<b>Native SOL:</b> 5");
     expect(lastText()).toContain("<b>WSOL:</b> 2");
-    const data = buttons(lastMessage()).map((button) => button.data);
-    expect(data).toContain("wrap_amount_50%");
-    expect(data).toContain("wrap_custom");
+    expect(buttons(lastMessage())).toEqual([
+      { text: "25%", data: "wrap_amount_25%" },
+      { text: "50%", data: "wrap_amount_50%" },
+      { text: "75%", data: "wrap_amount_75%" },
+      { text: "MAX", data: "wrap_amount_MAX" },
+      { text: "✏️ Custom Amount", data: "wrap_custom" },
+      { text: "← Back to Settings", data: "wallet_settings" },
+    ]);
+  });
+
+  test.each([
+    ["25%", "25%"],
+    ["75%", "75%"],
+    ["MAX", "MAX"],
+    ["1.25", null],
+  ] as const)("shows the correct selection label for wrap amount %s", async (choice, label) => {
+    await press(`wrap_amount_${choice}`, { userId: USER });
+
+    expect(lastText()).toContain("Wrap Confirmation");
+    if (label) {
+      expect(lastText()).toContain(`<b>Selection:</b> ${label} of available SOL`);
+    } else {
+      expect(lastText()).not.toContain("<b>Selection:</b>");
+      expect(confirmButton("confirm_wrap_")).toBe("confirm_wrap_1250000000");
+    }
+    expect(transfers).toEqual([]);
   });
 
   test("quick wrap amounts ask for confirmation and then wrap", async () => {
@@ -345,6 +368,7 @@ describe("wrap and unwrap flows", () => {
   test("custom wrap amounts are entered as a reply", async () => {
     await press("wrap_custom", { userId: USER });
     expect(lastText()).toContain("Custom Wrap Amount");
+    expect(lastText()).toContain("• <code>0.5</code>\n• <code>1.25</code>");
     await replyToPrompt("0.25");
     expect(lastText()).toContain("Wrap Confirmation");
     expect(lastText()).toContain("0.25");
