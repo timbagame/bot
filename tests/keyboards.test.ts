@@ -405,6 +405,19 @@ describe("keyboards: amount selection", () => {
     expect(suggestions.find((s) => s.usdTarget === 0.25 || s.usdTarget === 1)).toBeUndefined();
   });
 
+  test.each([
+    ["zero", 0, 0],
+    ["negative", -5, 0],
+    ["below half a unit", 0.0000000001, 0.0000000001],
+    ["invalid", Number.NaN, Number.NaN],
+    ["infinite", Infinity, Infinity],
+  ] as const)(
+    "keeps the existing suggestion fallback when the minimum is %s",
+    (_case, min, amount) => {
+      expect(getSuggestedStakeAmounts(min)).toEqual([{ amount }]);
+    },
+  );
+
   test.each([2, 3, 4])("lays out %i exact stakes without an extra row before custom", (count) => {
     const amounts = Array.from({ length: count }, (_, index) => ({
       text: `Stake ${index + 1}`,

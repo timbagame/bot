@@ -153,11 +153,8 @@ export const createTradeConfirmKeyboard = ({
 // GAME SETUP KEYBOARDS
 // ================================
 
-const roundToPrecision = (value: number, precision: number): number => {
-  if (!Number.isFinite(value)) return 0;
-  if (precision <= 0) return Math.round(value);
-
-  const factor = Math.pow(10, precision);
+const roundStakeAmount = (value: number): number => {
+  const factor = 1_000_000;
   const scaled = value * factor;
   return Number.isFinite(scaled) ? Math.round(scaled) / factor : 0;
 };
@@ -237,11 +234,11 @@ export const getSuggestedStakeAmounts = (
 
   const suggestions = hasValidPrice
     ? USD_STAKE_TARGETS.map((usdTarget) => ({
-        amount: roundToPrecision(usdTarget / tokenPriceUSD, 6),
+        amount: roundStakeAmount(usdTarget / tokenPriceUSD),
         usdTarget,
       }))
     : SUGGESTION_MULTIPLIERS.map((multiplier) => ({
-        amount: roundToPrecision(min * multiplier, 6),
+        amount: roundStakeAmount(min * multiplier),
       }));
 
   const unique: StakeSuggestion[] = [];
