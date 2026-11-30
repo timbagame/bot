@@ -189,13 +189,17 @@ test("a fired timer is forgotten, and a cleared one is never cancelled again", (
 test("works with a clock whose timer handle has no unref method", () => {
   const realSetTimeout = globalThis.setTimeout;
   const handles: ReturnType<typeof setTimeout>[] = [];
-  const schedule = spyOn(globalThis, "setTimeout").mockImplementation(() => {
-    const timer = realSetTimeout(() => undefined, 60_000);
-    // Some runtimes give a timer handle without unref, like a browser's number id.
-    Object.defineProperty(timer, "unref", { value: undefined });
-    handles.push(timer);
-    return timer;
-  });
+  const schedule = spyOn(globalThis, "setTimeout").mockImplementation(
+    new Proxy(realSetTimeout, {
+      apply: (target, receiver, args) => {
+        const timer: ReturnType<typeof setTimeout> = Reflect.apply(target, receiver, args);
+        // Some runtimes give a timer handle without unref, like a browser's number id.
+        Object.defineProperty(timer, "unref", { value: undefined });
+        handles.push(timer);
+        return timer;
+      },
+    }),
+  );
   try {
     const cache = createExpiringCache<number>(60_000);
     expect(() => cache.setWithTTL("key", 1)).not.toThrow();

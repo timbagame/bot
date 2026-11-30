@@ -138,7 +138,7 @@ describe("detectTokenProgram", () => {
     ["missing RPC method", new SolanaJSONRPCError({ code: -32601, message: "Method not found" })],
     ["missing RPC endpoint", "Endpoint NOT FOUND"],
     ["untyped provider failure", { status: 404 }],
-    ["non-text failure that prints as a miss", { toString: () => "Account not found" }],
+    ["non-text failure that prints as a miss", { toString: (): string => "Account not found" }],
   ] as const)("reports %s rather than calling the mint absent", async (_name, failure) => {
     const mint = TOKEN_PROGRAM_ID;
     const connection = new Connection("http://localhost:8899");
