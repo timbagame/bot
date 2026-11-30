@@ -58,9 +58,9 @@ describe("GameManager processActiveGames/processRecentGames", () => {
     };
     const ctx = { chat: { id: 1, type: "private" } } as any;
     const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-    let out: Array<{ gameInfo: unknown }>;
+    let out: Awaited<ReturnType<GameManager["processRecentGames"]>>;
     try {
-      out = await (gm as any).processRecentGames(
+      out = await gm["processRecentGames"](
         ctx,
         [
           { game_address: "bad", winner_address: "cancelled", creator_telegram_id: "1" },

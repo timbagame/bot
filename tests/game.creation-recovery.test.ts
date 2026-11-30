@@ -11,6 +11,7 @@ import {
   finalizeOracleSignedGameTransaction,
 } from "../src/utils/game-transaction";
 import { GameManager } from "../src/utils/game";
+import { itemAt } from "./helpers/fakes";
 
 const GAME = "BPFLoader1111111111111111111111111111111111";
 const MINT = "So11111111111111111111111111111111111111112";
@@ -457,7 +458,7 @@ describe("rebroadcastPendingGameCreation", () => {
       }),
     );
 
-    const [, leaseId, expiresAt, now] = claims[0]!;
+    const [, leaseId, expiresAt, now] = itemAt(claims, 0);
     expect(typeof leaseId).toBe("string");
     expect(now).toBeGreaterThanOrEqual(before);
     // The submission lease lasts two minutes.
@@ -467,7 +468,7 @@ describe("rebroadcastPendingGameCreation", () => {
   test("refuses a transaction that is not fully signed and marks the submission unknown", async () => {
     const fixture = await signedFixture();
     const unsigned = decodeGameTransaction(fixture.wire);
-    const firstSigner = Object.keys(unsigned.signatures)[0]!;
+    const firstSigner = itemAt(Object.keys(unsigned.signatures), 0);
     const partial = getBase64EncodedWireTransaction({
       ...unsigned,
       signatures: { ...unsigned.signatures, [firstSigner]: null },

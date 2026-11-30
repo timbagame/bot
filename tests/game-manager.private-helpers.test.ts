@@ -47,7 +47,7 @@ describe("GameManager private helpers", () => {
     );
     const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      expect((gm as any).handleGameProcessingError(new Error("boom"), "addr")).toBe(false);
+      expect(gm["handleGameProcessingError"](new Error("boom"), "addr")).toBe(false);
       expect(errorSpy.mock.calls).toEqual([["❌ Error processing orphaned game addr:", "boom"]]);
     } finally {
       errorSpy.mockRestore();
