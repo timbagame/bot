@@ -97,9 +97,10 @@ function fixture() {
       expect(button).toBeDefined();
       return button.callback_data as string;
     },
-    open: () =>
-      bot.handleUpdate({
-        update_id: 1,
+    open: (openingUpdateId = 1) => {
+      updateId = Math.max(updateId, openingUpdateId);
+      return bot.handleUpdate({
+        update_id: openingUpdateId,
         message: {
           message_id: 1,
           date: 1,
@@ -108,7 +109,8 @@ function fixture() {
           text: "/cf",
           entities: [{ type: "bot_command", offset: 0, length: 3 }],
         },
-      }),
+      });
+    },
     click: (data: string) =>
       bot.handleUpdate({
         update_id: ++updateId,
@@ -140,6 +142,32 @@ function fixture() {
       }),
   };
 }
+
+test("requires a complete callback and supports multi-digit setup IDs and generations", async () => {
+  const f = fixture();
+  await f.open(12_345);
+  await f.click(f.button(() => true));
+  await f.click(f.button((text) => text.includes("2")));
+  await f.click(f.button((text) => text === "24h"));
+  for (let edits = 0; edits < 6; edits += 1) {
+    await f.click(f.button((text) => text === "🌐 Public" || text === "🔒 Private"));
+  }
+  const create = f.button((text) => text.includes("Create"));
+  expect(create).toMatch(/^evs:12345:10:\d+$/);
+  const answers = f.answers.length;
+  await f.click(`x${create}`);
+  await f.click(`${create}x`);
+  expect(f.answers).toHaveLength(answers);
+  expect(f.submitted).toEqual([]);
+
+  await f.click(create);
+  expect(f.submitted).toHaveLength(1);
+  expect(f.submitted[0]).toMatchObject({
+    id: "12345",
+    timeoutSeconds: 86_400,
+    isPrivate: false,
+  });
+});
 
 test("failed edits preserve visible buttons across restart and retire them after delivery", async () => {
   const f = fixture();
