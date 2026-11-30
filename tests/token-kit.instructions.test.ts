@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { PublicKey } from "../src/utils/solana";
 import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountInstruction,
   createCloseAccountInstruction,
   getAssociatedTokenAddress,
 } from "../src/utils/token-kit";
@@ -54,5 +56,26 @@ describe("createCloseAccountInstruction", () => {
     expect(token2022.keys[1]!.pubkey.equals(destination)).toBe(true);
     expect(token2022.keys[2]!.pubkey.equals(owner)).toBe(true);
     expect(token2022.keys[2]!.isSigner).toBe(true);
+  });
+});
+
+// Only the partial WSOL unwrap uses the plain Create, after it closes the account in the same
+// transaction. Every other path uses CreateIdempotent.
+describe("createAssociatedTokenAccountInstruction", () => {
+  test.each([
+    ["the classic program by default", undefined, TOKEN_PROGRAM_ID],
+    ["Token-2022 when asked", TOKEN_2022_PROGRAM_ID, TOKEN_2022_PROGRAM_ID],
+  ])("builds a plain Create for %s", (_label, programId, expectedProgram) => {
+    const [payer, ata, owner, mint] = [key(31), key(32), key(33), key(34)];
+
+    const ix = createAssociatedTokenAccountInstruction(payer, ata, owner, mint, programId);
+
+    expect(ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)).toBe(true);
+    expect(Array.from(ix.data)).toEqual([0]);
+    expect(ix.keys.slice(0, 4).map((k) => k.pubkey.toBase58())).toEqual(
+      [payer, ata, owner, mint].map((k) => k.toBase58()),
+    );
+    expect(ix.keys[4]?.pubkey.toBase58()).toBe("11111111111111111111111111111111");
+    expect(ix.keys[5]?.pubkey.equals(expectedProgram)).toBe(true);
   });
 });
