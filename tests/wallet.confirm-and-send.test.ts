@@ -240,6 +240,50 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     }
   });
 
+  test("the final check reports expiry after one history search", async () => {
+    const lookups: unknown[] = [];
+    let lookupsAtFinalCheck: number | null = null;
+    const conn: any = {
+      getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
+        lookups.push(options);
+        return { value: [null] };
+      },
+      // The blockhash stays valid for the whole 45 s poll, then expires.
+      getBlockHeight: async () => (clock.elapsed() < 45_000 ? 100 : 105),
+    };
+    const wm = WalletManager.createForTest(MNEMONIC, {
+      connection: conn,
+      fetch: globalThis.fetch as any,
+      timeNow: () => Date.now(),
+    });
+    (wm as any).pendingSignatures.set("DROPPEDLATE", {
+      blockhash: "BH",
+      lastValidBlockHeight: 100,
+      recordedAt: Date.now(),
+    });
+
+    const clock = useWalletConfirmationClock(wm);
+    const log = spyOn(console, "log").mockImplementation((message: unknown) => {
+      if (String(message).startsWith("🔄 Performing final status check")) {
+        lookupsAtFinalCheck = lookups.length;
+      }
+    });
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(wm.confirmTransaction("DROPPEDLATE")).rejects.toThrow(
+        "Transaction DROPPEDLATE expired before confirmation (last valid block height 100, current 105)",
+      );
+      // The final status read already searched history, so the expiry check
+      // does not search it again.
+      expect(lookupsAtFinalCheck).not.toBeNull();
+      expect(lookups.slice(lookupsAtFinalCheck ?? 0)).toEqual([{ searchTransactionHistory: true }]);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+      clock.restore();
+    }
+  });
+
   test("probeTransactionAfterTimeout accepts versioned transactions", async () => {
     const probeOptions: any[] = [];
     const conn: any = {
