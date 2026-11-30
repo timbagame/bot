@@ -44,6 +44,7 @@ type ResolvedTokenMetadata = {
 type MetadataFailure = { reason: "invalid_decimals"; mint: string };
 // Each lookup gets its own sink, so lookups that overlap never share a failure.
 type MetadataFailureSink = { value: MetadataFailure | null };
+// Stryker disable next-line ObjectLiteral: resolveMetadataForMint clears the sink when it starts, resolveSwapToken reads a missing value as null, and resolveGameTokenContext reads it as no failure with Boolean().
 const emptyMetadataFailureSink = (): MetadataFailureSink => ({ value: null });
 
 const MAX_SUPPORTED_TOKEN_DECIMALS = 18;
