@@ -491,3 +491,55 @@ describe("Singleton getters", () => {
     expect(queue1).toBe(queue2);
   });
 });
+
+describe("rate limit boundaries", () => {
+  const NOW = 1_000_000;
+
+  test("ignores a retry delay that would pass the largest safe deadline", () => {
+    const now = spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const limiter = new TelegramRateLimiter();
+      // The delay is a safe integer in milliseconds, but adding the current time is not.
+      limiter.recordRateLimit(9_007_199_254_740, 5);
+      expect(limiter.getWaitTimeMs(5)).toBe(0);
+      limiter.recordRateLimit(9_007_199_253, 6);
+      expect(limiter.getWaitTimeMs(6)).toBe(9_007_199_253_000);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  test("waits when the remaining limit equals the maximum wait", async () => {
+    const now = spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const limiter = new TelegramRateLimiter();
+      limiter.recordRateLimit(0.02, 7);
+      await expect(limiter.throttle(7, async () => "sent", { maxWait: 20 })).resolves.toBe("sent");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  test("rounds both durations up to seconds when the limit exceeds the maximum wait", async () => {
+    const now = spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const limiter = new TelegramRateLimiter();
+      limiter.recordRateLimit(2.5, 8);
+      await expect(limiter.throttle(8, async () => "sent", { maxWait: 1_500 })).rejects.toThrow(
+        "Rate limited for 3s, exceeds max wait of 2s",
+      );
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  test("uses the message hint when the parameters are missing", () => {
+    const error = Object.assign(new Error("retry after 4"), { parameters: undefined });
+    expect(extractRetryAfter(error)).toBe(4);
+  });
+
+  test("ignores a retry_after parameter that is not a number", () => {
+    const error = Object.assign(new Error("Rate limited"), { parameters: { retry_after: "5" } });
+    expect(extractRetryAfter(error)).toBeNull();
+  });
+});

@@ -70,8 +70,8 @@ export class CallbackAnswerQueue {
    */
   enqueue(callbackQueryId: string, text?: string, showAlert?: boolean): void {
     // Drop oldest if queue is full
-    const overflow = this.queue.length + 1 - this.maxSize;
-    if (overflow > 0) this.queue.splice(0, overflow);
+    // splice treats a negative count as 0.
+    this.queue.splice(0, this.queue.length + 1 - this.maxSize);
 
     this.queue.push({
       callbackQueryId,
@@ -208,7 +208,7 @@ export class TelegramRateLimiter {
    * Record a rate limit error and set the blocked period.
    */
   recordRateLimit(retryAfterSeconds: number, chatId?: number): void {
-    if (!Number.isFinite(retryAfterSeconds)) return;
+    // retrySecondsToMilliseconds also rejects NaN and Infinity.
     const retryAfterMs = retrySecondsToMilliseconds(Math.max(0, retryAfterSeconds));
     if (retryAfterMs === null) return;
     const blockedUntil = Date.now() + retryAfterMs;
@@ -427,7 +427,7 @@ export const extractRetryAfter = (error: unknown): number | null => {
     const params = (error as any).parameters;
     const seconds = params?.retry_after;
     if (
-      typeof seconds === "number" &&
+      // Number.isFinite is false for every non-number.
       Number.isFinite(seconds) &&
       retrySecondsToMilliseconds(Math.max(0, seconds)) !== null
     ) {
@@ -437,6 +437,7 @@ export const extractRetryAfter = (error: unknown): number | null => {
 
   // Try to parse from message
   const match = error.message.match(/retry after (\d+)/i);
+  // Stryker disable next-line StringLiteral: parseInt returns NaN for any text without leading digits.
   const seconds = Number.parseInt(match?.[1] ?? "", 10);
   return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
