@@ -8,6 +8,7 @@ import {
   resetCalls,
   useBotHarness,
 } from "./helpers/bot-harness";
+import { MAX_TIMER_DELAY_MS } from "../src/utils/retry-delay";
 
 useBotHarness();
 
@@ -118,6 +119,25 @@ describe("debounced game message updates", () => {
       }
     },
   );
+
+  test("a debounce of exactly the largest timer delay renders after one timer", async () => {
+    botModule.__test_setGameMessageUpdateDebounceMs(MAX_TIMER_DELAY_MS);
+    vi.useFakeTimers();
+    try {
+      await botModule.__test_processPlayerEvent(await joinEvent(), "PlayerRefunded", [target]);
+      expect(updates).not.toHaveBeenCalled();
+
+      // Run only the timer that is pending now. A second, chained timer would not run.
+      vi.runOnlyPendingTimers();
+      for (let step = 0; step < 8; step += 1) await Promise.resolve();
+
+      expect(updates).toHaveBeenCalledTimes(1);
+    } finally {
+      botModule.__test_clearPendingGameMessageUpdates();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
 
   test("an active game refreshes with the latest pot", async () => {
     await botModule.__test_processPlayerEvent((await joinEvent()) as any, "PlayerRefunded", [
