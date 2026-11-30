@@ -41,6 +41,7 @@ import {
 import {
   getAssociatedTokenAddress,
   createAssociatedTokenAccountInstruction,
+  createAssociatedTokenAccountIdempotentInstruction,
   createTransferCheckedInstruction,
   createSyncNativeInstruction,
   createCloseAccountInstruction,
@@ -1820,36 +1821,25 @@ export class WalletManager {
       false,
       programId,
     );
-    const instructions: TransactionInstruction[] = [];
+    // Idempotent: another send can create the account between this read and the landing.
+    const create = () => [
+      createAssociatedTokenAccountIdempotentInstruction(
+        payer.publicKey,
+        associatedTokenAddress,
+        owner,
+        tokenMint,
+        programId,
+      ),
+    ];
 
     try {
       await this.throttle(this.walletThrottleKey(owner));
       const accountInfo = await this.connection.getAccountInfo(associatedTokenAddress);
-      if (!accountInfo) {
-        instructions.push(
-          createAssociatedTokenAccountInstruction(
-            payer.publicKey,
-            associatedTokenAddress,
-            owner,
-            tokenMint,
-            programId,
-          ),
-        );
-      }
+      return { address: associatedTokenAddress, instructions: accountInfo ? [] : create() };
     } catch (error) {
       console.error(`Error checking token account ${associatedTokenAddress.toBase58()}: ${error}`);
-      instructions.push(
-        createAssociatedTokenAccountInstruction(
-          payer.publicKey,
-          associatedTokenAddress,
-          owner,
-          tokenMint,
-          programId,
-        ),
-      );
+      return { address: associatedTokenAddress, instructions: create() };
     }
-
-    return { address: associatedTokenAddress, instructions };
   }
 
   public async ensureAssociatedTokenAccount(
