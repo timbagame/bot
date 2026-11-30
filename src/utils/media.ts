@@ -2,7 +2,12 @@
  * Utility helpers for dealing with Telegram media operations.
  */
 
-import { getErrorDescription, getRetryAfterSeconds, isMessageNotModified } from "./telegram-errors";
+import {
+  getErrorDescription,
+  getRetryAfterSeconds,
+  hasRetryAfterHint,
+  isMessageNotModified,
+} from "./telegram-errors";
 import { MAX_TIMER_DELAY_MS } from "./retry-delay";
 
 const isTooManyRequestsError = (error: any): boolean => {
@@ -93,8 +98,11 @@ export const awaitTelegramRetry = async <T>(
         throw error;
       }
 
-      const delayMs = (getRetryAfterSeconds(error) ?? 1) * 1_000;
-      // Do not retry early when the provider's delay exceeds the native timer range.
+      // Without a delay, wait one second. Do not retry early when the provider's delay is
+      // too large to represent or exceeds the native timer range.
+      const retryAfterSeconds = getRetryAfterSeconds(error);
+      if (retryAfterSeconds === null && hasRetryAfterHint(error)) throw error;
+      const delayMs = (retryAfterSeconds ?? 1) * 1_000;
       if (delayMs > MAX_TIMER_DELAY_MS) throw error;
       await sleep(delayMs);
     }

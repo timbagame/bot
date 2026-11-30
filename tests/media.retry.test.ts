@@ -283,6 +283,45 @@ describe("media retry helpers", () => {
     }
   });
 
+  test.each([
+    [
+      "the parameters",
+      Object.assign(new Error("Too Many Requests"), {
+        error_code: 429,
+        parameters: { retry_after: 1e308 },
+      }),
+    ],
+    [
+      "the description text",
+      Object.assign(new Error(`Too Many Requests: retry after ${"9".repeat(35)}`), {
+        error_code: 429,
+      }),
+    ],
+  ])(
+    "awaitTelegramRetry surfaces a 429 whose delay in %s is too large to represent",
+    async (_name, error) => {
+      const delays: number[] = [];
+      globalThis.setTimeout = ((callback: () => void, ms?: number) => {
+        delays.push(ms ?? 0);
+        callback();
+        return 0 as any;
+      }) as any;
+      let attempts = 0;
+      try {
+        await expect(
+          awaitTelegramRetry(async () => {
+            attempts += 1;
+            throw error;
+          }),
+        ).rejects.toBe(error);
+        expect(attempts).toBe(1);
+        expect(delays).toEqual([]);
+      } finally {
+        globalThis.setTimeout = originalSetTimeout;
+      }
+    },
+  );
+
   test("isRecoverableMediaError ignores unchanged messages and empty errors", () => {
     expect(isRecoverableMediaError(null)).toBe(false);
     expect(isRecoverableMediaError({})).toBe(false);

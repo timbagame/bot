@@ -109,6 +109,20 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
   return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
 
+/** True when the error gives a retry delay, including one too large to represent. */
+export const hasRetryAfterHint = (error: unknown): boolean => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const response = error as RetryAfterFields;
+  return (
+    isFiniteNumber(response.parameters?.retry_after) ||
+    isFiniteNumber(response.retry_after) ||
+    /retry after \d/i.test(getErrorString(error))
+  );
+};
+
 export const shouldFallbackToReply = (error: unknown): boolean =>
   isMessageMissing(error) ||
   isEditProhibited(error) ||

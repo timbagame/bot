@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   getErrorDescription,
   getRetryAfterSeconds,
+  hasRetryAfterHint,
   isBotNotAdmin,
   isChatInaccessible,
   isDuplicateContent,
@@ -155,6 +156,20 @@ describe("telegram error helpers", () => {
     expect(getRetryAfterSeconds({ description: "Too Many Requests: Retry After 0" })).toBe(0);
     expect(getRetryAfterSeconds({ description: "Too Many Requests" })).toBeNull();
     expect(getRetryAfterSeconds("retry after 9")).toBeNull();
+  });
+
+  test.each([
+    ["a delay in the parameters", { parameters: { retry_after: 1e308 } }, true],
+    ["a top-level delay", { retry_after: 0 }, true],
+    ["a delay in the description", { description: `retry after ${"9".repeat(35)}` }, true],
+    ["a delay in the message", new Error("Too Many Requests: Retry After 3"), true],
+    ["a delay that is not a number", { parameters: { retry_after: "5" }, retry_after: NaN }, false],
+    ["null parameters", { parameters: null, description: "Too Many Requests" }, false],
+    ["no delay", { description: "Too Many Requests: retry later" }, false],
+    ["a text error", "retry after 9", false],
+    ["no error", null, false],
+  ])("hasRetryAfterHint with %s", (_name, error, expected) => {
+    expect(hasRetryAfterHint(error)).toBe(expected);
   });
 
   test("rejects Retry-After hints that cannot be represented in milliseconds", () => {
