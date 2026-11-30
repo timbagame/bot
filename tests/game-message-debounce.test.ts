@@ -635,6 +635,12 @@ describe("pending player event flushing", () => {
     const state = botModule.__test_getPendingPlayerEventsState(gameAddress);
     expect(state?.events).toHaveLength(1);
     expect(state?.timer).toBeDefined();
+
+    // The retries that follow keep the events without a new warning.
+    warnSpy.mockClear();
+    await botModule.__test_flushPendingPlayerEvents(gameAddress, "retry");
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(botModule.__test_getPendingPlayerEventsState(gameAddress)?.events).toHaveLength(1);
   });
 
   test("a queued event schedules a retry, and a notify replaces that retry", async () => {

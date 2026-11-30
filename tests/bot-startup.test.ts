@@ -10,7 +10,8 @@ import {
   stub,
   useBotHarness,
 } from "./helpers/bot-harness";
-import { FaucetDatabase } from "../src/utils/faucet-database";
+import { FaucetDatabase, type FaucetRecord } from "../src/utils/faucet-database";
+import { fake } from "./helpers/fakes";
 import {
   FEE_SWEEP_INTERVAL_MS,
   EXPIRED_GAMES_CHECK_INTERVAL_MS,
@@ -217,6 +218,41 @@ describe("startBot", () => {
     });
     env.interval(24 * 60 * 60 * 1000).handler();
     expect(logged(errorSpy, "Database cleanup failed")).toBe(true);
+    cleanup.mockRestore();
+  });
+
+  test("the scheduled jobs log a count only when something changed", async () => {
+    const env = createRuntime();
+    await botModule.startBot(env.runtime);
+    const faucets = FaucetDatabase.getInstance();
+    const gameDb = botModule.__test_getGameDatabase();
+    stub(bot.api, "editMessageText", async () => true);
+    const lines = (text: string) =>
+      logSpy.mock.calls
+        .map((call: unknown[]) => String(call[0]))
+        .filter((line: string) => line.includes(text));
+
+    const expired = spyOn(faucets, "expireDue");
+    for (const count of [0, 1, 2]) {
+      expired.mockReturnValue(Array.from({ length: count }, (_, id) => fake<FaucetRecord>({ id })));
+      await env.interval(60_000).handler();
+    }
+    expect(lines("Expired")).toEqual(["⌛ Expired 1 faucet", "⌛ Expired 2 faucets"]);
+    expired.mockRestore();
+
+    const cleanup = spyOn(gameDb, "cleanupOldGames");
+    for (const [games, participants] of [
+      [0, 0],
+      [0, 3],
+      [2, 0],
+    ] as const) {
+      cleanup.mockReturnValue({ gamesDeleted: games, participantsDeleted: participants });
+      env.interval(24 * 60 * 60 * 1000).handler();
+    }
+    expect(lines("Database cleanup:")).toEqual([
+      "🧹 Database cleanup: removed 0 games and 3 participants older than 30 days",
+      "🧹 Database cleanup: removed 2 games and 0 participants older than 30 days",
+    ]);
     cleanup.mockRestore();
   });
 });

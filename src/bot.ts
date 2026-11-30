@@ -2045,11 +2045,7 @@ const processPlayerEvent = async (
   const lastSlotInfo = gameDb.getGameLastSlotWithTimestamp(gameAddress);
 
   // A timestamp that is not a number never compares as older.
-  if (
-    // Stryker disable next-line ConditionalExpression: a null timestamp compares as 0, and chain timestamps are never negative
-    lastSlotInfo.timestamp !== null &&
-    eventTimestamp < lastSlotInfo.timestamp
-  ) {
+  if (lastSlotInfo.timestamp !== null && eventTimestamp < lastSlotInfo.timestamp) {
     console.log(
       `⏭️ Skipping stale ${eventName} event for ${gameAddress} (event ${eventTimestamp}, recorded ${lastSlotInfo.timestamp})`,
     );
@@ -2154,7 +2150,6 @@ async function flushPendingPlayerEvents(
   const targets = getGameMessageTargets(gameAddress);
   if (targets.length === 0) {
     // The state is still in the map, so the retry below keeps the events.
-    // Stryker disable next-line ConditionalExpression: this only chooses whether to warn
     if (reason === "notify") {
       console.warn(
         `⚠️ Message targets still unavailable for ${gameAddress}; will retry pending events`,
@@ -3713,7 +3708,6 @@ registerCaseInsensitiveCommand(
   }
 
   const addressArg = args[1];
-  // Stryker disable next-line ConditionalExpression,BlockStatement: new PublicKey() rejects an empty address with the same reply
   if (!addressArg) {
     return replyErrorToMessage(
       ctx,
@@ -6164,7 +6158,6 @@ const handleSwapToTokenInput = async (ctx: any, userState: any, tokenInput: stri
 
   try {
     const resolved = await tokenManager.resolveSwapToken(trimmedInput);
-    // Stryker disable next-line ConditionalExpression,BlockStatement: without this check the next line throws a TypeError, which takes the same path; only the log differs
     if (!resolved) {
       // Stryker disable next-line StringLiteral: this error only goes to the log
       throw new Error(`Token "${trimmedInput}" not found. Try using the contract address.`);
@@ -6435,7 +6428,6 @@ export const startBot = async (
     const expireFaucets = async () => {
       try {
         const count = await faucetModule.expireDue();
-        // Stryker disable next-line ConditionalExpression,EqualityOperator: these only choose the log text
         if (count > 0) console.log(`⌛ Expired ${count} faucet${count === 1 ? "" : "s"}`);
       } catch (error) {
         console.error("❌ Faucet expiry check failed:", error);
@@ -6479,7 +6471,6 @@ export const startBot = async (
       const runCleanup = () => {
         try {
           const result = gameDb.cleanupOldGames(CLEANUP_DAYS_OLD);
-          // Stryker disable next-line ConditionalExpression,EqualityOperator,LogicalOperator: this only chooses whether to log
           if (result.gamesDeleted > 0 || result.participantsDeleted > 0) {
             console.log(
               `🧹 Database cleanup: removed ${result.gamesDeleted} games and ${result.participantsDeleted} participants older than ${CLEANUP_DAYS_OLD} days`,
