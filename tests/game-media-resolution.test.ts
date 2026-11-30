@@ -271,6 +271,18 @@ describe("resolveGameMedia", () => {
       });
     });
 
+    test("chat media never applies to a game type without media", () => {
+      chatDb.upsertChatGameSettings(100, {
+        coinflip_video_id: "custom_coinflip",
+        coinflip_media_type: "photo",
+        giveaway_video_id: "custom_giveaway",
+        giveaway_media_type: "photo",
+        set_by_telegram_id: "admin",
+      });
+
+      expect(resolveGameMedia("lottery", 100)).toBeUndefined();
+    });
+
     test("chat without settings uses bot default", () => {
       chatDb.upsertChatGameSettings(100, {
         coinflip_video_id: "custom_id",

@@ -152,26 +152,16 @@ const resolveGameMedia = (
         return undefined;
       }
 
-      if (videoId && videoId.length > 0) {
+      if (videoId) {
         const effectiveType = (mediaType as "photo" | "video" | "animation") || "video";
         return { fileId: videoId, mediaType: effectiveType };
       }
     }
   }
 
-  // Fall back to global defaults (always video)
-  if (lower === "coinflip") {
-    const id = getCoinflipVideoId();
-    if (id && id.length > 0) {
-      return { fileId: id, mediaType: "video" };
-    }
-  }
-  if (lower === "giveaway") {
-    const id = getGiveawayVideoId();
-    if (id && id.length > 0) {
-      return { fileId: id, mediaType: "video" };
-    }
-  }
+  // Fall back to the global defaults (always video). Both IDs are fixed, non-empty constants.
+  if (lower === "coinflip") return { fileId: getCoinflipVideoId(), mediaType: "video" };
+  if (lower === "giveaway") return { fileId: getGiveawayVideoId(), mediaType: "video" };
   return undefined;
 };
 
