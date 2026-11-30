@@ -331,6 +331,39 @@ describe("fetchJupiterTokenMetadata", () => {
     expect(await fetchJupiterTokenMetadata("text search", fetchImpl)).toMatchObject(other);
   });
 
+  test("matches a mint id that the search returns with surrounding spaces", async () => {
+    const padded = { ...exact, id: ` ${mint} ` };
+    expect(
+      await fetchJupiterTokenMetadata(mint, async () => Response.json([padded])),
+    ).toMatchObject({ symbol: "EXACT" });
+  });
+
+  test("prefers a text id match, ignoring case and spaces, over a symbol match", async () => {
+    const symbolMatch = { id: "zzz", symbol: "ABC", decimals: 1 };
+    const idMatch = { id: " AbC ", symbol: "QQQ", decimals: 2 };
+    expect(
+      await fetchJupiterTokenMetadata("abc", async () => Response.json([symbolMatch, idMatch])),
+    ).toMatchObject({ symbol: "QQQ" });
+  });
+
+  test("matches a symbol that the search returns with surrounding spaces", async () => {
+    const first = { id: "zzz", symbol: "QQQ", decimals: 1 };
+    const padded = { id: "yyy", symbol: " ABC ", decimals: 2 };
+    expect(
+      await fetchJupiterTokenMetadata("abc", async () => Response.json([first, padded])),
+    ).toMatchObject({ id: "yyy" });
+  });
+
+  test("returns null for a missing query from an untyped caller", async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls += 1;
+      return Response.json([exact]);
+    };
+    expect(await fetchJupiterTokenMetadata(undefined as unknown as string, fetchImpl)).toBeNull();
+    expect(calls).toBe(0);
+  });
+
   test("ignores HTTP failures, empty results, and missing fields without throwing", async () => {
     expect(
       await fetchJupiterTokenMetadata("SOL", async () => new Response("busy", { status: 503 })),

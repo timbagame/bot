@@ -232,6 +232,7 @@ export const resolveAppliedFeeBps = (
   data: Pick<JupiterOrderResponse, "feeBps" | "platformFee">,
 ): number | null => {
   const feeBps = data.platformFee?.feeBps ?? data.feeBps;
+  // Stryker disable next-line ConditionalExpression: Number.isSafeInteger is false for non-numbers. TypeScript needs typeof before the comparison.
   return typeof feeBps === "number" && Number.isSafeInteger(feeBps) && feeBps >= 0 ? feeBps : null;
 };
 
@@ -882,6 +883,7 @@ export interface JupiterTokenMetadata {
 const isCanonicalMintQuery = (query: string): boolean => {
   try {
     return new PublicKey(query).toBase58() === query;
+    // Stryker disable next-line BlockStatement: the caller treats undefined like false.
   } catch {
     return false;
   }

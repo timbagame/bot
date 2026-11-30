@@ -415,6 +415,7 @@ describe("resolveAppliedFeeBps", () => {
       50,
     );
     expect(resolveAppliedFeeBps({})).toBe(null);
+    expect(resolveAppliedFeeBps({ feeBps: 0 })).toBe(0);
   });
 
   test.each([12.5, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
