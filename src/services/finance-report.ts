@@ -101,9 +101,12 @@ const priceRawAmount = (
   decimals: number,
   price: number | null,
 ): number | null => {
-  if (price === null || !Number.isFinite(price) || price < 0) return null;
-  if (price === 0) return 0;
-  const value = (Number(rawAmount) / 10 ** decimals) * price;
+  // A missing price becomes NaN. NaN and negative prices fail this check. An infinite
+  // price gives a value that is not finite, which the last check turns into null.
+  const unitPrice = price ?? Number.NaN;
+  if (!(unitPrice >= 0)) return null;
+  if (unitPrice === 0) return 0;
+  const value = (Number(rawAmount) / 10 ** decimals) * unitPrice;
   return Number.isFinite(value) ? value : null;
 };
 
