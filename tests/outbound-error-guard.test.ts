@@ -24,6 +24,7 @@ describe("outbound Telegram error guard", () => {
   test.each([
     ["first-line stack frame", "at   processReceipt"],
     ["indented stack frame", "No confirmation\n    at async   processReceipt"],
+    ["stack frame without a location", "Payment stalled\n    at settle"],
     ["cause header spacing", "Caused by   : no confirmation"],
     ["compiled JavaScript location", "/workspace/generated/bot.cjs:44"],
     ["plain Python location", "/workspace/tasks/run.py:28"],
@@ -46,6 +47,7 @@ describe("outbound Telegram error guard", () => {
     ["normal documentation link", "Read https://example.invalid/help/faq"],
     ["normal JSON array", '  [{"title":"Round 2"}]  '],
     ["plain heading", "Next steps before the request concludes"],
+    ["word that ends in at", "Great job, see you at noon"],
     ["friendly non-JSON notice", "[Summary: prizes arrive after confirmation]"],
   ] as const)("does not replace %s", (_case, text) => {
     expect(guardOutboundText(text)).toBe(text);
