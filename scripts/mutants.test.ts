@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { changedRanges, instrumentRanges, inScope, lived, partRanges } from "./mutants";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { changedRanges, instrumentRanges, inScope, lived, partRanges, readGit } from "./mutants";
 
 const scope = {
   roots: ["src"],
@@ -45,6 +48,44 @@ describe("mutants", () => {
       { file: "src/a.ts", from: 11, to: 14 },
       { file: "src/b.ts", from: 1, to: 2 },
     ]);
+  });
+
+  test("reads the last source hunk after more than one MiB of Git output", () => {
+    const repo = mkdtempSync(join(tmpdir(), "mutants-git-"));
+    const git = (...args: string[]) => readGit(args, repo);
+    const commit = (message: string) =>
+      git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        message,
+      );
+    try {
+      git("init", "-q");
+      mkdirSync(join(repo, "src"));
+      const source = join(repo, "src", "last.ts");
+      writeFileSync(source, "export const value = 1;\n");
+      git("add", ".");
+      commit("baseline");
+
+      writeFileSync(join(repo, "bulk-fixture.txt"), `${"test fixture\n".repeat(160_000)}é\n`);
+      writeFileSync(source, "export const value = 2;\n");
+      git("add", ".");
+      commit("large diff");
+
+      const diff = git("diff", "-U0", "--no-color", "HEAD^", "HEAD");
+      expect(Buffer.byteLength(diff, "utf8")).toBeGreaterThan(1_048_576);
+      expect(diff).toContain("+é\n");
+      expect(changedRanges(diff).filter(({ file }) => inScope(file, scope))).toEqual([
+        { file: "src/last.ts", from: 1, to: 1 },
+      ]);
+      expect(() => git("rev-parse", "--verify", "missing-fixture-ref")).toThrow("fatal:");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test("parts cover every line once, as equal as whole lines allow", () => {

@@ -171,10 +171,16 @@ export function lived(
   return { rows: left.map(([, , row]) => row), total };
 }
 
-function git(...args: string[]): string {
-  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout;
+export function readGit(args: string[], cwd = ROOT): string {
+  // Git diffs can exceed the default buffer of node:child_process.spawnSync.
+  const result = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const decode = new TextDecoder("utf-8", { ignoreBOM: true });
+  if (!result.success) {
+    throw new Error(
+      `git ${args.join(" ")} (exit ${result.exitCode}): ${decode.decode(result.stderr)}`,
+    );
+  }
+  return decode.decode(result.stdout);
 }
 
 function sourceFiles(scope: Scope): { file: string; lines: number }[] {
@@ -199,8 +205,8 @@ function main(argv: string[]): number {
   const scope: Scope = JSON.parse(readFileSync(join(ROOT, "coverage-scope.json"), "utf8"));
   let ranges: Range[];
   if (argv[0] === "diff" && argv[1]) {
-    const since = git("merge-base", argv[1], "HEAD").trim();
-    ranges = changedRanges(git("diff", "-U0", "--no-color", since, "HEAD")).filter((range) =>
+    const since = readGit(["merge-base", argv[1], "HEAD"]).trim();
+    ranges = changedRanges(readGit(["diff", "-U0", "--no-color", since, "HEAD"])).filter((range) =>
       inScope(range.file, scope),
     );
   } else if (argv[0] === "part" && argv[1] && argv[2]) {
