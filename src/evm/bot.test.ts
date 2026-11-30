@@ -699,11 +699,18 @@ describe("EVM game commands", () => {
     );
   });
 
-  test("USD amounts are refused on EVM tokens", async () => {
-    useEvm();
-    await h.text("/cf $5 TEST");
-    expect(h.replies().at(-1)).toContain("USD pricing is unavailable");
-  });
+  test.each(["/cf $5 TEST", "/cf 5 TEST UsD", "/ga 5 uSd TEST 2"])(
+    "refuses EVM USD pricing in %s before looking up the balance",
+    async (command) => {
+      useEvm();
+      await h.text(command);
+      expect(h.replies()).toEqual([
+        "USD pricing is unavailable for this token on this network. Enter the amount in token units.",
+      ]);
+      expect(h.readContract).not.toHaveBeenCalled();
+      expect(h.store.pending()).toEqual([]);
+    },
+  );
 
   test("insufficient balances stop game creation", async () => {
     useEvm();
@@ -762,7 +769,8 @@ describe("EVM game commands", () => {
 });
 
 describe("EVM game buttons", () => {
-  const openGame = (overrides: Record<string, unknown> = {}) => ({
+  type Game = Awaited<ReturnType<Harness["runtime"]["service"]["game"]>>;
+  const openGame = (overrides: Partial<Game> = {}): Game => ({
     creator: h.runtime.service.account("2").address,
     token: tokenAddress,
     gameType: 0,
@@ -772,13 +780,15 @@ describe("EVM game buttons", () => {
     totalAmount: 10n,
     minPlayers: 2,
     maxPlayers: 2,
-    expiresAt: 5_000n,
+    expiresAt: 5_000,
+    lastEntryBlock: 1,
+    commitment: gameId,
     participants: [h.runtime.service.account("2").address],
     ...overrides,
   });
 
   test("joining an open game queues a join", async () => {
-    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame() as any);
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame());
     await h.click(gameCallback("j", gameId), { chat: "group" });
     expect(h.answers().at(-1)).toBeUndefined();
     expect(h.store.pending()[0]).toMatchObject({ kind: "join", chat: -100 });
@@ -786,9 +796,7 @@ describe("EVM game buttons", () => {
   });
 
   test("private games require an invitation", async () => {
-    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
-      openGame({ isPrivate: true }) as any,
-    );
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame({ isPrivate: true }));
     await h.click(gameCallback("j", gameId));
     expect(h.answers().at(-1)).toContain("Action unavailable");
 
@@ -802,7 +810,7 @@ describe("EVM game buttons", () => {
   });
 
   test("unavailable actions and malformed callbacks are refused", async () => {
-    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame() as any);
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(openGame());
     await h.click(gameCallback("r", gameId));
     expect(h.answers().at(-1)).toContain("Action unavailable");
     await h.click(gameCallback("z", gameId));
@@ -817,10 +825,62 @@ describe("EVM game buttons", () => {
     const creator = h.runtime.service.account("1").address;
     const player = h.runtime.service.account("3").address;
     const game = spyOn(h.runtime.service, "game").mockResolvedValue(
-      openGame({ creator, participants: [player], expiresAt: 0n }) as any,
+      openGame({ creator, participants: [player], expiresAt: 0 }),
     );
     await h.click(gameCallback("c", gameId));
     expect(h.store.pending()[0]).toMatchObject({ kind: "close" });
+    game.mockRestore();
+  });
+
+  test("a timed-out participant queues a refund, not a close", async () => {
+    const participant = h.runtime.service.account("1").address;
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
+      openGame({ participants: [participant], expiresAt: 1_000 }),
+    );
+
+    await h.click(gameCallback("r", gameId), { chat: "group", message: 91 });
+
+    expect(h.answers()).toEqual([undefined]);
+    expect(h.store.pending()).toHaveLength(1);
+    expect(h.store.pending()[0]).toMatchObject({ kind: "refund", chat: -100, message: 91 });
+    expect(JSON.parse(h.store.pending()[0]!.body)).toMatchObject({ game: gameId });
+    game.mockRestore();
+  });
+
+  test("coinflip cleanup does not let the creator join or refund someone else's ticket", async () => {
+    const creator = h.runtime.service.account("1").address;
+    const player = h.runtime.service.account("3").address;
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
+      openGame({ creator, participants: [player], expiresAt: 1_000 }),
+    );
+
+    await h.click(gameCallback("j", gameId));
+    await h.click(gameCallback("r", gameId));
+
+    expect(h.answers()).toEqual([
+      "Action unavailable. Check your wallet, invitation or pending transaction.",
+      "Action unavailable. Check your wallet, invitation or pending transaction.",
+    ]);
+    expect(h.store.pending()).toEqual([]);
+    game.mockRestore();
+  });
+
+  test.each([
+    ["from a non-creator", 2, 1_000, [3]],
+    ["before the refund buffer", 1, 500, [3, 4]],
+  ] as const)("refuses a close %s", async (_case, creatorId, expiresAt, playerIds) => {
+    const creator = h.runtime.service.account(String(creatorId)).address;
+    const participants = playerIds.map((id) => h.runtime.service.account(String(id)).address);
+    const game = spyOn(h.runtime.service, "game").mockResolvedValue(
+      openGame({ creator, participants, expiresAt }),
+    );
+
+    await h.click(gameCallback("c", gameId));
+
+    expect(h.answers()).toEqual([
+      "Action unavailable. Check your wallet, invitation or pending transaction.",
+    ]);
+    expect(h.store.pending()).toEqual([]);
     game.mockRestore();
   });
 });
