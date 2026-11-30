@@ -5,6 +5,8 @@ import { SwapManager } from "../src/utils/swap-manager";
 import { WalletManager } from "../src/utils/wallet";
 import { WSOL_MINT } from "../src/utils/token-registry";
 
+const tokenMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
 describe("SwapManager.getQuote SOL/WSOL handling", async () => {
   const connection = new Connection("http://localhost:8899", "confirmed");
   const wallet = WalletManager.createForTest(
@@ -106,7 +108,7 @@ describe("SwapManager.getQuote SOL/WSOL handling", async () => {
   test("still requests Jupiter quote for non wrap/unwrap pairs", async () => {
     const jupiterSpy = vi.spyOn((manager as any).jupiterClient, "getQuote").mockResolvedValue({
       inputMint: WSOL_MINT,
-      outputMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      outputMint: tokenMint,
       inAmount: baseRequest.amount,
       outAmount: "1000",
       otherAmountThreshold: "0",
@@ -119,18 +121,63 @@ describe("SwapManager.getQuote SOL/WSOL handling", async () => {
     const quote = await manager.getQuote({
       ...baseRequest,
       inputMint: WSOL_MINT,
-      outputMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      outputMint: tokenMint,
       inputTicker: "SOL",
       outputTicker: "USDC",
     });
 
     expect(quote.provider).toBe("jupiter");
+    expect(quote.estimatedRate).toBe(1 / 123_000);
+    expect(quote.slippage).toBe(1);
+    expect(quote.inputAmountRaw).toBe("123000000");
     expect(jupiterSpy).toHaveBeenCalledTimes(1);
     const [params] = jupiterSpy.mock.calls[0]!;
     expect(params).toMatchObject({
       inputMint: WSOL_MINT,
-      outputMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      outputMint: tokenMint,
       amount: baseRequest.amount,
     });
   });
+
+  test.each([
+    ["input", tokenMint, WSOL_MINT],
+    ["output", WSOL_MINT, tokenMint],
+  ] as const)(
+    "requires a SOL mint on the %s even if both ticker labels look native",
+    async (_side, inputMint, outputMint) => {
+      const providerQuote = {
+        inputMint,
+        outputMint,
+        inAmount: "200",
+        outAmount: "50",
+        otherAmountThreshold: "49",
+        swapMode: "ExactIn" as const,
+        slippageBps: 75,
+        priceImpactPct: "0",
+        routePlan: [],
+      };
+      const getQuote = vi
+        .spyOn(manager["jupiterClient"], "getQuote")
+        .mockResolvedValue(providerQuote);
+      const quote = await manager.getQuote({
+        ...baseRequest,
+        amount: "200",
+        inputMint,
+        outputMint,
+        inputTicker: "SoL",
+        outputTicker: "wSoL",
+      });
+
+      expect(getQuote).toHaveBeenCalledTimes(1);
+      expect(quote).toMatchObject({
+        provider: "jupiter",
+        inputMint,
+        outputMint,
+        inputAmountRaw: "200",
+        outputAmount: "50",
+        estimatedRate: 0.25,
+        slippage: 0.75,
+      });
+    },
+  );
 });
