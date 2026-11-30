@@ -4,6 +4,7 @@ import { ChatDatabase } from "../src/utils/chat-database";
 import { GameManager } from "../src/utils/game";
 import { formatPlayerAddress } from "../src/utils/game-ui";
 import { resetTestDatabase } from "./helpers/database";
+import { makeTestTelegramContext } from "./helpers/grammy";
 
 const GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const GAME_ADDRESS = GAME_PDA.toBase58();
@@ -87,6 +88,44 @@ describe("GameManager username normalisation and priming", () => {
 
     gm.primeUsernameCache(ctx, "12", " alice ");
     expect(gm.usernameCache.get(gm.buildUsernameCacheKey(ctx, "12"))).toBe("alice");
+  });
+
+  test("uses the inline sender's private chat for a primed name, not another chat", async () => {
+    const gm = makeManager({ gameDb: { saveUsernameMapping: () => {} } });
+    const actor = { id: 5, is_bot: false, first_name: "Actor" };
+    const inline = makeTestTelegramContext({
+      update_id: 1,
+      inline_query: { id: "inline", from: actor, query: "", offset: "" },
+    });
+    const privateChat = (id: number) =>
+      makeTestTelegramContext({
+        update_id: id,
+        message: {
+          message_id: 1,
+          date: 1_700_000_000,
+          chat: { id, type: "private", first_name: "Test chat" },
+          from: { ...actor, id },
+          text: "game",
+        },
+      });
+    const ownChat = privateChat(5);
+    const otherChat = privateChat(6);
+    const member = {
+      status: "member" as const,
+      user: { id: 12, is_bot: false, first_name: "Fresh", username: "live" },
+    };
+    const ownLookup = spyOn(ownChat.api, "getChatMember").mockResolvedValue(member);
+    const otherLookup = spyOn(otherChat.api, "getChatMember").mockResolvedValue(member);
+    try {
+      gm.primeUsernameCache(inline, "12", "Inline name");
+      expect(await gm.getUsernameFromTelegramId(ownChat, "12")).toBe("Inline name");
+      expect(await gm.getUsernameFromTelegramId(otherChat, "12")).toBe("@live");
+      expect(ownLookup).not.toHaveBeenCalled();
+      expect(otherLookup.mock.calls).toEqual([[6, 12]]);
+    } finally {
+      ownLookup.mockRestore();
+      otherLookup.mockRestore();
+    }
   });
 });
 
