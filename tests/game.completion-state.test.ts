@@ -144,7 +144,11 @@ describe("older completion update check", () => {
       winnerAddress: "w2",
     });
     expect(
-      gm["isSupersededActiveGameMessageUpdate"](GAME, { status: "Completed", winnerAddress: "w1" }, 1),
+      gm["isSupersededActiveGameMessageUpdate"](
+        GAME,
+        { status: "Completed", winnerAddress: "w1" },
+        1,
+      ),
     ).toBe(false);
   });
 });
@@ -153,7 +157,11 @@ describe("persisted terminal state", () => {
   const terminal = (game: unknown, requested = "Active", metadata?: Partial<UpdateRequest>) => {
     const gm = makeManager({ getGame: () => game });
     if (metadata) {
-      gm["gameMessageCompletionMetadata"].set(GAME, { generation: 1, status: "Completed", ...metadata });
+      gm["gameMessageCompletionMetadata"].set(GAME, {
+        generation: 1,
+        status: "Completed",
+        ...metadata,
+      });
     }
     return gm["getPersistedTerminalUpdate"](GAME, requested, "arg-w", 9, "arg-s");
   };

@@ -121,15 +121,7 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 42, usesVideo: true });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("caption");
     const active = gm.getActiveGameMessages(addr)?.get(1);
@@ -201,15 +193,7 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 44, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "giveaway",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "giveaway", 1_000_000_000, "@creator", "Active", "TOK");
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("text");
   });
@@ -237,15 +221,7 @@ describe("GameManager.updateGameMessage routing", () => {
     const msgMap = new Map();
     msgMap.set(1, { chatId: 1, messageId: 45, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
     const calls = (ctx as any).__calls;
     expect(calls[0][0]).toBe("text");
     const active = gm.getActiveGameMessages(addr)?.get(1);
@@ -287,15 +263,7 @@ describe("GameManager.updateGameMessage routing", () => {
       msgMap.set(chatId, { chatId, messageId: 49, usesVideo: true });
       (gm as any).activeGameMessages.set(addr, msgMap);
 
-      await gm.updateGameMessage(
-        ctx,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      );
+      await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
       const calls = (ctx as any).__calls;
       expect(calls.map((call: any[]) => call[0])).toEqual(["caption", "text"]);
@@ -566,15 +534,7 @@ describe("GameManager.updateGameMessage routing", () => {
       const msgMap = new Map();
       msgMap.set(1, { chatId: 1, messageId: 46, usesVideo: true });
       (gm as any).activeGameMessages.set(addr, msgMap);
-      await gm.updateGameMessage(
-        ctx,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      );
+      await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
       const calls = (ctx as any).__calls;
       const sendIndex = calls.findIndex((c: any[]) => c[0] === "send");
       expect(sendIndex).toBeGreaterThan(-1);
@@ -633,15 +593,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
     const calls = (ctx as any).__calls;
     const sendCall = calls.find((call: any[]) => call[0] === "send");
@@ -691,24 +643,8 @@ describe("GameManager.updateGameMessage routing", () => {
     (gm as any).activeGameMessages.set(addr, msgMap);
 
     await Promise.all([
-      gm.updateGameMessage(
-        ctx,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      ),
-      gm.updateGameMessage(
-        ctx,
-        addr,
-        "coinflip",
-        1_000_000_000,
-        "@creator",
-        "Active",
-        "TOK",
-      ),
+      gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK"),
+      gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK"),
     ]);
 
     expect((database as any).__savedMessages).toHaveLength(1);
@@ -764,15 +700,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
     // Should have attempted video first (text edit failed, then recreate with video)
     const videoCalls = calls.filter((call: any[]) => call[0] === "video");
@@ -835,15 +763,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "coinflip",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "coinflip", 1_000_000_000, "@creator", "Active", "TOK");
 
     // Find the send call and check it includes reply_to_message_id
     const sendCall = calls.find((call: any[]) => call[0] === "send");
@@ -902,15 +822,7 @@ describe("GameManager.updateGameMessage routing", () => {
     msgMap.set(1, { chatId: 1, messageId: 47, usesVideo: false });
     (gm as any).activeGameMessages.set(addr, msgMap);
 
-    await gm.updateGameMessage(
-      ctx,
-      addr,
-      "giveaway",
-      1_000_000_000,
-      "@creator",
-      "Active",
-      "TOK",
-    );
+    await gm.updateGameMessage(ctx, addr, "giveaway", 1_000_000_000, "@creator", "Active", "TOK");
 
     // Should have tried to recreate the message (either video or text depending on config)
     // In test env, video IDs may not be configured, so we just verify the message was recreated
