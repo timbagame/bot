@@ -5679,6 +5679,7 @@ export class GameManager {
             );
             break;
           } catch (joinError: any) {
+            // Stryker disable next-line StringLiteral: any text without the words checked below takes the same path.
             const message = joinError?.message ?? "";
             const normalized = message.toLowerCase();
             const needsAtaCreation = setupInstructions.length > 0;
