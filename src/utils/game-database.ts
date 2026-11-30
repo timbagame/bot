@@ -2557,7 +2557,7 @@ export class GameDatabase extends BaseDatabase {
       const lostAmountByToken: Record<string, number> = {};
       const netAmountByToken: Record<string, number> = {};
       for (const row of netAmountRows) {
-        const tokenMint = String(row.token_mint ?? "SOL").trim();
+        const tokenMint = String(row.token_mint).trim();
         const wonAmount = Number(row.won_amount ?? 0);
         const lostAmount = Number(row.lost_amount ?? 0);
         wonAmountByToken[tokenMint] = wonAmount;
@@ -2842,7 +2842,7 @@ export class GameDatabase extends BaseDatabase {
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
         const telegramId = String(row.telegram_id ?? "").trim();
-        const tokenMint = String(row.token_mint ?? "SOL").trim();
+        const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
         if (!telegramId) continue;
@@ -3085,7 +3085,7 @@ export class GameDatabase extends BaseDatabase {
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
         const telegramId = String(row.telegram_id ?? "").trim();
-        const tokenMint = String(row.token_mint ?? "SOL").trim();
+        const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
         if (!telegramId) continue;
