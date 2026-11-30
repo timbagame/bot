@@ -16,6 +16,8 @@ test("keeps the selected input, reply instructions and both supported example in
   expect(paragraphs.every((paragraph) => paragraph.trim().length > 0)).toBe(true);
   expect(paragraphs[1]).toContain("<b>SOL</b>");
   expect(paragraphs[2]).toMatch(/reply.+mint address or symbol/i);
+  // The examples start with their label line.
+  expect(paragraphs[3]?.split("\n")[0]).toBe("<b>Examples:</b>");
   const examples = Array.from(
     (paragraphs[3] ?? "").matchAll(/<code>([^<]+)<\/code>/g),
     (match) => match[1],

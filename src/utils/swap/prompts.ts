@@ -11,7 +11,6 @@ export const buildCustomTokenPrompt = (fromToken: string): string => {
     "",
     "Reply to this message with the token mint address or symbol.",
     "",
-    // Stryker disable next-line StringLiteral: Cosmetic label only. The reply instructions and both usable examples are tested.
     "<b>Examples:</b>",
     "• <code>EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v</code> (USDC)",
     "• <code>BONK</code>",
