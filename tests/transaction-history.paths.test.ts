@@ -256,6 +256,7 @@ describe("TransactionHistory error handling", () => {
 
   test("keeps block height zero distinct from an unknown height on insert and update", () => {
     const db = TransactionHistory.getInstance();
+    db.addTransaction(record("high-at-insert", { block_height: 321 }));
     db.addTransaction(record("known-at-insert", { block_height: 0 }));
     db.addTransaction(record("known-at-update", { status: "PENDING" }));
     db.addTransaction(record("still-unknown"));
@@ -273,6 +274,7 @@ describe("TransactionHistory error handling", () => {
         .all(),
     );
     expect(rows).toEqual([
+      { signature: "high-at-insert", status: "SUCCESS", block_height: 321 },
       { signature: "known-at-insert", status: "SUCCESS", block_height: 0 },
       { signature: "known-at-update", status: "SUCCESS", block_height: 0 },
       { signature: "still-unknown", status: "SUCCESS", block_height: null },
