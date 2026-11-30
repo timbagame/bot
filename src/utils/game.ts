@@ -854,13 +854,13 @@ export class GameManager {
       return;
     }
 
-    const recordGameCompletionFinance = (this.gameDb as any)?.recordGameCompletionFinance;
+    const recordGameCompletionFinance = (this.gameDb as any).recordGameCompletionFinance;
     if (typeof recordGameCompletionFinance !== "function") {
       return;
     }
 
     try {
-      const currentGame = (this.gameDb as any)?.getGame?.(gameAddress);
+      const currentGame = (this.gameDb as any).getGame?.(gameAddress);
       if (
         currentGame?.completion_signature &&
         currentGame.completion_signature !== winnerSignature
@@ -934,7 +934,7 @@ export class GameManager {
       return null;
     }
 
-    const persistedStatus = String(gameData?.status ?? "active").toLowerCase();
+    const persistedStatus = String(gameData?.status).toLowerCase();
     const isTerminal = persistedStatus === "completed" || !!gameData?.winner_address;
     if (!isTerminal && requestedStatus.toLowerCase() !== "completed") {
       return null;
@@ -942,7 +942,7 @@ export class GameManager {
 
     const completionMetadata = this.gameMessageCompletionMetadata.get(gameAddress);
     const persistedTotalPot =
-      isTerminal && typeof gameData?.total_amount === "number" ? gameData.total_amount : undefined;
+      isTerminal && typeof gameData.total_amount === "number" ? gameData.total_amount : undefined;
 
     return {
       status: "Completed",
@@ -990,7 +990,7 @@ export class GameManager {
     const timer = setTimeout(async () => {
       this.unavailableStateRecoveryTimers.delete(recoveryKey);
 
-      const getGame = (this.gameDb as any)?.getGame;
+      const getGame = (this.gameDb as any).getGame;
       if (typeof getGame !== "function") {
         return;
       }
@@ -1020,7 +1020,7 @@ export class GameManager {
       } catch {
         return;
       }
-      const persistedStatus = String(persisted?.status ?? "active").toLowerCase();
+      const persistedStatus = String(persisted?.status).toLowerCase();
       if (persistedStatus !== "completed" && !persisted?.winner_address) {
         this.scheduleUnavailableStateRecovery(ctx, gameAddress, gameType, attempt + 1);
       }
