@@ -92,6 +92,29 @@ describe("SlidingWindowRateLimiter edge cases", () => {
     now = 1_500;
     expect(limiter.getActiveEntries()).toBe(0);
   });
+
+  test("consume prunes expired buckets at most once per window", () => {
+    let now = 10_000;
+    const limiter = new SlidingWindowRateLimiter(1_000, () => now);
+    // The throttled prune only bounds memory. getActiveEntries forces a prune, so no public
+    // call shows the map size before that. Typed bracket access reads the private map.
+    const stored = () => [...limiter["buckets"].keys()].sort();
+
+    limiter.consume("a", 5);
+    now = 10_600;
+    limiter.consume("b", 5);
+    expect(stored()).toEqual(["a", "b"]);
+
+    // The prune pass at 10_600 started the throttle, so "a" stays after it expires at 11_000.
+    now = 11_000;
+    limiter.consume("c", 5);
+    expect(stored()).toEqual(["a", "b", "c"]);
+
+    // One full window after the last prune, the next consume drops "a" and "b".
+    now = 11_600;
+    limiter.consume("d", 5);
+    expect(stored()).toEqual(["c", "d"]);
+  });
 });
 
 test.each([
