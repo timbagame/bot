@@ -9,7 +9,7 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.db.close();
 });
 
-function fixture(group = false) {
+function fixture(group = false, type: Setup["type"] = "coinflip", minPlayers = 2) {
   const store = new EvmBotStore(":memory:", "setup-test");
   stores.push(store);
   const submitted: Setup[] = [];
@@ -26,6 +26,7 @@ function fixture(group = false) {
     ? { id: -10001, type: "supergroup" as const, title: "Setup Test Group" }
     : { id: 1, type: "private" as const, first_name: "Test" };
   const from = { id: 1, is_bot: false, first_name: "Test" };
+  const command = type === "coinflip" ? "cf" : "ga";
   function createBot() {
     const bot = new Bot<Context>("123:test", {
       botInfo: {
@@ -66,7 +67,7 @@ function fixture(group = false) {
     const open = registerEvmSetup(bot, store, "Anvil", async (_ctx, setup) => {
       submitted.push(structuredClone(setup));
     });
-    bot.command("cf", (ctx) =>
+    bot.command(command, (ctx) =>
       open(
         ctx,
         {
@@ -75,8 +76,8 @@ function fixture(group = false) {
           decimals: 18,
           minimumAmount: "1",
         },
-        "coinflip",
-        { maxPlayers: 2, minPlayers: 2, timeout: 3600, isPrivate: false },
+        type,
+        { maxPlayers: Math.max(2, minPlayers), minPlayers, timeout: 3600, isPrivate: false },
       ),
     );
     return bot;
@@ -119,7 +120,7 @@ function fixture(group = false) {
           date: 1,
           chat,
           from,
-          text: "/cf",
+          text: `/${command}`,
           entities: [{ type: "bot_command", offset: 0, length: 3 }],
         },
       });
@@ -355,7 +356,14 @@ test("retrying a failed timeout edit applies its delta only once", async () => {
   expect(f.submitted[0]?.timeoutSeconds).toBe(7200);
 });
 
-const CONFIRM = { create: 0, visibility: 10, minPlus50: 14, minMax: 15, back: 16 };
+const CONFIRM = {
+  create: 0,
+  visibility: 10,
+  minMinus50: 11,
+  minPlus50: 14,
+  minMax: 15,
+  back: 16,
+};
 
 async function toConfirm(f: ReturnType<typeof fixture>, players: string) {
   await f.open();
@@ -401,6 +409,37 @@ test("minimum players can be raised but never above the maximum", async () => {
 
   await f.click(f.buttonAt(CONFIRM.create));
   expect(f.submitted[0]).toMatchObject({ players: 10, minPlayers: 10 });
+});
+
+test("a giveaway can lower its minimum to one player", async () => {
+  const f = fixture(false, "giveaway");
+  await toConfirm(f, "5");
+  await f.click(f.buttonAt(CONFIRM.minMinus50));
+  expect(f.labels()).toContain("Min 1");
+  await f.click(f.buttonAt(CONFIRM.create));
+  expect(f.submitted[0]).toMatchObject({ type: "giveaway", minPlayers: 1, players: 5 });
+});
+
+test("a saved coinflip decrement cannot lower the minimum below two players", async () => {
+  const f = fixture(false, "coinflip", 3);
+  await toConfirm(f, "5");
+  expect(f.labels()).toContain("Min 3");
+  const decrease = f.buttonAt(CONFIRM.minMinus50);
+
+  // Model a durable setup restored with an older menu for the same generation.
+  const row = f.store.db
+    .query<{ body: string }, [string]>("SELECT body FROM setups WHERE id=?")
+    .get("1");
+  if (!row) throw new Error("Expected a saved setup");
+  const setup = JSON.parse(row.body) as Setup;
+  f.store.db
+    .query("UPDATE setups SET body=? WHERE id=?")
+    .run(JSON.stringify({ ...setup, minPlayers: 2 }), "1");
+  f.restart();
+
+  await f.click(decrease);
+  await f.click(f.buttonAt(CONFIRM.create));
+  expect(f.submitted[0]).toMatchObject({ type: "coinflip", minPlayers: 2, players: 5 });
 });
 
 test("visibility toggles to private and is submitted", async () => {
