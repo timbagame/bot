@@ -234,6 +234,35 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
   const getGameManager = () => deps.getGameManager();
   const isFromDM = (ctx: Context): boolean => ctx.chat?.type === "private";
 
+  /**
+   * Returns the stored positive balance, or reads the wallet balance in token units.
+   * A failed read is logged and gives 0, so the setup can continue.
+   */
+  const resolveSetupBalance = async (
+    creatorContext: Pick<CreatorCallbackContext, "session" | "tokenContext">,
+    telegramId: bigint,
+  ): Promise<number> => {
+    const { session, tokenContext } = creatorContext;
+    const storedBalance = session?.userBalance ?? 0;
+    if (storedBalance > 0) return storedBalance;
+    try {
+      const tokenBalance = await deps.wallet.getTokenBalance(telegramId, tokenContext.tokenMint);
+      return tokenBalance / Math.pow(10, tokenContext.tokenDecimals);
+    } catch (error) {
+      console.error("Error getting balance:", error);
+      return 0;
+    }
+  };
+
+  /** Returns the stored contract minimum, or the token policy minimum when none is stored. */
+  const resolveSetupMinimum = async (
+    tokenContext: CreatorCallbackContext["tokenContext"],
+  ): Promise<number> =>
+    tokenContext.contractMinimum !== undefined
+      ? tokenContext.contractMinimum
+      : (await deps.getTokenPolicyMinimumAmount(tokenContext.tokenMint, tokenContext.tokenDecimals))
+          .formatted;
+
   const resolveTokenPriceUSDForSetup = async (input: {
     tokenMint: string;
     sessionPrice?: number;
@@ -693,6 +722,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           `🔍 Custom players input: "${inputText}" -> ${players} (gameType: ${userSession.gameType}, min: ${minPlayers}, max: ${maxPlayers})`,
         );
 
+        // Stryker disable next-line ConditionalExpression: null is below every player minimum, so the range check also rejects it.
         if (players === null || players < minPlayers || players > maxPlayers) {
           await retryAtPrompt(
             `❌ Invalid number of players. Please enter a number between ${minPlayers} and ${maxPlayers}.`,
@@ -1748,27 +1778,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             // withCreatorSessionContext already refused callbacks without a sender id.
             const telegramId = requireTelegramId(ctx, "type amount prompt");
 
-            let userBalance =
-              session?.userBalance && session.userBalance > 0 ? session.userBalance : 0;
-            if (userBalance <= 0) {
-              try {
-                const tokenBalance = await deps.wallet.getTokenBalance(
-                  telegramId,
-                  tokenContext.tokenMint,
-                );
-                userBalance = tokenBalance / Math.pow(10, tokenContext.tokenDecimals);
-              } catch (error) {
-                console.error("Error getting balance:", error);
-              }
-            }
-
-            const { formatted: contractMin } =
-              tokenContext.contractMinimum !== undefined
-                ? { formatted: tokenContext.contractMinimum }
-                : await deps.getTokenPolicyMinimumAmount(
-                    tokenContext.tokenMint,
-                    tokenContext.tokenDecimals,
-                  );
+            const userBalance = await resolveSetupBalance({ session, tokenContext }, telegramId);
+            const contractMin = await resolveSetupMinimum(tokenContext);
 
             const response = await presentCustomAmountPrompt({
               ctx,
@@ -1902,8 +1913,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               .row(),
           });
 
+          // storeSetupPromptSession keeps the stored setup fields on both paths.
           storeSetupPromptSession(ctx, creatorContext, response, {
-            ...(creatorContext.session ?? {}),
             waitingFor: "players_input",
             gameType,
             amount,
@@ -1962,27 +1973,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             // before any wallet, contract, price, or Telegram request.
             clearSession();
 
-            let userBalance =
-              session?.userBalance && session.userBalance > 0 ? session.userBalance : 0;
-            if (userBalance <= 0) {
-              try {
-                const tokenBalance = await deps.wallet.getTokenBalance(
-                  telegramId,
-                  tokenContext.tokenMint,
-                );
-                userBalance = tokenBalance / Math.pow(10, tokenContext.tokenDecimals);
-              } catch (error) {
-                console.error("Error getting balance:", error);
-              }
-            }
-
-            const { formatted: contractMin } =
-              tokenContext.contractMinimum !== undefined
-                ? { formatted: tokenContext.contractMinimum }
-                : await deps.getTokenPolicyMinimumAmount(
-                    tokenContext.tokenMint,
-                    tokenContext.tokenDecimals,
-                  );
+            const userBalance = await resolveSetupBalance({ session, tokenContext }, telegramId);
+            const contractMin = await resolveSetupMinimum(tokenContext);
 
             const tokenPriceUSD = await deps.fetchTokenPriceUSD({
               tokenMint: tokenContext.tokenMint,

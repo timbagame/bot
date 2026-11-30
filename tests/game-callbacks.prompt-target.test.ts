@@ -1,14 +1,19 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import type { Bot, Context } from "grammy";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { createGameCallbacksModule } from "../src/handlers/game-callbacks";
 import { GAME_SETUP_COPY, createGameSetupModule } from "../src/handlers/game-setup";
 import { encodeCustomPlayersPayload } from "../src/utils/callback-data";
+import { DEFAULT_GAME_TIMEOUT } from "../src/utils/constants";
 import {
   getTelegramId,
   getTelegramIdString,
   safeAnswerCallbackQuery,
 } from "../src/utils/context-helpers";
-import { createAmountSelectionKeyboard, getSuggestedStakeAmounts } from "../src/utils/keyboards";
+import {
+  createAmountSelectionKeyboard,
+  createPlayerSelectionKeyboard,
+  getSuggestedStakeAmounts,
+} from "../src/utils/keyboards";
 import {
   clearAllGameSetupSessions,
   clearGameSetupSession,
@@ -36,7 +41,18 @@ afterEach(() => {
   clearAllGameSetupSessions();
 });
 
-function makeHandlers() {
+type HandlerOptions = {
+  tokenBalance?: () => Promise<number>;
+  policyMinimum?: number;
+};
+
+type InvokeOptions = {
+  // Leave out ctx.chat, as for a callback that Telegram sends without a chat.
+  withoutChat?: boolean;
+  replyResult?: () => Promise<unknown>;
+};
+
+function makeHandlers(options: HandlerOptions = {}) {
   type Dependencies = Parameters<typeof createGameCallbacksModule>[0];
   const registered: Array<{ pattern: RegExp | string; handle: (ctx: Context) => Promise<void> }> =
     [];
@@ -46,9 +62,16 @@ function makeHandlers() {
       registered.push({ pattern, handle });
     },
   } as unknown as Bot;
-  const wallet = { getTokenBalance: async () => 3_000_000 } as unknown as Dependencies["wallet"];
+  const wallet = {
+    getTokenBalance: options.tokenBalance ?? (async () => 3_000_000),
+  } as unknown as Dependencies["wallet"];
   const getDefaultTokenMetadata = async () => ({ decimals: 6 });
-  const getTokenPolicyMinimumAmount = async () => ({ formatted: 1, raw: 1_000_000, decimals: 6 });
+  const policyMinimum = options.policyMinimum ?? 1;
+  const getTokenPolicyMinimumAmount = async () => ({
+    formatted: policyMinimum,
+    raw: policyMinimum * 1_000_000,
+    decimals: 6,
+  });
   const fetchTokenPriceUSD = async () => null;
   const setup = createGameSetupModule({
     wallet,
@@ -89,12 +112,11 @@ function makeHandlers() {
     gameSetupCopy: GAME_SETUP_COPY,
   });
   callbacks.registerHandlers();
-  const invoke = async (data: string, useReply: boolean) => {
+  const invoke = async (data: string, useReply: boolean, extra: InvokeOptions = {}) => {
     const answerCallbackQuery = mock(async (_text?: string) => {});
-    const reply = mock(async (_text: string, _options?: unknown) => ({
-      message_id: SENT,
-      chat: { id: CHAT },
-    }));
+    const reply = mock(async (_text: string, _options?: unknown): Promise<unknown> =>
+      extra.replyResult ? extra.replyResult() : { message_id: SENT, chat: { id: CHAT } },
+    );
     const editMessageText = mock(async (_text: string, _options?: unknown) => {
       if (useReply) throw new Error("fixture edit unavailable");
       return true;
@@ -105,7 +127,7 @@ function makeHandlers() {
       if (!match) continue;
       const ctx = {
         from: { id: Number(CREATOR) },
-        chat: { id: CHAT, type: "supergroup" },
+        ...(extra.withoutChat ? {} : { chat: { id: CHAT, type: "supergroup" } }),
         match,
         callbackQuery: {
           id: "fixture-callback",
@@ -345,3 +367,286 @@ test.each([
     });
   },
 );
+
+describe("custom amount prompt", () => {
+  const amountData = `custom_amount_coinflip_${CREATOR}`;
+
+  test("keeps a stored positive balance without a wallet read", async () => {
+    seedSession();
+    let reads = 0;
+    const { invoke } = makeHandlers({
+      tokenBalance: async () => {
+        reads += 1;
+        return 3_000_000;
+      },
+    });
+    await invoke(amountData, false);
+    expect(reads).toBe(0);
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "amount_input",
+      userBalance: 10,
+    });
+  });
+
+  test.each([
+    ["no stored balance", undefined],
+    ["a zero balance", 0],
+    ["a negative balance", -5],
+  ])("reads the wallet balance in token units for %s", async (_label, userBalance) => {
+    seedSession();
+    upsertGameSetupSession(oldKey, { userBalance });
+    const { invoke } = makeHandlers();
+    await invoke(amountData, false);
+    // 3_000_000 raw units with 6 decimals.
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "amount_input",
+      userBalance: 3,
+    });
+  });
+
+  test("logs a failed wallet read and keeps a zero balance", async () => {
+    seedSession();
+    upsertGameSetupSession(oldKey, { userBalance: 0 });
+    const failure = new Error("balance unavailable");
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    spies.push(error);
+    const { invoke } = makeHandlers({
+      tokenBalance: async () => {
+        throw failure;
+      },
+    });
+    const { answerCallbackQuery } = await invoke(amountData, false);
+    expect(error.mock.calls).toEqual([["Error getting balance:", failure]]);
+    expect(answerCallbackQuery.mock.calls).toEqual([["Type your amount..."]]);
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "amount_input",
+      userBalance: 0,
+    });
+  });
+
+  test("uses the stored contract minimum before the token policy", async () => {
+    seedSession();
+    const { invoke } = makeHandlers({ policyMinimum: 5 });
+    await invoke(amountData, false);
+    expect(getGameSetupSession(oldKey)).toMatchObject({ contractMinimum: 1 });
+  });
+
+  test("reads the token policy minimum when no minimum is stored", async () => {
+    const { invoke } = makeHandlers({ policyMinimum: 5 });
+    await invoke(amountData, false);
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "amount_input",
+      contractMinimum: 5,
+    });
+  });
+
+  test("a callback without a chat keeps the prompt on the callback message", async () => {
+    seedSession();
+    const { invoke } = makeHandlers();
+    // The edit fails and the reply returns no message, so the prompt target is the callback.
+    const { answerCallbackQuery } = await invoke(amountData, true, {
+      withoutChat: true,
+      replyResult: async () => ({}),
+    });
+    expect(answerCallbackQuery.mock.calls).toEqual([["Type your amount..."]]);
+    expect(getGameSetupSession(`0_${OLD}`)).toMatchObject({
+      waitingFor: "amount_input",
+      chatId: 0,
+      messageId: OLD,
+    });
+  });
+
+  test("a reply in another chat stores the prompt under that chat", async () => {
+    seedSession();
+    const { invoke } = makeHandlers();
+    await invoke(amountData, true, {
+      replyResult: async () => ({ message_id: SENT, chat: { id: -200 } }),
+    });
+    expect(getGameSetupSession(oldKey)).toBeUndefined();
+    expect(getGameSetupSession(sentKey)).toBeUndefined();
+    expect(getGameSetupSession(`-200_${SENT}`)).toMatchObject({
+      waitingFor: "amount_input",
+      chatId: -200,
+      messageId: SENT,
+    });
+  });
+
+  test("a failed prompt is logged and answered with an error", async () => {
+    seedSession();
+    const failure = new Error("reply refused");
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    spies.push(error);
+    const { invoke } = makeHandlers();
+    const { answerCallbackQuery } = await invoke(amountData, true, {
+      replyResult: async () => {
+        throw failure;
+      },
+    });
+    expect(error.mock.calls).toEqual([
+      ["Error in creator-protected custom_amount callback:", failure],
+    ]);
+    expect(answerCallbackQuery.mock.calls).toEqual([["❌ Error setting up text input"]]);
+  });
+});
+
+describe("legacy custom players prompt", () => {
+  test("a giveaway without a stored setup shows its range, keyboard and defaults", async () => {
+    const { invoke } = makeHandlers();
+    const { answerCallbackQuery, editMessageText } = await invoke(
+      `custom_players_giveaway_1.23456_${CREATOR}`,
+      false,
+    );
+    expect(answerCallbackQuery.mock.calls).toEqual([["Type the number of players..."]]);
+    expect(editMessageText.mock.calls).toEqual([
+      [
+        "👥 <b>Type Custom Players - Giveaway</b>\n\nAmount: <b>1.23456 " +
+          `${getGameSetupSession(oldKey)?.tokenTicker}</b>\n\n` +
+          "Please type the number of players for this game.\n\nRange: 1-20 players",
+        {
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_markup: new InlineKeyboard()
+            .text("❌ Cancel", `cancel_game_setup_${CREATOR}`)
+            .row(),
+        },
+      ],
+    ]);
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "players_input",
+      gameType: "giveaway",
+      userBalance: 0,
+      amount: "1.23456",
+      maxPlayersLimit: 20,
+      timeoutSeconds: DEFAULT_GAME_TIMEOUT,
+      isPrivate: false,
+    });
+  });
+
+  test("a coinflip keeps the stored private flag and starts at two players", async () => {
+    seedSession();
+    upsertGameSetupSession(oldKey, { isPrivate: true });
+    const { invoke } = makeHandlers();
+    const { editMessageText } = await invoke(`custom_players_coinflip_2_${CREATOR}`, false);
+    expect(editMessageText.mock.calls[0]?.[0]).toContain("Range: 2-20 players");
+    expect(getGameSetupSession(oldKey)).toMatchObject({ isPrivate: true, timeoutSeconds: 4_500 });
+  });
+
+  test("a failed prompt is logged and answered with an error", async () => {
+    seedSession();
+    const failure = new Error("reply refused");
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    spies.push(error);
+    const { invoke } = makeHandlers();
+    const { answerCallbackQuery } = await invoke(`custom_players_coinflip_2_${CREATOR}`, true, {
+      replyResult: async () => {
+        throw failure;
+      },
+    });
+    expect(error.mock.calls).toEqual([
+      ["Error in creator-protected custom_players callback:", failure],
+    ]);
+    expect(answerCallbackQuery.mock.calls).toEqual([["❌ Error setting up players input"]]);
+  });
+});
+
+describe("typed setup input", () => {
+  const typeInto = async (
+    text: string,
+    replyResult: () => Promise<unknown> = async () => ({ message_id: SENT, chat: { id: CHAT } }),
+    editFails = true,
+  ) => {
+    const { callbacks } = makeHandlers();
+    const editMessageText = mock(
+      async (_chat: number, _id: number, _text: string, _options: unknown) => {
+        if (editFails) throw new Error("fixture edit failed");
+        return true;
+      },
+    );
+    const reply = mock(async (_text: string, _options: unknown) => replyResult());
+    const next = mock(async () => {});
+    const ctx = {
+      from: { id: Number(CREATOR) },
+      chat: { id: CHAT, type: "supergroup" },
+      message: { text, reply_to_message: { message_id: OLD } },
+      api: { editMessageText },
+      reply,
+    } as unknown as Context;
+    await callbacks.__test_handleGameSetupTextInput(ctx, next);
+    return { editMessageText, reply, next };
+  };
+
+  test("an accepted amount shows the player choice with its keyboard", async () => {
+    seedSession();
+    upsertGameSetupSession(oldKey, { waitingFor: "amount_input", maxPlayersLimit: 20 });
+    const { editMessageText } = await typeInto("3", undefined, false);
+    expect(editMessageText.mock.calls).toEqual([
+      [
+        CHAT,
+        OLD,
+        expect.stringContaining("Choose Maximum Players"),
+        {
+          parse_mode: "HTML",
+          reply_markup: createPlayerSelectionKeyboard("coinflip", "3", CREATOR),
+        },
+      ],
+    ]);
+  });
+
+  test("the largest allowed player count is accepted", async () => {
+    seedSession();
+    upsertGameSetupSession(oldKey, { waitingFor: "players_input", maxPlayersLimit: 20 });
+    const { editMessageText } = await typeInto("20", undefined, false);
+    expect(editMessageText.mock.calls[0]?.[2]).toContain("Confirm Coinflip");
+    expect(getGameSetupSession(oldKey)).toMatchObject({ waitingFor: "setup", players: 20 });
+  });
+
+  test("a message without a chat uses chat 0 for the stored setup", async () => {
+    upsertGameSetupSession(`0_${OLD}`, {
+      waitingFor: "players_input",
+      creatorId: CREATOR,
+      gameType: "coinflip",
+      amount: "2",
+      maxPlayersLimit: 20,
+    });
+    const { callbacks } = makeHandlers();
+    const editMessageText = mock(
+      async (_chat: number, _id: number, _text: string, _options: unknown) => true,
+    );
+    const ctx = {
+      from: { id: Number(CREATOR) },
+      message: { text: "21", reply_to_message: { message_id: OLD } },
+      api: { editMessageText },
+    } as unknown as Context;
+    await callbacks.__test_handleGameSetupTextInput(
+      ctx,
+      mock(async () => {}),
+    );
+    expect(editMessageText.mock.calls).toEqual([
+      [
+        0,
+        OLD,
+        "❌ Invalid number of players. Please enter a number between 2 and 20.",
+        { parse_mode: "HTML" },
+      ],
+    ]);
+  });
+
+  test("a setup without a stored target uses the reply target and keeps it after an empty reply", async () => {
+    seedSession();
+    upsertGameSetupSession(oldKey, {
+      waitingFor: "players_input",
+      maxPlayersLimit: 20,
+      chatId: undefined,
+      messageId: undefined,
+    });
+    const error = "❌ Invalid number of players. Please enter a number between 2 and 20.";
+    const { editMessageText, reply } = await typeInto("21", async () => undefined);
+    expect(editMessageText.mock.calls).toEqual([[CHAT, OLD, error, { parse_mode: "HTML" }]]);
+    expect(reply.mock.calls).toEqual([[error, { parse_mode: "HTML" }]]);
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "players_input",
+      chatId: CHAT,
+      messageId: OLD,
+    });
+  });
+});
