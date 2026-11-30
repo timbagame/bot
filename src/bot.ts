@@ -856,15 +856,13 @@ const formatTradeConfirmationSummary = ({
   quote,
   contractAddress,
 }: TradeConfirmationParams) => {
-  const receiveDisplay = formatAmount(quote.outputAmount ?? "0", receiveDecimals, {
-    maxFractionDigits: receiveDecimals,
-    trim: true,
-  });
+  // By default this shows every decimal and trims trailing zeros.
+  const receiveDisplay = formatAmount(quote.outputAmount, receiveDecimals);
 
-  const payAmountDecimal = payRawAmount > 0 ? payRawAmount / Math.pow(10, payDecimals) : 0;
-  const receiveAmountDecimal = Number(quote.outputAmount ?? "0") / Math.pow(10, receiveDecimals);
-  const rateValue = payAmountDecimal > 0 ? receiveAmountDecimal / payAmountDecimal : 0;
-  const rateDisplay = formatRate(rateValue);
+  const payAmountDecimal = payRawAmount / Math.pow(10, payDecimals);
+  const receiveAmountDecimal = Number(quote.outputAmount) / Math.pow(10, receiveDecimals);
+  // A rate that is not finite or not positive shows as 0, so a zero amount needs no check.
+  const rateDisplay = formatRate(receiveAmountDecimal / payAmountDecimal);
 
   const providerLabel = (() => {
     switch (quote.provider) {
@@ -877,9 +875,7 @@ const formatTradeConfirmationSummary = ({
     }
   })();
 
-  const slippageText = formatSlippagePercent(
-    quote.slippage !== undefined ? (quote.slippage as number) : 1,
-  );
+  const slippageText = formatSlippagePercent(quote.slippage);
 
   const feeBps = quote.providerQuote?.feeBps ?? quote.integrator?.referralFee ?? 0;
   const feePercentValue = feeBps && payAmountDecimal > 0 ? feeBps / 100 : 0;
@@ -909,11 +905,9 @@ const formatTradeConfirmationSummary = ({
     lines.push(`<b>Fee:</b> ${feePercentValue.toFixed(2)}%`);
   }
 
-  if ((quote.executionSponsorReimbursementLamports ?? 0) > 0) {
-    const reimbursement = formatAmount(BigInt(quote.executionSponsorReimbursementLamports!), 9, {
-      maxFractionDigits: 9,
-      trim: true,
-    });
+  const reimbursementLamports = quote.executionSponsorReimbursementLamports ?? 0;
+  if (reimbursementLamports > 0) {
+    const reimbursement = formatAmount(BigInt(reimbursementLamports), 9);
     lines.push(`<b>Sponsored network cost:</b> ${reimbursement} SOL (already deducted)`);
   }
 
@@ -954,9 +948,9 @@ const shouldSkipSolFeeBuffer = (
   if (outputTicker !== "SOL") return false;
 
   const hasAdminReferralPayer = Boolean(
-    referralConfig?.adminPayer && referralConfig?.adminCloseAuthority,
+    referralConfig?.adminPayer && referralConfig.adminCloseAuthority,
   );
-  const wantsMax = typeof amountInput === "string" && amountInput.trim().toLowerCase() === "max";
+  const wantsMax = amountInput.trim().toLowerCase() === "max";
 
   return hasAdminReferralPayer || wantsMax;
 };

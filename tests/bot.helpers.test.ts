@@ -384,7 +384,7 @@ describe("Bot helper utilities", () => {
     });
   });
 
-  test("formatTradeConfirmationSummary labels Jupiter routes and defaults slippage", () => {
+  test("formatTradeConfirmationSummary labels Jupiter routes and shows slippage", () => {
     const rawAmount = 500_000_000; // 0.5 SOL
     const quote = {
       inputMint: "So11111111111111111111111111111111111111112",
@@ -393,7 +393,8 @@ describe("Bot helper utilities", () => {
       inputAmountRaw: rawAmount.toString(),
       outputAmount: "45",
       estimatedRate: 90,
-      slippage: undefined as any,
+      // Every quote producer sets the slippage.
+      slippage: 1,
       provider: "jupiter" as const,
     };
 
