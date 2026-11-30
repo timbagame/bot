@@ -6852,8 +6852,9 @@ export class GameManager {
   }
 
   private static isPublicEntryExpired(account: any): boolean {
-    const createdAt = Number(account?.createdAt ?? 0);
-    const timeout = Number(account?.timeout ?? 0);
+    // A listed game and a cached entry always hold the game account.
+    const createdAt = Number(account.createdAt ?? 0);
+    const timeout = Number(account.timeout ?? 0);
     const hasTiming =
       Number.isFinite(createdAt) && createdAt > 0 && Number.isFinite(timeout) && timeout > 0;
     return hasTiming && GameManager.isExpired(account);
@@ -8054,8 +8055,9 @@ export class GameManager {
 
   private getDisplayAmountFromAccount(gameAccount: any, gameTypeOverride?: string): number {
     const gameType = gameTypeOverride ?? this.getGameType(gameAccount);
-    const ticketAmount = Number(gameAccount?.ticketAmount ?? 0);
-    const totalAmount = Number(gameAccount?.totalAmount ?? 0);
+    // Every caller passes a fetched game account.
+    const ticketAmount = Number(gameAccount.ticketAmount ?? 0);
+    const totalAmount = Number(gameAccount.totalAmount ?? 0);
 
     const safeTicketAmount = Number.isFinite(ticketAmount) ? ticketAmount : 0;
     const safeTotalAmount = Number.isFinite(totalAmount) ? totalAmount : 0;

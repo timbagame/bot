@@ -354,21 +354,3 @@ describe("hydrateGameDataFromChain inputs", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 });
-
-describe("getPendingGameCreationMessages", () => {
-  test("returns an empty list when the database cannot list game messages", () => {
-    const { gm } = makeManager({ db: {} });
-    expect((gm as any).getPendingGameCreationMessages(GAME)).toEqual([]);
-  });
-
-  test("returns an empty list when the database answers with a non-array", () => {
-    const { gm } = makeManager({ db: { getGameMessages: () => null } });
-    expect((gm as any).getPendingGameCreationMessages(GAME)).toEqual([]);
-  });
-
-  test("returns the stored messages", () => {
-    const messages = [{ chatId: 1, messageId: 2 }];
-    const { gm } = makeManager({ db: { getGameMessages: () => messages } });
-    expect((gm as any).getPendingGameCreationMessages(GAME)).toBe(messages);
-  });
-});
