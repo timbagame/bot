@@ -3888,8 +3888,8 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
 
   const message = ctx.message;
   const repliedMessage = message?.reply_to_message;
-  const messageText = message?.text ?? "";
-  const args = messageText.trim().length > 0 ? messageText.trim().split(/\s+/) : [];
+  // A caption command has no text, so it gets the usage message.
+  const args = (message?.text ?? "").trim().split(/\s+/);
 
   if (!repliedMessage?.from && args.length < 2) {
     return replyUsageError(ctx, TIP_USAGE_MESSAGE);
@@ -3977,12 +3977,10 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
 
   const parsed = await tokenManager.parseAmount(amountArgs, amountArgIndex, ctx.chat?.id, "tip");
   if (!parsed.success) {
-    const errorMessage =
-      parsed.error === "amount_too_large"
-        ? "Amount is too large; please use a smaller value."
-        : formatParseAmountError(parsed, "Please provide a valid amount greater than 0.");
-
-    return replyErrorToMessage(ctx, errorMessage);
+    return replyErrorToMessage(
+      ctx,
+      formatParseAmountError(parsed, "Please provide a valid amount greater than 0."),
+    );
   }
 
   const parsedAmount = parsed.data;
@@ -3994,16 +3992,11 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
       hint: parsedAmount.priceLookup,
     });
 
-    if (priceLookup?.price && Number.isFinite(priceLookup.price)) {
-      const decimalAmount =
-        parsedAmount.decimals > 0
-          ? parsedAmount.amount / Math.pow(10, parsedAmount.decimals)
-          : parsedAmount.amount;
-      const usdValue = decimalAmount * priceLookup.price;
-
-      if (Number.isFinite(usdValue) && usdValue > 0) {
-        usdSuffix = ` ($${formatUsdValue(usdValue)})`;
-      }
+    // A missing, zero, negative or infinite price gives no USD value.
+    const usdValue =
+      (parsedAmount.amount / 10 ** parsedAmount.decimals) * (priceLookup?.price ?? 0);
+    if (Number.isFinite(usdValue) && usdValue > 0) {
+      usdSuffix = ` ($${formatUsdValue(usdValue)})`;
     }
   } catch (priceError) {
     console.warn("Failed to fetch token price for tip:", priceError);

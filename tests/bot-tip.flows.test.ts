@@ -119,6 +119,8 @@ type TipOptions = {
   entities?: any[];
   replyFrom?: Record<string, unknown>;
   from?: Record<string, unknown> | null;
+  /** Send the command as a photo caption instead of a text message. */
+  caption?: boolean;
 };
 
 const tip = (text: string, options: TipOptions = {}) => {
@@ -133,11 +135,22 @@ const tip = (text: string, options: TipOptions = {}) => {
       ...(options.from === null
         ? { sender_chat: { id: CHAT, type: "supergroup", title: "Group" } }
         : { from: options.from ?? { id: SENDER, is_bot: false, first_name: "Sender" } }),
-      text,
-      entities: [
-        { type: "bot_command", offset: 0, length: command.length },
-        ...(options.entities ?? []),
-      ],
+      ...(options.caption
+        ? {
+            photo: [{ file_id: "photo", file_unique_id: "photo", width: 1, height: 1 }],
+            caption: text,
+            caption_entities: [
+              { type: "bot_command", offset: 0, length: command.length },
+              ...(options.entities ?? []),
+            ],
+          }
+        : {
+            text,
+            entities: [
+              { type: "bot_command", offset: 0, length: command.length },
+              ...(options.entities ?? []),
+            ],
+          }),
       ...(options.replyFrom
         ? {
             reply_to_message: {
@@ -368,11 +381,18 @@ describe("/tip recipients and amounts", () => {
     await tip("/tip 2", { replyFrom });
     priceSpy.mockResolvedValue({ price: -1 } as any);
     await tip("/tip 2", { replyFrom });
+    priceSpy.mockResolvedValue({ price: 0 } as any);
+    await tip("/tip 2", { replyFrom });
+    priceSpy.mockResolvedValue({ price: Infinity } as any);
+    await tip("/tip 2", { replyFrom });
     priceSpy.mockRejectedValue(new Error("price api down"));
     await tip("/tip 2", { replyFrom });
 
-    expect(texts().filter((text) => text === "⏳ Tip of 2 SOL to T…")).toHaveLength(3);
-    expect(warnSpy).toHaveBeenCalledWith("Failed to fetch token price for tip:", expect.any(Error));
+    expect(texts().filter((text) => text === "⏳ Tip of 2 SOL to T…")).toHaveLength(5);
+    // Only the failed lookup is logged.
+    expect(warnSpy.mock.calls).toEqual([
+      ["Failed to fetch token price for tip:", new Error("price api down")],
+    ]);
   });
 
   test("a failed transfer is reported through the command error handler", async () => {
@@ -612,5 +632,95 @@ describe("/tip to a mentioned username", () => {
     );
     expect(transferSol).not.toHaveBeenCalled();
     expect(transferToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("/tip inputs that reach the handler", () => {
+  test("an anonymous sender is only told to open a direct chat", async () => {
+    lookups["@bob"] = String(TARGET);
+    const text = "/tip @bob 1";
+
+    await tip(text, { from: null, entities: [mentionEntity(text, "@bob")] });
+
+    expect(texts()).toEqual([
+      "❌ Unable to resolve your Telegram identity. Please open a direct chat with the bot and try again.",
+    ]);
+    expect(callsTo("getChatMember")).toHaveLength(0);
+  });
+
+  test("a reply tip reads each word of the command, however it is spaced", async () => {
+    await tip("/tip  2 \t SOL ", { replyFrom: { id: TARGET, is_bot: false, first_name: "T" } });
+
+    expect(parseCalls).toEqual([[["/tip", "2", "SOL"], 1, CHAT, "tip"]]);
+  });
+
+  test("a /tip in a photo caption only explains usage, even as a reply", async () => {
+    await tip("/tip 2", {
+      caption: true,
+      replyFrom: { id: TARGET, is_bot: false, first_name: "T" },
+    });
+
+    expectSenderOnly(USAGE);
+    expect(parseCalls).toHaveLength(0);
+  });
+
+  test("a bare /tip that replies to a bot refuses the bot", async () => {
+    await tip("/tip", { replyFrom: { id: TARGET, is_bot: true, first_name: "Bot" } });
+
+    expectSenderOnly("You cannot tip bots!");
+  });
+
+  test("a bare /tip explains usage before it looks at any mention", async () => {
+    await tip("/tip", {
+      entities: [
+        { type: "text_mention", offset: 1, length: 3, user: { id: TARGET, is_bot: true } },
+      ],
+    });
+
+    expectSenderOnly(USAGE);
+  });
+
+  test("a picked user is tipped by first name when Telegram cannot find the member", async () => {
+    failApiMethod("getChatMember", "Bad Request: user not found");
+
+    await tip("/tip 2", {
+      entities: [
+        {
+          type: "text_mention",
+          offset: -1,
+          length: 3,
+          user: { id: TARGET, is_bot: false, first_name: "Pat" },
+        },
+      ],
+    });
+
+    expect(texts()).toContain("⏳ Tip of 2 SOL ($300) to Pat…");
+    expect(transferSol).toHaveBeenCalledTimes(1);
+  });
+
+  test("a picked user without a name or member details is tipped as 'User'", async () => {
+    failApiMethod("getChatMember", "Bad Request: user not found");
+
+    await tip("/tip 2", {
+      entities: [
+        { type: "text_mention", offset: -1, length: 3, user: { id: TARGET, is_bot: false } },
+      ],
+    });
+
+    expect(texts()).toContain("⏳ Tip of 2 SOL ($300) to User…");
+    expect(transferSol).toHaveBeenCalledTimes(1);
+  });
+
+  test("a sender with a blank name is named by id in the recipient's notice", async () => {
+    await tip("/tip 2", {
+      from: { id: SENDER, is_bot: false, first_name: " " },
+      replyFrom: { id: TARGET, is_bot: false, first_name: "T" },
+    });
+
+    expect(lastCall("sendMessage")?.payload).toEqual({
+      chat_id: TARGET,
+      text: `💸 <a href="tg://user?id=${SENDER}">User ${SENDER}</a> sent you <b>2 SOL ($300)</b>.`,
+      parse_mode: "HTML",
+    });
   });
 });
