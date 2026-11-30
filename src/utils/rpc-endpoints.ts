@@ -284,9 +284,10 @@ export class RpcEndpointManager {
         return awaited;
       } catch (error) {
         lastError = error;
-        const methodName = typeof prop === "symbol" ? prop.toString() : prop;
+        // String() also names a symbol, which a template literal would reject.
+        const methodName = String(prop);
         const endpoint = this.endpoints[index];
-
+        // Stryker disable next-line StringLiteral: index is always inside the endpoint list.
         const safeEndpoint = endpoint ? redactRpcEndpoint(endpoint) : "unknown endpoint";
 
         if (isRead && isRetryableRpcError(error) && offset === total - 1) break;
@@ -297,7 +298,7 @@ export class RpcEndpointManager {
           this.logger?.warn?.(`RPC call ${methodName} rejected by ${safeEndpoint}: ${message}`);
           throw error;
         }
-        if (total === 1 || offset === total - 1) {
+        if (offset === total - 1) {
           this.logger?.error?.(
             `RPC call ${methodName} failed on ${safeEndpoint} without fallback:`,
             error,

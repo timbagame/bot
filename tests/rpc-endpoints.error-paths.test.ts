@@ -218,6 +218,107 @@ describe("RpcEndpointManager call handling", () => {
     ]);
   });
 
+  type WriteConnection = { sendRawTransaction: (transaction: Uint8Array) => Promise<string> };
+  const writeConnection = (manager: RpcEndpointManager) =>
+    manager.getConnection() as unknown as WriteConnection;
+
+  test("warns for each failed write endpoint and logs the last one without fallback", async () => {
+    const warnings: unknown[][] = [];
+    const errors: unknown[][] = [];
+    const failures = new Map([
+      ["https://rpc-a", resetError("first reset")],
+      ["https://rpc-b", resetError("second reset")],
+    ]);
+    const manager = new RpcEndpointManager([...failures.keys()], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          sendRawTransaction: async () => {
+            throw failures.get(endpoint);
+          },
+        }),
+      logger: {
+        warn: (...args: unknown[]) => warnings.push(args),
+        error: (...args: unknown[]) => errors.push(args),
+      },
+    });
+
+    await expect(writeConnection(manager).sendRawTransaction(new Uint8Array(1))).rejects.toBe(
+      failures.get("https://rpc-b"),
+    );
+    expect(warnings).toEqual([
+      ["RPC call sendRawTransaction failed on https://rpc-a; trying next endpoint (1/2)."],
+    ]);
+    expect(errors).toEqual([
+      [
+        "RPC call sendRawTransaction failed on https://rpc-b without fallback:",
+        failures.get("https://rpc-b"),
+      ],
+    ]);
+  });
+
+  test("names a symbol method in failover warnings", async () => {
+    const method = Symbol("rpc-test");
+    const warnings: unknown[][] = [];
+    const manager = new RpcEndpointManager(["https://rpc-a", "https://rpc-b"], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          [method]: async () => {
+            if (endpoint === "https://rpc-a") throw resetError();
+            return "second";
+          },
+        }),
+      logger: { warn: (...args: unknown[]) => warnings.push(args) },
+    });
+    const connection = manager.getConnection() as unknown as Record<symbol, () => Promise<string>>;
+
+    expect(await connection[method]?.()).toBe("second");
+    expect(warnings).toEqual([
+      ["RPC call Symbol(rpc-test) failed on https://rpc-a; trying next endpoint (1/2)."],
+    ]);
+  });
+
+  test.each([
+    ["no logger", undefined],
+    ["a logger without warn or error", {}],
+  ])("rethrows the provider error with %s", async (_label, logger) => {
+    const rejected = new Error("invalid transaction");
+    const reset = resetError();
+    const manager = (failure: Error) =>
+      new RpcEndpointManager(["https://rpc-only"], {
+        logger,
+        connectionFactory: () =>
+          asConnection({
+            sendRawTransaction: async () => {
+              throw failure;
+            },
+          }),
+      });
+
+    await expect(
+      writeConnection(manager(rejected)).sendRawTransaction(new Uint8Array(1)),
+    ).rejects.toBe(rejected);
+    await expect(
+      writeConnection(manager(reset)).sendRawTransaction(new Uint8Array(1)),
+    ).rejects.toBe(reset);
+  });
+
+  test("limits one read attempt to the time left before the read deadline", async () => {
+    const timeoutSpy = spyOn(globalThis, "setTimeout");
+    try {
+      const manager = new RpcEndpointManager(["https://rpc-only"], {
+        readTimeoutMs: 400,
+        connectionFactory: () => asConnection({ getSlot: async () => 7n }),
+      });
+      expect(await manager.getConnection().getSlot()).toBe(7n);
+      const delays = timeoutSpy.mock.calls.map(([, delay]) => delay);
+      expect(delays).toHaveLength(1);
+      expect(delays[0]).toBeGreaterThan(300);
+      expect(delays[0]).toBeLessThanOrEqual(400);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
   test("does not start a read at the exact deadline", async () => {
     const getSlot = mock(async () => 7n);
     const manager = new RpcEndpointManager(["https://rpc-only"], {
@@ -458,6 +559,10 @@ describe("parseRpcEndpointList edge cases", () => {
 
   test("skips empty JSON array entries and keeps the remaining endpoints", () => {
     expect(parseRpcEndpointList('["", "https://a", "  "]')).toEqual(["https://a"]);
+  });
+
+  test("skips null JSON array entries", () => {
+    expect(parseRpcEndpointList('[null, "https://a"]')).toEqual(["https://a"]);
   });
 
   test("uses the fallback when every entry is blank", () => {
