@@ -5601,7 +5601,6 @@ export class GameManager {
       }
       const playerPubkey = playerKp.publicKey.toBase58();
       let joinTx: string | undefined;
-      let joinConfirmed = false;
 
       if (gameAccount.isPrivate) {
         const result = await this.joinPrivateGame(gamePda, playerKp, chatId || 0, telegramId);
@@ -5617,12 +5616,12 @@ export class GameManager {
           joinSignature: joinTx ?? null,
           lastVerifiedAt: null,
         });
-        joinConfirmed = true;
       } else {
         const maxAttempts = 2;
-        for (let attempt = 0; attempt < maxAttempts && !joinConfirmed; attempt++) {
+        // Each attempt ends with a break or a throw, and the last attempt never retries.
+        // Stryker disable next-line EqualityOperator,ConditionalExpression: so the loop bound is never what stops it.
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
           let setupInstructions: TransactionInstruction[] = [];
-          let joinInstructions: TransactionInstruction[] = [];
           try {
             const { accounts: joinAccounts, setupInstructions: setupIxs } =
               await this.buildJoinAccounts(
@@ -5637,7 +5636,7 @@ export class GameManager {
               .joinGame()
               .accounts(joinAccounts as any)
               .instruction();
-            joinInstructions = [...setupInstructions, joinInstruction];
+            const joinInstructions = [...setupInstructions, joinInstruction];
 
             joinTx = await this.wallet.sendTransaction(joinInstructions, [playerKp], {
               priorityFee: true,
@@ -5673,7 +5672,7 @@ export class GameManager {
                 return refreshedSignature ?? joinTx;
               },
             );
-            joinConfirmed = true;
+            break;
           } catch (joinError: any) {
             const message = joinError?.message ?? "";
             const normalized = message.toLowerCase();
@@ -5689,11 +5688,11 @@ export class GameManager {
 
             if (isTimeout && !isLastAttempt) {
               const alreadyJoined = await this.isPlayerInGame(gamePda, playerKp.publicKey).catch(
+                // Stryker disable next-line ArrowFunction: undefined and false both mean not joined.
                 () => false,
               );
 
               if (alreadyJoined) {
-                joinConfirmed = true;
                 break;
               }
 
