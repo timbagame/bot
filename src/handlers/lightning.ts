@@ -192,7 +192,6 @@ export function registerLightningDeposits(
   };
   const show = async (ctx: Context, store: DepositStore, deposit: Deposit, target?: number) => {
     const message = await render(ctx, depositMessage(deposit), target);
-    // Stryker disable next-line ConditionalExpression: respondWithMenu returns a null id only for a sent message without message_id, which the Bot API never returns.
     if (message.messageId) {
       store.rememberMessage(deposit.id, message.messageId);
       store.markNotified(deposit.id);

@@ -257,7 +257,7 @@ export function registerEvmBot(
         const token = metadata.tokens.find(
           (token) => token.address.toLowerCase() === chosen.toLowerCase(),
         );
-        // Stryker disable next-line ConditionalExpression,CallExpression,StringLiteral: without this check, token.address throws in the same try, and the catch gives the same answer.
+        // Stryker disable next-line CallExpression,StringLiteral: without this throw, token.address throws in the same try, and the catch gives the same answer.
         if (!token) throw new Error("Unsupported token");
         store.setToken(String(ctx.chat.id), token.address);
         store.setNetwork(String(ctx.chat.id), "evm");
@@ -278,7 +278,7 @@ export function registerEvmBot(
   let stopped = false;
   let lastWarning = 0;
   const user = (ctx: Context) => {
-    // Stryker disable next-line ConditionalExpression,CallExpression,StringLiteral: without this check, ctx.from.id throws on the next line, and every caller handles both errors the same way.
+    // Stryker disable next-line CallExpression,StringLiteral: without this throw, ctx.from.id throws on the next line, and every caller handles both errors the same way.
     if (!ctx.from) throw new Error("Missing user");
     return String(ctx.from.id);
   };
@@ -476,11 +476,10 @@ export function registerEvmBot(
           1,
           Boolean(symbol),
           settings.maxPlayers,
-          // Stryker disable next-line ConditionalExpression: validateGameDraft also refuses a coinflip for fewer than two players, and the catch sends the same usage.
           gameType === 0 ? 2 : 1,
           100,
         );
-        // Stryker disable next-line ConditionalExpression,CallExpression: validateGameDraft refuses a missing player count too, and the catch sends the same usage.
+        // Stryker disable next-line CallExpression: validateGameDraft refuses a missing player count too, and the catch sends the same usage.
         if (!inferred.ok) throw new Error(inferred.error);
         const players = inferred.value;
         const minPlayers = Math.min(settings.minPlayers, players);
@@ -556,7 +555,8 @@ export function registerEvmBot(
     // Stryker disable next-line OptionalChaining: commands always come with a chat.
     if (ctx.chat?.type !== "private") return;
     try {
-      const [symbol, amountText, recipientText] = words(String(ctx.match));
+      // Stryker disable next-line StringLiteral: a missing amount or address fails the checks below either way, and the catch sends the same usage.
+      const [symbol, amountText = "", recipientText = ""] = words(String(ctx.match));
       const metadata = await service.metadata();
       // Without a token word, symbol is undefined. Each OptionalChaining mutant below then
       // throws in this try, and the catch sends the same usage.
@@ -568,11 +568,9 @@ export function registerEvmBot(
       );
       // Stryker disable next-line OptionalChaining: an unknown token throws here too, in the same try.
       const decimals = native ? 18 : token?.decimals;
-      // getAddress and parseTokenAmount refuse each of these too. This check narrows the types.
-      // Stryker disable next-line ConditionalExpression,LogicalOperator: see above.
-      if (decimals === undefined || amountText === undefined || recipientText === undefined)
-        // Stryker disable next-line CallExpression,StringLiteral: without this throw, the checks below throw in the same try, and the catch sends the same usage.
-        throw new Error("Invalid withdrawal");
+      // parseTokenAmount refuses a missing decimals count too. This check narrows the type.
+      // Stryker disable next-line CallExpression,StringLiteral: see above.
+      if (decimals === undefined) throw new Error("Unknown token");
       // parseTokenAmount also takes ".5" and "1.", which this command refuses.
       // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
       if (!/^\d+(\.\d+)?$/.test(amountText)) throw new Error("Invalid amount format");
@@ -602,9 +600,9 @@ export function registerEvmBot(
   });
   bot.callbackQuery(/^evm:([a-z]):(.+)$/, async (ctx) => {
     try {
-      const [, operation, value] = ctx.match;
-      // Stryker disable next-line ConditionalExpression,LogicalOperator,CallExpression,StringLiteral: both groups always take part in a match; this check narrows the types.
-      if (!operation || !value) throw new Error("Invalid callback");
+      // Both groups always take part in a match. The defaults only narrow the types.
+      // Stryker disable next-line StringLiteral: see above.
+      const [, operation = "", value = ""] = ctx.match;
       if (operation === "w" || operation === "x") {
         const action = store.action(value);
         if (
@@ -629,8 +627,9 @@ export function registerEvmBot(
         await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard() });
       } else {
         const game = callbackGame(value);
-        // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
-        if (!["j", "r", "c"].includes(operation)) throw new Error("Invalid action");
+        if (!["j", "r", "c"].includes(operation))
+          // Stryker disable next-line StringLiteral: the catch sends the same alert for every error.
+          throw new Error("Invalid action");
         const account = service.account(user(ctx)).address;
         const data = await service.game(game);
         const limits = await service.client.readContract({

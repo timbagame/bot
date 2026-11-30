@@ -542,6 +542,18 @@ describe("game commands", () => {
     });
   });
 
+  test("a giveaway can be for one player, and a coinflip cannot", async () => {
+    const t = await harness();
+    t.store.setNetwork("1", "evm");
+    await t.text("/cf 1 TEST 1");
+    expect(t.replies()).toEqual([
+      "Use /cf AMOUNT [TOKEN] [PLAYERS] [private]. Check the token minimum and your wallet balance.",
+    ]);
+    await t.text("/ga 1 TEST 1");
+    expect(t.replies().at(-1)).toBe("⏳ Creating game…");
+    expect(body(t)).toMatchObject({ gameType: 1, maxPlayers: 1, minPlayers: 1 });
+  });
+
   test("without chat defaults a game is public", async () => {
     const t = await harness();
     t.store.setNetwork("1", "evm");
