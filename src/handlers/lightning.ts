@@ -156,6 +156,7 @@ export function registerLightningDeposits(
         (_key, session) => session.type === "deposit_usd" && session.initiatorId === owner,
       );
       const messageId = ctx.callbackQuery?.message?.message_id;
+      // Stryker disable next-line ConditionalExpression: with no id, detachMessage binds NULL, which matches no row.
       if (messageId) store?.detachMessage(owner, messageId);
     }
     await next();

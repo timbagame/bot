@@ -383,6 +383,46 @@ describe("quote failures", () => {
   });
 });
 
+describe("custom amount replies", () => {
+  const promptKey = `${privateChat.id}_10`;
+
+  test("an accepted amount closes its prompt session", async () => {
+    await withHarness({}, async (h) => {
+      await h.click("ln_custom");
+      expect(getInputSession(promptKey)).toMatchObject({ type: "deposit_usd" });
+      await h.send("25");
+      expect(h.store?.active(String(owner.id))?.sats).toBe("25000");
+      expect(getInputSession(promptKey)).toBeUndefined();
+    });
+  });
+
+  test("a reply while another reply is processing is ignored", async () => {
+    await withHarness({}, async (h) => {
+      await h.click("ln_custom");
+      expect(markInputSessionProcessing(promptKey, "other-reply")).toBe(true);
+      await h.send("25");
+      expect(h.store?.active(String(owner.id))).toBeNull();
+      expect(getInputSession(promptKey)).toMatchObject({ processingBy: "other-reply" });
+    });
+  });
+
+  test("a rejected amount whose prompt moved keeps the old prompt open and unlocked", async () => {
+    await withHarness({}, async (h) => {
+      await h.click("ln_custom");
+      h.calls.length = 0;
+      h.failNext("editMessageText", () => new Error("message to edit not found"));
+      h.failNext("editMessageCaption", () => new Error("message to edit not found"));
+      await h.send("5");
+      const movedPrompt = h.calls.findLast((call) => call.method === "sendMessage");
+      expect(movedPrompt?.payload.text).toContain("Reply with an amount in USD.");
+      const oldSession = getInputSession(promptKey);
+      expect(oldSession).toMatchObject({ type: "deposit_usd" });
+      expect(oldSession).not.toHaveProperty("processing");
+      expect(oldSession).not.toHaveProperty("processingBy");
+    });
+  });
+});
+
 describe("deposit cards", () => {
   const expiration = Date.UTC(2026, 10, 28, 12, 34);
   const providerOrder: FixedFloatOrder = {
