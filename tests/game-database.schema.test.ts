@@ -105,6 +105,34 @@ describe("GameDatabase schema upgrades and failure handling", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  test("reopening preserves the migrated target without retrying the old insert", () => {
+    const db = open();
+    db.saveGame("TRACKED_GAME", "111", 5, "coinflip");
+    db.saveGameMessage("TRACKED_GAME", 9, 77);
+    const raw = (db as unknown as RawDb).db;
+    raw
+      .query("UPDATE games SET chat_id = ?, message_id = ? WHERE game_address = ?")
+      .run(77, 8, "TRACKED_GAME");
+
+    const reopened = open();
+
+    expect(reopened.getGameMessages("TRACKED_GAME")).toEqual([{ chatId: 77, messageId: 9 }]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("identifies the failed row count when the message table cannot be read", () => {
+    seedLegacy("CREATE VIEW game_messages AS SELECT * FROM missing_game_messages;");
+
+    const db = open();
+
+    expect(errorSpy.mock.calls.map(([message]) => message)).toEqual([
+      "[Game DB] Error during counting game messages:",
+      "Failed to ensure game_messages schema:",
+    ]);
+    db.saveGame("AFTER_READ_ERROR", "111", 5, "coinflip");
+    expect(db.getGame("AFTER_READ_ERROR")?.creator_telegram_id).toBe("111");
+  });
+
   const brokenViews: Array<[string, string, string]> = [
     [
       "game_participants",
@@ -151,6 +179,7 @@ describe("GameDatabase schema upgrades and failure handling", () => {
 
     const messages = errorSpy.mock.calls.map((call) => call[0]);
     expect(messages).toContain("Failed to ensure games schema:");
+    expect(messages).toContain("[Game DB] Error during migrating game messages:");
     expect(messages).toContain("Failed to ensure game_messages schema:");
   });
 });
