@@ -2,13 +2,16 @@ import { expect, test } from "bun:test";
 import { Api, Context } from "grammy";
 import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 
-// The player retry delay is chosen when the module loads. Keep this file
-// isolated so its production import does not change other tests' delay.
+// The player retry delay is chosen when the module loads. The mutation
+// runner can already have the default import cached from another test.
+await import("../src/utils/game");
 const { GameManager } = await (async () => {
   const originalEnvironment = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
   try {
-    return await import("../src/utils/game");
+    // A query gives Bun a separate module instance of the same source file.
+    const productionModule = "../src/utils/game.ts?production-player-poll";
+    return (await import(productionModule)) as typeof import("../src/utils/game");
   } finally {
     if (originalEnvironment === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalEnvironment;
