@@ -34,3 +34,15 @@ test("starts only two jobs and keeps input order when another job finishes first
   slow.resolve("A");
   await expect(pending).resolves.toEqual(["A", "B", "C"]);
 });
+
+test("keeps one result slot per item given, even when the mapper removes items", async () => {
+  const items = ["a", "b", "c"];
+  const results = await mapWithConcurrency(items, 1, async (item) => {
+    if (item === "a") items.pop();
+    return item.toUpperCase();
+  });
+
+  expect(results).toHaveLength(3);
+  expect(results.slice(0, 2)).toEqual(["A", "B"]);
+  expect(2 in results).toBe(false);
+});
