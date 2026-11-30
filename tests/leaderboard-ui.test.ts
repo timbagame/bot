@@ -392,10 +392,12 @@ describe("selectNamedLeaderboardPlayers", () => {
   });
 
   test("the message from the named players is the message from every included player", async () => {
+    // Few values, so ties are common. NaN never wins a comparison, 0.1 + 0.2 is just above
+    // 0.3, and 100 / 3 repeats as an equal float.
     const board = fc.array(
       fc.record({
-        winRate: fc.integer({ min: 0, max: 4 }),
-        totalGames: fc.integer({ min: 1, max: 4 }),
+        winRate: fc.constantFrom(Number.NaN, 0, 0.3, 0.1 + 0.2, 25, 100 / 3, 50, 100),
+        totalGames: fc.constantFrom(Number.NaN, 1, 2, 2.5, 4),
       }),
       { maxLength: 30 },
     );
@@ -407,7 +409,7 @@ describe("selectNamedLeaderboardPlayers", () => {
         fc.integer({ min: 1, max: 9 }),
         async (stats, include, limit, batchSize) => {
           const ranked = stats.map((entry, index) =>
-            player(index + 1, entry.winRate * 25, entry.totalGames),
+            player(index + 1, entry.winRate, entry.totalGames),
           );
           const members = ranked.filter((_, index) => include[index]);
           const { asked, filter } = recorder(new Set(ids(members)));
