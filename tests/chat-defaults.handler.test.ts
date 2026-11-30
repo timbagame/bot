@@ -1356,7 +1356,13 @@ describe("chat defaults menus and inputs", () => {
     gameDb = GameDatabase.getInstance();
   });
 
-  const setup = (options: { admin?: boolean; tokenManager?: any } = {}) => {
+  const setup = (
+    options: {
+      admin?: boolean;
+      tokenManager?: any;
+      network?: Parameters<typeof createChatDefaultsModule>[0]["network"];
+    } = {},
+  ) => {
     const mockBot = createMockBot();
     const tokenManager = options.tokenManager ?? baseTokenManager();
     const replies: string[] = [];
@@ -1367,6 +1373,7 @@ describe("chat defaults menus and inputs", () => {
       bot: mockBot as any,
       chatDb,
       gameDb,
+      network: options.network,
       getTokenManager: () => tokenManager,
       getGameManager: () => ({ getUsernameFromTelegramId: async () => null }) as any,
       wrapCallbackHandler: (handler) => async (ctx) => await handler(ctx, async () => {}),
@@ -1687,6 +1694,38 @@ describe("chat defaults menus and inputs", () => {
       else process.env["EVM_BOT_CONFIG_FILE"] = original;
     }
   });
+
+  test.each([
+    ["evm", "game_network_token", "Network: Base &amp; Test\n🪙 Token: T&lt;ST&gt;"],
+    ["solana", "chat_defaults_token", "🪙 Token: DEF\n🏷️ Mint: <code>mint</code>"],
+  ] as const)(
+    "routes the live /default menu to the chat's %s token settings",
+    async (chain, callback, tokenLine) => {
+      const configKey = "EVM_BOT_CONFIG_FILE";
+      const original = process.env[configKey];
+      const chats: number[] = [];
+      const h = setup({
+        network: (chatId) => {
+          chats.push(chatId);
+          return { chain, name: "Base & Test", token: "T<ST>" };
+        },
+      });
+      process.env[configKey] = "test-only-evm-settings";
+      try {
+        await h.module.handleDefaultCommand(h.ctxFor(), ["/default"]);
+
+        expect(new Set(chats)).toEqual(new Set([99]));
+        expect(h.lastMenu().text).toContain(tokenLine);
+        expect(h.lastMenu().options).toMatchObject({ parse_mode: "HTML" });
+        const keyboard = h.lastMenu().options.reply_markup.inline_keyboard;
+        expect(keyboard[0][0]).toEqual({ text: "🪙 Default token", callback_data: callback });
+        expect(keyboard.at(-1)).toEqual([{ text: "⛓️ Network", callback_data: "game_network" }]);
+      } finally {
+        if (original === undefined) delete process.env[configKey];
+        else process.env[configKey] = original;
+      }
+    },
+  );
 
   test("the join notification menu shows the current cap and the opposite action", async () => {
     const h = setup();
