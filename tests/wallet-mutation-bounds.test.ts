@@ -108,6 +108,36 @@ test.each(["confirmed", "finalized"] as const)(
   },
 );
 
+test("keeps the first status at zero milliseconds when a later poll confirms", async () => {
+  const expectedStatuses = ["processed", "confirmed"] as const;
+  let reads = 0;
+  const wallet = walletWith({
+    getSignatureStatuses: async () => {
+      const confirmationStatus = expectedStatuses[reads++];
+      if (!confirmationStatus) throw new Error("Unexpected third status lookup");
+      return {
+        context: { slot: 1n },
+        value: [{ slot: 1n, confirmations: null, err: null, confirmationStatus }],
+      };
+    },
+  });
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await expect(
+      withinTestDeadline(wallet.confirmTransaction(signature), "first observed status timestamp"),
+    ).resolves.toBeUndefined();
+    expect(reads).toBe(2);
+    expect(clock.delays).toEqual([400]);
+    expect(log.mock.calls.at(-1)).toEqual([
+      `✅ Transaction ${signature} confirmed in 400ms (2 polls, history=not-used, firstStatus=0ms, networkRetries=0)`,
+    ]);
+  } finally {
+    log.mockRestore();
+    clock.restore();
+  }
+});
+
 test("missing status responses remain unknown until the history lookup confirms", async () => {
   const context = { slot: 1n };
   const responses = [

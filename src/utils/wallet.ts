@@ -2468,11 +2468,8 @@ export class WalletManager {
         const now = Date.now();
         const elapsedAfterFetch = now - startTime;
 
-        if (status && firstStatusObservedAt === null) {
-          firstStatusObservedAt = elapsedAfterFetch;
-        }
-
         if (status) {
+          firstStatusObservedAt ??= elapsedAfterFetch;
           const currentStatus = status.confirmationStatus || "unknown";
           const currentConfirmations = statusConfirmationCount(status.confirmations);
 
@@ -2499,9 +2496,7 @@ export class WalletManager {
             console.log(
               `✅ Transaction ${signature} confirmed in ${elapsedAfterFetch}ms (${pollCount} polls, history=${
                 historyEnabledAt !== null ? `enabled@${historyEnabledAt}ms` : "not-used"
-              }, firstStatus=${
-                firstStatusObservedAt !== null ? `${firstStatusObservedAt}ms` : "none"
-              }, networkRetries=${networkRetryCount})`,
+              }, firstStatus=${firstStatusObservedAt}ms, networkRetries=${networkRetryCount})`,
             );
             return;
           }
