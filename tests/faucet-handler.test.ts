@@ -1050,16 +1050,37 @@ describe("buildFaucetMessage", () => {
     expect(text).toContain("Remaining: <b>8/30 TOK</b>");
   });
 
+  test("lists exactly twenty collectors without a zero remainder", () => {
+    const collectors = Array.from({ length: 20 }, (_, index) => ({
+      telegramId: String(index + 10),
+      displayName: index === 0 ? "A&B" : null,
+    }));
+    const text = buildFaucetMessage({ faucet, paidClaims: 20, processingClaims: 0, collectors });
+
+    expect(text.split("\n").find((line) => line.startsWith("Collectors: "))).toBe(
+      'Collectors: <a href="tg://user?id=10">A&amp;B</a>, ' +
+        Array.from({ length: 19 }, (_, index) => {
+          const id = index + 11;
+          return `<a href="tg://user?id=${id}">User ${id}</a>`;
+        }).join(", "),
+    );
+  });
+
   test("does not link collectors without a numeric id", () => {
     const text = buildFaucetMessage({
       faucet,
-      paidClaims: 1,
+      paidClaims: 3,
       processingClaims: 0,
-      collectors: [{ telegramId: "legacy", displayName: "Old" }],
+      collectors: [
+        { telegramId: "legacy", displayName: "Old" },
+        { telegramId: "legacy123", displayName: "Prefix" },
+        { telegramId: "123legacy", displayName: "Suffix" },
+      ],
     });
 
-    expect(text).toContain("Collectors: Old");
-    expect(text).not.toContain("tg://user?id=legacy");
+    expect(text.split("\n")).toContain("Collectors: Old, Prefix, Suffix");
+    expect(text).not.toContain('href="tg://user?id=legacy');
+    expect(text).not.toContain('href="tg://user?id=123legacy');
   });
 
   test("an empty faucet shows nothing remaining", () => {
