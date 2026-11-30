@@ -1210,10 +1210,9 @@ export class WalletManager {
                 programPersistError,
               );
             }
-            const mapEntry = knownTokensMap.get(token.token_mint);
-            if (mapEntry) {
-              mapEntry.token_program_id = programDetection.programId.toBase58();
-            }
+            // The map is built from knownTokens, so its entry is this token unless a mint repeats.
+            const mapEntry = knownTokensMap.get(token.token_mint) ?? token;
+            mapEntry.token_program_id = programDetection.programId.toBase58();
             token.token_program_id = programDetection.programId.toBase58();
           }
 
@@ -1503,8 +1502,8 @@ export class WalletManager {
     metadataLoader: MetadataLoader;
   }): Promise<WalletTokenBalance | null> {
     const { mint, tokenAmount } = account;
-    const lamports = this.parseLamports(tokenAmount.amount, mint);
-    if (lamports === null || lamports <= 0n) {
+    const lamports = this.parseLamports(tokenAmount.amount, mint) ?? 0n;
+    if (lamports <= 0n) {
       return null;
     }
 
@@ -1937,7 +1936,8 @@ export class WalletManager {
     const remainingLamports = availableLamports - unwrapLamports;
     const rentReserveLamports = Number(accountInfo.rentExemptReserve ?? 0n);
 
-    if (!Number.isSafeInteger(rentReserveLamports) || rentReserveLamports < 0) {
+    // getAccount decodes the reserve from an unsigned u64, so it is never negative.
+    if (!Number.isSafeInteger(rentReserveLamports)) {
       throw new Error("WSOL account rent reserve is invalid.");
     }
     const payerRentLamports = remainingLamports > 0 ? rentReserveLamports : 0;
