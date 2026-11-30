@@ -67,6 +67,8 @@ export const createEvmHarness = async (
     configAddress?: string;
     /** Runs before registration with the database path, to prepare an existing database. */
     prepare?: (database: string) => void;
+    /** Registers middleware before the EVM handlers, as src/bot.ts does. */
+    before?: (bot: Bot<Context>) => void;
   } = {},
 ) => {
   const { folder, config, database } = writeEvmConfig(options.configAddress);
@@ -124,6 +126,7 @@ export const createEvmHarness = async (
   const resolveSolana = options.resolveSolana;
   let runtime: ReturnType<typeof registerEvmBot>;
   try {
+    options.before?.(bot);
     runtime = registerEvmBot(
       bot,
       config,
