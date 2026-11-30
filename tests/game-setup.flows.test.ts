@@ -10,6 +10,7 @@ import {
   messageCalls,
   messageIdOf,
   messageText,
+  overrideApiMethod,
   press,
   resetCalls,
   restoreStubs,
@@ -343,6 +344,67 @@ describe("interactive game setup", () => {
     }
     await replyTo(setupId, " +07 ");
     expect(messageText(lastMessage())).toContain("Players: <b>7</b>");
+  });
+
+  describe("a cancel that arrives while a players prompt is being shown", () => {
+    /** Holds the edit whose text matches `pattern` until `release` runs. */
+    const holdEdit = (pattern: RegExp) => {
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const editing = new Promise<void>((resolve) => (started = resolve));
+      overrideApiMethod("editMessageText", async (payload) => {
+        if (pattern.test(payload.text)) {
+          started();
+          await gate;
+        }
+        return { message_id: payload.message_id, date: 1, chat: { id: payload.chat_id }, text: "" };
+      });
+      return { editing, release };
+    };
+
+    /**
+     * Gives the cancel time to finish while the prompt edit is held. Per-user update
+     * ordering keeps it waiting until the prompt is done, so this times out on the bot.
+     */
+    const letCancelRun = (cancel: Promise<unknown>) => Promise.race([cancel, Bun.sleep(100)]);
+
+    const expectCancelled = (key: string) => {
+      expect(getGameSetupSession(key)).toBeUndefined();
+      expect(messageText(lastMessage())).toBe("❌ Game creation cancelled.");
+    };
+
+    test("wins over the custom players prompt", async () => {
+      const setupId = await openSetup();
+      await clickLabel("5", setupId);
+      const customPlayers = buttons(lastMessage()).find((b) => b.text === "📊 Custom Players")!;
+      const { editing, release } = holdEdit(/Type Custom Players/);
+
+      const prompt = press(customPlayers.data, { ...group(), messageId: setupId });
+      await editing;
+      const cancel = press(`cancel_game_setup_${CREATOR}`, { ...group(), messageId: setupId });
+      await letCancelRun(cancel);
+      release();
+      await Promise.all([prompt, cancel]);
+
+      expectCancelled(`${CHAT}_${setupId}`);
+    });
+
+    test("wins over a typed players reply", async () => {
+      const setupId = await openSetup();
+      await clickLabel("5", setupId);
+      await clickLabel("📊 Custom Players", setupId);
+      const { editing, release } = holdEdit(/Invalid number of players/);
+
+      const reply = replyTo(setupId, "1");
+      await editing;
+      const cancel = press(`cancel_game_setup_${CREATOR}`, { ...group(), messageId: setupId });
+      await letCancelRun(cancel);
+      release();
+      await Promise.all([reply, cancel]);
+
+      expectCancelled(`${CHAT}_${setupId}`);
+    });
   });
 
   test("input from another user is refused", async () => {
