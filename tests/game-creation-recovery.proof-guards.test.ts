@@ -60,6 +60,8 @@ describe("restart jump to the expiry anchor", () => {
     ["containing a non-integer slot", [1_000.5]],
     ["containing a negative slot", [-1]],
     ["containing a slot after the tip", [1_000, 2_000]],
+    ["containing a text slot", ["1000"]],
+    ["containing a text slot after a valid one", [1_000, "1001"]],
     ["not strictly increasing", [1_000, 1_000]],
     ["decreasing", [1_001, 1_000]],
   ] as const)
@@ -87,6 +89,36 @@ describe("restart jump to the expiry anchor", () => {
       rpc.mock.calls.filter(([method]) => method === "getBlock").map(([, [slot]]) => slot),
     ).toEqual([1, 1, 0]);
   });
+
+  // Height equals slot, and expiry is height 13, so slot 14 is the first block after expiry.
+  // A binary search over n slots reads at most ceil(log2(n + 1)) blocks and stops as soon
+  // as its range is empty, even when the bound would allow another read.
+  test.each<[string, number[], number[], boolean]>([
+    ["one slot after expiry", [14], [14], true],
+    ["two slots after expiry", [14, 15], [14], true],
+    ["four slots after expiry", [14, 15, 16, 17], [15, 14], true],
+    ["seven slots around expiry", [10, 11, 12, 13, 14, 15, 16], [13, 15, 14], true],
+    ["four slots before expiry", [10, 11, 12, 13], [11, 12, 13], false],
+  ])(
+    "binary search over %s reads exactly the probe slots",
+    async (_name, slots, probes, proven) => {
+      const log: Array<[string, unknown]> = [];
+      const recorded =
+        (name: string): RecoveryRpc =>
+        async (method, params) => {
+          if (method === "getBlock") log.push([name, params[0]]);
+          return rpcFor(blocks, 1_014, { getBlocks: slots })(method, params);
+        };
+      expect(
+        await proveExpiredCreationAbsent(input, recorded("primary"), recorded("witness")),
+      ).toBe(proven);
+      const witnessRead = log.findIndex(([name]) => name === "witness");
+      // The first primary read is the tip. The search probes follow it.
+      const searchReads = log.slice(1, witnessRead < 0 ? undefined : witnessRead);
+      expect(searchReads).toEqual(probes.map((slot) => ["primary", slot]));
+      if (proven) expect(log[witnessRead]).toEqual(["witness", 14]);
+    },
+  );
 
   test("does not request a restart jump at the exact distance boundary", async () => {
     const rpc = mock(rpcFor(chain(10, 77), 77));

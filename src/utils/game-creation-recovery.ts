@@ -36,7 +36,8 @@ export type CreationProofProgress = {
 };
 
 function isFinalizedSlot(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  // Number.isSafeInteger is true only for a number, so Number(value) is the value itself.
+  return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
 export async function proveExpiredCreationAbsent(
@@ -109,10 +110,10 @@ export async function proveExpiredCreationAbsent(
       if (
         !Array.isArray(slots) ||
         !slots.length ||
-        slots.some(
-          (value: unknown, index: number) =>
-            !isFinalizedSlot(value) || value > slot || (index > 0 && value <= slots[index - 1]),
-        )
+        !slots.every(isFinalizedSlot) ||
+        slots.some((value: number) => value > slot) ||
+        // Each slot must be above the one before it.
+        slots.slice(1).some((value: number, index: number) => value <= slots[index])
       )
         return false;
       let low = 0;
