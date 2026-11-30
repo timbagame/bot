@@ -86,6 +86,41 @@ function makeCtx(chatId = 5) {
   return { ctx, calls };
 }
 
+describe("recovery with a stale pending-creation snapshot", () => {
+  test.each([true, false])(
+    "does not redeliver a row seen initially=%p and then cleared",
+    async (seenInitially) => {
+      const pending = makePending({
+        state: "failed",
+        last_error: "stale intent",
+        creation_message_id: 9,
+      });
+      const { ctx, calls } = makeCtx();
+      let reads = 0;
+      const writes: unknown[][] = [];
+      const manager = makeManager({
+        db: {
+          getPendingGameCreation: (address: string) => {
+            expect(address).toBe(GAME);
+            return reads++ === 0 && seenInitially ? pending : null;
+          },
+          clearPendingGameCreationIfState: (...args: unknown[]) => {
+            writes.push(args);
+          },
+          getGame: () => {
+            throw new Error("Cleared attempts must not read a game account");
+          },
+        },
+      });
+
+      expect(await manager.recoverPendingGameCreation(ctx, pending)).toBe(true);
+      expect(calls).toEqual([]);
+      expect(writes).toEqual([]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("deliverPendingGameCreation", () => {
   function setup(db: Record<string, unknown>, gm?: Record<string, unknown>) {
     const manager = makeManager({ db });
