@@ -164,8 +164,37 @@ describe("finance report", () => {
       contractRentLamports: 2_000_000_000n,
       contractRentUsd: 200,
       contractRentEstimated: true,
+      hasEstimatedSponsorExpenses: false,
       monthlyExpenses: expenses,
     });
+  });
+
+  test("counts each earned swap signature and keeps the earlier larger fee", async () => {
+    const report = await buildFinanceReport(
+      "30d",
+      reportInputs({
+        financeEvents: [
+          event({ eventId: "largest", signature: "game-1", networkFeeLamports: "300000000" }),
+          event({ eventId: "smaller", signature: "game-1", networkFeeLamports: "100000000" }),
+          event({ eventId: "game-2", signature: "game-2", networkFeeLamports: "200000000" }),
+          event({ eventId: "swap-first", signature: "swap-1", category: "swap_fee" }),
+          event({ eventId: "swap-repeat", signature: "swap-1", category: "swap_fee" }),
+          event({ eventId: "swap-second", signature: "swap-2", category: "swap_fee" }),
+          event({
+            eventId: "swap-claim",
+            signature: "swap-claim",
+            category: "swap_fee",
+            kind: "claimed",
+            networkFeeLamports: "400000000",
+          }),
+        ],
+      }),
+    );
+
+    expect(report.feeGeneratingSwaps).toBe(2);
+    expect(report.completionNetworkExpensesUsd).toBe(50);
+    expect(report.collectionNetworkExpensesUsd).toBe(40);
+    expect(report.networkExpensesUsd).toBe(90);
   });
 
   test("combines claimable raw units and omits zero or negative totals before resolving metadata", async () => {
@@ -377,6 +406,7 @@ describe("finance report", () => {
 
     expect(report.sponsorNetworkExpensesUsd).toBeCloseTo(0.0005);
     expect(report.totalExpensesUsd).toBeCloseTo(0.0005);
+    expect(report.hasEstimatedSponsorExpenses).toBe(false);
   });
 
   test.each([
