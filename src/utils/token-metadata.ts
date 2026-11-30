@@ -51,10 +51,8 @@ async function tryMetaplexMetadata(
       return null;
     }
     const metadata = deserializeMetadata(metadataAccount as any);
-    const rawSymbol = (metadata as any).symbol ?? "";
-    const rawName = (metadata as any).name ?? "";
-    const symbol = String(rawSymbol).replace(/\0/g, "").trim();
-    const name = String(rawName).replace(/\0/g, "").trim();
+    const symbol = metadata.symbol.replace(/\0/g, "").trim();
+    const name = metadata.name.replace(/\0/g, "").trim();
 
     if (symbol && symbol !== "UNKNOWN") {
       return {

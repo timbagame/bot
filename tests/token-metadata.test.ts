@@ -95,6 +95,40 @@ describe("resolveTokenMetadata", () => {
     expect(result).toEqual({ symbol: "USDC", name: "USDC", decimals: 6 });
   });
 
+  test.each([
+    ["an empty symbol", ""],
+    ["only padding", " \0\0 "],
+  ] as const)("falls back without a decode error for %s", async (_label, symbol) => {
+    const fetch = jupiterFetch([{ id: MINT, symbol: "USDC", name: "USD Coin", decimals: 6 }]);
+    const connection = connectionWith(metaplexAccount(symbol, "Ignored on-chain name"));
+
+    expect(
+      await resolveTokenMetadata({
+        connection: connection as unknown as Connection,
+        mintAddress: MINT,
+        fetch,
+      }),
+    ).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 6 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  test("falls back after an invalid encoded metadata record and keeps the decode diagnostic", async () => {
+    const connection = connectionWith({ data: new Uint8Array([0]) });
+    const fetch = jupiterFetch([{ id: MINT, symbol: "USDC", name: "USD Coin", decimals: 6 }]);
+    const result = await resolveTokenMetadata({
+      connection: connection as unknown as Connection,
+      mintAddress: MINT,
+      fetch,
+    });
+
+    expect(result).toEqual({ symbol: "USDC", name: "USD Coin", decimals: 6 });
+    expect(logSpy.mock.calls).toEqual([
+      ["Metaplex metadata not available for", MINT, expect.any(Error)],
+    ]);
+    expect(logSpy.mock.calls[0]?.[2]).toMatchObject({ name: "UnexpectedAccountError" });
+  });
+
   test("does not use another mint's ticker or decimals after its metadata account is unavailable", async () => {
     const result = await resolveTokenMetadata({
       connection: connectionWith(null) as unknown as Connection,
