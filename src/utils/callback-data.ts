@@ -54,7 +54,8 @@ const encodeSigned = (value: number): string | null => {
 
 const decodeUnsigned = (value: string | undefined): number | null => {
   const parsed = decodeSigned(value);
-  // Stryker disable next-line ConditionalExpression: null < 0 is false, so null is returned on both paths. TypeScript needs the null check.
+  // TypeScript needs the null check. Its false mutant is equivalent (null < 0 is false, so
+  // null is returned on both paths) and stays a listed survivor.
   return parsed === null || parsed < 0 ? null : parsed;
 };
 

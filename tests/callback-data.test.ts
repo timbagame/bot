@@ -252,3 +252,14 @@ test("refuses callback data over the Telegram limit even when the fields are val
   expect(callback.decodeTimeoutChangePayload(data)).toBeNull();
   expect(callback.decodeTimeoutChangePayload(data.slice(0, 64))).not.toBeNull();
 });
+
+test("refuses a negative count in an unsigned field", () => {
+  const payload = callback.encodeGameConfirmPayload(confirm);
+  if (!payload) throw new Error("Expected a valid fixture");
+  // Players, timeout and minimum players are unsigned. "-1" is -1 in base 36.
+  for (const index of [3, 4, 5]) {
+    const parts = payload.split("|");
+    parts[index] = "-1";
+    expect(callback.decodeGameConfirmPayload(parts.join("|"))).toBeNull();
+  }
+});
