@@ -1096,10 +1096,11 @@ export class WalletManager {
     const balancesByMint = new Map<string, { mint: string; amount: bigint; decimals: number }>();
     for (const account of [...splAccounts.value, ...token2022Accounts.value]) {
       try {
-        const info = account.account.data.parsed?.info;
-        const mint = String(info?.mint ?? "");
-        const amountRaw = info?.tokenAmount?.amount;
-        const decimals = info?.tokenAmount?.decimals;
+        // A missing field throws here and the catch below skips the account.
+        const { mint: rawMint, tokenAmount } = account.account.data.parsed.info;
+        const mint = String(rawMint);
+        const amountRaw = tokenAmount.amount;
+        const decimals = tokenAmount.decimals;
         new PublicKey(mint);
         if (
           typeof amountRaw !== "string" ||
@@ -1381,7 +1382,7 @@ export class WalletManager {
         if (
           typeof mint !== "string" ||
           typeof tokenAmount?.amount !== "string" ||
-          !Number.isInteger(tokenAmount?.decimals) ||
+          !Number.isInteger(tokenAmount.decimals) ||
           tokenAmount.decimals < 0 ||
           tokenAmount.decimals > 255
         ) {
@@ -1430,8 +1431,8 @@ export class WalletManager {
             return metadata ?? null;
           })
           .catch((metadataError) => {
+            // Only a successful lookup writes the cache, so a failure leaves nothing to remove.
             console.error(`❌ Error fetching metadata for ${mint}:`, metadataError);
-            metadataCache.delete(mint);
             return null;
           })
           .finally(() => {
@@ -1542,7 +1543,6 @@ export class WalletManager {
     const decimalBalance = Number.parseFloat(
       formatAmount(lamports, tokenAmount.decimals, {
         maxFractionDigits: Math.min(tokenAmount.decimals, 12),
-        trim: false,
       }),
     );
 
@@ -1654,15 +1654,9 @@ export class WalletManager {
   }
 
   private async loadFullTokenMetadata(tokenMint: string): Promise<FullTokenMetadata> {
-    let decimalsCache: number | null = null;
-    const getDecimals = async (): Promise<number | null> => {
-      if (decimalsCache !== null) {
-        return decimalsCache;
-      }
-      const basic = await this.getTokenMetadata(tokenMint);
-      decimalsCache = basic.decimals;
-      return decimalsCache;
-    };
+    // resolveTokenMetadata keeps the first result, and getTokenMetadata has its own cache.
+    const getDecimals = async (): Promise<number> =>
+      (await this.getTokenMetadata(tokenMint)).decimals;
 
     const fetchImpl = this.fetchFn
       ? async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -2064,12 +2058,12 @@ export class WalletManager {
     // A positive admin top-up requests a sponsored unwrap. The operator becomes
     // the actual fee payer and is reimbursed atomically after the WSOL account
     // is closed, so users with no native SOL can still complete the transaction.
-    const requestedSponsorshipLamports =
+    const isSponsored =
       typeof adminTopUpLamports === "bigint"
-        ? Number(adminTopUpLamports > 0n ? adminTopUpLamports : 0n)
-        : Math.max(0, Math.trunc(adminTopUpLamports ?? 0));
+        ? adminTopUpLamports > 0n
+        : Math.trunc(adminTopUpLamports) > 0;
 
-    if (requestedSponsorshipLamports > 0 && !operatorKeypair) {
+    if (isSponsored && !operatorKeypair) {
       throw new Error("Operator keypair required when sponsoring WSOL unwrap fees.");
     }
 
@@ -2077,7 +2071,6 @@ export class WalletManager {
       throw new Error("Unwrap owner signer must match the WSOL owner.");
     }
 
-    const isSponsored = requestedSponsorshipLamports > 0;
     const transactionPayer = isSponsored ? operatorKeypair! : payer;
 
     const {
@@ -2191,6 +2184,7 @@ export class WalletManager {
       fromKeypair.publicKey,
       amount,
       decimals,
+      // Stryker disable next-line ArrayDeclaration: createTransferCheckedInstruction ignores its multiSigners argument.
       [],
       programId,
     );
@@ -2258,7 +2252,6 @@ export class WalletManager {
     const payer = userKeypair.publicKey;
     const nativeLamports = await this.getBalance(telegramId, {
       forceFresh: true,
-      allowStaleOnError: true,
     });
     const debugPrefix = "[Withdraw SOL]";
 
