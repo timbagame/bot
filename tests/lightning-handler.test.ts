@@ -763,6 +763,18 @@ describe("status polling", () => {
     });
   });
 
+  test("a private click on the card message detaches the card, so polling does not edit it", async () => {
+    await withHarness({}, async (h) => {
+      const deposit = await activeDeposit(h);
+      const store = h.store;
+      if (!store) throw new Error("the harness has no deposit store");
+      expect(store.get(deposit.id)?.messageId).toBe(10);
+      // A button of another menu on the same message replaces the card.
+      await h.click("unrelated_menu");
+      expect(store.get(deposit.id)?.messageId).toBeNull();
+    });
+  });
+
   test("a card that moved elsewhere is not edited", async () => {
     await withHarness({}, async (h) => {
       const deposit = await activeDeposit(h);
