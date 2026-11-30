@@ -7,6 +7,9 @@ import { PDAManager } from "../src/utils/pda";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import { getCachedPriceLookup } from "../src/utils/price-service";
 import { WSOL_MINT } from "../src/utils/constants";
+import { useInstantRecoveryBackoff } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 const TEST_ORACLE = await Keypair.generate();
 const FIXED_PDA = new PublicKey("11111111111111111111111111111111");

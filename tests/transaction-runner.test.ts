@@ -14,6 +14,9 @@ import {
   getConfirmationRetryDelays,
 } from "../src/utils/transaction-runner";
 import { TransactionOutcomeUnknownError } from "../src/utils/wallet";
+import { stubInstantTimers, useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 type Status = { err?: unknown; confirmationStatus?: string; confirmations?: unknown } | null;
 
@@ -86,6 +89,46 @@ describe("getConfirmationRetryDelays", () => {
 });
 
 describe("confirmTransactionWithRecovery", () => {
+  test("checks the original signature through the full production schedule", async () => {
+    const previous = process.env.NODE_ENV;
+    const timers = stubInstantTimers();
+    process.env.NODE_ENV = "production";
+    let checks = 0;
+    const { wallet, statusCalls } = makeWallet({
+      confirm: async () => {
+        throw timeout();
+      },
+      statuses: () => {
+        checks += 1;
+        return checks === 6 ? { confirmationStatus: "confirmed" } : null;
+      },
+    });
+    try {
+      const result = await withinTestDeadline(
+        confirmTransactionWithRecovery({
+          wallet,
+          initialSignature: "original",
+          operationLabel: "Create game",
+        }),
+        "production confirmation backoff",
+      );
+      expect(result).toBe("original");
+      expect(statusCalls).toEqual([
+        "original",
+        "original",
+        "original",
+        "original",
+        "original",
+        "original",
+      ]);
+      expect(timers.delays).toEqual([2_000, 4_000, 8_000, 12_000, 16_000, 20_000]);
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+      timers.restore();
+    }
+  });
+
   test.each([
     ["absent RPC result", undefined],
     ["null RPC result", null],

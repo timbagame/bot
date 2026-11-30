@@ -5,7 +5,9 @@ import { WSOL_MINT } from "../src/utils/constants";
 import { GameManager } from "../src/utils/game";
 import { __test_clearPriceServiceCache } from "../src/utils/price-service";
 import { __test_resetPriceCache } from "../src/utils/prices";
-import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
+import { stubInstantTimers, useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 const GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const PLAYER_PUBKEY = new PublicKey("BPFLoader2111111111111111111111111111111111");

@@ -2,6 +2,9 @@ import { describe, test, expect } from "bun:test";
 import { GameManager } from "../src/utils/game";
 import { PublicKey, Keypair } from "#solana";
 import { formatUserFriendlyError } from "../src/utils/errors";
+import { useInstantRecoveryBackoff } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 const DEFAULT_GAME_PDA = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const DEFAULT_PLAYER_PUBKEY = new PublicKey("BPFLoader2111111111111111111111111111111111");

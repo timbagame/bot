@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, test, expect, spyOn } from "bun:test";
 import { PublicKey, Keypair } from "#solana";
 import { GameManager } from "../src/utils/game";
+import { useInstantRecoveryBackoff } from "./helpers/timers";
+
+useInstantRecoveryBackoff();
 
 function resetGM() {
   GameManager.resetForTest();

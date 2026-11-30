@@ -1,4 +1,4 @@
-import { withinTestDeadline } from "./helpers/timers";
+import { useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
 import { describe, test, expect, vi } from "bun:test";
 import {
   getBase64EncodedWireTransaction,
@@ -20,6 +20,8 @@ import { contractCapabilities } from "../src/utils/contract-idl";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import type { ChallengedPlayer } from "../src/utils/game-database";
 
+useInstantRecoveryBackoff();
+
 const TEST_ORACLE = await Keypair.generate();
 
 async function signGameTransactionAsOracle(txBase64: string): Promise<string> {
@@ -29,8 +31,7 @@ async function signGameTransactionAsOracle(txBase64: string): Promise<string> {
 }
 
 function resetGM() {
-  // @ts-ignore
-  GameManager["instance"] = undefined;
+  GameManager.resetForTest();
 }
 
 function getGameManager(...args: Parameters<typeof GameManager.getInstance>): GameManager {
