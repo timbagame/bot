@@ -268,7 +268,9 @@ describe("EVM token choice between networks", () => {
           ? { address: "sol-default", symbol: "SOL" }
           : value.toLowerCase() === "usdc"
             ? { address: "sol-usdc", symbol: "USDC" }
-            : null,
+            : value.toLowerCase() === "only"
+              ? { address: "sol-only", symbol: "ONLY" }
+              : null,
     });
   });
 
@@ -345,6 +347,29 @@ describe("EVM token choice between networks", () => {
     await h.text("/cf 1 usdc");
     expect(h.replies()).not.toContain("Choose the token for this game:");
     expect(h.store.pending()).toHaveLength(1);
+  });
+
+  test("a Solana-only withdrawal stays on Solana even when EVM is preferred", async () => {
+    useEvm();
+    const command = `/withdraw ${recipient} 1 ONLY`;
+
+    await h.text(command);
+
+    expect(h.fallthrough).toEqual([command]);
+    expect(h.replies()).toEqual([]);
+    expect(h.calls.some(({ method }) => method === "editMessageReplyMarkup")).toBe(false);
+  });
+
+  test("withdrawals of a token available on both networks follow the chat preference", async () => {
+    const command = `/withdraw ${recipient} 1 USDC`;
+    await h.text(command);
+    expect(h.fallthrough).toEqual([command]);
+    expect(h.replies()).toEqual([]);
+
+    useEvm();
+    await h.text(command);
+    expect(h.fallthrough).toEqual([command]);
+    expect(h.replies().at(-1)).toContain(`Withdraw 1 USDC on Anvil to ${recipient}?`);
   });
 });
 
