@@ -6299,7 +6299,11 @@ export class GameManager {
 
     const recentGamesData = await this.gameDb.getRecentGames(telegramIdStr, GAMES_HISTORY_LIMIT);
 
-    const entries: GameHistoryEntry[] = [];
+    const groups: Record<GameHistoryEntry["category"], GameHistoryEntry[]> = {
+      won: [],
+      lost: [],
+      cancelled: [],
+    };
     const tickerCounts = new Map<string, number>();
     const tickerDecimals = new Map<string, number>();
 
@@ -6316,7 +6320,7 @@ export class GameManager {
 
         const gameAddress = gameData.game_address as string;
         const rawAmount = Number(gameData.amount);
-        const amount = Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : 0;
+        const amount = Number.isFinite(rawAmount) ? Math.max(rawAmount, 0) : 0;
         const tokenTicker = gameData.token_ticker || "TOKENS";
         const tokenMint = gameData.token_mint || "";
         const completedAt = gameData.completed_at || Date.now();
@@ -6326,6 +6330,7 @@ export class GameManager {
         try {
           if (tokenMint) {
             const meta = await this.wallet.getTokenMetadata(tokenMint);
+            // Stryker disable next-line OptionalChaining: missing metadata throws into the catch, which keeps the same default.
             if (meta?.decimals != null) {
               tokenDecimals = meta.decimals;
             }
@@ -6358,7 +6363,7 @@ export class GameManager {
         }
 
         // Get creator display
-        let creatorDisplay = "";
+        let creatorDisplay: string;
         try {
           const creatorUsername = await this.getUsernameFromTelegramId(
             ctx,
@@ -6388,7 +6393,7 @@ export class GameManager {
           ? NetworkDetector.buildSolscanAccountUrl(gameAddress)
           : null;
 
-        entries.push({
+        groups[category].push({
           gameAddress,
           amount,
           tokenTicker,
@@ -6419,10 +6424,7 @@ export class GameManager {
       }
     }
 
-    // Categorize entries for the game list display
-    const won = entries.filter((e) => e.category === "won");
-    const lost = entries.filter((e) => e.category === "lost");
-    const cancelled = entries.filter((e) => e.category === "cancelled");
+    const { won, lost, cancelled } = groups;
 
     // For display list, use the limited entries
     const wonTotal = won.reduce((sum, g) => sum + g.amount, 0);
@@ -6519,8 +6521,8 @@ export class GameManager {
       if (game.creatorDisplay) {
         personPart = ` • by ${escapeHtml(game.creatorDisplay)}`;
       }
-    } else if (game.category === "lost") {
-      // Show opponent/winner ("vs @user")
+    } else {
+      // The only other category is a lost game: show the winner ("vs @user").
       if (game.opponentDisplay) {
         personPart = ` • vs ${escapeHtml(game.opponentDisplay)}`;
       }
@@ -6605,9 +6607,8 @@ export class GameManager {
         games = result.cancelled.games;
         sectionTitle = `🚫 Cancelled (${games.length})`;
         break;
-      case "all":
       default:
-        // Merge all and sort by date
+        // The "all" tab: merge every category and sort by date.
         games = [...result.won.games, ...result.lost.games, ...result.cancelled.games].sort(
           (a, b) => b.completedAt - a.completedAt,
         );
@@ -8114,9 +8115,8 @@ export class GameManager {
       lines.push("");
     }
 
-    if (lines[lines.length - 1] === "") {
-      lines.pop();
-    }
+    // Each game ends with a blank line, so drop the one after the last game.
+    lines.pop();
 
     if (games.length > limit) {
       const remaining = games.length - limit;
