@@ -329,7 +329,8 @@ export const createWalletTransactionsModule = (
             insufficientSolBalanceMessage:
               insufficientSolBalanceMessage ?? "Insufficient SOL balance for this purchase",
           }
-        : {}),
+        : // Without the buffer, the caller's wording still applies (the swap's gasless probe).
+          { insufficientSolForFeesMessage }),
       ...(omitSolFeeBufferHint ? { omitSolFeeBufferHint } : {}),
       formatSol,
       formatToken,
