@@ -154,7 +154,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     }
   });
 
-  // Seen on a real validator: the send RPC hung for 350 s, so the landed
+  // Seen on a real validator: the send RPC hung for about 310 s, so the landed
   // transaction had left the recent status cache. The bot called it expired
   // and the caller paid the withdrawal a second time.
   test("confirmTransaction searches history before it calls a landed transaction expired", async () => {
@@ -176,7 +176,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     (wm as any).pendingSignatures.set("LANDEDLONGAGO", {
       blockhash: "BH",
       lastValidBlockHeight: 321,
-      recordedAt: Date.now() - 350_000,
+      recordedAt: Date.now() - 310_000,
     });
 
     const clock = useWalletConfirmationClock(wm);
@@ -185,11 +185,11 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       await wm.confirmTransaction("LANDEDLONGAGO");
       const recent = undefined;
       const history = { searchTransactionHistory: true };
-      // Four recent-cache polls; the block height check at 1.2 s searches
-      // history, and the next poll keeps history on.
-      expect(lookups).toEqual([recent, recent, recent, recent, history, history]);
+      // Four recent-cache polls. The block height check at 1.2 s searches
+      // history and confirms from the status it finds.
+      expect(lookups).toEqual([recent, recent, recent, recent, history]);
       expect(log.mock.calls.at(-1)).toEqual([
-        "✅ Transaction LANDEDLONGAGO confirmed in 1600ms (5 polls, history=enabled@1200ms, firstStatus=1600ms, networkRetries=0)",
+        "✅ Transaction LANDEDLONGAGO confirmed in 1200ms (4 polls, history=enabled@1200ms, firstStatus=1200ms, networkRetries=0)",
       ]);
       expect((wm as any).pendingSignatures.has("LANDEDLONGAGO")).toBe(false);
     } finally {

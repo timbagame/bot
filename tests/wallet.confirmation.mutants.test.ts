@@ -346,3 +346,164 @@ test("logs a final status without a label or a confirmation count as unknown", a
     clock.restore();
   }
 });
+
+// A landed transaction leaves the recent status cache after about 150 blocks. Past
+// its blockhash deadline, only a history search tells it apart from a dropped one.
+// A status that search finds must count as seen: a later empty read (a load-balanced
+// RPC node without the transaction) must never turn it into "expired" and a resend.
+const historySearch = { searchTransactionHistory: true };
+
+/** Recent-cache reads are empty. History reads give `history` in order, then its last entry. */
+function landedPastDeadline(history: Array<SignatureStatus | null>, rpc: Partial<Connection> = {}) {
+  const lookups: unknown[] = [];
+  let historyReads = 0;
+  const wallet = walletWith({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async (_signatures, options) => {
+      lookups.push(options);
+      if (options === undefined) return statusesOf(null);
+      const answer = history[Math.min(historyReads, history.length - 1)] ?? null;
+      historyReads += 1;
+      return statusesOf(answer);
+    },
+    getBlockHeight: async () => 1_013n,
+    ...rpc,
+  });
+  wallet["pendingSignatures"].set(signature, {
+    blockhash: "blockhash",
+    lastValidBlockHeight: 321,
+    recordedAt: Date.now(),
+  });
+  return { wallet, lookups };
+}
+
+async function confirmQuietly(wallet: WalletManager) {
+  const clock = useWalletConfirmationClock(wallet);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const outcome = await withinTestDeadline(wallet.confirmTransaction(signature), "expiry").then(
+      () => "confirmed",
+      (thrown: unknown) => (thrown instanceof Error ? thrown.message : String(thrown)),
+    );
+    return {
+      outcome,
+      elapsed: clock.elapsed(),
+      logs: log.mock.calls.map((call) => call[0]),
+      warnings: warn.mock.calls.map((call) => call[0]),
+      errors: error.mock.calls.map((call) => call[0]),
+    };
+  } finally {
+    error.mockRestore();
+    warn.mockRestore();
+    log.mockRestore();
+    clock.restore();
+  }
+}
+
+test("a landed transaction that the expiry search finds confirms even if later history reads are empty", async () => {
+  const finalized = status({ confirmationStatus: "finalized" });
+  // History finds it, then three reads (1.2 s) come back empty, then it finds it again.
+  const { wallet, lookups } = landedPastDeadline([finalized, null, null, null, finalized]);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  // Four empty recent-cache polls, then the block height check at 1.2 s searches history.
+  expect(lookups).toEqual([undefined, undefined, undefined, undefined, historySearch]);
+  expect(result.logs.at(-1)).toBe(
+    `✅ Transaction ${signature} confirmed in 1200ms (4 polls, history=enabled@1200ms, firstStatus=1200ms, networkRetries=0)`,
+  );
+});
+
+test("a processed status from the expiry search rules out expiry while later reads are empty", async () => {
+  const processed = status({ confirmationStatus: "processed" });
+  const confirmed = status({ confirmationStatus: "confirmed" });
+  // Five empty history reads (2 s) between the search and the confirmation.
+  const { wallet } = landedPastDeadline([processed, null, null, null, null, null, confirmed]);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  expect(result.errors).toEqual([]);
+  expect(result.elapsed).toBe(3_600);
+});
+
+test("a failed status from the expiry search fails the transaction instead of expiring it", async () => {
+  const failed = status({
+    confirmationStatus: "confirmed",
+    err: { InstructionError: [0n, "Custom"] },
+  });
+  const { wallet, lookups } = landedPastDeadline([failed]);
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe('Transaction failed: {"InstructionError":[0,"Custom"]}');
+  expect(lookups).toEqual([undefined, undefined, undefined, undefined, historySearch]);
+});
+
+test("a failed expiry search warns and searches again at the next block height check", async () => {
+  const finalized = status({ confirmationStatus: "finalized" });
+  let searches = 0;
+  const { wallet } = landedPastDeadline([finalized], {
+    getSignatureStatuses: async (_signatures, options) => {
+      if (options === undefined) return statusesOf(null);
+      searches += 1;
+      if (searches === 1) throw new Error("429 Too Many Requests");
+      return statusesOf(finalized);
+    },
+  });
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  expect(result.warnings).toEqual([
+    `⚠️ History search failed for ${signature}: 429 Too Many Requests`,
+  ]);
+  // The first search at 1.2 s fails; the next check at 2.4 s finds the transaction.
+  expect(result.elapsed).toBe(2_400);
+});
+
+test("a game creation that another RPC's history finds confirms even if that RPC then answers without it", async () => {
+  let witnessReads = 0;
+  const requests = stubRecoveryFetch(() =>
+    // The witness finds it once, then only reports "processed", which the fallback ignores.
+    witnessStatus(++witnessReads === 1 ? "confirmed" : "processed"),
+  );
+  const wallet = gameCreationWallet({
+    ...missingAfterTimeout,
+    getSignatureStatuses: async () => statusesOf(null),
+    getBlockHeight: async () => 1_013n,
+  });
+  wallet["confirmationTimeoutMs"] = 45_000;
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  expect(requests).toHaveLength(1);
+});
+
+test("the expiry search does not claim history without getSignatureStatuses", async () => {
+  let reads = 0;
+  const wallet = walletWith({
+    // Four empty polls; the fifth read is the expiry check's search.
+    getSignatureStatus: async () => ({
+      context,
+      value: ++reads < 5 ? null : status({ confirmationStatus: "confirmed" }),
+    }),
+    getBlockHeight: async () => 1_013n,
+  });
+  wallet["pendingSignatures"].set(signature, {
+    blockhash: "blockhash",
+    lastValidBlockHeight: 321,
+    recordedAt: Date.now(),
+  });
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe("confirmed");
+  expect(result.logs.at(-1)).toBe(
+    `✅ Transaction ${signature} confirmed in 1200ms (4 polls, history=not-used, firstStatus=1200ms, networkRetries=0)`,
+  );
+});

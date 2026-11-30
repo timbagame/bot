@@ -2369,11 +2369,53 @@ export class WalletManager {
       return response?.value ?? null;
     };
 
-    const checkForExpiration = async (
-      now: number,
-      force: boolean,
-      searchedHistory: boolean,
-    ): Promise<string | null> => {
+    type FoundStatus = NonNullable<Awaited<ReturnType<typeof fetchStatus>>>;
+
+    /**
+     * Records a status the RPC returned. Throws when the transaction failed on chain.
+     * Returns true once it is confirmed or finalized.
+     */
+    const settleStatus = (status: FoundStatus, elapsedAfterFetch: number): boolean => {
+      // A seen status rules out the blockhash expiry, so a later empty read cannot
+      // lead to a resend of a transaction that landed.
+      firstStatusObservedAt ??= elapsedAfterFetch;
+      const currentStatus = status.confirmationStatus || "unknown";
+      const currentConfirmations = statusConfirmationCount(status.confirmations);
+
+      if (
+        currentStatus !== lastConfirmationStatus ||
+        currentConfirmations !== lastConfirmations ||
+        pollCount % 10 === 0
+      ) {
+        console.log(
+          `📊 Transaction ${signature} status update (poll ${pollCount}, ${elapsedAfterFetch}ms): ${currentStatus}${
+            currentConfirmations !== null ? ` (${currentConfirmations} confirmations)` : ""
+          }`,
+        );
+        lastConfirmationStatus = currentStatus;
+        lastConfirmations = currentConfirmations;
+      }
+
+      if (status.err) {
+        console.error(`❌ Transaction ${signature} failed:`, status.err);
+        throw new Error(`Transaction failed: ${transactionErrorText(status.err)}`);
+      }
+
+      if (currentStatus === "confirmed" || currentStatus === "finalized") {
+        console.log(
+          `✅ Transaction ${signature} confirmed in ${elapsedAfterFetch}ms (${pollCount} polls, history=${
+            historyEnabledAt !== null ? `enabled@${historyEnabledAt}ms` : "not-used"
+          }, firstStatus=${firstStatusObservedAt}ms, networkRetries=${networkRetryCount})`,
+        );
+        return true;
+      }
+
+      lastStatusLabel = null;
+      return false;
+    };
+
+    /** The expiry message once the blockhash deadline has passed, or null. */
+    const checkForExpiration = async (now: number, force: boolean): Promise<string | null> => {
       // The blockhash deadline only rules out a transaction that has not landed.
       // A processed status can still confirm even when a later RPC read is empty.
       if (!trackedSignature || firstStatusObservedAt !== null) {
@@ -2392,17 +2434,7 @@ export class WalletManager {
           trackedSignature.lastValidBlockHeight + BLOCK_HEIGHT_EXPIRATION_GRACE;
 
         if (currentBlockHeight > expiryThreshold) {
-          // A landed transaction leaves the recent status cache after about
-          // 150 blocks. Only history can tell it apart from a dropped one.
-          if (!searchedHistory && (await fetchStatus(true))) {
-            // The next poll reads history and settles the status.
-            historySearchEnabled = true;
-            historyEnabledAt = now - startTime;
-            return null;
-          }
-          const message = `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
-          console.error(`⛔ ${message}`);
-          return message;
+          return `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
         }
       } catch (blockHeightError: any) {
         const errorMessage =
@@ -2458,39 +2490,7 @@ export class WalletManager {
         const elapsedAfterFetch = now - startTime;
 
         if (status) {
-          firstStatusObservedAt ??= elapsedAfterFetch;
-          const currentStatus = status.confirmationStatus || "unknown";
-          const currentConfirmations = statusConfirmationCount(status.confirmations);
-
-          if (
-            currentStatus !== lastConfirmationStatus ||
-            currentConfirmations !== lastConfirmations ||
-            pollCount % 10 === 0
-          ) {
-            console.log(
-              `📊 Transaction ${signature} status update (poll ${pollCount}, ${elapsedAfterFetch}ms): ${currentStatus}${
-                currentConfirmations !== null ? ` (${currentConfirmations} confirmations)` : ""
-              }`,
-            );
-            lastConfirmationStatus = currentStatus;
-            lastConfirmations = currentConfirmations;
-          }
-
-          if (status.err) {
-            console.error(`❌ Transaction ${signature} failed:`, status.err);
-            throw new Error(`Transaction failed: ${transactionErrorText(status.err)}`);
-          }
-
-          if (currentStatus === "confirmed" || currentStatus === "finalized") {
-            console.log(
-              `✅ Transaction ${signature} confirmed in ${elapsedAfterFetch}ms (${pollCount} polls, history=${
-                historyEnabledAt !== null ? `enabled@${historyEnabledAt}ms` : "not-used"
-              }, firstStatus=${firstStatusObservedAt}ms, networkRetries=${networkRetryCount})`,
-            );
-            return;
-          }
-
-          lastStatusLabel = null;
+          if (settleStatus(status, elapsedAfterFetch)) return;
           await rebroadcastIfDue(now);
         } else {
           if (lastStatusLabel !== "no-result" && pollCount % 5 === 0) {
@@ -2500,9 +2500,33 @@ export class WalletManager {
             lastStatusLabel = "no-result";
           }
 
-          const expirationMessage = await checkForExpiration(now, false, shouldUseHistory);
-          if (expirationMessage) {
-            throw new Error(expirationMessage);
+          const expired = await checkForExpiration(now, false);
+          if (expired) {
+            // A landed transaction leaves the recent status cache after about 150
+            // blocks. Only history can tell it apart from a dropped one, so search
+            // it once unless this poll already did.
+            const history = shouldUseHistory
+              ? { found: null }
+              : await fetchStatus(true).then(
+                  (found) => ({ found }),
+                  (error: unknown) => {
+                    // An unanswered search proves nothing. The next check searches again.
+                    console.warn(
+                      `⚠️ History search failed for ${signature}: ${
+                        error instanceof Error ? error.message : String(error)
+                      }`,
+                    );
+                    return null;
+                  },
+                );
+            if (history?.found) {
+              historySearchEnabled = true;
+              if (hasStatusesMethod) historyEnabledAt = now - startTime;
+              if (settleStatus(history.found, Date.now() - startTime)) return;
+            } else if (history) {
+              console.error(`⛔ ${expired}`);
+              throw new Error(expired);
+            }
           }
           await rebroadcastIfDue(now);
         }
@@ -2557,8 +2581,9 @@ export class WalletManager {
 
       // A failed RPC request is not an empty status. Verify from history first.
       if (finalStatusAvailable) {
-        const finalExpirationMessage = await checkForExpiration(finalNow, true, true);
+        const finalExpirationMessage = await checkForExpiration(finalNow, true);
         if (finalExpirationMessage) {
+          console.error(`⛔ ${finalExpirationMessage}`);
           throw new Error(finalExpirationMessage);
         }
       }
