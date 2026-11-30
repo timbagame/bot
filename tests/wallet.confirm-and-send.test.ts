@@ -3,6 +3,7 @@ import { Connection, Keypair, PublicKey } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { WalletManager } from "../src/utils/wallet";
 import { LAMPORTS_PER_SOL } from "../src/utils/constants";
+import { fake } from "./helpers/fakes";
 import { stubInstantTimers } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 
@@ -159,7 +160,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
   // and the caller paid the withdrawal a second time.
   test("confirmTransaction searches history before it calls a landed transaction expired", async () => {
     const lookups: unknown[] = [];
-    const conn: any = {
+    const conn = fake<Connection>({
       getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
         lookups.push(options);
         return {
@@ -167,13 +168,12 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
         };
       },
       getBlockHeight: async () => 1_013,
-    };
+    });
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
-      fetch: globalThis.fetch as any,
       timeNow: () => Date.now(),
     });
-    (wm as any).pendingSignatures.set("LANDEDLONGAGO", {
+    wm["pendingSignatures"].set("LANDEDLONGAGO", {
       blockhash: "BH",
       lastValidBlockHeight: 321,
       recordedAt: Date.now() - 310_000,
@@ -191,7 +191,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       expect(log.mock.calls.at(-1)).toEqual([
         "✅ Transaction LANDEDLONGAGO confirmed in 1200ms (4 polls, history=enabled@1200ms, firstStatus=1200ms, networkRetries=0)",
       ]);
-      expect((wm as any).pendingSignatures.has("LANDEDLONGAGO")).toBe(false);
+      expect(wm["pendingSignatures"].has("LANDEDLONGAGO")).toBe(false);
     } finally {
       log.mockRestore();
       clock.restore();
@@ -201,7 +201,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
   test("confirmTransaction does not repeat a history search that already came back empty", async () => {
     const lookups: unknown[] = [];
     let heightReads = 0;
-    const conn: any = {
+    const conn = fake<Connection>({
       getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
         lookups.push(options);
         return { value: [null] };
@@ -209,13 +209,12 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       // Height checks run at 1.2 s, 2.4 s and so on. The seventh, at 8.4 s, is the first after
       // the history search starts at 8 s.
       getBlockHeight: async () => (++heightReads < 7 ? 100 : 105),
-    };
+    });
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
-      fetch: globalThis.fetch as any,
       timeNow: () => Date.now(),
     });
-    (wm as any).pendingSignatures.set("DROPPED", {
+    wm["pendingSignatures"].set("DROPPED", {
       blockhash: "BH",
       lastValidBlockHeight: 100,
       recordedAt: Date.now(),
@@ -243,20 +242,19 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
   test("the final check reports expiry after one history search", async () => {
     const lookups: unknown[] = [];
     let lookupsAtFinalCheck: number | null = null;
-    const conn: any = {
+    const conn = fake<Connection>({
       getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
         lookups.push(options);
         return { value: [null] };
       },
       // The blockhash stays valid for the whole 45 s poll, then expires.
       getBlockHeight: async () => (clock.elapsed() < 45_000 ? 100 : 105),
-    };
+    });
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
-      fetch: globalThis.fetch as any,
       timeNow: () => Date.now(),
     });
-    (wm as any).pendingSignatures.set("DROPPEDLATE", {
+    wm["pendingSignatures"].set("DROPPEDLATE", {
       blockhash: "BH",
       lastValidBlockHeight: 100,
       recordedAt: Date.now(),
