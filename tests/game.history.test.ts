@@ -424,6 +424,34 @@ describe("formatGamesHeader and formatGamesMessage", () => {
     expect(header).toContain("Net: -$24k");
   });
 
+  test.each([
+    [999.99, 0, "Net: +$999.99 (Won $999.99 • Lost $0.00)"],
+    [1000, 0, "Net: +$1.0k (Won $1.0k • Lost $0.00)"],
+    [9999, 0, "Net: +$10.0k (Won $10.0k • Lost $0.00)"],
+    [10_000, 0, "Net: +$10k (Won $10k • Lost $0.00)"],
+    [5, 5, "Net: +$0.00 (Won $5.00 • Lost $5.00)"],
+    [0, 5.5, "Net: -$5.50 (Won $0.00 • Lost $5.50)"],
+  ])("won $%p and lost $%p give the summary line", (won, lost, line) => {
+    const header = gm.formatGamesHeader("@bob", result([], [], [], { won, lost }));
+    expect(header.split("\n")[1]).toBe(line);
+  });
+
+  test.each([
+    [0, 0, "0 wins • 0 losses • 0% WR"],
+    [1, 1, "1 wins • 1 losses • 50% WR"],
+    [2, 1, "2 wins • 1 losses • 66.7% WR"],
+    [0, 3, "0 wins • 3 losses • 0% WR"],
+  ])("%p wins and %p losses give the record line", (wins, losses, line) => {
+    const games = (count: number) => Array.from({ length: count }, () => entry());
+    const header = gm.formatGamesHeader("A<b>", result(games(wins), games(losses), []));
+    expect(header.split("\n")).toEqual([
+      "🎲 <b>Games</b>: A&lt;b&gt; [30D]",
+      "Net: +$0.00 (Won $0.00 • Lost $0.00)",
+      line,
+      "────────",
+    ]);
+  });
+
   test("formats won, lost and cancelled tabs with their own titles", () => {
     const res = result(
       [entry({ category: "won" })],

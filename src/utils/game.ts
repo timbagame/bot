@@ -6575,8 +6575,8 @@ export class GameManager {
     const losses = result.lost.games.length;
     const totalGames = wins + losses;
     const winRate = totalGames > 0 ? (wins / totalGames) * 100 : 0;
-    const winRateStr =
-      winRate > 0 ? (Number.isInteger(winRate) ? winRate.toFixed(0) : winRate.toFixed(1)) : "0";
+    // A zero rate is an integer, so it prints as "0".
+    const winRateStr = Number.isInteger(winRate) ? winRate.toFixed(0) : winRate.toFixed(1);
 
     // Remove the $ from netStr since we'll add it with the sign
     const summaryLine = `Net: ${netSign}$${netStr.replace("$", "")} (Won ${wonUsd} • Lost ${lostUsd})`;
