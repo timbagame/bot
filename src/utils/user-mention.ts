@@ -207,7 +207,11 @@ export const findNamedUsers = (
     end: match.index + match[0].length,
   }));
   const found: { person: NamedPerson; position: number }[] = [];
-  const marked = new Set<number>();
+  // The UTF-16 units that Telegram's entities cover. A range with a fractional or
+  // infinite start covers no whole unit, so it is not kept.
+  const markedRanges = new Set<Span>();
+  const isMarked = (index: number) =>
+    markedRanges.values().some((range) => index >= range.start && index < range.end);
 
   for (const entity of entities) {
     const person = entity && typeof entity.type === "string" ? entityPerson(entity, text) : null;
@@ -220,21 +224,20 @@ export const findNamedUsers = (
       : -1;
     // Someone who cannot be placed goes last and keeps every word.
     found.push({ person, position: first === -1 ? words.length : first });
-    if (range) {
-      const end = Math.min(range.end, text.length);
-      for (let index = range.start; index >= range.start && index < end; index += 1) {
-        marked.add(index);
-      }
+    if (range && Number.isInteger(range.start)) {
+      markedRanges.add(range);
     }
   }
 
   const removed = new Set<number>();
   spans.forEach((span, position) => {
     const word = words[position]!;
-    let unmarked = "";
-    for (let index = span.start; index >= span.start && index < span.end; index += 1) {
-      unmarked += marked.has(index) ? " " : text.charAt(index);
-    }
+    // split("") gives UTF-16 units, the same units as Telegram's offsets.
+    const unmarked = text
+      .slice(span.start, span.end)
+      .split("")
+      .map((unit, offset) => (isMarked(span.start + offset) ? " " : unit))
+      .join("");
     const mentioned = unmarked !== word;
     if (position === 0 || (!mentioned && !isTypedName(word, position))) {
       return;
