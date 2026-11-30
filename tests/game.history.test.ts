@@ -321,6 +321,7 @@ describe("getUserGamesHistory fallbacks", () => {
           BROKEN: 5_000_000_000,
           EMPTY: 0,
           FAILS: 1_000_000_000,
+          NEGATIVE: 1_000_000,
         },
         lostAmountByToken: {
           ZERO_DEC: 4,
@@ -335,6 +336,7 @@ describe("getUserGamesHistory fallbacks", () => {
       if (tokenMint === "FAILS") throw new Error("price api down");
       if (tokenMint === WSOL_MINT) return { price: 100 };
       if (tokenMint === "BROKEN") return { price: 0 };
+      if (tokenMint === "NEGATIVE") return { price: -2 };
       return { price: 2 };
     }) as any);
 
@@ -344,9 +346,34 @@ describe("getUserGamesHistory fallbacks", () => {
     expect(result.won.totalUsd).toBeCloseTo(3 * 2 + 2000 * 100, 6);
     // ZERO_DEC: 4 * 2 = 8, NO_DEC falls back to 9 decimals: 2 * 2 = 4
     expect(result.lost.totalUsd).toBeCloseTo(8 + 4, 6);
+    // Each mint is asked once, a failed quote is not asked again, and zero or
+    // negative amounts are not asked at all.
     const askedMints = priceSpy.mock.calls.map((call: any[]) => call[0].tokenMint);
-    expect(askedMints).toContain(WSOL_MINT);
-    expect(askedMints).not.toContain("SOL");
+    expect(askedMints).toEqual([
+      "USDC_MINT",
+      WSOL_MINT,
+      "BROKEN",
+      "FAILS",
+      "NEGATIVE",
+      "ZERO_DEC",
+      "NO_DEC",
+    ]);
+  });
+
+  test("a ticker keeps the decimals of its first game", async () => {
+    const { gm } = await build({
+      games: [
+        baseGame({ game_address: "A", token_mint: "NINE_MINT" }),
+        baseGame({ game_address: "B", token_mint: "" }),
+      ],
+      wallet: { getTokenMetadata: async () => ({ decimals: 9 }) },
+    });
+
+    const result = await gm.getUserGamesHistory(CTX, 12345n);
+
+    expect(result.primaryTicker).toBe("TIMBA");
+    expect(result.primaryDecimals).toBe(9);
+    expect(result.lost.games.map((g) => g.tokenDecimals)).toEqual([9, 6]);
   });
 
   test("values equal wins and losses for the same mint with one shared quote", async () => {

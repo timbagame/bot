@@ -68,6 +68,12 @@ describe("completed game stats", () => {
       expected: { currentTickets: 3, maxTickets: 3, minTickets: 3, totalPot: 30n },
     },
     {
+      name: "zero limits fall back to the player count",
+      game: { max_players: 0, min_players: 0, game_type: "coinflip" },
+      players: ["1", "2"],
+      expected: { currentTickets: 2, maxTickets: 2, minTickets: 2, totalPot: 20n },
+    },
+    {
       name: "negative limits fall back to the player count",
       game: { max_players: -4, min_players: -1 },
       players: ["1", "2"],

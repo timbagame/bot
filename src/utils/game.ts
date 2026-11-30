@@ -1072,8 +1072,9 @@ export class GameManager {
 
   private trimUsernameCacheKeys(keys: string[], cache: { delete(key: string): boolean }): void {
     const overflow = Math.max(0, keys.length - this.usernameCacheMaxEntries);
+    // Keys are never empty: username keys are checked, and name keys hold a ":".
     for (const oldestKey of keys.splice(0, overflow)) {
-      if (oldestKey) cache.delete(oldestKey);
+      cache.delete(oldestKey);
     }
   }
 
@@ -3691,6 +3692,9 @@ export class GameManager {
 
     const redrawAsTerminal = async (terminal: TerminalGameMessageUpdate): Promise<void> => {
       // An update may switch once from active to terminal. A terminal redraw must not restart.
+      // A terminal redraw has the status Completed, and only a status that is not Completed
+      // redirects. So this guard and the flag below keep the one-pass bound for later changes.
+      // Stryker disable next-line ConditionalExpression: no current path reaches it with the flag set.
       if (isTerminalRedraw) return;
       await this.updateGameMessageInternal(
         ctx,
@@ -3706,6 +3710,7 @@ export class GameManager {
         updateGeneration,
         request,
         undefined,
+        // Stryker disable next-line BooleanLiteral: no current path reaches it with the flag set.
         true,
       );
     };
@@ -6133,7 +6138,6 @@ export class GameManager {
 
       for (const attempt of attempts) {
         let setupInstructions: TransactionInstruction[] = [];
-        let joinInstructions: TransactionInstruction[] = [];
         try {
           if (attempt > 0) {
             gameAccount = await loadGameAccount();
@@ -6158,7 +6162,7 @@ export class GameManager {
             .joinGame()
             .accounts(joinAccounts as any)
             .instruction();
-          joinInstructions = [...setupInstructions, joinInstruction];
+          const joinInstructions = [...setupInstructions, joinInstruction];
 
           lastSignature = await this.wallet.sendTransaction(joinInstructions, [playerKp, adminKp], {
             priorityFee: true,
@@ -6184,6 +6188,7 @@ export class GameManager {
 
           return { success: true, tx: lastSignature };
         } catch (joinError: any) {
+          // Stryker disable next-line StringLiteral: any text without the words checked below takes the same path.
           const message = joinError?.message ?? "";
 
           if (isMissingAccountError(joinError)) {
@@ -6194,7 +6199,7 @@ export class GameManager {
           }
 
           const normalized = message.toLowerCase();
-          const needsAtaCreation = (setupInstructions ?? []).length > 0;
+          const needsAtaCreation = setupInstructions.length > 0;
           const isAtaInitFailure =
             needsAtaCreation &&
             (normalized.includes("associated token account") ||
@@ -6208,6 +6213,7 @@ export class GameManager {
 
           if ((isTimeout || isExpiration) && !isLastAttempt) {
             const alreadyJoined = await this.isPlayerInGame(gamePda, playerKp.publicKey).catch(
+              // Stryker disable next-line ArrowFunction: undefined and false both mean not joined.
               () => false,
             );
 
@@ -6457,6 +6463,7 @@ export class GameManager {
       let decimals = 9;
       try {
         const meta = await this.wallet.getTokenMetadata(tokenMint);
+        // Stryker disable next-line OptionalChaining: missing metadata throws into the catch, which keeps the same default.
         decimals = meta?.decimals ?? decimals;
       } catch {
         // Keep the default units if metadata is unavailable.
@@ -6466,8 +6473,12 @@ export class GameManager {
         const lookup = await getUsdPrice({
           tokenMint: tokenMint === "SOL" ? WSOL_MINT : tokenMint,
         });
-        const price = lookup?.price;
-        return typeof price === "number" && Number.isFinite(price) && price > 0
+        // Number.isFinite is false for every value that is not a number, and a missing price is 0.
+        // Stryker disable next-line OptionalChaining: a missing lookup throws into the catch, which also returns null.
+        const price = lookup?.price ?? 0;
+        // A zero price adds zero to a total, the same as no quote.
+        // Stryker disable next-line EqualityOperator: so the boundary at zero cannot change a total.
+        return Number.isFinite(price) && price > 0
           ? { price, divisor: Math.pow(10, decimals) }
           : null;
       } catch {
@@ -7075,7 +7086,7 @@ export class GameManager {
     options: { allowExpired?: boolean } = {},
   ): Promise<GameData | null> {
     const allowExpired = options.allowExpired === true;
-    const getGame = (this.gameDb as any)?.getGame;
+    const getGame = (this.gameDb as any).getGame;
     if (!allowExpired && typeof getGame === "function") {
       const existing = getGame.call(this.gameDb, gameAddress);
       if (existing) return existing;
@@ -7102,7 +7113,7 @@ export class GameManager {
     if (!tokenMint) return null;
 
     let tokenTicker = DEFAULT_TOKEN_TICKER;
-    const getTokenMetadata = (this.wallet as any)?.getTokenMetadata;
+    const getTokenMetadata = (this.wallet as any).getTokenMetadata;
     if (typeof getTokenMetadata === "function") {
       try {
         const metadata = await getTokenMetadata.call(this.wallet, tokenMint);
@@ -7116,7 +7127,7 @@ export class GameManager {
       typeof gameAccount.creator?.toBase58 === "function"
         ? gameAccount.creator.toBase58()
         : String(gameAccount.creator ?? "");
-    const getPlayerTelegramId = (this.gameDb as any)?.getPlayerTelegramId;
+    const getPlayerTelegramId = (this.gameDb as any).getPlayerTelegramId;
     const creatorTelegramId =
       (creatorPubkey && typeof getPlayerTelegramId === "function"
         ? getPlayerTelegramId.call(this.gameDb, creatorPubkey)
@@ -7124,7 +7135,7 @@ export class GameManager {
 
     if (creatorPubkey && creatorTelegramId) {
       try {
-        const savePlayerMapping = (this.gameDb as any)?.savePlayerMapping;
+        const savePlayerMapping = (this.gameDb as any).savePlayerMapping;
         if (typeof savePlayerMapping === "function") {
           savePlayerMapping.call(this.gameDb, creatorPubkey, creatorTelegramId);
         }
@@ -7155,7 +7166,7 @@ export class GameManager {
     };
 
     try {
-      const saveGame = (this.gameDb as any)?.saveGame;
+      const saveGame = (this.gameDb as any).saveGame;
       if (typeof saveGame === "function") {
         saveGame.call(
           this.gameDb,
@@ -7175,7 +7186,7 @@ export class GameManager {
       }
 
       if (hasTiming) {
-        const setGameChainTiming = (this.gameDb as any)?.setGameChainTiming;
+        const setGameChainTiming = (this.gameDb as any).setGameChainTiming;
         if (typeof setGameChainTiming === "function") {
           setGameChainTiming.call(this.gameDb, gameAddress, createdAtMs, expiresAtMs);
         }
@@ -8737,6 +8748,7 @@ export class GameManager {
       }
       try {
         return value.toString();
+        // Stryker disable next-line BlockStatement: every use reads an undefined mint like null.
       } catch {
         return null;
       }
