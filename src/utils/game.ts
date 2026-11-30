@@ -3465,7 +3465,8 @@ export class GameManager {
     },
   ): Promise<number> {
     const deliveryChatId = ctx.chat?.id;
-    let deliveryReserved = false;
+    // The chat whose delivery this call reserved, or null when it reserved none.
+    let reservedChatId: number | null = null;
     let messageSent = false;
     try {
       if (options?.reserveDelivery && typeof deliveryChatId === "number") {
@@ -3473,7 +3474,7 @@ export class GameManager {
         if (!reservation.acquired) {
           return reservation.messageId ?? 0;
         }
-        deliveryReserved = true;
+        reservedChatId = deliveryChatId;
       }
 
       const cachedPrice = options?.priceHint ?? this.gamePriceCache.get(gameAddress) ?? null;
@@ -3536,8 +3537,8 @@ export class GameManager {
       const message: any = sendResult.result;
       const usesVideo = sendResult.usedVideo;
 
-      if (deliveryReserved && typeof deliveryChatId === "number") {
-        this.gameDb.completeGameMessageDelivery(gameAddress, deliveryChatId, message.message_id);
+      if (reservedChatId !== null) {
+        this.gameDb.completeGameMessageDelivery(gameAddress, reservedChatId, message.message_id);
       } else {
         this.gameDb.saveGameMessage(gameAddress, message.message_id, message.chat.id);
       }
@@ -3557,8 +3558,8 @@ export class GameManager {
 
       return message.message_id;
     } catch (error) {
-      if (deliveryReserved && !messageSent && typeof deliveryChatId === "number") {
-        this.gameDb.releaseGameMessageDelivery(gameAddress, deliveryChatId);
+      if (reservedChatId !== null && !messageSent) {
+        this.gameDb.releaseGameMessageDelivery(gameAddress, reservedChatId);
       }
       throw error;
     }
@@ -7266,10 +7267,9 @@ export class GameManager {
     let creatorDisplayName = pending.creator_display_name || "Unknown";
     if (!pending.creator_display_name) {
       try {
-        const getCreatorInfo = (this.gameDb as any)?.getCreatorInfo;
         const creatorInfo =
-          typeof getCreatorInfo === "function"
-            ? getCreatorInfo.call(this.gameDb, pending.game_address)
+          typeof this.gameDb.getCreatorInfo === "function"
+            ? this.gameDb.getCreatorInfo(pending.game_address)
             : null;
         if (creatorInfo?.publicKey) {
           creatorDisplayName = await this.getPlayerUsername(originContext, creatorInfo.publicKey);
@@ -7282,7 +7282,8 @@ export class GameManager {
       }
     }
 
-    const status = String(gameData.status ?? "active").toLowerCase();
+    // A missing status reads as "undefined" or "null", which is not terminal, like "active".
+    const status = String(gameData.status).toLowerCase();
     const terminal = status === "completed" || status === "cancelled" || !!gameData.winner_address;
     const messageId = await this.createGameMessage(
       originContext,
