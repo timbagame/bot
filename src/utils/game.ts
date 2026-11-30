@@ -277,7 +277,7 @@ interface GameFundingPlan {
 const PLAYER_TELEGRAM_ID_POLL_INTERVAL_MS = process.env.NODE_ENV === "test" ? 1 : 40;
 const PLAYER_TELEGRAM_ID_POLL_ATTEMPTS = 5;
 
-const isDebugLoggingEnabled = (process.env["TIMBA_DEBUG"] ?? "").toLowerCase() === "true";
+const isDebugLoggingEnabled = process.env["TIMBA_DEBUG"]?.toLowerCase() === "true";
 
 const debugLog = (...args: unknown[]): void => {
   if (!isDebugLoggingEnabled) {
@@ -309,6 +309,7 @@ const DEFAULT_FRIENDLY_ERROR_MESSAGE = "❌ Something went wrong. Please try aga
 const PENDING_GAME_CREATION_SUBMISSION_LEASE_MS = 120_000;
 
 const isDefinitiveGameCreationFailure = (error: unknown): boolean => {
+  // Stryker disable next-line ArrayDeclaration: a seeded "Stryker was here" part contains none of the failure phrases below.
   const parts: string[] = [];
   const collect = (value: unknown, seen = new Set<unknown>()): void => {
     if (value == null || seen.has(value)) return;
@@ -368,15 +369,17 @@ const coerceLamportValue = (value: unknown): bigint | null => {
       toNumber?: () => number;
     };
     if (typeof candidate.toString === "function") {
-      const stringified = candidate.toString();
-      if (INTEGER_PATTERN.test(stringified.trim())) {
-        return BigInt(stringified.trim());
+      const stringified = candidate.toString().trim();
+      if (INTEGER_PATTERN.test(stringified)) {
+        return BigInt(stringified);
       }
     }
 
+    // Stryker disable next-line ConditionalExpression: a missing toNumber throws in the try below, and the catch returns the same null.
     if (typeof candidate.toNumber === "function") {
       try {
         const asNumber = candidate.toNumber();
+        // Stryker disable next-line ConditionalExpression: BigInt throws for a value that is not finite, and the catch returns the same null.
         if (Number.isFinite(asNumber)) {
           return BigInt(Math.trunc(asNumber));
         }
@@ -428,8 +431,8 @@ const formatDate = (timestamp: number): string => {
 
 const formatExpirationTime = async (
   expiresAt: number,
-  walletManager?: WalletManager,
-  prefix: string = "⏰ ",
+  walletManager: WalletManager | undefined,
+  prefix: string,
 ): Promise<string> => {
   const blockTime = walletManager
     ? await walletManager.getBlockchainTime()
@@ -449,7 +452,8 @@ const categorizeGame = (
 
   if (winnerAddress === "cancelled") return "cancelled";
   if (isWinner) return "won";
-  if (winnerAddress && winnerAddress !== playerPublicKey) return "lost";
+  // Any other winner beat this player.
+  if (winnerAddress) return "lost";
   if (isCreator) return "created";
   return "lost";
 };
@@ -623,8 +627,9 @@ export class GameManager {
   }
 
   private prunePendingCreationRequests(telegramId: string, windowStartMs: number): number {
+    // An empty list is never stored: clearing the last timestamp deletes the entry.
     const existing = this.pendingCreationRequests.get(telegramId);
-    if (!existing || existing.length === 0) {
+    if (!existing) {
       return 0;
     }
 
@@ -635,10 +640,7 @@ export class GameManager {
       return 0;
     }
 
-    if (filtered.length !== existing.length) {
-      this.pendingCreationRequests.set(telegramId, filtered);
-    }
-
+    this.pendingCreationRequests.set(telegramId, filtered);
     return filtered.length;
   }
 
@@ -673,15 +675,14 @@ export class GameManager {
     wallet: WalletManager,
     gameDb: GameDatabase,
   ): GameManager {
-    const depsChanged = (() => {
-      const current = GameManager.instanceDeps;
-      if (!current) {
-        return true;
-      }
-      return current.program !== program || current.wallet !== wallet || current.gameDb !== gameDb;
-    })();
-
-    if (!GameManager.instance || depsChanged) {
+    const current = GameManager.instanceDeps;
+    // The instance and its dependencies are always set and cleared together.
+    if (
+      !current ||
+      current.program !== program ||
+      current.wallet !== wallet ||
+      current.gameDb !== gameDb
+    ) {
       const oracleClient = OracleClient.getInstance(wallet);
       const maybeGetConnection = (wallet as any).getConnection;
       const connection =
@@ -812,15 +813,9 @@ export class GameManager {
     // signature) when a newer refresh request was already registered. Preserve
     // missing fields without allowing the older request to overwrite newer data.
     const enriched = { ...currentCompletion };
-    if (enriched.winnerAddress === undefined && request.winnerAddress !== undefined) {
-      enriched.winnerAddress = request.winnerAddress;
-    }
-    if (enriched.totalPot === undefined && request.totalPot !== undefined) {
-      enriched.totalPot = request.totalPot;
-    }
-    if (enriched.winnerSignature === undefined && request.winnerSignature !== undefined) {
-      enriched.winnerSignature = request.winnerSignature;
-    }
+    enriched.winnerAddress ??= request.winnerAddress;
+    enriched.totalPot ??= request.totalPot;
+    enriched.winnerSignature ??= request.winnerSignature;
     this.gameMessageCompletionMetadata.set(gameAddress, enriched);
   }
 
@@ -1142,11 +1137,8 @@ export class GameManager {
       return null;
     }
 
+    // A blank name stays blank after the "@" is removed, so the last check covers it.
     const trimmed = username.trim();
-    if (trimmed.length === 0) {
-      return null;
-    }
-
     const withoutAt = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
     const normalized = withoutAt.trim().toLowerCase();
     if (normalized.length === 0) {
@@ -8922,3 +8914,7 @@ export class GameManager {
 }
 
 export const __test_resolveGameMedia = resolveGameMedia;
+export const __test_coerceLamportValue = coerceLamportValue;
+export const __test_isDefinitiveGameCreationFailure = isDefinitiveGameCreationFailure;
+export const __test_categorizeGame = categorizeGame;
+export const __test_formatCompactDate = formatCompactDate;
