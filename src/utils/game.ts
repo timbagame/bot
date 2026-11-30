@@ -2594,9 +2594,7 @@ export class GameManager {
         return fallbackCandidate;
       }
 
-      this.usernameCache.delete(cacheKey);
-      this.removeUsernameCacheKey(cacheKey);
-
+      // The cache has no fresh entry here. Every lookup result below replaces any stale one.
       let lookup = this.usernameLookupPromises.get(cacheKey);
       if (!lookup) {
         lookup = (async () => {
