@@ -99,8 +99,9 @@ export function depositMethodsMessage(lightningEnabled: boolean) {
 export function depositAmountMessage(market: DepositMarket, error?: string) {
   const { min, max } = depositUsdLimits(market);
   const keyboard = new InlineKeyboard();
-  for (const amount of depositUsdPresets(market)) keyboard.text(`$${amount}`, `ln_usd:${amount}`);
-  if (keyboard.inline_keyboard[0]?.length) keyboard.row();
+  const presets = depositUsdPresets(market);
+  for (const amount of presets) keyboard.text(`$${amount}`, `ln_usd:${amount}`);
+  if (presets.length > 0) keyboard.row();
   keyboard.text("✏️ Custom Amount", "ln_custom").row().text("← Deposit", "wallet_deposit");
   return {
     text: `⚡ <b>Deposit via Lightning</b>\n\n${error ? `${escapeHtml(error)}\n\n` : ""}Choose an amount in USD.\nLimits: ${usdLabel(min)} to ${usdLabel(max)}`,
@@ -114,35 +115,41 @@ export function registerLightningDeposits(
   clearWalletCache: (id: bigint) => void | Promise<void>,
   dependencies?: { client: FixedFloatClient; store: DepositStore },
 ) {
+  // The client, store and service exist together or not at all.
+  const connect = (client: FixedFloatClient, store: DepositStore) => ({
+    client,
+    store,
+    service: new LightningDeposits(store, client, async (signature, destination, lamports) => {
+      const tx = await wallet.getConnection().getParsedTransaction(signature, {
+        commitment: "finalized",
+        maxSupportedTransactionVersion: 0,
+      });
+      return hasSettlementTransfer(tx, destination, lamports);
+    }),
+  });
+  type Backend = ReturnType<typeof connect>;
   const config = dependencies ? null : fixedFloatConfig();
-  const client = dependencies?.client ?? (config ? new FixedFloatClient(config) : null);
-  const store =
-    dependencies?.store ??
-    (config
-      ? new DepositStore(
-          config.secret,
-          process.env["FIXEDFLOAT_DATABASE_FILE"] ?? "lightning.sqlite",
-          true,
+  const backend: Backend | null = dependencies
+    ? connect(dependencies.client, dependencies.store)
+    : config
+      ? connect(
+          new FixedFloatClient(config),
+          new DepositStore(
+            config.secret,
+            process.env["FIXEDFLOAT_DATABASE_FILE"] ?? "lightning.sqlite",
+            true,
+          ),
         )
-      : null);
-  const service =
-    store && client
-      ? new LightningDeposits(store, client, async (signature, destination, lamports) => {
-          const tx = await wallet.getConnection().getParsedTransaction(signature, {
-            commitment: "finalized",
-            maxSupportedTransactionVersion: 0,
-          });
-          return hasSettlementTransfer(tx, destination, lamports);
-        })
       : null;
   let timer: ReturnType<typeof setInterval> | undefined;
   let running = false;
-  const requirePrivate = async (ctx: Context) => {
-    if (ctx.chat?.type === "private" && ctx.from) return true;
+  /** Returns the sender's id in a private chat; elsewhere it tells them to open one. */
+  const privateOwner = async (ctx: Context): Promise<string | undefined> => {
+    if (ctx.chat?.type === "private" && ctx.from) return String(ctx.from.id);
     if (ctx.callbackQuery)
       await ctx.answerCallbackQuery({ text: "Open a private chat with the bot to deposit." });
     else await replyEphemeralToSender(ctx, "Open a private chat with the bot to deposit.");
-    return false;
+    return undefined;
   };
   // Navigation invalidates amount prompts and detaches status updates from reused cards.
   bot.use(async (ctx, next) => {
@@ -155,10 +162,8 @@ export function registerLightningDeposits(
       clearInputSessionsWhere(
         (_key, session) => session.type === "deposit_usd" && session.initiatorId === owner,
       );
-      const messageId = ctx.callbackQuery?.message?.message_id;
-      // With no id, detachMessage would bind NULL, which matches no row, so the test only
-      // saves a query. Its true mutant is equivalent and stays a listed survivor.
-      if (messageId) store?.detachMessage(owner, messageId);
+      const message = ctx.callbackQuery?.message;
+      if (message) backend?.store.detachMessage(owner, message.message_id);
     }
     await next();
   });
@@ -176,7 +181,8 @@ export function registerLightningDeposits(
       (!("text" in message) || "reply_to_message" in message || "external_reply" in message),
     );
     const result = await respondWithMenu(ctx, payload, {
-      targetChatId: target ? ctx.chat?.id : undefined,
+      // respondWithMenu edits the target chat only together with a target message.
+      targetChatId: ctx.chatId,
       targetMessageId: target,
       replyToMessageId: null,
       skipEdit: replaceCard,
@@ -184,22 +190,26 @@ export function registerLightningDeposits(
     if (replaceCard && result.respondedWithReply) await ctx.deleteMessage().catch(() => {});
     return result;
   };
-  const show = async (ctx: Context, deposit: Deposit, target?: number) => {
+  const show = async (ctx: Context, store: DepositStore, deposit: Deposit, target?: number) => {
     const message = await render(ctx, depositMessage(deposit), target);
+    // Stryker disable next-line ConditionalExpression: respondWithMenu returns a null id only for a sent message without message_id, which the Bot API never returns.
     if (message.messageId) {
-      store!.rememberMessage(deposit.id, message.messageId);
-      store!.markNotified(deposit.id);
+      store.rememberMessage(deposit.id, message.messageId);
+      store.markNotified(deposit.id);
     }
   };
   const methods = async (ctx: Context) => {
-    if (!(await requirePrivate(ctx))) return;
-    const active = store?.active(String(ctx.from!.id));
-    if (active?.state === "quoted") store!.cancelQuote(active.id, active.owner);
-    await render(ctx, depositMethodsMessage(Boolean(client)));
+    const owner = await privateOwner(ctx);
+    if (owner === undefined) return;
+    if (backend) {
+      const active = backend.store.active(owner);
+      if (active?.state === "quoted") backend.store.cancelQuote(active.id, active.owner);
+    }
+    await render(ctx, depositMethodsMessage(Boolean(backend)));
   };
-  const amount = async (ctx: Context, input?: string, target?: number) => {
-    if (!(await requirePrivate(ctx))) return;
-    if (!client || !service || !store) {
+  // Every caller has checked that the update comes from the owner's private chat.
+  const amount = async (ctx: Context, owner: string, input?: string, target?: number) => {
+    if (!backend) {
       await render(
         ctx,
         {
@@ -210,10 +220,10 @@ export function registerLightningDeposits(
       );
       return;
     }
+    const { client, service, store } = backend;
     try {
-      const owner = String(ctx.from!.id);
       const active = store.active(owner);
-      if (active) return await show(ctx, active, target);
+      if (active) return await show(ctx, store, active, target);
       const market = await client.getMarket();
       if (!input) {
         await render(ctx, depositAmountMessage(market), target);
@@ -234,7 +244,7 @@ export function registerLightningDeposits(
             ],
             cancelCallback: "wallet_lightning",
             cancelLabel: "← Back",
-            state: { type: "deposit_usd", chatId: ctx.chat!.id, messageId: target },
+            state: { type: "deposit_usd", chatId: ctx.chatId, messageId: target },
           });
           return false;
         }
@@ -243,7 +253,7 @@ export function registerLightningDeposits(
       }
       const destination = (await wallet.getPublicKey(BigInt(owner))).toBase58();
       try {
-        await show(ctx, await service.quote(owner, destination, sats), target);
+        await show(ctx, store, await service.quote(owner, destination, sats), target);
       } catch (error) {
         // Refresh moving limits without exposing obsolete sats-based instructions.
         await render(
@@ -274,17 +284,18 @@ export function registerLightningDeposits(
   bot.callbackQuery(
     ["wallet_deposit", "wallet_lightning", "deposit_solana", "ln_custom"],
     async (ctx) => {
-      if (!(await requirePrivate(ctx))) return;
+      const owner = await privateOwner(ctx);
+      if (owner === undefined) return;
       await ctx.answerCallbackQuery();
       if (ctx.callbackQuery.data === "wallet_deposit") return await methods(ctx);
-      if (ctx.callbackQuery.data === "wallet_lightning") return await amount(ctx);
+      if (ctx.callbackQuery.data === "wallet_lightning") return await amount(ctx, owner);
       if (ctx.callbackQuery.data === "ln_custom") {
-        if (!client) return await amount(ctx);
-        const active = store?.active(String(ctx.from.id));
-        if (active) return await show(ctx, active);
+        if (!backend) return await amount(ctx, owner);
+        const active = backend.store.active(owner);
+        if (active) return await show(ctx, backend.store, active);
         await showCustomAmountPrompt({
           ctx,
-          userId: String(ctx.from.id),
+          userId: owner,
           title: "✏️ <b>Deposit amount</b>",
           instructions: ["Reply with an amount in USD, such as 20 or 20.50."],
           cancelCallback: "wallet_lightning",
@@ -293,7 +304,7 @@ export function registerLightningDeposits(
         });
         return;
       }
-      const address = (await wallet.getPublicKey(BigInt(ctx.from.id))).toBase58();
+      const address = (await wallet.getPublicKey(BigInt(owner))).toBase58();
       const caption = `◎ <b>Deposit on Solana</b>\n\nSend SOL or Solana tokens to this address.\n\n<code>${escapeHtml(address)}</code>\n\nTap the address to copy, or scan the QR code.`;
       const reply_markup = new InlineKeyboard()
         .text("← Deposit", "wallet_deposit")
@@ -309,18 +320,21 @@ export function registerLightningDeposits(
     },
   );
   bot.callbackQuery(/^ln_usd:(\d+(?:\.\d{1,2})?)$/, async (ctx) => {
-    if (!(await requirePrivate(ctx))) return;
+    const owner = await privateOwner(ctx);
+    if (owner === undefined) return;
     await ctx.answerCallbackQuery();
-    await amount(ctx, ctx.match[1]);
+    await amount(ctx, owner, ctx.match[1]);
   });
   // Old sats buttons must never be reinterpreted as dollars.
   bot.callbackQuery(/^ln_quote:\d+$/, async (ctx) => {
-    if (!(await requirePrivate(ctx))) return;
+    const owner = await privateOwner(ctx);
+    if (owner === undefined) return;
     await ctx.answerCallbackQuery();
-    await amount(ctx);
+    await amount(ctx, owner);
   });
   bot.on("message:text", async (ctx, next) => {
-    if (ctx.chat.type !== "private" || ctx.message.text.startsWith("/")) return await next();
+    // The navigation middleware above already ended this user's amount prompts for a command.
+    if (ctx.chat.type !== "private") return await next();
     const reply = ctx.message.reply_to_message?.message_id;
     const pending = reply
       ? { key: `${ctx.chat.id}_${reply}`, session: getInputSession(`${ctx.chat.id}_${reply}`) }
@@ -337,27 +351,33 @@ export function registerLightningDeposits(
     const lockerId = String(ctx.message.message_id);
     if (!markInputSessionProcessing(pending.key, lockerId)) return;
     try {
-      const accepted = await amount(ctx, ctx.message.text, pending.session.messageId);
+      const accepted = await amount(
+        ctx,
+        String(ctx.from.id),
+        ctx.message.text,
+        pending.session.messageId,
+      );
       if (accepted !== false) clearInputSession(pending.key, lockerId);
     } finally {
       clearInputSessionProcessing(pending.key, lockerId);
     }
   });
   bot.callbackQuery(/^ln_(create|status|cancel):([0-9a-f-]{36})$/, async (ctx) => {
-    if (!(await requirePrivate(ctx))) return;
+    const owner = await privateOwner(ctx);
+    if (owner === undefined) return;
     await ctx.answerCallbackQuery();
-    if (!store || !service) return await amount(ctx);
+    if (!backend) return await amount(ctx, owner);
+    const { store, service } = backend;
     const id = ctx.match[2]!;
-    const owner = String(ctx.from.id);
     const deposit = store.get(id);
     if (!deposit || deposit.owner !== owner) return;
     if (ctx.match[1] === "cancel") {
       store.cancelQuote(id, owner);
-      await amount(ctx);
+      await amount(ctx, owner);
       return;
     }
     try {
-      await show(ctx, ctx.match[1] === "create" ? await service.create(id, owner) : deposit);
+      await show(ctx, store, ctx.match[1] === "create" ? await service.create(id, owner) : deposit);
     } catch {
       await render(ctx, {
         text: "Unable to load the deposit. Please try again shortly.",
@@ -365,8 +385,8 @@ export function registerLightningDeposits(
       });
     }
   });
-  async function tick() {
-    if (running || !service || !store) return;
+  async function tick({ service, store }: Backend) {
+    if (running) return;
     running = true;
     try {
       await service.poll();
@@ -374,6 +394,7 @@ export function registerLightningDeposits(
         const { text, keyboard } = depositMessage(deposit);
         try {
           if (deposit.state === "completed") await clearWalletCache(BigInt(deposit.owner));
+          // Stryker disable next-line OptionalChaining: deposit rows are never deleted, so this row exists.
           if (store.get(deposit.id)?.messageId !== deposit.messageId) continue;
           try {
             await bot.api.editMessageText(deposit.owner, deposit.messageId!, text, {
@@ -410,15 +431,17 @@ export function registerLightningDeposits(
   return {
     open: methods,
     start() {
-      if (timer || !service) return;
+      if (timer || !backend) return;
+      const started = backend;
       timer = setInterval(() => {
-        void tick().catch(() => {});
+        void tick(started).catch(() => {});
       }, 10_000);
       timer.unref();
-      void tick().catch(() => {});
+      void tick(started).catch(() => {});
     },
     stop() {
-      if (timer) clearInterval(timer);
+      // clearInterval ignores undefined.
+      clearInterval(timer);
       timer = undefined;
     },
   };
