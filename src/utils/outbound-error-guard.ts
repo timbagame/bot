@@ -5,9 +5,9 @@ export const GENERIC_USER_ERROR_MESSAGE =
 
 const EXCEPTION_NAME =
   /\b(?:Aggregate|Assertion|Eval|Internal|ProtocolHttp|ProtocolResponse|Range|Reference|Syntax|Type|URI|Zod)?Error\b|\bException\b/i;
-const STACK_FRAME = /(?:^|\n)\s*(?:at\s+(?:async\s+)?\S+|caused by\s*:)/im;
-const SOURCE_LOCATION =
-  /(?:file:\/\/|\/(?:[^\s/:]+\/)+[^\s/:]+\.(?:[cm]?[jt]sx?|rs|py)):\d+(?::\d+)?/i;
+const STACK_FRAME = /^\s*(?:at\s+(?:async\s+)?\S+|caused by\s*:)/im;
+// Only the start of a source location is needed. Column numbers are optional.
+const SOURCE_LOCATION = /(?:file:\/\/|\/(?:[^\s/:]+\/)+[^\s/:]+\.(?:[cm]?[jt]sx?|rs|py)):\d/i;
 const VALIDATOR_DIAGNOSTIC =
   /\b(?:invalid_type|invalid_union|invalid_value|unrecognized_keys|too_small|too_big)\b|"(?:expected|received|code|path|issues)"\s*:/i;
 const NETWORK_DIAGNOSTIC =
@@ -26,8 +26,8 @@ const looksLikeSerializedDiagnostic = (text: string): boolean => {
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return false;
 
   try {
+    // That opening delimiter ensures valid JSON is an object or an array.
     const parsed: unknown = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== "object") return false;
 
     const inspect = (value: unknown, depth = 0): boolean => {
       if (depth > 5) return false;
