@@ -631,6 +631,16 @@ describe("EvmBotService.step for submitted transactions", () => {
     expect(sent).toEqual([]);
   });
 
+  test("a confirmed join stays finished even if its saved body has a close flag", async () => {
+    receipt = { status: "success", blockNumber: 90n };
+    const join = submitted({ kind: "join", body: json({ game: gameId, refundingPlayer: true }) });
+
+    await service.step(join);
+
+    expect(stored(join.id)).toMatchObject({ phase: "done", raw, hash });
+    expect(sent).toEqual([]);
+  });
+
   test("confirmed creations finish and record the game message", async () => {
     receipt = { status: "success", blockNumber: 90n };
     const created = submitted({ kind: "create", body: json({ game: gameId }) });
