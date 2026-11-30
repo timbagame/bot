@@ -5474,9 +5474,11 @@ registerCallbackPrefixHandler(
   "swap_from_",
   async (ctx, { payload: fromTokenIdentifier }) => {
     const source = resolveCachedTokenIdentifier(fromTokenIdentifier);
+    // Stryker disable next-line LogicalOperator: this only changes the log line
     console.log("🔔 Swap FROM token selected:", source.mint ?? source.ticker);
 
     try {
+      // Stryker disable next-line StringLiteral: the label only names the action in a log line
       const telegramId = await resolveTelegramIdOrRespond(ctx, "swap menu from token");
       if (telegramId == null) return;
       const keypair = await wallet.getKeyPair(telegramId);
@@ -5520,6 +5522,7 @@ registerCallbackPrefixHandler(
       await safeAnswerCallbackQuery(ctx, "❌ Error processing swap selection");
     }
   },
+  // Stryker disable next-line ObjectLiteral,StringLiteral: the label only names the handler in an error log
   { logLabel: "swap_from" },
 );
 
@@ -5542,6 +5545,7 @@ registerCallbackPrefixHandler(
     }
 
     const source = resolveCachedTokenIdentifier(fromToken);
+    // Stryker disable next-line LogicalOperator: this only changes the log line
     console.log(`🔔 Swap pair selected: ${source.mint ?? source.ticker} → ${toToken}`);
 
     try {
@@ -5557,6 +5561,7 @@ registerCallbackPrefixHandler(
             type: "swap_to_token",
             fromToken,
           },
+          // Stryker disable next-line StringLiteral: the label only names the prompt in a log line
           logLabel: "swap_custom_token_prompt",
           persistSession: Boolean(userId),
         });
@@ -5575,16 +5580,16 @@ registerCallbackPrefixHandler(
         return;
       }
 
+      // Without a cached selection, the amount buttons use the target as shown.
       const normalizedTarget = toToken.toUpperCase();
-      await showSwapAmountSelection(ctx, fromToken, normalizedTarget, {
-        toTokenIdentifier: normalizedTarget,
-      });
+      await showSwapAmountSelection(ctx, fromToken, normalizedTarget);
       await safeAnswerCallbackQuery(ctx, `${source.ticker} → ${normalizedTarget}`);
     } catch (error) {
       console.error("Error in swap_to selection:", error);
       await safeAnswerCallbackQuery(ctx, "❌ Error processing swap pair");
     }
   },
+  // Stryker disable next-line ObjectLiteral,StringLiteral: the label only names the handler in an error log
   { logLabel: "swap_to" },
 );
 
@@ -5609,25 +5614,22 @@ registerCallbackPrefixHandler(
 
     const source = resolveCachedTokenIdentifier(fromToken);
     console.log(
+      // Stryker disable next-line StringLiteral,LogicalOperator: this only changes the log line
       `🔔 Swap amount selected: ${amount} ${source.mint ?? source.ticker} → ${toTokenIdentifier}`,
     );
 
     try {
       const cachedTarget = transactionCache.get(toTokenIdentifier);
-      const isCachedSelection = isTokenSelectionCacheEntry(cachedTarget);
-      const displayToToken = isCachedSelection
-        ? (cachedTarget.tokenMetadata?.symbol ?? cachedTarget.targetToken)
+      const selection = isTokenSelectionCacheEntry(cachedTarget) ? cachedTarget : undefined;
+      const displayToToken = selection
+        ? (selection.tokenMetadata?.symbol ?? selection.targetToken)
         : toTokenIdentifier.toUpperCase();
 
-      const quoteOverrides: {
-        toMint?: string;
-        toDecimals?: number;
-      } = {};
-
-      if (isCachedSelection && cachedTarget) {
-        quoteOverrides.toMint = cachedTarget.targetTokenAddress;
-        quoteOverrides.toDecimals = cachedTarget.tokenMetadata?.decimals;
-      }
+      // A token picked by lookup or from a buy alert quotes its own mint and decimals.
+      const quoteOverrides = {
+        toMint: selection?.targetTokenAddress,
+        toDecimals: selection?.tokenMetadata?.decimals,
+      };
 
       if (amount === "CUSTOM") {
         const userId = getTelegramIdString(ctx);
@@ -5657,6 +5659,7 @@ registerCallbackPrefixHandler(
         return;
       }
 
+      // Stryker disable next-line StringLiteral: the label only names the action in a log line
       const telegramId = await resolveTelegramIdOrRespond(ctx, "swap amount selection");
       if (telegramId == null) return;
 
@@ -5675,6 +5678,7 @@ registerCallbackPrefixHandler(
       await safeAnswerCallbackQuery(ctx, "❌ Error processing swap amount");
     }
   },
+  // Stryker disable next-line ObjectLiteral,StringLiteral: the label only names the handler in an error log
   { logLabel: "swap_amount" },
 );
 
@@ -5687,6 +5691,7 @@ const showSwapAmountSelection = async (
   toToken: string,
   options: { toTokenIdentifier?: string } = {},
 ) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = requireTelegramId(ctx, "swap amount selection");
   const source = resolveCachedTokenIdentifier(fromTokenIdentifier);
 

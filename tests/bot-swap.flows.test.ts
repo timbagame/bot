@@ -887,3 +887,135 @@ describe("confirming a stored swap", () => {
     expect(lastText()).toBe("✅ <b>Swap Completed</b>\n\nSwapped 10 USDC\nReceived ~0 SOL");
   });
 });
+
+describe("swap pair and amount buttons", () => {
+  const ALT_MINT = "So11111111111111111111111111111111111111113";
+
+  test("the pair menu shows the wallet and offers each target once", async () => {
+    const keypair = await Keypair.generate();
+    stub(wallet, "getKeyPair", async () => keypair);
+
+    await at("swap_from_USDC");
+
+    expect(lastMessage()?.payload).toMatchObject({
+      text: [
+        "💱 <b>Swap USDC</b>",
+        "",
+        `<b>From:</b> <code>${keypair.publicKey.toBase58()}</code>`,
+        "",
+        "<b>Select token to swap TO:</b>",
+      ].join("\n"),
+      parse_mode: "HTML",
+    });
+    expect(buttons(lastMessage())).toEqual([
+      { text: "SOL", data: "swap_to_USDC_SOL" },
+      { text: "WSOL", data: "swap_to_USDC_WSOL" },
+      { text: "TIMBA", data: "swap_to_USDC_TIMBA" },
+      { text: "🔍 Other Token", data: "swap_to_USDC_OTHER" },
+      { text: "← Back to Swap", data: "cmd_swap" },
+    ]);
+    expect(answers()).toEqual(["Select token to receive"]);
+  });
+
+  test("a user without an id gets no swap menu or quote", async () => {
+    const noUser = (data: string) => press(data, { userId: 0, chatId: -5_552 });
+
+    await noUser("swap_from_USDC");
+    await noUser("swap_to_SOL_OTHER");
+    await noUser("swap_amount_SOL_USDC_50%");
+
+    expect(texts().filter((text) => /Swap|token mint|quote/i.test(text))).toEqual([]);
+    expect(prepareSwap).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("another token prompt cancels back to the swap menu", async () => {
+    await at("swap_to_SOL_OTHER");
+
+    expect(buttons(lastMessage())).toEqual([{ text: "❌ Cancel", data: "cmd_swap" }]);
+  });
+
+  test("a target with an underscore stays whole", async () => {
+    await at("swap_to_SOL_MY_TOKEN");
+
+    expect(answers()).toEqual(["SOL → MY_TOKEN"]);
+    expect(buttons(lastMessage()).at(0)?.data).toStartWith("swap_amount_SOL_MY_TOKEN_");
+  });
+
+  test("an amount with an underscore is not read as another number", async () => {
+    await at("swap_amount_SOL_USDC_0_1");
+
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
+  test("incomplete amount buttons are passed on, not refused", async () => {
+    await at("swap_amount_SOL_USDC");
+
+    // No later handler takes this data, so the callback gets no answer.
+    expect(answers()).toEqual([]);
+  });
+
+  test.each([
+    ["with its own symbol", { symbol: "ALT", decimals: 3, verified: false }, "ALT"],
+    ["without metadata", undefined, "ZED"],
+  ])(
+    "a cached token selection %s keeps its id in the amount buttons",
+    async (_name, tokenMetadata, shown) => {
+      botModule.__test_setTransactionCacheEntry("pick1", {
+        targetToken: "ZED",
+        targetTokenAddress: ALT_MINT,
+        paymentToken: "SOL",
+        ...(tokenMetadata ? { tokenMetadata } : {}),
+      });
+
+      await at("swap_to_SOL_pick1");
+
+      expect(answers()).toEqual([`SOL → ${shown}`]);
+      expect(lastText()).toContain(`<b>To:</b> ${shown}`);
+      expect(buttons(lastMessage()).at(0)?.data).toStartWith("swap_amount_SOL_pick1_");
+    },
+  );
+
+  test("a cached token named like a known token quotes its own mint and decimals", async () => {
+    botModule.__test_setTransactionCacheEntry("pick2", {
+      targetToken: "ZED",
+      targetTokenAddress: ALT_MINT,
+      paymentToken: "SOL",
+      tokenMetadata: { symbol: "USDC", decimals: 3, verified: false },
+    });
+
+    await at("swap_amount_SOL_pick2_25%");
+
+    expect((prepareSwap.mock.calls[0] as any[])[0]).toMatchObject({
+      outputMint: ALT_MINT,
+      outputDecimals: 3,
+      outputTicker: "USDC",
+    });
+  });
+
+  test("a cached token without metadata still quotes its own mint", async () => {
+    botModule.__test_setTransactionCacheEntry("pick3", {
+      targetToken: "ZED",
+      targetTokenAddress: ALT_MINT,
+      paymentToken: "SOL",
+    });
+
+    await at("swap_amount_SOL_pick3_25%");
+
+    expect((prepareSwap.mock.calls[0] as any[])[0]).toMatchObject({
+      outputMint: ALT_MINT,
+      outputTicker: "ZED",
+    });
+  });
+
+  test("a slow quote first answers that it is getting one", async () => {
+    prepareSwap.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      return quote();
+    });
+
+    await at("swap_amount_SOL_USDC_25%");
+
+    expect(answers()).toEqual(["⏳ Getting a quote…"]);
+  });
+});
