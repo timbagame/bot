@@ -441,20 +441,20 @@ describe("GameDatabase stored values and lookups", () => {
       });
     });
 
-    // The query bound the member ids 3 times, so 83,334 players needed 250,002 SQL variables,
-    // above the 250,000 that Bun's SQLite allows. This also failed on main.
+    // The aggregate query bound each member id 3 times and the net amount query bound one
+    // value per player. Bun's SQLite allows 250,000 values, so the aggregate query failed above
+    // 83,333 players (also on main) and the net amount query above 250,000 players.
     test("works for more chat players than one query can bind", () => {
-      oneGameWithPlayers(83_334);
+      oneGameWithPlayers(250_001);
 
-      expectOneGameWithPlayers(db.getLeaderboardStats(CHAT), 83_334);
-    }, 60_000);
+      expectOneGameWithPlayers(db.getLeaderboardStats(CHAT), 250_001);
+    }, 120_000);
 
-    // Every game is in the chat, so the chat stats are the global stats, in the same order,
-    // also when the member ids are read in more than one part.
-    test("gives the global rows in the global order for more players than one part", () => {
+    // Every game is in the chat, so the chat stats are the global stats, in the same order.
+    test("gives the global rows in the global order when every game is in the chat", () => {
       manyPlayerGames(
         "G_PAIR",
-        Array.from({ length: 10_050 }, (_, index) => [
+        Array.from({ length: 1_000 }, (_, index) => [
           String(index * 7 + 1),
           [String(index * 7 + 2)],
         ]),
@@ -463,9 +463,9 @@ describe("GameDatabase stored values and lookups", () => {
 
       const chat = db.getLeaderboardStats(CHAT);
 
-      expect(chat).toHaveLength(20_102);
+      expect(chat).toHaveLength(2_002);
       expect(chat).toEqual(db.getGlobalLeaderboardStats());
-    }, 60_000);
+    });
 
     test("gives no rows for a chat with only an active game", () => {
       db.saveGame("G_ACTIVE", "1", 10, "coinflip", "MINT_A", "TKN", 2, 2, CHAT);
@@ -505,6 +505,26 @@ describe("GameDatabase stored values and lookups", () => {
         netAmountByToken: { MINT_A: -70, MINT_B: -50 },
       });
     });
+  });
+
+  describe("membership cache", () => {
+    // The lookup bound one value per id, and Bun's SQLite allows 250,000. `/leaderboard` asks
+    // for every ranked player in the chat, so above that limit it got no cached answer.
+    test("reads the cached answers for more ids than one query can bind", () => {
+      const ids = Array.from({ length: 250_001 }, (_, index) => String(index + 1));
+      db.saveMembershipCacheBatch(
+        CHAT,
+        ids.map((telegramId) => ({ telegramId, isMember: telegramId !== "2" })),
+      );
+
+      const cached = db.getCachedMemberships(CHAT, [...ids, "absent"]);
+
+      expect(cached.size).toBe(250_001);
+      expect(cached.get("1")).toBe(true);
+      expect(cached.get("2")).toBe(false);
+      expect(cached.get("250001")).toBe(true);
+      expect(cached.has("absent")).toBe(false);
+    }, 60_000);
   });
 
   describe("getPlayerGlobalStats", () => {

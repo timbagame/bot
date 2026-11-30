@@ -2,12 +2,6 @@ import type { Changes } from "bun:sqlite";
 import type { GameData, PlayerMapping } from "../types";
 import { BaseDatabase, initializeDatabaseSingleton } from "./base-database";
 
-/**
- * Member ids per chat leaderboard query. The queries bind each id 3 times, and 30,000
- * variables stay below SQLite's default limit of 32,766.
- */
-export const LEADERBOARD_MEMBER_ID_PART = 10_000;
-
 export interface LeaderboardStatsRecord {
   telegramId: string;
   totalGames: number;
@@ -2569,216 +2563,6 @@ export class GameDatabase extends BaseDatabase {
   }
 
   /**
-   * The global aggregate rows and net amount rows of the given member ids, for
-   * getLeaderboardStats. The ids are trimmed and not empty.
-   */
-  private getLeaderboardRowsForMembers(memberIds: string[]): {
-    aggregateRows: any[];
-    netAmountRows: any[];
-  } {
-    const memberPlaceholders = memberIds.map(() => "?").join(",");
-    const aggregateRows = this.all<any>(
-      `
-      WITH all_games AS (
-        SELECT *
-        FROM games
-        WHERE game_type != 'giveaway'
-      ),
-      player_game_roles AS (
-        SELECT
-          ag.game_address,
-          ag.status,
-          ag.amount,
-          ag.total_amount,
-          ag.winner_address,
-          ag.token_mint,
-          ag.creator_telegram_id AS telegram_id,
-          'creator' AS role
-        FROM all_games ag
-        WHERE ag.creator_telegram_id IS NOT NULL
-          AND ag.creator_telegram_id IN (${memberPlaceholders})
-
-        UNION
-
-        SELECT
-          ag.game_address,
-          ag.status,
-          ag.amount,
-          ag.total_amount,
-          ag.winner_address,
-          ag.token_mint,
-          gp.telegram_id AS telegram_id,
-          'participant' AS role
-        FROM all_games ag
-        JOIN game_participants gp
-          ON gp.game_address = ag.game_address
-         AND gp.status = 'confirmed'
-        WHERE gp.telegram_id IS NOT NULL
-          AND gp.telegram_id IN (${memberPlaceholders})
-
-        UNION
-
-        SELECT
-          ag.game_address,
-          ag.status,
-          ag.amount,
-          ag.total_amount,
-          ag.winner_address,
-          ag.token_mint,
-          pm.telegram_id AS telegram_id,
-          'winner' AS role
-        FROM all_games ag
-        JOIN player_mappings pm
-          ON pm.public_key = ag.winner_address
-         AND pm.public_key <> ''
-        WHERE pm.telegram_id IS NOT NULL
-          AND pm.telegram_id IN (${memberPlaceholders})
-      ),
-      player_game_summary AS (
-        SELECT
-          telegram_id,
-          game_address,
-          status,
-          amount,
-          total_amount,
-          token_mint,
-          MAX(CASE WHEN role = 'creator' THEN 1 ELSE 0 END) AS is_creator,
-          MAX(CASE WHEN role = 'participant' THEN 1 ELSE 0 END) AS is_participant,
-          MAX(CASE WHEN role = 'winner' THEN 1 ELSE 0 END) AS is_winner,
-          MAX(CASE WHEN LOWER(winner_address) = 'cancelled' THEN 1 ELSE 0 END) AS is_cancelled
-        FROM player_game_roles
-        GROUP BY telegram_id, game_address, status, amount, total_amount, token_mint
-      )
-      SELECT
-        pgs.telegram_id,
-        COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) AS total_games,
-        COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_winner = 1 THEN pgs.game_address END) AS games_won,
-        COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_creator = 1 THEN pgs.game_address END) AS games_created,
-        COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_participant = 1 THEN pgs.game_address END) AS games_joined,
-        COALESCE(SUM(CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.amount ELSE 0 END), 0) AS total_volume,
-        ROUND(
-          CASE
-            WHEN COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
-            THEN (
-              COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_winner = 1 THEN pgs.game_address END) * 100.0
-            ) /
-            COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END)
-            ELSE 0
-          END,
-          1
-        ) AS win_rate
-      FROM player_game_summary pgs
-      GROUP BY pgs.telegram_id
-      HAVING COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
-    `,
-      [...memberIds, ...memberIds, ...memberIds],
-      "getting leaderboard aggregate stats (global for chat members)",
-    );
-
-    // Without rows, the net amount query reads an empty IN () as false, and the result is [].
-    // The aggregate query keeps only the member ids above, which are trimmed and not empty.
-    const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
-
-    // Step 3: Get per-token net amounts GLOBALLY for each player
-    // Uses actual participant count instead of assuming 2 players for total_amount fallback
-    const placeholders = telegramIds.map(() => "?").join(",");
-    const netAmountRows = this.all<any>(
-      `
-      WITH all_games AS (
-        SELECT *
-        FROM games
-        WHERE status = 'completed'
-          AND LOWER(winner_address) != 'cancelled'
-          AND game_type != 'giveaway'
-      ),
-      game_participant_counts AS (
-        SELECT
-          game_address,
-          COUNT(*) AS participant_count
-        FROM game_participants
-        WHERE status = 'confirmed'
-        GROUP BY game_address
-      ),
-      player_game_roles AS (
-        SELECT
-          ag.game_address,
-          ag.amount,
-          ag.total_amount,
-          ag.token_mint,
-          COALESCE(gpc.participant_count, 2) AS participant_count,
-          ag.creator_telegram_id AS telegram_id,
-          'creator' AS role
-        FROM all_games ag
-        LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
-        WHERE ag.creator_telegram_id IS NOT NULL
-
-        UNION
-
-        SELECT
-          ag.game_address,
-          ag.amount,
-          ag.total_amount,
-          ag.token_mint,
-          COALESCE(gpc.participant_count, 2) AS participant_count,
-          gp.telegram_id AS telegram_id,
-          'participant' AS role
-        FROM all_games ag
-        LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
-        JOIN game_participants gp
-          ON gp.game_address = ag.game_address
-         AND gp.status = 'confirmed'
-        WHERE gp.telegram_id IS NOT NULL
-
-        UNION
-
-        SELECT
-          ag.game_address,
-          ag.amount,
-          ag.total_amount,
-          ag.token_mint,
-          COALESCE(gpc.participant_count, 2) AS participant_count,
-          pm.telegram_id AS telegram_id,
-          'winner' AS role
-        FROM all_games ag
-        LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
-        JOIN player_mappings pm
-          ON pm.public_key = ag.winner_address
-         AND pm.public_key <> ''
-        WHERE pm.telegram_id IS NOT NULL
-      ),
-      player_game_summary AS (
-        SELECT
-          telegram_id,
-          game_address,
-          amount,
-          total_amount,
-          token_mint,
-          participant_count,
-          MAX(CASE WHEN role = 'winner' THEN 1 ELSE 0 END) AS is_winner
-        FROM player_game_roles
-        GROUP BY telegram_id, game_address, amount, total_amount, token_mint, participant_count
-      )
-      SELECT
-        pgs.telegram_id,
-        COALESCE(pgs.token_mint, 'SOL') AS token_mint,
-        SUM(
-          CASE
-            WHEN pgs.is_winner = 1 THEN (COALESCE(pgs.total_amount, pgs.amount * pgs.participant_count) - pgs.amount)
-            ELSE -pgs.amount
-          END
-        ) AS net_amount
-      FROM player_game_summary pgs
-      WHERE pgs.telegram_id IN (${placeholders})
-      GROUP BY pgs.telegram_id, COALESCE(pgs.token_mint, 'SOL')
-    `,
-      [...telegramIds],
-      "getting leaderboard net amounts per token (global)",
-    );
-
-    return { aggregateRows, netAmountRows };
-  }
-
-  /**
    * Get leaderboard statistics for players who have played in a specific chat,
    * but aggregate their stats GLOBALLY across all chats.
    *
@@ -2827,21 +2611,208 @@ export class GameDatabase extends BaseDatabase {
         .map((row: any) => String(row.telegram_id).trim())
         .filter((id: string) => id.length > 0);
 
-      // Step 2: Get GLOBAL stats for these players (no chat_id filter on games). The queries
-      // bind each member id 3 times, so they read the ids in parts that stay below SQLite's
-      // default limit of 32,766 variables. A player's rows depend only on that player's id.
-      // A part starts at every LEADERBOARD_MEMBER_ID_PART-th id.
-      const partRows = chatMemberIds.flatMap((_, index) =>
-        index % LEADERBOARD_MEMBER_ID_PART === 0
-          ? [
-              this.getLeaderboardRowsForMembers(
-                chatMemberIds.slice(index, index + LEADERBOARD_MEMBER_ID_PART),
-              ),
-            ]
-          : [],
+      // Step 2: Get GLOBAL stats for these players (no chat_id filter on games). The ids are
+      // bound as one JSON array, so the query binds one value for any number of players.
+      const aggregateRows = this.all<any>(
+        `
+        WITH member_ids AS (
+          SELECT value AS telegram_id
+          FROM json_each(?)
+        ),
+        all_games AS (
+          SELECT *
+          FROM games
+          WHERE game_type != 'giveaway'
+        ),
+        player_game_roles AS (
+          SELECT
+            ag.game_address,
+            ag.status,
+            ag.amount,
+            ag.total_amount,
+            ag.winner_address,
+            ag.token_mint,
+            ag.creator_telegram_id AS telegram_id,
+            'creator' AS role
+          FROM all_games ag
+          WHERE ag.creator_telegram_id IS NOT NULL
+            AND ag.creator_telegram_id IN (SELECT telegram_id FROM member_ids)
+
+          UNION
+
+          SELECT
+            ag.game_address,
+            ag.status,
+            ag.amount,
+            ag.total_amount,
+            ag.winner_address,
+            ag.token_mint,
+            gp.telegram_id AS telegram_id,
+            'participant' AS role
+          FROM all_games ag
+          JOIN game_participants gp
+            ON gp.game_address = ag.game_address
+           AND gp.status = 'confirmed'
+          WHERE gp.telegram_id IS NOT NULL
+            AND gp.telegram_id IN (SELECT telegram_id FROM member_ids)
+
+          UNION
+
+          SELECT
+            ag.game_address,
+            ag.status,
+            ag.amount,
+            ag.total_amount,
+            ag.winner_address,
+            ag.token_mint,
+            pm.telegram_id AS telegram_id,
+            'winner' AS role
+          FROM all_games ag
+          JOIN player_mappings pm
+            ON pm.public_key = ag.winner_address
+           AND pm.public_key <> ''
+          WHERE pm.telegram_id IS NOT NULL
+            AND pm.telegram_id IN (SELECT telegram_id FROM member_ids)
+        ),
+        player_game_summary AS (
+          SELECT
+            telegram_id,
+            game_address,
+            status,
+            amount,
+            total_amount,
+            token_mint,
+            MAX(CASE WHEN role = 'creator' THEN 1 ELSE 0 END) AS is_creator,
+            MAX(CASE WHEN role = 'participant' THEN 1 ELSE 0 END) AS is_participant,
+            MAX(CASE WHEN role = 'winner' THEN 1 ELSE 0 END) AS is_winner,
+            MAX(CASE WHEN LOWER(winner_address) = 'cancelled' THEN 1 ELSE 0 END) AS is_cancelled
+          FROM player_game_roles
+          GROUP BY telegram_id, game_address, status, amount, total_amount, token_mint
+        )
+        SELECT
+          pgs.telegram_id,
+          COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) AS total_games,
+          COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_winner = 1 THEN pgs.game_address END) AS games_won,
+          COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_creator = 1 THEN pgs.game_address END) AS games_created,
+          COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_participant = 1 THEN pgs.game_address END) AS games_joined,
+          COALESCE(SUM(CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.amount ELSE 0 END), 0) AS total_volume,
+          ROUND(
+            CASE
+              WHEN COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
+              THEN (
+                COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 AND pgs.is_winner = 1 THEN pgs.game_address END) * 100.0
+              ) /
+              COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END)
+              ELSE 0
+            END,
+            1
+          ) AS win_rate
+        FROM player_game_summary pgs
+        GROUP BY pgs.telegram_id
+        HAVING COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
+      `,
+        [JSON.stringify(chatMemberIds)],
+        "getting leaderboard aggregate stats (global for chat members)",
       );
-      const aggregateRows = partRows.flatMap((rows) => rows.aggregateRows);
-      const netAmountRows = partRows.flatMap((rows) => rows.netAmountRows);
+
+      // Without rows, the net amount query reads an empty IN () as false, and the result is [].
+      // The aggregate query keeps only the member ids above, which are trimmed and not empty.
+      const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
+
+      // Step 3: Get per-token net amounts GLOBALLY for each player
+      // Uses actual participant count instead of assuming 2 players for total_amount fallback
+      const netAmountRows = this.all<any>(
+        `
+        WITH all_games AS (
+          SELECT *
+          FROM games
+          WHERE status = 'completed'
+            AND LOWER(winner_address) != 'cancelled'
+            AND game_type != 'giveaway'
+        ),
+        game_participant_counts AS (
+          SELECT
+            game_address,
+            COUNT(*) AS participant_count
+          FROM game_participants
+          WHERE status = 'confirmed'
+          GROUP BY game_address
+        ),
+        player_game_roles AS (
+          SELECT
+            ag.game_address,
+            ag.amount,
+            ag.total_amount,
+            ag.token_mint,
+            COALESCE(gpc.participant_count, 2) AS participant_count,
+            ag.creator_telegram_id AS telegram_id,
+            'creator' AS role
+          FROM all_games ag
+          LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
+          WHERE ag.creator_telegram_id IS NOT NULL
+
+          UNION
+
+          SELECT
+            ag.game_address,
+            ag.amount,
+            ag.total_amount,
+            ag.token_mint,
+            COALESCE(gpc.participant_count, 2) AS participant_count,
+            gp.telegram_id AS telegram_id,
+            'participant' AS role
+          FROM all_games ag
+          LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
+          JOIN game_participants gp
+            ON gp.game_address = ag.game_address
+           AND gp.status = 'confirmed'
+          WHERE gp.telegram_id IS NOT NULL
+
+          UNION
+
+          SELECT
+            ag.game_address,
+            ag.amount,
+            ag.total_amount,
+            ag.token_mint,
+            COALESCE(gpc.participant_count, 2) AS participant_count,
+            pm.telegram_id AS telegram_id,
+            'winner' AS role
+          FROM all_games ag
+          LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
+          JOIN player_mappings pm
+            ON pm.public_key = ag.winner_address
+           AND pm.public_key <> ''
+          WHERE pm.telegram_id IS NOT NULL
+        ),
+        player_game_summary AS (
+          SELECT
+            telegram_id,
+            game_address,
+            amount,
+            total_amount,
+            token_mint,
+            participant_count,
+            MAX(CASE WHEN role = 'winner' THEN 1 ELSE 0 END) AS is_winner
+          FROM player_game_roles
+          GROUP BY telegram_id, game_address, amount, total_amount, token_mint, participant_count
+        )
+        SELECT
+          pgs.telegram_id,
+          COALESCE(pgs.token_mint, 'SOL') AS token_mint,
+          SUM(
+            CASE
+              WHEN pgs.is_winner = 1 THEN (COALESCE(pgs.total_amount, pgs.amount * pgs.participant_count) - pgs.amount)
+              ELSE -pgs.amount
+            END
+          ) AS net_amount
+        FROM player_game_summary pgs
+        WHERE pgs.telegram_id IN (SELECT value FROM json_each(?))
+        GROUP BY pgs.telegram_id, COALESCE(pgs.token_mint, 'SOL')
+      `,
+        [JSON.stringify(telegramIds)],
+        "getting leaderboard net amounts per token (global)",
+      );
 
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
@@ -3225,11 +3196,11 @@ export class GameDatabase extends BaseDatabase {
 
     try {
       const minCheckedAt = Date.now() - maxAgeMs;
-      const placeholders = telegramIds.map(() => "?").join(",");
+      // The ids are bound as one JSON array, so the query binds 3 values for any number of ids.
       const rows = this.all<{ telegram_id: string; is_member: number }>(
         `SELECT telegram_id, is_member FROM chat_membership_cache
-         WHERE chat_id = ? AND telegram_id IN (${placeholders}) AND checked_at >= ?`,
-        [chatId, ...telegramIds, minCheckedAt],
+         WHERE chat_id = ? AND telegram_id IN (SELECT value FROM json_each(?)) AND checked_at >= ?`,
+        [chatId, JSON.stringify(telegramIds), minCheckedAt],
         "getting cached memberships",
       );
       for (const row of rows) {
