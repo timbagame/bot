@@ -23,6 +23,7 @@ import {
 } from "./helpers/bot-harness";
 import { buyAlertStartPayload } from "../src/services/buy-alerts/keyboard";
 import { WSOL_MINT } from "../src/utils/constants";
+import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
 
 useBotHarness();
 
@@ -239,6 +240,42 @@ describe("/withdraw", () => {
     stub(wallet, "getTokenBalance", async () => 1);
     await withdraw(`${recipient} 50 BONK`);
     expect(lastText()).toBe("❌ Not enough BONK. Deposit more with /deposit or lower the amount.");
+  });
+
+  test("a user without a Telegram id only gets the identity error", async () => {
+    const transferSol = mock(async () => "sol-sig");
+    stub(wallet, "transferSol", transferSol);
+
+    await sendText(`/withdraw ${recipient} 2`, { userId: 0 });
+
+    expect(texts()).toEqual([MISSING_TELEGRAM_ID_MESSAGE]);
+    expect(parseAmount).not.toHaveBeenCalled();
+    expect(transferSol).not.toHaveBeenCalled();
+  });
+
+  test("line breaks before the amount and the token are ignored", async () => {
+    const withdrawAll = mock(async () => ({ signature: "all-sig", totalLamportsSent: LAMPORTS }));
+    stub(wallet, "withdrawAllSol", withdrawAll);
+
+    await withdraw(`${recipient} \nall \nsol`);
+
+    expect(withdrawAll).toHaveBeenCalledTimes(1);
+  });
+
+  test("a wallet that cannot be read is reported", async () => {
+    stub(wallet, "getKeyPair", async () => {
+      throw new Error("rpc down");
+    });
+    const transferSol = mock(async () => "sol-sig");
+    stub(wallet, "transferSol", transferSol);
+
+    await withdraw(`${recipient} 2`);
+
+    expect(texts()).toHaveLength(1);
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Error in withdraw command:",
+    ]);
+    expect(transferSol).not.toHaveBeenCalled();
   });
 
   test("a failed transfer is reported", async () => {

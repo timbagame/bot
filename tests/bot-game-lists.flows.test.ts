@@ -90,6 +90,43 @@ describe("/help", () => {
     );
   });
 
+  test("shows the whole guide", async () => {
+    await sendText("/help", { userId: USER });
+
+    expect(lastCall("sendMessage")!.payload.text).toBe(
+      [
+        "<b>🎲 How to use the bot</b>",
+        "",
+        "<b>🎮 Games</b>",
+        "/coinflip &lt;amount&gt; [token] [players]: Start a coinflip (or /cf); add one or more @users, or reply to someone, to challenge them",
+        "/giveaway &lt;amount&gt; [token] [players]: Start a giveaway (or /ga)",
+        "/faucet &lt;amount&gt; [token] [users]: First come, first served drop (or /rain)",
+        "/active: Games in progress",
+        "/public [coinflip|giveaway] [TICKER]: Browse open public games",
+        "/games: Your recent games",
+        "/leaderboard: Top players in this group (or /lb)",
+        "/globalboard: Top players everywhere (or /gb)",
+        "",
+        "<b>💰 Wallet</b>",
+        "/balance: Open your wallet (or /wallet)",
+        "/deposit: Add funds (private chat)",
+        "/withdraw &lt;address&gt; &lt;amount&gt; [token]: Send to another wallet (or /wh)",
+        "/tip @user &lt;amount&gt; [token]: Tip someone, or reply to their message",
+        "",
+        "<b>⚙️ Chat</b>",
+        "/settings: Default token, players, privacy, media, timeout and buy alerts for group admins (or /config)",
+        "/oracle: Fees and game limits",
+        "",
+        "<b>💡 Amounts</b>",
+        "• Add a token after the amount: <code>/cf 100 TIMBA 2</code>",
+        "• Bet in USD: <code>/cf 12 USD</code> or <code>/cf $10 WBTC</code>",
+        "• Works for tips and withdrawals too: <code>/tip @user $5 SOL</code>",
+        "",
+        "<i>Need another SPL token? Ask the bot admin.</i>",
+      ].join("\n"),
+    );
+  });
+
   test("lists games, wallet and chat commands", async () => {
     const id = await sendText("/help", { userId: USER });
 
@@ -124,8 +161,18 @@ describe("/settings", () => {
   });
 
   test("anonymous admins are ignored", async () => {
-    await sendAnonymous("/settings");
+    const savedTokens = botModule.__test_getTokenManager();
+    botModule.__test_setTokenManager({
+      getChatDefaultToken: () => null,
+      getDefaultToken: () => ({ tokenMint: "TimbaMint", tokenTicker: "TIMBA", decimals: 6 }),
+    } as any);
+    try {
+      await sendAnonymous("/settings");
+    } finally {
+      botModule.__test_setTokenManager(savedTokens);
+    }
     expect(texts()).toHaveLength(0);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -219,9 +266,31 @@ describe("/public", () => {
     await sendText("/public cf", { userId: USER });
 
     expect(lastText()).toBe("🌐 Active Public Games (7) • Coinflip • Page 1/2");
+    expect(lastCall("sendMessage")!.payload.parse_mode).toBe("HTML");
     expect(buttons(lastMessage()).map((button) => button.data)).toContain(
       "public_page:1:coinflip:*",
     );
+  });
+
+  test("extra spaces around the filter are ignored", async () => {
+    await sendText("/public cf ", { userId: USER });
+    await sendText("/public  cf", { userId: USER });
+
+    expect(
+      manager.getActivePublicGamesPage!.mock.calls.map((call: any[]) => call[1].filter),
+    ).toEqual([{ gameType: "coinflip" }, { gameType: "coinflip" }]);
+  });
+
+  test("an empty total with games is still treated as empty", async () => {
+    manager.getActivePublicGamesPage!.mockImplementation(async () => ({
+      games: listings(1),
+      totalGames: 0,
+      page: 0,
+    }));
+
+    await sendText("/public", { userId: USER });
+
+    expect(lastText()).toBe("No active public games found.");
   });
 
   test("lookup failures go through the command error handler", async () => {
@@ -242,17 +311,26 @@ describe("/public", () => {
 
 describe("/games", () => {
   test("shows the full history on the 'all' tab using the username", async () => {
-    manager.getUserGamesHistory!.mockImplementation(async () => history(1, 1, 1));
+    manager.getUserGamesHistory!.mockImplementation(async () => history(1, 1, 0));
 
     await sendText("/games", { userId: USER, username: "neo" });
 
     expect(lastText()).toBe("@neo:all:0");
     expect(manager.buildGamesKeyboard!.mock.calls[0]?.[0]).toBe(String(USER));
-    expect(lastCall("sendMessage")!.payload.link_preview_options).toEqual({ is_disabled: true });
+    expect(lastCall("sendMessage")!.payload).toMatchObject({
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "Won", callback_data: `games_tab:won:0:${USER}` }],
+          [{ text: "tab all", callback_data: `games_refresh:${USER}` }],
+        ],
+      },
+      link_preview_options: { is_disabled: true },
+    });
   });
 
   test("falls back to the first name when there is no username", async () => {
-    manager.getUserGamesHistory!.mockImplementation(async () => history(0, 1));
+    manager.getUserGamesHistory!.mockImplementation(async () => history(0, 1, 1));
 
     await sendText("/games", { userId: USER });
 
@@ -281,19 +359,43 @@ describe("/games", () => {
 });
 
 describe("games list callbacks", () => {
-  test("switching tabs re-renders the owner's list", async () => {
-    await press(`games_tab:won:1:${USER}`, { userId: USER });
+  const listEdit = (tab: string, page: number) => ({
+    text: `Tester:${tab}:${page}`,
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "Won", callback_data: `games_tab:won:${page}:${USER}` }],
+        [{ text: `tab ${tab}`, callback_data: `games_refresh:${USER}` }],
+      ],
+    },
+    link_preview_options: { is_disabled: true },
+  });
 
-    expect(lastText()).toBe("Tester:won:1");
-    expect(lastCall("editMessageText")!.payload.link_preview_options).toEqual({
-      is_disabled: true,
-    });
+  test("switching tabs re-renders the owner's list", async () => {
+    await press(`games_tab:won:12:${USER}`, { userId: USER });
+
+    expect(lastCall("editMessageText")!.payload).toMatchObject(listEdit("won", 12));
+    expect(answers()).toEqual([undefined]);
   });
 
   test("other users cannot page someone else's list", async () => {
     await press(`games_tab:won:0:${USER}`, { userId: USER + 1 });
 
-    expect(answers().at(-1)).toBe("This isn't your games list.");
+    expect(answers()).toEqual(["This isn't your games list."]);
+    expect(callsTo("editMessageText")).toHaveLength(0);
+  });
+
+  test("list buttons with extra text are not handled", async () => {
+    for (const data of [
+      `xgames_tab:won:0:${USER}`,
+      `games_tab:won:0:${USER}x`,
+      `xgames_refresh:${USER}`,
+      `games_refresh:${USER}x`,
+    ]) {
+      await press(data, { userId: USER });
+    }
+
+    expect(manager.getUserGamesHistory).not.toHaveBeenCalled();
     expect(callsTo("editMessageText")).toHaveLength(0);
   });
 
@@ -327,13 +429,14 @@ describe("games list callbacks", () => {
   test("refreshing reloads the first page of the 'all' tab", async () => {
     await press(`games_refresh:${USER}`, { userId: USER });
 
-    expect(lastText()).toBe("Tester:all:0");
-    expect(answers().at(-1)).toBe("Refreshed!");
+    expect(lastCall("editMessageText")!.payload).toMatchObject(listEdit("all", 0));
+    expect(answers()).toEqual(["Refreshed!"]);
   });
 
   test("refreshing someone else's list is refused", async () => {
     await press(`games_refresh:${USER}`, { userId: USER + 1 });
-    expect(answers().at(-1)).toBe("This isn't your games list.");
+    expect(answers()).toEqual(["This isn't your games list."]);
+    expect(manager.getUserGamesHistory).not.toHaveBeenCalled();
   });
 
   test("refreshing an unchanged list still confirms", async () => {
@@ -365,6 +468,12 @@ describe("active and public page callbacks", () => {
     manager.getChatActiveGames!.mockImplementation(async () => listings(7));
     await press("active_page:1", { userId: USER, chatId: GROUP });
     expect(lastText()).toBe("🎮 <b>Active games (7)</b> • Page 2/2");
+    expect(lastCall("editMessageText")!.payload.parse_mode).toBe("HTML");
+    expect(
+      buttons(lastCall("editMessageText"))
+        .map((button) => button.data)
+        .filter((data) => data.startsWith("join_")),
+    ).toEqual(["join_6", "join_7"]);
     expect(answers().at(-1)).toBe("Page 2");
 
     manager.getUserActiveGames!.mockImplementation(async () => [
@@ -378,8 +487,25 @@ describe("active and public page callbacks", () => {
     manager.getUserActiveGames!.mockImplementation(async () => listings(2));
 
     await press("active_page:3", { userId: USER });
+    await press("active_page:1", { userId: USER });
 
-    expect(answers().at(-1)).toBe("Invalid page.");
+    expect(answers()).toEqual(["Invalid page.", "Invalid page."]);
+  });
+
+  test("an active page past the ninth opens", async () => {
+    manager.getUserActiveGames!.mockImplementation(async () => listings(61));
+
+    await press("active_page:12", { userId: USER });
+
+    expect(lastText()).toBe("🎮 <b>Active games (61)</b> • Page 13/13");
+  });
+
+  test("active page buttons with extra text are not handled", async () => {
+    await press("xactive_page:0", { userId: USER });
+    await press("active_page:0x", { userId: USER });
+
+    expect(manager.getUserActiveGames).not.toHaveBeenCalled();
+    expect(callsTo("editMessageText")).toHaveLength(0);
   });
 
   test("active page failures are handled as callback errors", async () => {
@@ -407,8 +533,17 @@ describe("active and public page callbacks", () => {
       api: { answerCallbackQuery: answer },
     } as any);
 
+    await botModule.__test_handleActivePageCallback({
+      callbackQuery: { id: "cb3", data: "active_page:0" },
+      chat: { id: GROUP, type: "supergroup" },
+      api: { answerCallbackQuery: answer },
+    } as any);
+
     expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid page request.");
     expect(JSON.stringify(answer.mock.calls[1])).toContain(
+      "Unable to determine the active-game scope.",
+    );
+    expect(JSON.stringify(answer.mock.calls[2])).toContain(
       "Unable to determine the active-game scope.",
     );
   });
@@ -428,6 +563,7 @@ describe("active and public page callbacks", () => {
     });
     expect(answers().at(-1)).toBe("Page 2");
     expect(lastText()).toBe("🌐 <b>Active Public Games (7)</b> • TIMBA • Page 2/2");
+    expect(lastCall("editMessageText")!.payload.parse_mode).toBe("HTML");
   });
 
   test("an emptied public list says so, with or without a filter", async () => {
@@ -436,6 +572,24 @@ describe("active and public page callbacks", () => {
 
     await press("public_page:0:coinflip:*", { userId: USER });
     expect(lastText()).toBe("No active public games match Coinflip.");
+  });
+
+  test("a public page with games but no total, or a total but no games, is empty", async () => {
+    manager.getActivePublicGamesPage!.mockImplementationOnce(async () => ({
+      games: listings(1),
+      totalGames: 0,
+      page: 0,
+    }));
+    await press("public_page:0", { userId: USER });
+    expect(lastText()).toBe("No active public games found.");
+
+    manager.getActivePublicGamesPage!.mockImplementationOnce(async () => ({
+      games: [],
+      totalGames: 3,
+      page: 0,
+    }));
+    await press("public_page:1", { userId: USER });
+    expect(texts()).toEqual(["No active public games found.", "No active public games found."]);
   });
 
   test("an unchanged public page is not an error", async () => {

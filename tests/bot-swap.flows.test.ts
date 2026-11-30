@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { Keypair } from "#solana";
 import {
   answers,
@@ -1085,6 +1094,27 @@ describe("swap pair and amount buttons", () => {
       outputMint: ALT_MINT,
       outputTicker: "ZED",
     });
+  });
+
+  test("a cached token selection lasts five minutes", async () => {
+    const FIVE_MINUTES = 5 * 60 * 1000;
+    const selection = { targetToken: "ZED", targetTokenAddress: ALT_MINT, paymentToken: "SOL" };
+    const pickAt = (key: string, age: number) => {
+      // Store the selection as if it was picked `age` ms ago.
+      setSystemTime(Date.now() - age);
+      try {
+        botModule.__test_setTransactionCacheEntry(key, selection);
+      } finally {
+        setSystemTime();
+      }
+    };
+
+    pickAt("pick4", FIVE_MINUTES - 5_000);
+    await at("swap_amount_SOL_pick4_25%");
+    pickAt("pick5", FIVE_MINUTES + 1);
+    await at("swap_amount_SOL_pick5_25%");
+
+    expect(prepareSwap.mock.calls.map((call: any[]) => call[0].outputMint)).toEqual([ALT_MINT]);
   });
 
   test("a slow quote first answers that it is getting one", async () => {

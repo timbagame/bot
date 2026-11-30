@@ -12,7 +12,7 @@ import {
 import "./utils/logging";
 import { Bot, Context, InlineKeyboard } from "grammy";
 import type { NextFunction } from "grammy";
-import type { InlineKeyboardButton, Update } from "grammy/types";
+import type { InlineKeyboardButton, Update, User } from "grammy/types";
 import { run, sequentialize, type RunnerHandle, type RunOptions } from "@grammyjs/runner";
 import {
   BotHealthResponseSchema,
@@ -1808,9 +1808,8 @@ const cancelPendingGameMessageUpdate = (gameAddress: string): void => {
     return;
   }
 
-  if (state.timer) {
-    clearTimeout(state.timer);
-  }
+  // clearTimeout() ignores an undefined timer.
+  clearTimeout(state.timer);
 
   state.pending = false;
   state.timer = undefined;
@@ -1902,7 +1901,9 @@ const scheduleGameMessageUpdate = (
   referenceChatId: number,
   totalPot?: number,
 ): void => {
+  // Stryker disable next-line ObjectLiteral: the lines below set pending and the chat, and running starts false either way
   const state = pendingGameMessageUpdates.get(gameAddress) ?? {
+    // Stryker disable next-line BooleanLiteral: the lines below set pending
     pending: false,
     running: false,
     referenceChatId,
@@ -1910,7 +1911,7 @@ const scheduleGameMessageUpdate = (
 
   state.referenceChatId = referenceChatId;
 
-  if (typeof totalPot === "number" && Number.isFinite(totalPot)) {
+  if (Number.isFinite(totalPot)) {
     state.latestTotalPot = totalPot;
   }
 
@@ -1921,12 +1922,8 @@ const scheduleGameMessageUpdate = (
     return;
   }
 
-  const delayMs = Math.max(
-    0,
-    typeof state.nextDelayMs === "number" && Number.isFinite(state.nextDelayMs)
-      ? state.nextDelayMs
-      : gameMessageUpdateDebounceMs,
-  );
+  // A stored delay is a Telegram cooldown or the rest of a long wait, both finite and not negative.
+  const delayMs = state.nextDelayMs ?? gameMessageUpdateDebounceMs;
   state.nextDelayMs = undefined;
 
   if (delayMs > MAX_TIMER_DELAY_MS) {
@@ -1942,10 +1939,10 @@ const scheduleGameMessageUpdate = (
   // cancelPendingGameMessageUpdate() clears this timer, so it only fires for a
   // pending, non-cancelled update.
   state.timer = setTimeout(async () => {
+    // The state stays in the map while its timer waits, because a cancel clears the timer.
     state.timer = undefined;
     state.pending = false;
     state.running = true;
-    pendingGameMessageUpdates.set(gameAddress, state);
 
     try {
       if (!gameManager) {
@@ -1954,7 +1951,7 @@ const scheduleGameMessageUpdate = (
 
       const chatId = state.referenceChatId;
 
-      const gameData = typeof gameDb?.getGame === "function" ? gameDb.getGame(gameAddress) : null;
+      const gameData = typeof gameDb.getGame === "function" ? gameDb.getGame(gameAddress) : null;
       const normalizedStatus =
         typeof gameData?.status === "string" ? gameData.status.toLowerCase() : null;
       const isCompleted = normalizedStatus === "completed" || !!gameData?.winner_address;
@@ -1963,13 +1960,16 @@ const scheduleGameMessageUpdate = (
       if (isCompleted) {
         const completionTotalPot =
           normalizeTotalPot(state.latestTotalPot) ??
-          normalizeTotalPot((gameData as any)?.total_amount) ??
-          normalizeTotalPot((gameData as any)?.amount);
+          // Stryker disable next-line OptionalChaining: a completed game always has a row
+          normalizeTotalPot(gameData?.total_amount) ??
+          // Stryker disable next-line OptionalChaining: a completed game always has a row
+          normalizeTotalPot(gameData?.amount);
 
         await gameManager.updateGameMessageFromData(
           apiCtx,
           gameAddress,
           "Completed",
+          // Stryker disable next-line OptionalChaining: a completed game always has a row
           gameData?.winner_address ?? undefined,
           completionTotalPot,
         );
@@ -2007,8 +2007,6 @@ const scheduleGameMessageUpdate = (
       }
     }
   }, delayMs);
-
-  pendingGameMessageUpdates.set(gameAddress, state);
 };
 
 const prunePendingPlayerEvents = (state: PendingPlayerEventState): PendingPlayerEventPayload[] => {
@@ -2032,6 +2030,7 @@ const enqueuePendingPlayerEvent = (
   pendingPlayerEvents.set(gameAddress, state);
 
   console.log(
+    // Stryker disable next-line StringLiteral: this only changes the log line
     `⌛ Queued ${payload.eventName} event for ${gameAddress} until message target is available`,
   );
 
@@ -2060,12 +2059,14 @@ const processPlayerEvent = async (
   const eventTimestamp = Number(event.timestamp);
   const lastSlotInfo = gameDb.getGameLastSlotWithTimestamp(gameAddress);
 
+  // A timestamp that is not a number never compares as older.
   if (
-    Number.isFinite(eventTimestamp) &&
+    // Stryker disable next-line ConditionalExpression: a null timestamp compares as 0, and chain timestamps are never negative
     lastSlotInfo.timestamp !== null &&
     eventTimestamp < lastSlotInfo.timestamp
   ) {
     console.log(
+      // Stryker disable next-line StringLiteral: this only changes the log line
       `⏭️ Skipping stale ${eventName} event for ${gameAddress} (event ${eventTimestamp}, recorded ${lastSlotInfo.timestamp})`,
     );
     return;
@@ -2079,15 +2080,12 @@ const processPlayerEvent = async (
       const apiCtx = createApiContext(targets[0]!.chatId, bot.api);
       const playerPublicKey = event.player.toString();
       const creatorPublicKey =
-        typeof gameDb?.getCreatorInfo === "function"
-          ? (gameDb.getCreatorInfo(gameAddress)?.publicKey ?? null)
-          : null;
+        typeof gameDb.getCreatorInfo === "function"
+          ? gameDb.getCreatorInfo(gameAddress)?.publicKey
+          : undefined;
 
-      if (creatorPublicKey && creatorPublicKey === playerPublicKey) {
-        console.debug(
-          `Skipping auto-join announcement for creator ${creatorPublicKey} in game ${gameAddress}`,
-        );
-      } else {
+      // The creator's own join is not announced.
+      if (creatorPublicKey !== playerPublicKey) {
         try {
           const displayName = await gameManager.getPlayerUsername(apiCtx, playerPublicKey);
           const safeDisplayName = escapeHtml(displayName);
@@ -2110,6 +2108,7 @@ const processPlayerEvent = async (
             // Check rate limiting
             if (!canSendJoinNotification(target.chatId)) {
               console.debug(
+                // Stryker disable next-line StringLiteral: this only changes the log line
                 `Rate limited join notification for chat ${target.chatId} in game ${gameAddress}`,
               );
               return false;
@@ -2118,11 +2117,9 @@ const processPlayerEvent = async (
             return true;
           });
 
-          if (notifiableTargets.length > 0) {
-            await Promise.all(
-              notifiableTargets.map((target) => sendReplyToGameMessage(target, announcement)),
-            );
-          }
+          await Promise.all(
+            notifiableTargets.map((target) => sendReplyToGameMessage(target, announcement)),
+          );
         } catch (announcementError) {
           console.error(`Error announcing player join for game ${gameAddress}:`, announcementError);
         }
@@ -2147,24 +2144,22 @@ function schedulePendingPlayerEventFlush(gameAddress: string): void {
 
   state.timer = setTimeout(() => {
     state.timer = undefined;
+    // Stryker disable next-line StringLiteral: the reason only chooses whether to warn
     void flushPendingPlayerEvents(gameAddress, "retry");
   }, PENDING_PLAYER_EVENT_FLUSH_INTERVAL_MS);
-
-  pendingPlayerEvents.set(gameAddress, state);
 }
 
 async function flushPendingPlayerEvents(
   gameAddress: string,
-  reason: "notify" | "retry" = "retry",
+  reason: "notify" | "retry",
 ): Promise<void> {
   const state = pendingPlayerEvents.get(gameAddress);
   if (!state) {
     return;
   }
 
-  if (state.timer) {
-    clearTimeout(state.timer);
-  }
+  // clearTimeout() ignores an undefined timer.
+  clearTimeout(state.timer);
   state.timer = undefined;
 
   state.events = prunePendingPlayerEvents(state);
@@ -2175,7 +2170,8 @@ async function flushPendingPlayerEvents(
 
   const targets = getGameMessageTargets(gameAddress);
   if (targets.length === 0) {
-    pendingPlayerEvents.set(gameAddress, state);
+    // The state is still in the map, so the retry below keeps the events.
+    // Stryker disable next-line ConditionalExpression: this only chooses whether to warn
     if (reason === "notify") {
       console.warn(
         `⚠️ Message targets still unavailable for ${gameAddress}; will retry pending events`,
@@ -3715,10 +3711,12 @@ registerCaseInsensitiveCommand(
   ["withdraw", "wh"],
   "Send tokens to another wallet",
 )(async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "withdraw command");
   if (telegramId == null) {
     return;
   }
+  // Stryker disable next-line OptionalChaining: a command always has a message with text
   const args = ctx.message?.text?.split(" ");
 
   if (!args || args.length < 3) {
@@ -3729,6 +3727,7 @@ registerCaseInsensitiveCommand(
   }
 
   const addressArg = args[1];
+  // Stryker disable next-line ConditionalExpression,BlockStatement: new PublicKey() rejects an empty address with the same reply
   if (!addressArg) {
     return replyErrorToMessage(
       ctx,
@@ -3790,7 +3789,7 @@ registerCaseInsensitiveCommand(
   }
 
   // Allow SOL withdrawals by parsing in a non-game context
-  const parsed = await tokenManager.parseAmount(args, 2, ctx.chat?.id, "tip");
+  const parsed = await tokenManager.parseAmount(args, 2, ctx.chatId, "tip");
   if (!parsed.success) {
     return replyErrorToMessage(
       ctx,
@@ -3834,12 +3833,14 @@ const TIP_USAGE_MESSAGE =
   "Usage: Reply to a user's message or use /tip @username &lt;amount&gt; [TOKEN|USD] (or use $ for USD, e.g. /tip @username $10 WBTC)";
 
 const handleTipCommand = async (ctx: Context): Promise<void> => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "tip command");
   if (telegramId == null) {
     return;
   }
 
   const message = ctx.message;
+  // Stryker disable next-line OptionalChaining: a command always has a message
   const repliedMessage = message?.reply_to_message;
   // A caption command has no text, so it gets the usage message.
   const args = (message?.text ?? "").trim().split(/\s+/);
@@ -3928,7 +3929,7 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
     return replyUsageError(ctx, TIP_USAGE_MESSAGE);
   }
 
-  const parsed = await tokenManager.parseAmount(amountArgs, amountArgIndex, ctx.chat?.id, "tip");
+  const parsed = await tokenManager.parseAmount(amountArgs, amountArgIndex, ctx.chatId, "tip");
   if (!parsed.success) {
     return replyErrorToMessage(
       ctx,
@@ -4034,6 +4035,7 @@ registerCaseInsensitiveCommand(
 )(async (ctx: Context) => {
   if (!ctx.from || !ctx.chat) return;
 
+  // Stryker disable next-line OptionalChaining: a command always has a message with text
   const args = ctx.message?.text?.split(" ");
   await chatDefaultsModule.handleDefaultCommand(ctx, args);
 });
@@ -4083,6 +4085,7 @@ registerCaseInsensitiveCommand(
 });
 
 const handleActiveCommand = async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "active command");
   if (telegramId == null) {
     return;
@@ -4111,11 +4114,13 @@ const handleActiveCommand = async (ctx: Context) => {
 registerCaseInsensitiveCommand("active", "Games in progress")(handleActiveCommand);
 
 const handlePublicCommand = async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "public command");
   if (telegramId == null) {
     return;
   }
 
+  // Stryker disable next-line OptionalChaining,ArrayDeclaration: a command always has a message with text
   const args = ctx.message?.text?.trim().split(/\s+/).slice(1) ?? [];
   const filter = parsePublicGamesFilter(args);
   if (filter === null) {
@@ -4161,6 +4166,7 @@ registerCaseInsensitiveCommand(
   "games",
   "Your recent games",
 )(async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "games command");
   if (telegramId == null) {
     return;
@@ -4168,11 +4174,7 @@ registerCaseInsensitiveCommand(
 
   try {
     const result = await gameManager.getUserGamesHistory(ctx, telegramId);
-
-    // Get username for header
-    const username = ctx.from?.username
-      ? `@${ctx.from.username}`
-      : ctx.from?.first_name || "Player";
+    const username = gamesListName(ctx.from);
 
     const totalGames =
       result.won.games.length + result.lost.games.length + result.cancelled.games.length;
@@ -4200,30 +4202,36 @@ registerCaseInsensitiveCommand(
   }
 });
 
-const handleGamesTabCallback = async (ctx: Context) => {
-  const match = ctx.callbackQuery?.data?.match(/^games_tab:(won|lost|cancelled|all):(\d+):(\d+)$/);
-  if (!match || !match[1] || !match[2] || !match[3]) {
-    await safeAnswerCallbackQuery(ctx, "Invalid request.");
-    return;
+const GAMES_TAB_CALLBACK_PATTERN = /^games_tab:(won|lost|cancelled|all):(\d+):(\d+)$/;
+
+/** The name above a games list: the @username, or else the first name. */
+const gamesListName = (from: User | undefined): string => {
+  // Stryker disable next-line OptionalChaining: only a known user gets here
+  if (from?.username) {
+    return `@${from.username}`;
   }
+  // Stryker disable next-line OptionalChaining,StringLiteral: only a known user gets here, and Telegram first names are never empty
+  return from?.first_name || "Player";
+};
 
-  const tab = match[1] as GamesTab;
-  const page = parseInt(match[2], 10);
-  const ownerId = match[3];
-
-  // Verify this is the owner
-  const callerId = ctx.from?.id?.toString();
-  if (callerId !== ownerId) {
+/**
+ * Shows one tab and page of a games list to its owner. Anyone else gets a refusal.
+ * Returns whether the list was shown.
+ */
+const editGamesList = async (
+  ctx: Context,
+  ownerId: string,
+  tab: GamesTab,
+  page: number,
+): Promise<boolean> => {
+  // Stryker disable next-line OptionalChaining: a callback query always has a sender
+  if (ctx.from?.id.toString() !== ownerId) {
     await safeAnswerCallbackQuery(ctx, "This isn't your games list.");
-    return;
+    return false;
   }
 
-  const telegramId = BigInt(ownerId);
-  const result = await gameManager.getUserGamesHistory(ctx, telegramId);
-
-  const username = ctx.from?.username ? `@${ctx.from.username}` : ctx.from?.first_name || "Player";
-
-  const messageText = gameManager.formatGamesMessage(username, result, tab, page);
+  const result = await gameManager.getUserGamesHistory(ctx, BigInt(ownerId));
+  const messageText = gameManager.formatGamesMessage(gamesListName(ctx.from), result, tab, page);
   const keyboard = gameManager.buildGamesKeyboard(ownerId, result, tab, page);
 
   try {
@@ -4233,17 +4241,31 @@ const handleGamesTabCallback = async (ctx: Context) => {
       link_preview_options: { is_disabled: true },
     });
   } catch (editError) {
-    if (isMessageNotModified(editError)) {
-      // User clicked already-selected tab; nothing to update
-    } else {
+    // The tab that is already shown leaves the message unchanged.
+    if (!isMessageNotModified(editError)) {
       throw editError;
     }
   }
-  await safeAnswerCallbackQuery(ctx);
+  return true;
+};
+
+const handleGamesTabCallback = async (ctx: Context) => {
+  // Stryker disable next-line OptionalChaining: a callback query that is routed here always has data
+  const match = ctx.callbackQuery?.data?.match(GAMES_TAB_CALLBACK_PATTERN);
+  if (!match || !match[1] || !match[2] || !match[3]) {
+    await safeAnswerCallbackQuery(ctx, "Invalid request.");
+    return;
+  }
+
+  const tab = match[1] as GamesTab;
+  const page = parseInt(match[2], 10);
+  if (await editGamesList(ctx, match[3], tab, page)) {
+    await safeAnswerCallbackQuery(ctx);
+  }
 };
 
 // Tab/pagination callback for /games command
-bot.callbackQuery(/^games_tab:(won|lost|cancelled|all):(\d+):(\d+)$/, async (ctx: Context) => {
+bot.callbackQuery(GAMES_TAB_CALLBACK_PATTERN, async (ctx: Context) => {
   try {
     await answerCallbackWithGrace(ctx, () => handleGamesTabCallback(ctx));
   } catch (error) {
@@ -4263,31 +4285,9 @@ bot.callbackQuery(/^games_refresh:(\d+)$/, async (ctx: Context) => {
 const handleGamesRefreshCallback = async (ctx: Context): Promise<void> => {
   // Only routed for data matching /^games_refresh:(\d+)$/.
   const ownerId = ctx.callbackQuery!.data!.slice("games_refresh:".length);
-  const callerId = ctx.from?.id?.toString();
-  if (callerId !== ownerId) {
-    await safeAnswerCallbackQuery(ctx, "This isn't your games list.");
-    return;
+  if (await editGamesList(ctx, ownerId, "all", 0)) {
+    await safeAnswerCallbackQuery(ctx, "Refreshed!");
   }
-
-  const telegramId = BigInt(ownerId);
-  const result = await gameManager.getUserGamesHistory(ctx, telegramId);
-  const username = ctx.from?.username ? `@${ctx.from.username}` : ctx.from?.first_name || "Player";
-
-  const messageText = gameManager.formatGamesMessage(username, result, "all", 0);
-  const keyboard = gameManager.buildGamesKeyboard(ownerId, result, "all", 0);
-
-  try {
-    await ctx.editMessageText(messageText, {
-      parse_mode: "HTML",
-      reply_markup: { inline_keyboard: keyboard },
-      link_preview_options: { is_disabled: true },
-    });
-  } catch (editError) {
-    if (!isMessageNotModified(editError)) {
-      throw editError;
-    }
-  }
-  await safeAnswerCallbackQuery(ctx, "Refreshed!");
 };
 
 export const __test_handleActiveCommand = handleActiveCommand;
@@ -4297,10 +4297,13 @@ bot.callbackQuery(ACTIVE_LIST_HEADER_CALLBACK_DATA, async (ctx: Context) => {
   await safeAnswerCallbackQuery(ctx, "Select a join button below to enter a game.");
 });
 
+const ACTIVE_PAGE_CALLBACK_PATTERN = /^active_page:(\d+)$/;
+
 // Pagination callback for /active command
 const handleActivePageCallback = async (ctx: Context) => {
   try {
-    const match = ctx.callbackQuery?.data?.match(/^active_page:(\d+)$/);
+    // Stryker disable next-line OptionalChaining: a callback query that is routed here always has data
+    const match = ctx.callbackQuery?.data?.match(ACTIVE_PAGE_CALLBACK_PATTERN);
     if (!match || !match[1]) {
       await safeAnswerCallbackQuery(ctx, "Invalid page request.");
       return;
@@ -4323,7 +4326,8 @@ const handleActivePageCallback = async (ctx: Context) => {
     const totalGames = normalizedGames.length;
     const totalPages = Math.ceil(totalGames / ACTIVE_GAMES_PER_PAGE);
 
-    if (page < 0 || page >= totalPages) {
+    // The pattern only matches digits, so the page is never negative.
+    if (page >= totalPages) {
       await safeAnswerCallbackQuery(ctx, "Invalid page.");
       return;
     }
@@ -4349,12 +4353,13 @@ const handleActivePageCallback = async (ctx: Context) => {
   }
 };
 
-bot.callbackQuery(/^active_page:(\d+)$/, handleActivePageCallback);
+bot.callbackQuery(ACTIVE_PAGE_CALLBACK_PATTERN, handleActivePageCallback);
 export const __test_handleActivePageCallback = handleActivePageCallback;
 
 // Pagination callback for /public command
 const handlePublicPageCallback = async (ctx: Context) => {
   try {
+    // Stryker disable next-line OptionalChaining: a callback query that is routed here always has data
     const parsed = parsePublicPageCallbackData(ctx.callbackQuery?.data);
     if (!parsed) {
       await safeAnswerCallbackQuery(ctx, "Invalid page request.");
