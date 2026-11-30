@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync } from "node:fs";
+import { Bot } from "grammy";
+import { chmodSync, existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAddress, type Address } from "viem";
-import { gameCallback } from "../src/evm/bot";
+import { gameCallback, registerEvmBot } from "../src/evm/bot";
 import { EvmBotStore, type EvmAction } from "../src/evm/store";
 import {
   createEvmHarness,
@@ -10,6 +11,7 @@ import {
   recipient,
   tokenAddress,
   usdcAddress,
+  writeEvmConfig,
   type EvmHarness,
 } from "./helpers/evm-bot";
 
@@ -96,6 +98,19 @@ describe("registration", () => {
       (database) => chmodSync(join(dirname(database), "token"), 0o644),
       "EVM oracle API token",
     );
+  });
+
+  test("a failed registration closes its database", () => {
+    const { folder, config, database } = writeEvmConfig();
+    try {
+      chmodSync(join(folder, "token"), 0o644);
+      expect(() => registerEvmBot(new Bot("123:test"), config)).toThrow("EVM oracle API token");
+      // The store opened the database in WAL mode. Closing the last connection removes the WAL file.
+      expect(existsSync(database)).toBe(true);
+      expect(existsSync(`${database}-wal`)).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
 

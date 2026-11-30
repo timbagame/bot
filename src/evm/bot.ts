@@ -61,12 +61,19 @@ export function registerEvmBot(
     config.database,
     `${config.chainId}:${config.address.toLowerCase()}`,
   );
-  const service = new EvmBotService(
-    config,
-    loadWalletMnemonic(),
-    readProtectedSecretFile(config.oracleTokenFile, "EVM oracle API token"),
-    store,
-  );
+  let service: EvmBotService;
+  try {
+    service = new EvmBotService(
+      config,
+      loadWalletMnemonic(),
+      readProtectedSecretFile(config.oracleTokenFile, "EVM oracle API token"),
+      store,
+    );
+  } catch (error) {
+    // Close the database that the store opened, so a failed start leaves no open handle.
+    store.close();
+    throw error;
+  }
   // A failed lookup counts as not found.
   const findSolana = (token: string | undefined, chat: number) =>
     resolveSolana ? resolveSolana(token, chat).catch(() => undefined) : Promise.resolve(undefined);
