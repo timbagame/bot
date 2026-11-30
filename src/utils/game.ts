@@ -1590,22 +1590,20 @@ export class GameManager {
       let gameAccount = knownGameAccount;
       if (gameAccount === undefined) {
         const accountInterface = this.program.account.game as any;
-        const fetchNullable = accountInterface?.fetchNullable?.bind(accountInterface);
+        const fetchNullable = accountInterface.fetchNullable?.bind(accountInterface);
         gameAccount = fetchNullable
           ? await fetchNullable(gamePda)
           : await accountInterface.fetch(gamePda);
       }
 
-      if (!gameAccount) {
-        return false;
-      }
-
-      const participants = (gameAccount as any)?.participants;
-      if (!Array.isArray(participants) || participants.length === 0) return false;
+      // A missing account has no participants.
+      const participants = gameAccount?.participants;
+      if (!Array.isArray(participants)) return false;
 
       return participants.some((value: any) => {
         try {
           return new PublicKey(value).equals(playerPubkey);
+          // Stryker disable next-line BlockStatement: an empty catch returns undefined, which some() also reads as no match.
         } catch {
           return false;
         }
@@ -1626,6 +1624,7 @@ export class GameManager {
       const accountInterface = this.program.account.game as any;
       if (typeof accountInterface?.fetchNullable !== "function") return false;
       return (await accountInterface.fetchNullable(gamePda)) === null;
+      // Stryker disable next-line BlockStatement: the only caller reads the result as true or not, and undefined is not.
     } catch {
       return false;
     }
@@ -1685,7 +1684,7 @@ export class GameManager {
       joinedAt?: number;
     }>;
 
-    if (!Array.isArray(pendingParticipants) || pendingParticipants.length === 0) {
+    if (!Array.isArray(pendingParticipants)) {
       return;
     }
 
@@ -1702,6 +1701,7 @@ export class GameManager {
       if (!playerKeyStr) {
         playerKeyStr = this.gameDb.getPlayerPublicKey?.(telegramId) ?? null;
       }
+      // Stryker disable next-line ConditionalExpression,BlockStatement: new PublicKey(null) throws, and the catch below skips the participant the same way.
       if (!playerKeyStr) {
         continue;
       }
@@ -1748,11 +1748,12 @@ export class GameManager {
     unmatchedParticipants: string[];
   } {
     const rawParticipants = gameAccount.participants;
-    if (!Array.isArray(rawParticipants) || rawParticipants.length === 0) {
+    if (!Array.isArray(rawParticipants)) {
       return { recovered: [], unmatchedParticipants: [] };
     }
 
-    const onChainParticipants = new Set(
+    // An empty list falls through to the "nothing unmatched" return below.
+    const unmatchedParticipants = new Set<string>(
       rawParticipants.flatMap((participant: any) => {
         try {
           return [String(new PublicKey(participant).toBase58())];
@@ -1762,14 +1763,9 @@ export class GameManager {
       }),
     );
 
-    if (onChainParticipants.size === 0) {
-      return { recovered: [], unmatchedParticipants: [] };
-    }
-
-    const unmatchedParticipants = new Set(onChainParticipants);
-
     for (const telegramId of knownTelegramIds) {
       const publicKey = this.gameDb.getPlayerPublicKey(telegramId);
+      // Stryker disable next-line ConditionalExpression,BlockStatement: new PublicKey(null) throws, and the catch below skips the mapping the same way.
       if (!publicKey) {
         continue;
       }
@@ -1782,6 +1778,7 @@ export class GameManager {
     }
 
     const initialUnmatched = unmatchedParticipants.size;
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with nothing unmatched the loop below stops at once and the same empty result comes back; this return only skips loading every mapping.
     if (initialUnmatched === 0) {
       return { recovered: [], unmatchedParticipants: [] };
     }
@@ -1799,6 +1796,7 @@ export class GameManager {
       let identifier: string;
       try {
         identifier = new PublicKey(publicKey).toBase58();
+        // Stryker disable next-line BlockStatement: an unset identifier reads as "undefined", which no participant set holds, so the mapping is skipped the same way.
       } catch (_) {
         continue;
       }
@@ -1808,6 +1806,7 @@ export class GameManager {
         unmatchedParticipants.delete(String(identifier));
       }
 
+      // Stryker disable next-line ConditionalExpression,BlockStatement: the loop only stops early here; with nothing left to match, the other mappings change nothing. The "true" variant is caught by the two-mapping test, but a disable cannot split the mutator.
       if (unmatchedParticipants.size === 0) {
         break;
       }
@@ -1834,13 +1833,15 @@ export class GameManager {
       }
     }
 
+    // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: the block holds only a debug trace, which prints only with TIMBA_DEBUG=true.
     if (recovered.length > 0) {
       debugLog(
         `🔄 Recovered ${recovered.length} participant(s) for ${gamePda.toBase58()} from on-chain data`,
       );
     }
 
-    if (unmatchedParticipants.size > 0 && initialUnmatched === unmatchedParticipants.size) {
+    // initialUnmatched is above 0 here, so an equal size means some are still unmatched.
+    if (initialUnmatched === unmatchedParticipants.size) {
       console.warn(`⚠️ Unable to match any on-chain participants for ${gamePda.toBase58()}`);
     } else if (unmatchedParticipants.size > 0) {
       console.warn(
