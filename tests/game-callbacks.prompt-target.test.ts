@@ -44,11 +44,19 @@ afterEach(() => {
 type HandlerOptions = {
   tokenBalance?: () => Promise<number>;
   policyMinimum?: number;
+  // A sender id that the setup module reads, whatever ctx.from holds.
+  setupSenderId?: string;
 };
 
 type InvokeOptions = {
   // Leave out ctx.chat, as for a callback that Telegram sends without a chat.
   withoutChat?: boolean;
+  // Leave out the callback message, as for a callback on an inline message.
+  withoutMessage?: boolean;
+  // Leave out ctx.from.
+  withoutSender?: boolean;
+  // Runs while the edit of the callback message is in flight.
+  onEdit?: () => void;
   replyResult?: () => Promise<unknown>;
 };
 
@@ -85,8 +93,12 @@ function makeHandlers(options: HandlerOptions = {}) {
     upsertGameSetupSession,
     clearGameSetupSession,
     safeAnswerCallbackQuery,
-    getTelegramId,
-    getTelegramIdString,
+    getTelegramId:
+      options.setupSenderId === undefined
+        ? getTelegramId
+        : () => BigInt(options.setupSenderId ?? "0"),
+    getTelegramIdString:
+      options.setupSenderId === undefined ? getTelegramIdString : () => options.setupSenderId,
   });
   const callbacks = createGameCallbacksModule({
     bot,
@@ -118,6 +130,7 @@ function makeHandlers(options: HandlerOptions = {}) {
       extra.replyResult ? extra.replyResult() : { message_id: SENT, chat: { id: CHAT } },
     );
     const editMessageText = mock(async (_text: string, _options?: unknown) => {
+      extra.onEdit?.();
       if (useReply) throw new Error("fixture edit unavailable");
       return true;
     });
@@ -126,13 +139,13 @@ function makeHandlers(options: HandlerOptions = {}) {
         typeof pattern === "string" ? (pattern === data ? [data] : null) : data.match(pattern);
       if (!match) continue;
       const ctx = {
-        from: { id: Number(CREATOR) },
+        ...(extra.withoutSender ? {} : { from: { id: Number(CREATOR) } }),
         ...(extra.withoutChat ? {} : { chat: { id: CHAT, type: "supergroup" } }),
         match,
         callbackQuery: {
           id: "fixture-callback",
           data,
-          message: { message_id: OLD, chat: { id: CHAT } },
+          ...(extra.withoutMessage ? {} : { message: { message_id: OLD, chat: { id: CHAT } } }),
         },
         answerCallbackQuery,
         reply,
@@ -241,7 +254,10 @@ test("keeps the existing custom players card and its precise text when it can be
   expect(editMessageText.mock.calls).toEqual([
     [
       "👥 <b>Type Custom Players - Coinflip</b>\n\nAmount: <b>2 TKN</b>\n\nPlease type the number of players for this game.\n\nRange: 2-20 players",
-      expect.objectContaining({ parse_mode: "HTML" }),
+      expect.objectContaining({
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard().text("❌ Cancel", `cancel_game_setup_${CREATOR}`).row(),
+      }),
     ],
   ]);
   expect(getGameSetupSession(oldKey)).toMatchObject({
@@ -456,6 +472,48 @@ describe("custom amount prompt", () => {
     });
   });
 
+  test("a callback without a message stores the prompt under the sent reply", async () => {
+    const { invoke } = makeHandlers();
+    const { answerCallbackQuery, editMessageText } = await invoke(amountData, false, {
+      withoutMessage: true,
+    });
+    expect(editMessageText).not.toHaveBeenCalled();
+    expect(answerCallbackQuery.mock.calls).toEqual([["Type your amount..."]]);
+    expect(getGameSetupSession(sentKey)).toMatchObject({
+      waitingFor: "amount_input",
+      chatId: CHAT,
+      messageId: SENT,
+    });
+  });
+
+  test("a callback without a chat stores an edited prompt under the message chat", async () => {
+    const { invoke } = makeHandlers();
+    await invoke(amountData, false, { withoutChat: true });
+    expect(getGameSetupSession(`0_${OLD}`)).toBeUndefined();
+    expect(getGameSetupSession(oldKey)).toMatchObject({
+      waitingFor: "amount_input",
+      chatId: CHAT,
+      messageId: OLD,
+    });
+  });
+
+  test("a prompt whose sender id is missing names the prompt in the logged error", async () => {
+    seedSession();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    spies.push(error);
+    const { invoke } = makeHandlers({ setupSenderId: CREATOR });
+    const { answerCallbackQuery } = await invoke(amountData, false, { withoutSender: true });
+    expect(error.mock.calls).toEqual([
+      [
+        "Error in creator-protected custom_amount callback:",
+        expect.objectContaining({
+          message: "Missing Telegram user id for type amount prompt",
+        }),
+      ],
+    ]);
+    expect(answerCallbackQuery.mock.calls).toEqual([["❌ Error setting up text input"]]);
+  });
+
   test("a reply in another chat stores the prompt under that chat", async () => {
     seedSession();
     const { invoke } = makeHandlers();
@@ -486,6 +544,24 @@ describe("custom amount prompt", () => {
       ["Error in creator-protected custom_amount callback:", failure],
     ]);
     expect(answerCallbackQuery.mock.calls).toEqual([["❌ Error setting up text input"]]);
+  });
+});
+
+describe("back to amounts", () => {
+  test("uses the stored balance and minimum for the amount keyboard", async () => {
+    seedSession();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    spies.push(error);
+    const { invoke } = makeHandlers();
+    const { editMessageText } = await invoke(`back_to_amounts_coinflip_${CREATOR}`, false);
+    expect(error.mock.calls).toEqual([]);
+    expect(editMessageText.mock.calls[0]?.[1]).toMatchObject({
+      reply_markup: createAmountSelectionKeyboard("coinflip", 10, CREATOR, 1, {
+        decimals: 6,
+        tokenPriceUSD: undefined,
+      }),
+    });
+    expect(getGameSetupSession(oldKey)).toBeUndefined();
   });
 });
 
