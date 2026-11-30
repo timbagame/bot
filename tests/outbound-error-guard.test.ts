@@ -21,6 +21,36 @@ describe("outbound Telegram error guard", () => {
     expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
   });
 
+  test.each([
+    ["first-line stack frame", "at   processReceipt"],
+    ["indented stack frame", "No confirmation\n    at async   processReceipt"],
+    ["cause header spacing", "Caused by   : no confirmation"],
+    ["compiled JavaScript location", "/workspace/generated/bot.cjs:44"],
+    ["plain Python location", "/workspace/tasks/run.py:28"],
+    ["nested TSX location", "/workspace/src/menus/wallet.tsx:309:2"],
+    ["Undici failure code", "UND_ERR_CONNECT_TIMEOUT"],
+    ["HTTP major version", "HTTP/2 503"],
+    ["HTTP minor version", "HTTP/1.1 503"],
+    ["HTTP status spacing", "HTTP   status   503"],
+    ["expanded status code", "status   code was   503"],
+    ["response context", "Unexpected upstream response"],
+    ["swap service context", "Failed while contacting Jupiter"],
+  ] as const)("replaces a standalone %s at the outbound boundary", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test.each([
+    ["empty text", ""],
+    ["whitespace-only text", " \n\t "],
+    ["normal channel count", "Status: waiting for 601 players"],
+    ["normal documentation link", "Read https://example.invalid/help/faq"],
+    ["normal JSON array", '  [{"title":"Round 2"}]  '],
+    ["plain heading", "Next steps before the request concludes"],
+    ["friendly non-JSON notice", "[Summary: prizes arrive after confirmation]"],
+  ] as const)("does not replace %s", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(text);
+  });
+
   test("continues searching for a diagnostic after null and primitive values", () => {
     const text = JSON.stringify([null, false, 2, "plain", { outer: { statusText: "Busy" } }]);
     expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
