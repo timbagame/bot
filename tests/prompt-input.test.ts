@@ -63,7 +63,10 @@ describe("AmountInputError", () => {
     expect(refused(() => parseDecimalAmount("0.0000000001", 9))).toBeInstanceOf(AmountInputError);
     expect(refused(() => parseDecimalAmount("0", 9))).toBeInstanceOf(AmountInputError);
     expect(refused(() => parseDecimalAmount("1e2", 9))).toBeInstanceOf(AmountInputError);
-    expect(refused(() => parseTradeAmountInput("150%"))).toBeInstanceOf(AmountInputError);
+    const percentage = refused(() => parseTradeAmountInput("150%"));
+    expect(percentage).toBeInstanceOf(AmountInputError);
+    expect((percentage as AmountInputError).name).toBe("AmountInputError");
+    expect((percentage as AmountInputError).reason).toBe("amount");
     expect(refused(() => parseTradeAmountInput(" "))).toBeInstanceOf(AmountInputError);
   });
 
