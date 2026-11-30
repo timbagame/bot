@@ -75,7 +75,7 @@ describe("createAssociatedTokenAccountInstruction", () => {
     expect(ix.keys.slice(0, 4).map((k) => k.pubkey.toBase58())).toEqual(
       [payer, ata, owner, mint].map((k) => k.toBase58()),
     );
-    expect(ix.keys[4]?.pubkey.toBase58()).toBe("11111111111111111111111111111111");
+    expect(ix.keys[4]?.pubkey.equals(new PublicKey("11111111111111111111111111111111"))).toBe(true);
     expect(ix.keys[5]?.pubkey.equals(expectedProgram)).toBe(true);
   });
 });
