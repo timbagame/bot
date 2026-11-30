@@ -430,6 +430,48 @@ test("publisher skips chats whose alerts were disabled after being listed", asyn
   expect(sent).toEqual([]);
 });
 
+test("publisher skips a listed chat whose alert settings are gone", async () => {
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-13, { enabled: true });
+  const enabledSnapshot = chatDb.getEnabledChatBuyAlerts();
+
+  const sent: number[] = [];
+  const publisher = createBuyAlertPublisher({
+    chatDb: {
+      getEnabledChatBuyAlerts: () => enabledSnapshot,
+      // The chat was removed after the list was read.
+      getChatBuyAlerts: () => null,
+    },
+    tokenManager,
+    sendHtml: async (chatId) => {
+      sent.push(chatId);
+    },
+    fetchPairStats: async () => null,
+  });
+
+  expect(await publisher.publish(event({ signature: "removed-race" }))).toEqual({
+    posted: 0,
+    skipped: [],
+  });
+  expect(sent).toEqual([]);
+});
+
+test("a buy that rounds to exactly the lamport minimum is posted", async () => {
+  const chatDb = ChatDatabase.getInstance();
+  chatDb.upsertChatBuyAlerts(-1, { enabled: true, min_sol_lamports: 100_000_000 });
+  const publisher = createBuyAlertPublisher({
+    chatDb,
+    tokenManager,
+    fetchPairStats: async () => null,
+    sendHtml: async () => {},
+  });
+  // 0.1 SOL is 100_000_000 lamports, and adding 1e-9 does not change that double.
+  expect(await publisher.publish(event({ signature: "exact-tenth", solAmount: 0.1 }))).toEqual({
+    posted: 1,
+    skipped: [],
+  });
+});
+
 test("allows the exact lamport minimum but rejects missing and non-finite SOL sizes", async () => {
   const chatDb = ChatDatabase.getInstance();
   chatDb.upsertChatBuyAlerts(-1, { enabled: true, min_sol_lamports: 1 });
