@@ -1,7 +1,7 @@
 import { registerLightningDeposits } from "./handlers/lightning";
 import { resolveChatDefaultPlayers } from "./utils/chat-settings";
 import { resolveAdvancedOptions } from "./utils/game-settings";
-import { mapWithConcurrency } from "./utils/concurrency";
+import { inBatches, mapWithConcurrency } from "./utils/concurrency";
 import { registerEvmBot } from "./evm/bot";
 import { CHALLENGE_JOIN_LABEL } from "./utils/game-challenge";
 import {
@@ -2289,8 +2289,8 @@ const processGameCompletion = async (
                   ? gameData.game_type === "giveaway"
                     ? gameData.amount
                     : gameData.amount * participantCount
-                  : null;
-        if (typeof prizePot === "number" && prizePot > 0) {
+                  : 0;
+        if (prizePot > 0) {
           const prizeInfo = await gameManager.getPrizeDisplay(
             gameAddress,
             prizePot,
@@ -2838,48 +2838,29 @@ const fetchCompletionDetailsFromHistory = async (
     const signatures = await connection.getSignaturesForAddress(gamePda, {
       limit: COMPLETION_SIGNATURE_LOOKBACK,
     });
-
-    if (!signatures.length) {
-      return null;
-    }
-
     const parser = completionEventParserFactory();
-    const concurrency = 4;
 
-    for (let index = 0; index < signatures.length; index += concurrency) {
-      const window = signatures.slice(index, index + concurrency);
+    // Read 4 transactions at a time, and stop at the first batch with the completion.
+    for (const batch of inBatches(signatures, 4)) {
       const transactions = await Promise.all(
-        window.map(({ signature }) =>
-          signature
-            ? connection.getTransaction(signature, {
-                commitment: "confirmed",
-                maxSupportedTransactionVersion: 0,
-              })
-            : Promise.resolve(null),
-        ),
+        batch.map(async ({ signature }) => {
+          if (!signature) return null;
+          const transaction = await connection.getTransaction(signature, {
+            commitment: "confirmed",
+            maxSupportedTransactionVersion: 0,
+          });
+          return transaction?.meta ? { signature, meta: transaction.meta } : null;
+        }),
       );
 
-      for (let txIndex = 0; txIndex < window.length; txIndex += 1) {
-        const entry = window[txIndex];
-        const signature = entry?.signature;
-        const transaction = transactions[txIndex];
-        if (!entry || !signature || !transaction) {
-          continue;
-        }
-
-        const parsed = parseCompletionEventFromLogs(
-          transaction.meta?.logMessages ?? null,
-          parser,
-          gameAddress,
-        );
-
+      for (const found of transactions) {
+        if (!found) continue;
+        const parsed = parseCompletionEventFromLogs(found.meta.logMessages, parser, gameAddress);
         if (parsed) {
           return {
             ...parsed,
-            signature,
-            ...(transaction.meta?.fee === undefined
-              ? {}
-              : { networkFeeLamports: Number(transaction.meta.fee) }),
+            signature: found.signature,
+            ...(found.meta.fee === undefined ? {} : { networkFeeLamports: Number(found.meta.fee) }),
           };
         }
       }

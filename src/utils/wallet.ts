@@ -1,3 +1,4 @@
+import { inBatches } from "./concurrency";
 import {
   backgroundRpc,
   foregroundRpc,
@@ -226,12 +227,6 @@ const hasRealTicker = (token: KnownTokenDefinition | undefined, mint: string): b
   return !ticker.startsWith("TOKEN_");
 };
 const TOKEN_METADATA_LOOKUP_TIMEOUT_MS = 5_000;
-
-function* walletBatches<T>(items: T[], size: number): Generator<T[]> {
-  for (const offset of items.keys()) {
-    if (offset % size === 0) yield items.slice(offset, offset + size);
-  }
-}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1271,7 +1266,7 @@ export class WalletManager {
     }
 
     const CHUNK_SIZE = 100;
-    for (const chunk of walletBatches(ataEntries, CHUNK_SIZE)) {
+    for (const chunk of inBatches(ataEntries, CHUNK_SIZE)) {
       const infos = await this.connection.getMultipleAccountsInfo(
         chunk.map((item) => item.address),
       );
@@ -1445,7 +1440,7 @@ export class WalletManager {
 
     const prefetch = async (mints: Iterable<string>) => {
       const uniqueMints = Array.from(new Set(mints)).slice(0, 64);
-      for (const batch of walletBatches(uniqueMints, 8)) {
+      for (const batch of inBatches(uniqueMints, 8)) {
         await Promise.all(batch.map((mint) => load(mint)));
       }
     };
