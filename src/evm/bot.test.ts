@@ -756,6 +756,7 @@ describe("EVM game commands", () => {
 
   test.each([
     ["unknown token", "/egiveaway 1 TKN"],
+    ["unknown token with a USD amount", "/egiveaway $1 TKN"],
     ["too many players", "/egiveaway 1 TEST 101"],
   ] as const)("gives the giveaway usage and creates nothing for %s", async (_case, text) => {
     await h.text(text);
