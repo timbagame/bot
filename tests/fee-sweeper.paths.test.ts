@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "#token";
+import { TokenPolicySchema } from "@timbagame/protocol/oracle";
 import {
   __test_processTokenFee,
   __test_resolveFeeSweepTokens,
@@ -10,9 +11,11 @@ import {
   __test_sweepTokensToSol,
   __test_unwrapWsolBalance,
   sweepFees,
+  type FeeSweepOptions,
 } from "../src/services/fee-sweeper";
 import { WSOL_MINT } from "../src/utils/constants";
 import { contractCapabilities } from "../src/utils/contract-idl";
+import { OracleClient } from "../src/utils/oracle";
 import { getSupportedTokens } from "../src/utils/token-registry";
 import { TransactionHistory, type FinanceEventRecord } from "../src/utils/transaction-history";
 
@@ -60,6 +63,42 @@ describe("fee token resolution", () => {
     expect(tokens).toEqual(getSupportedTokens());
     if (contractCapabilities.oracleTokenPolicy) {
       expect(logged(errorSpy, "Failed to load dynamic token policies")).toBe(true);
+    }
+  });
+
+  test("uses the wallet's default Oracle client only on contracts with token policies", async () => {
+    const mint = (await Keypair.generate()).publicKey.toBase58();
+    const getTokenMetadata = mock(async (_mint: string) => ({ symbol: "  NEW  ", decimals: 6 }));
+    const wallet = { getTokenMetadata } as unknown as Parameters<
+      typeof __test_resolveFeeSweepTokens
+    >[0];
+    const getTokenPolicies = mock(async () => [
+      TokenPolicySchema.parse({
+        mint,
+        enabled: true,
+        revision: 1,
+        minimumAmountRaw: "1",
+        acceptedMinimumAmountRaw: "1",
+        effectiveAt: "2026-09-03T00:00:00.000Z",
+      }),
+    ]);
+    const oracle = spyOn(OracleClient, "getInstance").mockReturnValue({
+      getTokenPolicies,
+    } as unknown as OracleClient);
+    try {
+      const tokens = await __test_resolveFeeSweepTokens(wallet);
+      if (contractCapabilities.oracleTokenPolicy) {
+        expect(oracle.mock.calls).toEqual([[wallet]]);
+        expect(getTokenPolicies.mock.calls).toEqual([[]]);
+        expect(getTokenMetadata.mock.calls).toEqual([[mint]]);
+        expect(tokens).toEqual([...getSupportedTokens(), { mint, ticker: "NEW" }]);
+      } else {
+        expect(oracle).not.toHaveBeenCalled();
+        expect(getTokenMetadata).not.toHaveBeenCalled();
+        expect(tokens).toEqual(getSupportedTokens());
+      }
+    } finally {
+      oracle.mockRestore();
     }
   });
 });
@@ -597,6 +636,47 @@ describe("sweepFees orchestration", () => {
     });
 
     expect(result.tokenWithdrawals).toBe(contractCapabilities.gameTokenAccount ? 1 : 0);
+  });
+
+  test("legacy game fee sweeping counts only successful withdrawals and continues after an error", async () => {
+    const admin = await Keypair.generate();
+    const wallet = {
+      getOperatorKeypair: async () => admin,
+      formatSolBalance: String,
+    } as unknown as NonNullable<FeeSweepOptions["walletManager"]>;
+    const tokenConfigs = [
+      { mint: "one", ticker: "ONE" },
+      { mint: "bad", ticker: "BAD" },
+      { mint: "empty", ticker: "EMPTY" },
+      { mint: "two", ticker: "TWO" },
+    ];
+    const visited: string[] = [];
+    const failure = new Error("withdraw failed");
+    const result = await sweepFees({
+      walletManager: wallet,
+      tokenConfigs,
+      referralAccount: "referral",
+      enableSwapToSol: false,
+      contextFactory: context(),
+      tokenFeeProcessor: async (_program, _connection, actualWallet, payer, _operator, token) => {
+        expect(actualWallet).toBe(wallet);
+        expect(payer).toBe(admin);
+        visited.push(token.ticker);
+        if (token.ticker === "BAD") throw failure;
+        return token.ticker !== "EMPTY";
+      },
+      referralSweeper: async () => 3,
+    });
+
+    if (contractCapabilities.gameTokenAccount) {
+      expect(visited).toEqual(["ONE", "BAD", "EMPTY", "TWO"]);
+      expect(result).toEqual({ tokenWithdrawals: 2, referralClaims: 3 });
+      expect(errorSpy.mock.calls).toEqual([["❌ Failed withdrawing BAD:", failure]]);
+    } else {
+      expect(visited).toEqual([]);
+      expect(result).toEqual({ tokenWithdrawals: 0, referralClaims: 3 });
+      expect(errorSpy.mock.calls).toEqual([]);
+    }
   });
 
   test("builds the default swap manager for token sweeps", async () => {
