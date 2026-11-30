@@ -115,6 +115,32 @@ describe("Stryker debug trace ignorer", () => {
     );
   });
 
+  // The CallExpression mutator removes a whole call statement, so the ignorer also sees the statement.
+  const debugStatement = (args: Node[]) =>
+    fake<IgnorerPath>({
+      node: { type: "ExpressionStatement", expression: callOf(id("debugLog"), args) },
+    });
+  test("ignores the statement that holds a debug trace of text", () => {
+    expect(debugTraceIgnorer.shouldIgnore(debugStatement([plus(str("a"), id("x"))]))).toBe(
+      "Debug trace text. It prints only with TIMBA_DEBUG=true, and every argument is text or a plain value.",
+    );
+  });
+  test.each([
+    ["a debug trace with a call argument", debugStatement([callOf(id("take"), [id("id")])])],
+    [
+      "another call",
+      fake<IgnorerPath>({
+        node: { type: "ExpressionStatement", expression: callOf(id("notifyPlayer"), [str("a")]) },
+      }),
+    ],
+    [
+      "a statement that is not a call",
+      fake<IgnorerPath>({ node: { type: "ExpressionStatement", expression: id("debugLog") } }),
+    ],
+  ])("keeps mutants in a statement with %s", (_name, path) => {
+    expect(debugTraceIgnorer.shouldIgnore(path)).toBeUndefined();
+  });
+
   test.each([
     ["a call with an argument", [str("a"), callOf(member(id("cache"), "take"), [id("id")])]],
     ["another method in a template", [tpl([callOf(member(id("wallet"), "format"))])]],
