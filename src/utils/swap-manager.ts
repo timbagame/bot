@@ -354,6 +354,7 @@ export class SwapManager {
         feeMint: WSOL_MINT,
         feeBps: Math.max(
           MIN_JUPITER_SWAP_FEE_BPS,
+          // Stryker disable next-line OptionalChaining: canUseAtomicBuildFallback above requires quote.integrator, which is request.integrator, so it is set here.
           request.integrator?.referralFee ?? MIN_JUPITER_SWAP_FEE_BPS,
         ),
         referralApplied: true,
@@ -529,7 +530,7 @@ export class SwapManager {
     } = options;
 
     const ref = getReferralConfig();
-    if (!ref?.referralAccount || !this.wallet.getOperatorKeypair) {
+    if (!ref.referralAccount || !this.wallet.getOperatorKeypair) {
       return null;
     }
 
@@ -726,7 +727,7 @@ export class SwapManager {
       );
 
       const outputLamports = BigInt(
-        swapQuote.providerQuote?.outAmount ?? swapQuote.outputAmount ?? "0",
+        swapQuote.providerQuote?.outAmount ?? swapQuote.outputAmount ?? 0,
       );
       if (outputLamports < BigInt(targetLamportsOut)) {
         return {
@@ -923,17 +924,11 @@ export class SwapManager {
       operatorKeypair: sponsorshipLamports > 0 ? operatorKeypair : undefined,
     });
 
-    const formattedUnwrap = formatAmount(BigInt(unwrapResult.amountLamports), SOL_DECIMALS, {
-      maxFractionDigits: SOL_DECIMALS,
-      trim: true,
-    });
+    // formatAmount defaults to every decimal place with trailing zeros trimmed.
+    const formattedUnwrap = formatAmount(BigInt(unwrapResult.amountLamports), SOL_DECIMALS);
     const formattedRemaining = formatAmount(
       BigInt(Math.max(unwrapResult.remainingLamports, 0)),
       SOL_DECIMALS,
-      {
-        maxFractionDigits: SOL_DECIMALS,
-        trim: true,
-      },
     );
 
     console.log(
@@ -947,7 +942,7 @@ export class SwapManager {
   }
 
   async executeWrapSwap(request: SwapRequest, quote: SwapQuote): Promise<string> {
-    const lamports = BigInt(quote.inputAmountRaw ?? quote.inputAmount ?? "0");
+    const lamports = BigInt(quote.inputAmountRaw ?? quote.inputAmount ?? 0);
     if (lamports <= 0) {
       throw new Error("Wrap amount must be greater than zero.");
     }
@@ -969,7 +964,7 @@ export class SwapManager {
     quote: SwapQuote,
     adminTopUpLamports: bigint = 0n,
   ): Promise<string> {
-    const lamports = BigInt(quote.inputAmountRaw ?? quote.inputAmount ?? "0");
+    const lamports = BigInt(quote.inputAmountRaw ?? quote.inputAmount ?? 0);
     if (lamports <= 0) {
       throw new Error("Unwrap amount must be greater than zero.");
     }
@@ -1089,6 +1084,7 @@ export class SwapManager {
         this.canUseAtomicBuildFallback(request, quote)
       ) {
         const operatorKeypair = await this.wallet.getOperatorKeypair();
+        // Stryker disable next-line OptionalChaining: canUseAtomicBuildFallback requires quote.integrator with payerKind "admin", and integrator is quote.integrator.
         if (integrator?.payer === operatorKeypair.publicKey.toBase58()) {
           throw new Error("The sponsored route changed. Request a new quote before confirming.", {
             cause: error,
@@ -1110,11 +1106,11 @@ export class SwapManager {
     const requiredFeeBps = integrator
       ? Math.max(MIN_JUPITER_SWAP_FEE_BPS, integrator.referralFee)
       : 0;
-    const requiredReferralApplied =
-      !integrator || (typeof appliedFeeBps === "number" && appliedFeeBps >= requiredFeeBps);
+    const appliedFeeCoversRequired =
+      typeof appliedFeeBps === "number" && appliedFeeBps >= requiredFeeBps;
+    const requiredReferralApplied = !integrator || appliedFeeCoversRequired;
     quote.executionReferralApplied =
-      swapResponse.order?.referralApplied === true ||
-      (typeof appliedFeeBps === "number" && appliedFeeBps >= requiredFeeBps);
+      swapResponse.order?.referralApplied === true || appliedFeeCoversRequired;
     const transactionFeePayer =
       integrator?.payerKind === "admin"
         ? this.getSerializedTransactionFeePayer(swapResponse.swapTransaction)
@@ -1122,6 +1118,7 @@ export class SwapManager {
     const adminPayerApplied =
       integrator?.payerKind === "admin" &&
       requiredReferralApplied &&
+      // Stryker disable next-line OptionalChaining: for an admin integrator, requiredReferralApplied is true only when appliedFeeBps is a number, which needs swapResponse.order.
       swapResponse.order?.integratorFallback !== true &&
       transactionFeePayer === integrator.payer;
 
@@ -1186,7 +1183,7 @@ export class SwapManager {
         swapResponse.swapTransaction,
         swapResponse.requestId,
         signers,
-        adminPayerApplied ? integrator?.payer : undefined,
+        adminPayerApplied ? integrator.payer : undefined,
       );
       console.log(`✅ JIT swap: Jupiter transaction executed, signature=${sig}`);
       return sig;
@@ -1235,10 +1232,7 @@ export class SwapManager {
     inputTicker: string,
     outputTicker: string,
   ): string {
-    const slippageBps =
-      typeof quote.slippage === "number" && Number.isFinite(quote.slippage)
-        ? Math.round(quote.slippage * 100)
-        : 0;
+    const slippageBps = Number.isFinite(quote.slippage) ? Math.round(quote.slippage * 100) : 0;
 
     return this.jupiterClient.formatQuoteForDisplay(
       {
@@ -1307,7 +1301,7 @@ export class SwapManager {
     userKeypair: Keypair,
     inputMint: string,
     outputMint: string,
-    createdAccounts: PublicKey[] = [],
+    createdAccounts: PublicKey[],
   ): Promise<TransactionInstruction[]> {
     const instructions: TransactionInstruction[] = [];
 
@@ -1487,11 +1481,8 @@ export class SwapManager {
     }
   }
 
-  private tryParsePublicKey(value: string | undefined): PublicKey | null {
-    if (!value) {
-      return null;
-    }
-
+  private tryParsePublicKey(value: string): PublicKey | null {
+    // The constructor rejects an empty or invalid address.
     try {
       return new PublicKey(value);
     } catch {
@@ -1717,8 +1708,9 @@ export class SwapManager {
       }).compileToV0Message(lookupTables);
 
     const feeResponse = await this.connection.getFeeForMessage(buildFinalMessage(0), "confirmed");
-    const networkFeeLamports = feeResponse.value === null ? null : Number(feeResponse.value);
-    if (!Number.isSafeInteger(networkFeeLamports) || networkFeeLamports === null) {
+    // A missing fee becomes NaN, which fails the safe-integer check below.
+    const networkFeeLamports = Number(feeResponse.value ?? Number.NaN);
+    if (!Number.isSafeInteger(networkFeeLamports)) {
       throw new Error("Unable to estimate the Jupiter build transaction fee.");
     }
 
@@ -1780,6 +1772,7 @@ export class SwapManager {
       operatorKeypair,
       preparedBuild,
     });
+    // Stryker disable next-line OptionalChaining: buildPreparedJupiterMessage sets payerKey, so the compiled message always has a first static key.
     if (finalMessage.staticAccountKeys[0]?.toBase58() !== operatorKeypair.publicKey.toBase58()) {
       throw new Error("Prepared Jupiter build does not use the operator as fee payer.");
     }
