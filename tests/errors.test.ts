@@ -143,6 +143,14 @@ test("parseTransactionError handles transaction timeout without signature", asyn
   expect(message).not.toContain("/checktx");
 });
 
+test("parseTransactionError reads an Error's message, not its name", async () => {
+  const error = new Error("quote request rejected");
+  error.name = "SlippageGuardError";
+  const message = await parseTransactionError(error);
+  expect(message).toContain("Something went wrong");
+  expect(message).not.toContain("slippage");
+});
+
 test("parseTransactionError handles Jupiter no route errors", async () => {
   const error = new Error("Jupiter error: no route found");
   const message = await parseTransactionError(error);
