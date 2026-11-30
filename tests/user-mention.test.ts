@@ -5,6 +5,7 @@ import {
   findNamedUsers,
   replaceCommandWord,
   resolveNamedUser,
+  type NamedIdentity,
   type NamedUser,
 } from "../src/utils/user-mention";
 
@@ -563,7 +564,7 @@ describe("findNamedUsers", () => {
     );
   });
 });
-const named = (overrides: Partial<NamedUser> = {}): NamedUser => ({
+const named = (overrides: NamedIdentity | { username?: string } = {}): NamedUser => ({
   user: null,
   username: "@rival",
   label: "@rival",
@@ -794,7 +795,12 @@ describe("resolveNamedUser", () => {
     });
     const user = { id: 5150, is_bot: false, first_name: "Rival" };
     expect(
-      await resolveNamedUser(context(error).ctx, named({ user }), SENDER, directory()),
+      await resolveNamedUser(
+        context(error).ctx,
+        named({ user, username: "@rival" }),
+        SENDER,
+        directory(),
+      ),
     ).toMatchObject({
       kind: "user",
       telegramId: 5150n,

@@ -2,12 +2,26 @@ import type { Context } from "grammy";
 import type { Message, User } from "grammy/types";
 import { escapeHtml } from "./format-amount";
 
+/**
+ * Who a name points at. Someone picked from the mention list comes with their
+ * user; anyone else is named by the @username marked or typed, so they always
+ * have one.
+ */
+export type NamedIdentity =
+  | {
+      /** Sent by Telegram when they were picked from the mention list. */
+      user: User;
+      /** The picked user's @username, or the marked one. */
+      username: string | null;
+    }
+  | {
+      user: null;
+      /** The @username marked or typed; it is looked up. */
+      username: string;
+    };
+
 /** Someone a command names instead of replying to one of their messages. */
-export type NamedUser = {
-  /** Sent by Telegram when they were picked from the mention list. */
-  user: User | null;
-  /** The picked user's @username, else the one marked or typed; looked up when no one was picked. */
-  username: string | null;
+export type NamedUser = NamedIdentity & {
   /** The mention's text, or the picked user's first name. */
   label: string | null;
   /** The command's words without the ones that name them. */
@@ -81,7 +95,7 @@ const entityText = (entity: LooseEntity, text: string): string | null =>
     : null;
 
 /** Someone a command names, without the command's words. */
-type NamedPerson = Pick<NamedUser, "user" | "username" | "label">;
+type NamedPerson = NamedIdentity & { label: string | null };
 
 /** Who a mention entity names, or null for any other entity. */
 const entityPerson = (entity: LooseEntity, text: string): NamedPerson | null => {
@@ -267,7 +281,7 @@ export const findNamedUsers = (
  */
 export const resolveNamedUser = async (
   ctx: Context,
-  named: Pick<NamedUser, "user" | "username">,
+  named: NamedIdentity,
   senderId: bigint,
   directory: UsernameDirectory,
 ): Promise<MentionedUser> => {
@@ -275,8 +289,7 @@ export const resolveNamedUser = async (
   if (named.user) {
     resolvedId = String(named.user.id);
   } else {
-    // Whoever is named without a picked user always has a username.
-    const username = named.username!;
+    const username = named.username;
     let found: string | null | undefined;
     try {
       found = directory.findTelegramIdByUsername(username);
