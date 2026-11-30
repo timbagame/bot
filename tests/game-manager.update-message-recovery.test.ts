@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Api, Context } from "grammy";
 import { PublicKey } from "#solana";
 import {
   makeDbStub,
@@ -11,6 +12,8 @@ import { GameManager } from "../src/utils/game";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { CHAT_MEDIA_DISABLED_SENTINEL } from "../src/utils/constants";
 import { resetTestDatabase } from "./helpers/database";
+import { fake } from "./helpers/fakes";
+import type { GameMessage } from "../src/types";
 
 // Each Telegram method answers from its own script, one entry per call.
 // An entry made with fail() throws; any other entry is returned. When a
@@ -34,44 +37,60 @@ const ORIGINAL = 46;
 const REPLACEMENT = 777;
 const EMPTY_KEYBOARD = { reply_markup: { inline_keyboard: [] } };
 
+// The fields of a Telegram options or media object that these tests read.
+type Payload = {
+  caption?: string;
+  parse_mode?: string;
+  type?: string;
+  media?: string;
+  reply_markup?: { inline_keyboard: unknown[] };
+};
+const isPayload = (value: unknown): value is Payload => typeof value === "object" && value !== null;
+
 function scriptedCtx(script: Partial<Record<Method, unknown[]>> = {}) {
-  const calls: any[][] = [];
-  const answer = async (method: Method, args: any[], fallback: unknown) => {
+  const calls: [Method, ...unknown[]][] = [];
+  const answer = async (method: Method, args: unknown[], fallback: unknown) => {
     calls.push([method, ...args]);
     const queue = script[method];
     const entry = queue && queue.length > 0 ? queue.shift() : fallback;
     if (isFailure(entry)) throw entry.fail;
     return entry;
   };
-  const sent = (chatId: number) => ({ message_id: REPLACEMENT, chat: { id: chatId } });
-  const ctx: any = {
+  const sent = (chatId: unknown) => ({ message_id: REPLACEMENT, chat: { id: chatId } });
+  const ctx = fake<Context>({
     chat: { id: CHAT, type: "supergroup" },
-    api: {
+    api: fake<Api>({
       getChatMember: async (_chat: number, id: number) => ({
         user: { username: `user${id}` },
         status: "member",
       }),
-      editMessageCaption: (...args: any[]) => answer("caption", args, { message_id: ORIGINAL }),
-      editMessageMedia: (...args: any[]) => answer("media", args, { message_id: ORIGINAL }),
-      editMessageText: (...args: any[]) => answer("text", args, { message_id: ORIGINAL }),
-      editMessageReplyMarkup: (...args: any[]) => answer("retire", args, true),
-      deleteMessage: (...args: any[]) => answer("delete", args, true),
-      sendMessage: (...args: any[]) => answer("send", args, sent(args[0])),
-      sendVideo: (...args: any[]) => answer("video", args, sent(args[0])),
-    },
-  };
-  const call = (index: number): any[] => {
+      editMessageCaption: (...args: unknown[]) => answer("caption", args, { message_id: ORIGINAL }),
+      editMessageMedia: (...args: unknown[]) => answer("media", args, { message_id: ORIGINAL }),
+      editMessageText: (...args: unknown[]) => answer("text", args, { message_id: ORIGINAL }),
+      editMessageReplyMarkup: (...args: unknown[]) => answer("retire", args, true),
+      deleteMessage: (...args: unknown[]) => answer("delete", args, true),
+      sendMessage: (...args: unknown[]) => answer("send", args, sent(args[0])),
+      sendVideo: (...args: unknown[]) => answer("video", args, sent(args[0])),
+    }),
+  });
+  const call = (index: number): [Method, ...unknown[]] => {
     const entry = calls[index];
     if (!entry) throw new Error(`Telegram call ${index} was not made`);
     return entry;
   };
-  return { ctx, calls, call, names: () => calls.map((entry) => entry[0]) };
+  // The options or media object at `position` in call `index` (the method name is position 0).
+  const payload = (index: number, position: number): Payload => {
+    const value = call(index)[position];
+    if (!isPayload(value)) throw new Error(`Telegram call ${index} has no object at ${position}`);
+    return value;
+  };
+  return { ctx, calls, call, payload, names: () => calls.map((entry) => entry[0]) };
 }
 
 function managerFor(
   status: "Active" | "Completed",
   address: string,
-  options: { usesVideo?: boolean; saveGameMessage?: (...args: any[]) => void } = {},
+  options: { usesVideo?: boolean; saveGameMessage?: (...args: unknown[]) => void } = {},
 ) {
   resetGameManager();
   const completed = status === "Completed";
@@ -84,7 +103,7 @@ function managerFor(
     timeout: 60,
     gameType: { coinflip: {} },
   };
-  const saved: any[] = [];
+  const saved: unknown[][] = [];
   const gm = GameManager.getInstance(
     makeProgramStub(gameAccount),
     makeWalletStub({ tokenFormatter: (n, d) => (Number(n) / Math.pow(10, d)).toFixed(0) }),
@@ -94,20 +113,20 @@ function managerFor(
         getPlayerTelegramId: () => null,
         saveGameMessage:
           options.saveGameMessage ??
-          ((...args: any[]) => {
+          ((...args: unknown[]) => {
             saved.push(args);
           }),
       },
     }),
   );
-  const messages = new Map();
-  const card: any = { chatId: CHAT, messageId: ORIGINAL };
+  const messages = new Map<number, GameMessage>();
+  const card: GameMessage = { chatId: CHAT, messageId: ORIGINAL };
   if (options.usesVideo !== undefined) card.usesVideo = options.usesVideo;
   messages.set(CHAT, card);
   // The database restore always sets `usesVideo` to true, and a public send adds extra
   // Telegram calls to each script. Typed bracket access seeds the exact card instead.
   gm["activeGameMessages"].set(address, messages);
-  const update = (ctx: any) =>
+  const update = (ctx: Context) =>
     withinTestDeadline(
       gm.updateGameMessage(
         ctx,
@@ -150,12 +169,13 @@ describe("game card edit arguments", () => {
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["caption"]);
-    const [, chatId, messageId, options] = telegram.call(0);
+    const [, chatId, messageId] = telegram.call(0);
+    const options = telegram.payload(0, 3);
     expect([chatId, messageId]).toEqual([CHAT, ORIGINAL]);
     expect(Object.keys(options).sort()).toEqual(["caption", "parse_mode", "reply_markup"]);
     expect(options.parse_mode).toBe("HTML");
-    expect(options.caption.length).toBeGreaterThan(0);
-    expect(options.reply_markup.inline_keyboard.length).toBeGreaterThan(0);
+    expect(options.caption?.length).toBeGreaterThan(0);
+    expect(options.reply_markup?.inline_keyboard.length).toBeGreaterThan(0);
     // A card with no recorded media flag is known to be media after the edit.
     expect(game.card()?.usesVideo).toBe(true);
     expect(warnings()).toEqual([]);
@@ -167,12 +187,14 @@ describe("game card edit arguments", () => {
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["media"]);
-    const [, chatId, messageId, media, extra] = telegram.call(0);
+    const [, chatId, messageId] = telegram.call(0);
+    const media = telegram.payload(0, 3);
+    const extra = telegram.payload(0, 4);
     expect([chatId, messageId]).toEqual([CHAT, ORIGINAL]);
     expect(media.type).toBe("video");
-    expect(media.media.length).toBeGreaterThan(0);
+    expect(media.media?.length).toBeGreaterThan(0);
     expect(media.parse_mode).toBe("HTML");
-    expect(media.caption.length).toBeGreaterThan(0);
+    expect(media.caption?.length).toBeGreaterThan(0);
     expect(Object.keys(extra)).toEqual(["reply_markup"]);
     expect(game.card()?.usesVideo).toBe(true);
   });
@@ -183,9 +205,10 @@ describe("game card edit arguments", () => {
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["text", "caption"]);
-    const [, , , text, textOptions] = telegram.call(0);
+    const [, , , text] = telegram.call(0);
+    const textOptions = telegram.payload(0, 4);
     expect(textOptions.parse_mode).toBe("HTML");
-    expect(textOptions.reply_markup.inline_keyboard.length).toBeGreaterThan(0);
+    expect(textOptions.reply_markup?.inline_keyboard.length).toBeGreaterThan(0);
     expect(telegram.call(1)).toEqual([
       "caption",
       CHAT,
@@ -208,7 +231,7 @@ describe("game card recovery after a failed media edit", () => {
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["caption", "text", "caption", "retire", "send"]);
-    const [, , , captionOptions] = telegram.call(0);
+    const captionOptions = telegram.payload(0, 3);
     const text = captionOptions.caption;
     const keyboard = captionOptions.reply_markup;
     expect(telegram.call(1)).toEqual([
@@ -222,7 +245,7 @@ describe("game card recovery after a failed media edit", () => {
     expect(telegram.call(2)).toEqual(["caption", CHAT, ORIGINAL, captionOptions]);
     expect(telegram.call(3)).toEqual(["retire", CHAT, ORIGINAL, EMPTY_KEYBOARD]);
     expect(telegram.call(4).slice(0, 3)).toEqual(["send", CHAT, text]);
-    expect(telegram.call(4)[3].reply_markup).toBe(keyboard);
+    expect(telegram.payload(4, 3).reply_markup).toBe(keyboard);
     expect(game.saved).toEqual([[expect.any(String), REPLACEMENT, CHAT]]);
     expect(game.card()).toEqual({ chatId: CHAT, messageId: REPLACEMENT, usesVideo: false });
     expect(warnings()).toEqual(["Falling back to text after game media update (1) failure:"]);
@@ -238,7 +261,8 @@ describe("game card recovery after a failed media edit", () => {
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["media", "text", "caption"]);
-    const [, , , media, extra] = telegram.call(0);
+    const media = telegram.payload(0, 3);
+    const extra = telegram.payload(0, 4);
     expect(telegram.call(2)).toEqual([
       "caption",
       CHAT,
@@ -292,8 +316,7 @@ describe("game card recovery after a failed media edit", () => {
     });
     await game.update(telegram.ctx);
 
-    const [, , , , extra] = telegram.call(0);
-    expect(extra.reply_markup).toBeUndefined();
+    expect(telegram.payload(0, 4).reply_markup).toBeUndefined();
     expect(telegram.names()).toEqual(["media", "text", "caption", "retire", "send"]);
     expect(game.card()?.messageId).toBe(ORIGINAL);
   });
@@ -307,7 +330,7 @@ describe("game card recovery after a failed media edit", () => {
     });
     await game.update(telegram.ctx);
 
-    const keyboard = telegram.call(0)[3].reply_markup;
+    const keyboard = telegram.payload(0, 3).reply_markup;
     expect(telegram.names()).toEqual(["caption", "text", "caption", "retire", "send", "retire"]);
     expect(telegram.call(5)).toEqual(["retire", CHAT, ORIGINAL, { reply_markup: keyboard }]);
     expect(game.card()?.messageId).toBe(ORIGINAL);
@@ -374,7 +397,7 @@ describe("game card edits for a chat with media turned off", () => {
     await game.update(telegram.ctx);
 
     expect(telegram.names()).toEqual(["caption", "text", "retire", "send"]);
-    const [, , , captionOptions] = telegram.call(0);
+    const captionOptions = telegram.payload(0, 3);
     expect(Object.keys(captionOptions).sort()).toEqual(["caption", "parse_mode", "reply_markup"]);
     expect(captionOptions.parse_mode).toBe("HTML");
     expect(game.card()).toEqual({ chatId: CHAT, messageId: REPLACEMENT, usesVideo: false });

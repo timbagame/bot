@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Api, Context } from "grammy";
 import { PublicKey } from "#solana";
 import { GameManager } from "../src/utils/game";
 import { formatAmount } from "../src/utils/format-amount";
@@ -8,6 +9,7 @@ import {
   makeWalletStub,
   resetGameManager,
 } from "./helpers/game-manager";
+import { fake } from "./helpers/fakes";
 
 const GAME = new PublicKey("BPFLoader1111111111111111111111111111111111");
 const ADDRESS = GAME.toBase58();
@@ -68,17 +70,17 @@ async function render(options: Render) {
       extra: options.db,
     }),
   );
-  const ctx: any = {
+  const ctx = fake<Context>({
     chat: { id: 1, type: "supergroup" },
-    api: {
+    api: fake<Api>({
       getChatMember: async (_chat: number, id: unknown) => {
         lookups.push(id);
         if (options.lookupFails) throw new Error("synthetic member lookup failure");
         const name = options.names?.[String(id)];
         return { user: name ? { first_name: name } : { username: `user${id}` } };
       },
-    },
-  };
+    }),
+  });
   const result = await gm.formatGameMessage(
     ctx,
     GAME,
