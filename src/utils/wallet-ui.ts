@@ -634,8 +634,8 @@ export const buildQuickAmountRows = (
 
   for (const offset of buttons.keys()) {
     if (offset % normalizedColumns !== 0) continue;
-    const row = buttons.slice(offset, offset + normalizedColumns);
-    if (row.length > 0) rows.push(row);
+    // offset is below buttons.length and normalizedColumns is at least 1, so the row is never empty.
+    rows.push(buttons.slice(offset, offset + normalizedColumns));
   }
 
   return rows;
@@ -832,7 +832,11 @@ const buildWrapKeyboard = (
 
 const trimTrailingEmptyRows = (keyboard: InlineKeyboard): InlineKeyboard => {
   const rows = keyboard.inline_keyboard;
-  const lastButtonRow = rows.findLastIndex((row) => (row?.length ?? 0) !== 0);
+  let lastButtonRow = -1;
+  // forEach skips holes, so every row it gives is an array.
+  rows.forEach((row, index) => {
+    if (row.length !== 0) lastButtonRow = index;
+  });
   rows.splice(lastButtonRow + 1);
   return keyboard;
 };
