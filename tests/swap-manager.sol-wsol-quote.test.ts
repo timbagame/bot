@@ -4,6 +4,7 @@ import { Connection, Keypair } from "#solana";
 import { SwapManager } from "../src/utils/swap-manager";
 import { WalletManager } from "../src/utils/wallet";
 import { WSOL_MINT } from "../src/utils/token-registry";
+import { JupiterReferralUnavailableError } from "../src/utils/jupiter";
 
 const tokenMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -178,6 +179,64 @@ describe("SwapManager.getQuote SOL/WSOL handling", async () => {
         estimatedRate: 0.25,
         slippage: 0.75,
       });
+    },
+  );
+
+  test.each([
+    ["admin token-to-SOL", tokenMint, WSOL_MINT, "admin", true],
+    ["admin SOL-to-token", WSOL_MINT, tokenMint, "admin", false],
+    [
+      "admin token-to-token",
+      tokenMint,
+      "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump",
+      "admin",
+      false,
+    ],
+    ["user token-to-SOL", tokenMint, WSOL_MINT, "user", false],
+    ["unsponsored token-to-SOL", tokenMint, WSOL_MINT, undefined, false],
+  ] as const)(
+    "checks plain-quote fallback for %s",
+    async (_case, inputMint, outputMint, payerKind, allowed) => {
+      const unavailable = new JupiterReferralUnavailableError("Referral quote unavailable");
+      const fallback = new Error("Plain quote unavailable");
+      const getQuote = vi
+        .spyOn(manager["jupiterClient"], "getQuote")
+        .mockRejectedValueOnce(unavailable)
+        .mockRejectedValue(fallback);
+
+      await expect(
+        manager.getQuote({
+          ...baseRequest,
+          inputMint,
+          outputMint,
+          inputTicker: inputMint === WSOL_MINT ? "SOL" : "USDC",
+          outputTicker:
+            outputMint === WSOL_MINT ? "SOL" : outputMint === tokenMint ? "USDC" : "TIMBA",
+          ...(payerKind
+            ? {
+                integrator: {
+                  payerKind,
+                  payer: "PAYER",
+                  closeAuthority: "CLOSE",
+                  referralAccount: "REF",
+                  referralFee: 50,
+                },
+              }
+            : {}),
+        }),
+      ).rejects.toBe(allowed ? fallback : unavailable);
+
+      expect(getQuote).toHaveBeenCalledTimes(allowed ? 2 : 1);
+      if (allowed) {
+        expect(getQuote.mock.calls[1]?.[0]).toEqual({
+          inputMint,
+          outputMint,
+          amount: baseRequest.amount,
+          taker: user.publicKey.toBase58(),
+          swapMode: undefined,
+          slippageBps: undefined,
+        });
+      }
     },
   );
 });
