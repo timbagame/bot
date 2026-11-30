@@ -95,7 +95,7 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
   const retryAfter =
     (parameters && typeof parameters.retry_after === "number"
       ? parameters.retry_after
-      : undefined) ?? (typeof response.retry_after === "number" ? response.retry_after : undefined);
+      : undefined) ?? response.retry_after;
 
   if (isFiniteNumber(retryAfter)) {
     const seconds = Math.max(0, retryAfter);
@@ -103,9 +103,8 @@ export const getRetryAfterSeconds = (error: unknown): number | null => {
   }
 
   const description = getErrorString(error);
-  const capturedSeconds = description.match(/retry after (\d+)/i)?.[1];
-  if (capturedSeconds === undefined) return null;
-  const seconds = Number.parseInt(capturedSeconds, 10);
+  // No match gives Number(undefined), which is NaN and has no delay below.
+  const seconds = Number(description.match(/retry after (\d+)/i)?.[1]);
   return retrySecondsToMilliseconds(seconds) === null ? null : seconds;
 };
 
