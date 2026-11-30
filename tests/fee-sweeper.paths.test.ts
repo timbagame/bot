@@ -231,6 +231,43 @@ describe("SOL price validation before swaps", () => {
     expect(logged(warnSpy, reason)).toBe(true);
   });
 
+  test.each([0, -0, -1, Number.POSITIVE_INFINITY])(
+    "rejects a SOL quote of %p even with a current timestamp",
+    async (value) => {
+      expect(await run({ price: value, resolvedAt: Date.now() })).toBe(0);
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          "⚠️  skipping due to unreliable SOL price (missing or non-positive price); skipping token-to-SOL sweeps.",
+        ],
+      ]);
+      expect(errorSpy.mock.calls).toEqual([]);
+    },
+  );
+
+  test("does not let a cached zero price block a current positive quote", async () => {
+    const { rememberPriceLookup } = await import("../src/utils/price-service");
+    rememberPriceLookup({ price: 0, identifier: WSOL_MINT }, { tokenMint: WSOL_MINT });
+    expect(await run({ price: 100, resolvedAt: Date.now() })).toBe(1);
+    expect(warnSpy.mock.calls).toEqual([]);
+  });
+
+  test("uses the provider timestamp only when the resolution time is missing", async () => {
+    const now = 1_800_000_000_000;
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      expect(await run({ price: 100, resolvedAt: null, timestamp: now })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now, timestamp: now + 1 })).toBe(1);
+      expect(await run({ price: 100, resolvedAt: now + 1, timestamp: now })).toBe(0);
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          "⚠️  skipping due to unreliable SOL price (future timestamp); skipping token-to-SOL sweeps.",
+        ],
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("allows a price within the drift limit of the cached one", async () => {
     const { rememberPriceLookup, __test_clearPriceServiceCache } =
       await import("../src/utils/price-service");
