@@ -263,6 +263,8 @@ describe("game account not yet visible", () => {
     await expect(t.run()).rejects.toThrow(
       "Pending game creation state changed while resolving the failed transaction; keeping the current record",
     );
+    // Another worker owns the record now, so this attempt clears nothing.
+    expect(t.log).toEqual([]);
   });
 
   test("stays pending when the outcome is unknown and nothing can be rebroadcast", async () => {

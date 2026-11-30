@@ -269,6 +269,14 @@ describe("joinGame participant bookkeeping", () => {
     expect(db.savePlayerMapping).toHaveBeenCalledWith(playerKp.publicKey.toBase58(), "12");
   });
 
+  test.each([undefined, null])("remembers no name when the display name is %p", async (name) => {
+    const { gm, db, playerKp } = await setupJoin();
+    const result = await gm.joinGame(GAME_ADDRESS, 12n, 99, name);
+    expect(result.success).toBe(true);
+    expect(gm.usernameHints.has("12")).toBe(false);
+    expect(db.savePlayerMapping).toHaveBeenCalledWith(playerKp.publicKey.toBase58(), "12");
+  });
+
   test("records a private join as pending with the signature returned by the join helper", async () => {
     const joinPrivateGame = vi.fn(async () => ({ success: true, tx: "PRIVATE_SIG" }));
     const { gm, db, wallet, playerKp } = await setupJoin({

@@ -2144,7 +2144,9 @@ export class GameManager {
         }
         return await accountInterface.fetch(gamePda);
       } catch (error: any) {
-        if (error?.message?.toLowerCase?.()?.includes("account does not exist")) {
+        // A message without toLowerCase ends the whole chain, and a text message always
+        // lowercases to text.
+        if (error?.message?.toLowerCase?.().includes("account does not exist")) {
           return null;
         }
         throw error;
