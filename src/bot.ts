@@ -1148,10 +1148,15 @@ const prepareTokenTradeQuote = async ({
 
   // Only SOL inputs ever request the fee buffer (see the input factories).
   let solFeeBufferLamports: number | undefined;
+  let insufficientSolBalanceMessage = SWAP_SOL_FEES_MESSAGE;
   if (shouldApplySolFeeBuffer) {
     solFeeBufferLamports = await resolveSolInputFeeBufferLamports(
       userKeypair.publicKey,
       snapshot.solBalance,
+    );
+    // An exact amount that fits the balance but not the fee buffer: name the SOL to keep.
+    insufficientSolBalanceMessage += formatSolFeeBufferHint(solFeeBufferLamports, (lamports) =>
+      wallet.formatSolBalance(lamports),
     );
   }
 
@@ -1228,14 +1233,7 @@ const prepareTokenTradeQuote = async ({
         ...(solFeeBufferLamports !== undefined ? { solFeeBufferLamports } : {}),
         userSolBufferLamports: USER_SOL_MAX_BUFFER_LAMPORTS,
         insufficientSolForFeesMessage: gaslessInsufficientMessage ?? SWAP_SOL_FEES_MESSAGE,
-        // An exact amount that fits the balance but not the fee buffer: name the SOL to keep.
-        insufficientSolBalanceMessage:
-          SWAP_SOL_FEES_MESSAGE +
-          (solFeeBufferLamports
-            ? formatSolFeeBufferHint(solFeeBufferLamports, (lamports) =>
-                wallet.formatSolBalance(lamports),
-              )
-            : ""),
+        insufficientSolBalanceMessage,
         ...(gaslessInsufficientMessage ? { omitSolFeeBufferHint: true } : {}),
       });
   } catch (error) {

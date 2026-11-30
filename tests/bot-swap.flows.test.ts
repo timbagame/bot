@@ -382,6 +382,20 @@ describe("custom SOL swap amounts inside the fee buffer", () => {
     expect(lastText()).toContain("Confirm this swap?");
   });
 
+  test("a percentage under the gasless minimum gives the gasless reason without a second hint", async () => {
+    stub(wallet, "getBalance", async () => 0.009 * LAMPORTS);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt("50%");
+
+    expect(lastText()).toMatch(
+      /^❌ Swaps under ~\S+ must keep at least 0\.01 SOL for fees\. Add SOL or try a larger swap\.\n\n/,
+    );
+    expect(lastText()).not.toContain("(keep ~");
+    expect(lastText()).toEndWith(FORMAT);
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
   test("a percentage when the fee buffer takes the whole balance uses swap wording", async () => {
     // A large wrap rent makes the fee buffer as large as the 0.04 SOL balance.
     botModule.__test_setSolWrapRentReserveLamports(0.05 * LAMPORTS);
