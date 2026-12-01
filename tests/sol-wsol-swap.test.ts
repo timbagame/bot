@@ -215,4 +215,31 @@ describe("handleSolWsolSwap callbacks", () => {
     expect(menuTexts(deps)).toEqual(["friendly"]);
     expect(answer(deps)).toBe("❌ Unwrap failed");
   });
+
+  // Review of PR #465: a transaction whose result is unknown may still land, so the toast must
+  // not say it failed.
+  test.each([
+    [
+      "wrap",
+      baseTransaction,
+      "executeWrapFlow",
+      "⏳ Wrap still confirming. It may still go through.",
+    ],
+    [
+      "unwrap",
+      unwrapTx,
+      "executeUnwrapFlow",
+      "⏳ Unwrap still confirming. It may still go through.",
+    ],
+  ] as const)(
+    "an unknown %s outcome says it may still go through",
+    async (_kind, tx, flow, toast) => {
+      const deps = createDeps({ [flow]: vi.fn().mockResolvedValue({ status: "unknown" }) });
+
+      const status = await __test_handleSolWsolSwap(baseContext, tx, 7, deps);
+
+      expect(status).toBe("unknown");
+      expect(answer(deps)).toBe(toast);
+    },
+  );
 });

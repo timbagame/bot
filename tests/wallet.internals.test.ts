@@ -10,6 +10,7 @@ import { WalletManager } from "../src/utils/wallet";
 import * as recovery from "../src/utils/game-creation-recovery";
 import { RpcRetryLaterError } from "../src/utils/rpc-request-budget";
 import { TokenManager } from "../src/utils/token-manager";
+import { epochAt, FRESH_SLOT } from "./helpers/chain";
 
 const MNEMONIC = process.env.MNEMONIC!;
 const none = { __option: "None" } as const;
@@ -61,7 +62,7 @@ describe("fee estimation", () => {
   test("falls back to 5000 lamports when the RPC has no estimate", async () => {
     const wallet = walletWith({
       getLatestBlockhash: async () => blockhash,
-      getFeeForMessage: async () => ({ value: null }),
+      getFeeForMessage: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
     });
     const { payer, instruction } = transfer();
 
@@ -456,7 +457,7 @@ describe("proving an expired game creation never landed", () => {
   test("needs a primary endpoint and an independent witness", async () => {
     expect(await proveWith([]).proveGameCreationAbsent(input)).toBe(false);
     expect(
-      await proveWith(["https://a.rpc.test/1", "https://a.rpc.test/2"]).proveGameCreationAbsent(
+      await proveWith(["https://a-rpc.test/1", "https://a-rpc.test/2"]).proveGameCreationAbsent(
         input,
       ),
     ).toBe(false);
@@ -467,7 +468,7 @@ describe("proving an expired game creation never landed", () => {
     try {
       const progress = { checkpoint: 1 } as any;
       expect(
-        await proveWith(["https://a.rpc.test", "https://b.rpc.test"]).proveGameCreationAbsent(
+        await proveWith(["https://a-rpc.test", "https://b-rpc.test"]).proveGameCreationAbsent(
           input,
           progress,
         ),
@@ -479,7 +480,7 @@ describe("proving an expired game creation never landed", () => {
   });
 
   test("keeps the checkpoint for transport failures and rate limits", async () => {
-    const endpoints = ["https://a.rpc.test", "https://b.rpc.test"];
+    const endpoints = ["https://a-rpc.test", "https://b-rpc.test"];
     const limited = new RpcRetryLaterError("slow down", Date.now() + 1_000);
     for (const [thrown, expected] of [
       [limited, limited],
@@ -506,7 +507,7 @@ describe("proving an expired game creation never landed", () => {
     );
     try {
       expect(
-        await proveWith(["https://a.rpc.test", "https://b.rpc.test"]).proveGameCreationAbsent(
+        await proveWith(["https://a-rpc.test", "https://b-rpc.test"]).proveGameCreationAbsent(
           input,
         ),
       ).toBe(false);
@@ -519,8 +520,8 @@ describe("proving an expired game creation never landed", () => {
 describe("confirming game creations through fallback endpoints", () => {
   const setup = (alternate: unknown) => {
     const wallet = walletWith({
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => 0,
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => epochAt(0),
       getTransaction: async () => null,
     }) as any;
     wallet.confirmationTimeoutMs = 5;
@@ -533,13 +534,13 @@ describe("confirming game creations through fallback endpoints", () => {
       gameCreation: true,
     });
     const asked: string[] = [];
-    wallet.gameRecoveryEndpointsWithFallback = async () => [
-      "http://localhost:8899",
-      "https://alt.rpc.test",
-    ];
+    wallet.recoveryEndpoints = async () => ({
+      endpoints: ["http://localhost:8899", "https://alt-rpc.test"],
+      complete: true,
+    });
     wallet.recoveryRpc = (endpoint: string) => async (method: string) => {
       asked.push(`${endpoint} ${method}`);
-      return { value: [alternate] };
+      return { context: { slot: FRESH_SLOT }, value: [alternate] };
     };
     return { wallet: wallet as WalletManager, asked };
   };
@@ -548,7 +549,7 @@ describe("confirming game creations through fallback endpoints", () => {
     const { wallet, asked } = setup({ confirmationStatus: "finalized" });
 
     await expect(wallet.confirmTransaction("game-sig")).resolves.toBeUndefined();
-    expect(asked).toEqual(["https://alt.rpc.test getSignatureStatuses"]);
+    expect(asked).toEqual(["https://alt-rpc.test getSignatureStatuses"]);
   });
 
   test("an unconfirmed fallback status leaves the outcome unknown", async () => {

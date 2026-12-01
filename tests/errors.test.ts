@@ -1,4 +1,5 @@
 import { expect, test, describe, spyOn } from "bun:test";
+import { TransactionOutcomeUnknownError } from "../src/utils/errors/transaction-outcome";
 import {
   buildFriendlyShortfallMessage,
   parseTransactionError,
@@ -119,6 +120,18 @@ test.each([
   ],
 ])("gives actionable wording for %s", async (input, expected) => {
   expect(await parseTransactionError(input)).toBe(expected);
+});
+
+// Review of PR #465: a send whose result was unknown said "That didn't go through", but it may
+// still land, and the rebroadcast error has no signature in its text.
+test.each([
+  "Transaction submission outcome is unknown for SIG-SLOW",
+  "Game rebroadcast outcome is unknown",
+])("an unknown outcome (%s) may still go through", async (message) => {
+  expect(await parseTransactionError(new TransactionOutcomeUnknownError("SIG-SLOW", message))).toBe(
+    "⏳ Still confirming\nThe network is slow, so this may still go through.\n" +
+      "Signature: SIG-SLOW\nCheck it on Solscan before you retry.",
+  );
 });
 
 test("parseTransactionError formats insufficient lamports message", async () => {

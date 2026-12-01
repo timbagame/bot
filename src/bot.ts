@@ -118,7 +118,12 @@ import {
   buildWinnerPrizeDetails,
   formatPlayerAddress,
 } from "./utils/game-ui";
-import { type PendingSwapTransaction } from "./bot/flows/sol-conversion";
+import {
+  solConversionToast,
+  type PendingSwapTransaction,
+  type UnwrapFlowResult,
+  type WrapFlowResult,
+} from "./bot/flows/sol-conversion";
 import { onBalance, type BalanceDeps } from "./handlers/wallet";
 import { inferMaxPlayers } from "./utils/arg-parsing";
 import type {
@@ -5115,7 +5120,7 @@ const handleSolWsolSwap = async (
   transaction: PendingSwapTransaction,
   amountLamports: number,
   deps: Partial<SolWsolSwapDeps> = {},
-): Promise<"success" | "insufficient" | "empty" | "error"> => {
+): Promise<WrapFlowResult["status"] | UnwrapFlowResult["status"]> => {
   const resolvedDeps: SolWsolSwapDeps = {
     executeWrapFlow,
     executeUnwrapFlow,
@@ -5172,13 +5177,10 @@ const handleSolWsolSwap = async (
       },
     });
 
-    if (result.status === "success") {
-      await resolvedDeps.safeAnswerCallbackQuery(ctx, "✅ Wrapped SOL to WSOL");
-    } else if (result.status === "insufficient") {
-      await resolvedDeps.safeAnswerCallbackQuery(ctx, "❌ Not enough SOL");
-    } else {
-      await resolvedDeps.safeAnswerCallbackQuery(ctx, "❌ Wrap failed");
-    }
+    await resolvedDeps.safeAnswerCallbackQuery(
+      ctx,
+      solConversionToast({ kind: "wrap", status: result.status }),
+    );
 
     return result.status;
   }
@@ -5224,13 +5226,10 @@ const handleSolWsolSwap = async (
     },
   });
 
-  if (result.status === "success") {
-    await resolvedDeps.safeAnswerCallbackQuery(ctx, "✅ Unwrapped WSOL to SOL");
-  } else if (result.status === "empty") {
-    await resolvedDeps.safeAnswerCallbackQuery(ctx, "ℹ️ No WSOL to unwrap");
-  } else {
-    await resolvedDeps.safeAnswerCallbackQuery(ctx, "❌ Unwrap failed");
-  }
+  await resolvedDeps.safeAnswerCallbackQuery(
+    ctx,
+    solConversionToast({ kind: "unwrap", status: result.status }),
+  );
 
   return result.status;
 };

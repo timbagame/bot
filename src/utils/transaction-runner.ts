@@ -1,6 +1,6 @@
 import { TransactionOutcomeUnknownError, type WalletManager } from "./wallet";
 import { TRANSACTION_RESUBMIT_ATTEMPTS } from "./constants";
-import { stringifyErrorDetail } from "./errors/parser";
+import { stringifyErrorDetail, transactionErrorText } from "./errors/parser";
 
 const CONFIRMATION_RETRY_DELAYS_MS = [2000, 4000, 8000, 12000, 16000, 20000];
 
@@ -79,7 +79,7 @@ const isSignatureConfirmedFromHistory = async (
   }
 
   if (status.err) {
-    const error = new Error(`Transaction ${signature} failed: ${JSON.stringify(status.err)}`);
+    const error = new Error(`Transaction ${signature} failed: ${transactionErrorText(status.err)}`);
     const errorWithCause = error as ErrorWithCause;
     errorWithCause.cause = status.err;
     throw errorWithCause;

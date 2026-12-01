@@ -32,6 +32,15 @@ export const stringifyErrorDetail = (detail: unknown): string => {
 export const stringifyUnknownError = (error: unknown): string =>
   (error == null ? "" : stringifyErrorDetail(error)) || "Unknown error";
 
+/**
+ * The JSON text of an on-chain transaction error. The Kit-backed RPC client returns
+ * instruction indexes as BigInt, which plain JSON.stringify rejects.
+ */
+export const transactionErrorText = (err: unknown): string =>
+  JSON.stringify(err, (_key, value: unknown) =>
+    typeof value === "bigint" ? Number(value) : value,
+  );
+
 export const extractLamportsInfo = (
   errorMessage: string,
 ): { current: number; needed: number } | null => {

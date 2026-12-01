@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createSolConversionUtilities } from "../src/bot/flows/sol-conversion";
+import { TransactionOutcomeUnknownError } from "../src/utils/errors/transaction-outcome";
 
 type Events = Array<[string, ...unknown[]]>;
 
@@ -154,6 +155,40 @@ const unwrapHandlers = (
           events.push(["error", (error as Error).message]);
         },
       }),
+});
+
+describe("an unknown outcome", () => {
+  const slow = () =>
+    new TransactionOutcomeUnknownError(
+      "SIG-SLOW",
+      "Transaction confirmation timeout after 45000ms",
+    );
+
+  test("a wrap whose confirmation timed out reports unknown, not error", async () => {
+    const { utilities, events } = createUtilities({
+      confirmTransaction: async () => {
+        throw slow();
+      },
+    });
+    const result = await utilities.executeWrapFlow(1n, 100_000_000, wrapHandlers(events));
+    expect(result).toEqual({ status: "unknown" });
+    expect(events.at(-1)).toEqual([
+      "error",
+      "Transaction confirmation timeout after 45000ms",
+      "0.1 SOL",
+    ]);
+  });
+
+  test("an unwrap whose send result is unknown reports unknown, not error", async () => {
+    const { utilities, events } = createUtilities({
+      unwrapSol: async () => {
+        throw slow();
+      },
+    });
+    const result = await utilities.executeUnwrapFlow(3n, unwrapHandlers(events));
+    expect(result).toEqual({ status: "unknown" });
+    expect(events.at(-1)).toEqual(["error", "Transaction confirmation timeout after 45000ms"]);
+  });
 });
 
 describe("executeUnwrapFlow", () => {

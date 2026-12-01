@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { Connection } from "#solana";
 import {
   DEFAULT_MAINNET_ENDPOINT,
+  MAINNET_GENESIS_HASH,
   RpcEndpointManager,
   parseRpcEndpointList,
   redactRpcEndpoint,
   resolvePrimaryRpcEndpoint,
+  rpcProvider,
   type ActiveEndpointChange,
 } from "../src/utils/rpc-endpoints";
 
@@ -322,6 +324,66 @@ describe("Foreground read recovery", () => {
   });
 });
 
+// Review 5, item 1: the drop proof must know which host answered its own read.
+describe("pinActiveEndpoint", () => {
+  const connections = (calls: string[], failing: string) => (endpoint: string) =>
+    ({
+      getSlot: async () => {
+        calls.push(endpoint);
+        if (endpoint === failing) throw new Error("429 Too Many Requests");
+        return 42n;
+      },
+    }) as unknown as Connection;
+
+  test("reads only the active endpoint, with no failover and no promotion", async () => {
+    const calls: string[] = [];
+    const manager = new RpcEndpointManager(["https://one.test", "https://two.test"], {
+      connectionFactory: connections(calls, "https://one.test"),
+    });
+    const pinned = manager.pinActiveEndpoint();
+
+    expect(pinned.endpoint).toBe("https://one.test");
+    await expect(pinned.read((connection) => connection.getSlot())).rejects.toThrow("429");
+    expect(calls).toEqual(["https://one.test"]);
+    expect(manager.getActiveEndpoint()).toBe("https://one.test");
+  });
+
+  test("follows the endpoint that is active when it is pinned", async () => {
+    const calls: string[] = [];
+    const manager = new RpcEndpointManager(["https://one.test", "https://two.test"], {
+      connectionFactory: connections(calls, "https://one.test"),
+    });
+    // A read through the proxy fails over to the second endpoint and promotes it.
+    expect(await manager.getConnection().getSlot()).toBe(42n);
+    calls.length = 0;
+
+    const pinned = manager.pinActiveEndpoint();
+
+    expect(pinned.endpoint).toBe("https://two.test");
+    expect(await pinned.read((connection) => connection.getSlot())).toBe(42n);
+    expect(calls).toEqual(["https://two.test"]);
+  });
+
+  test("a hung pinned read ends after the read timeout", async () => {
+    const manager = new RpcEndpointManager(["https://one.test"], {
+      readTimeoutMs: 25,
+      connectionFactory: () => ({ getSlot: () => new Promise(() => {}) }) as unknown as Connection,
+    });
+    const started = Date.now();
+
+    await expect(
+      manager.pinActiveEndpoint().read((connection) => connection.getSlot()),
+    ).rejects.toThrow("timed out");
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+// getGenesisHash on api.mainnet-beta.solana.com. A wrong value would hide the public fallback
+// witness from every mainnet bot.
+test("the mainnet genesis hash is the hash that mainnet-beta reports", () => {
+  expect(MAINNET_GENESIS_HASH).toBe("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d");
+});
+
 test("subscription removals retain their owner while new listeners follow HTTP failover", async () => {
   const registrations: string[] = [];
   const removals: Array<[string, number]> = [];
@@ -399,4 +461,50 @@ test("an underlying listener without a numeric ID does not consume a proxy ID", 
   const connection = manager.getConnection();
   expect(connection.onLogs("all", () => {})).toBeUndefined();
   expect(connection.onLogs("all", () => {})).toBe(1);
+});
+
+// Review 5, item 2: two endpoints of one provider share one backend, so the drop proof must
+// see them as one provider.
+describe("rpcProvider", () => {
+  test.each([
+    ["a trailing dot and the default port", "https://h.example/", "https://h.example.:443/"],
+    ["www", "https://h.example/?api-key=A", "https://www.h.example/?api-key=B"],
+    [
+      "subdomains of one provider",
+      "https://mainnet.helius-rpc.com/?api-key=A",
+      "https://atlas-mainnet.helius-rpc.com/?api-key=B",
+    ],
+    ["a known second-level label", "https://rpc.provider.co.uk/", "https://eu.provider.co.uk/"],
+    ["upper case", "https://RPC.Example.com/", "https://rpc.example.com/"],
+  ])("%s is one provider", (_label, first, second) => {
+    expect(rpcProvider(first)).toBe(rpcProvider(second));
+  });
+
+  test.each([
+    ["two providers under one country code", "https://one.co.uk/", "https://two.co.uk/"],
+    ["two domains", "https://rpc.one.test/", "https://rpc.two.test/"],
+    ["two IPv4 addresses", "http://10.0.0.1:8899/", "http://10.1.0.1:8899/"],
+    ["two IPv6 addresses", "http://[::1]:8899/", "http://[::2]:8899/"],
+  ])("%s are two providers", (_label, first, second) => {
+    expect(rpcProvider(first)).not.toBe(rpcProvider(second));
+  });
+
+  test.each(["ac", "co", "com", "edu", "gov", "net", "org"])(
+    "%s is a second-level label under a country code",
+    (label) => {
+      expect(rpcProvider(`https://rpc.provider.${label}.uk/`)).toBe(`provider.${label}.uk`);
+    },
+  );
+
+  test.each([
+    ["https://mainnet.helius-rpc.com/?api-key=A", "helius-rpc.com"],
+    ["https://h.example.:443/", "h.example"],
+    ["https://rpc.provider.co.uk/", "provider.co.uk"],
+    ["https://provider.com.ar/", "provider.com.ar"],
+    ["http://localhost:8899/", "localhost"],
+    ["http://127.0.0.1:8899/", "127.0.0.1"],
+    ["http://[::1]:8899/", "[::1]"],
+  ])("the provider of %s is %s", (endpoint, provider) => {
+    expect(rpcProvider(endpoint)).toBe(provider);
+  });
 });
