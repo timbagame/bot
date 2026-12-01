@@ -74,11 +74,20 @@ export function makeGameCallbacksHarness(options: HarnessOptions = {}) {
     handle: Handler;
     wrap?: { action?: string; errorAck?: string };
   }> = [];
-  const onHandlers: Array<{ event: string; handle: Handler }> = [];
+  const onHandlers: Array<{
+    event: string;
+    handle: Handler;
+    wrap?: { action?: string; errorAck?: string };
+  }> = [];
+  const creatorOptions: Array<{
+    name: string;
+    resolveCreatorId: (ctx: Context) => string | undefined;
+    failureText?: string;
+  }> = [];
   const wrapOptions = new Map<Handler, { action?: string; errorAck?: string } | undefined>();
   const bot = fake<Bot>({
     on: (event: string, handle: Handler) => {
-      onHandlers.push({ event, handle });
+      onHandlers.push({ event, handle, wrap: wrapOptions.get(handle) });
     },
     callbackQuery: (pattern: RegExp | string, handle: Handler) => {
       registered.push({ pattern, handle, wrap: wrapOptions.get(handle) });
@@ -166,8 +175,14 @@ export function makeGameCallbacksHarness(options: HarnessOptions = {}) {
       wrapOptions.set(wrapped as Handler, wrap);
       return wrapped;
     },
-    withCreatorContext: setup.withCreatorContext,
-    withCreatorSessionContext: setup.withCreatorSessionContext,
+    withCreatorContext: (opts, handler) => {
+      creatorOptions.push(opts);
+      return setup.withCreatorContext(opts, handler);
+    },
+    withCreatorSessionContext: (opts, handler) => {
+      creatorOptions.push(opts);
+      return setup.withCreatorSessionContext(opts, handler);
+    },
     pendingGameCreations,
     getOracleMaxPlayers: () => options.oracleMaxPlayers ?? 20,
     getDefaultTokenMetadata,
@@ -284,6 +299,7 @@ export function makeGameCallbacksHarness(options: HarnessOptions = {}) {
     module,
     registered,
     onHandlers,
+    creatorOptions,
     find,
     invoke,
     generic,

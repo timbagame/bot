@@ -118,6 +118,9 @@ export type GameCallbacksModule = {
 export const JOIN_PENDING_TOAST = "⏳ Joining…";
 const ALREADY_JOINED_TOAST = "You already joined this game.";
 
+const callbackDataOf = (ctx: Context): string | undefined => ctx.callbackQuery?.data;
+const callbackMessageOf = (ctx: Context) => ctx.callbackQuery?.message;
+
 const storeSetupPromptSession = (
   ctx: Context,
   creatorContext: CreatorCallbackContext,
@@ -125,7 +128,7 @@ const storeSetupPromptSession = (
   updates: Partial<GameSetupSessionState>,
 ): void => {
   const originalChatId = ctx.chat?.id ?? 0;
-  const originalMessageId = ctx.callbackQuery?.message?.message_id ?? 0;
+  const originalMessageId = callbackMessageOf(ctx)?.message_id ?? 0;
   const chatId = response.chatId ?? originalChatId;
   const messageId = response.messageId ?? originalMessageId;
   if (chatId === originalChatId && messageId === originalMessageId) {
@@ -228,7 +231,6 @@ const NON_GAME_CALLBACK_PREFIXES = [
 ] as const;
 
 const shouldSkipGenericGameCallback = (callbackData: string): boolean => {
-  if (!callbackData) return false;
   if (callbackData === "noop") return true;
 
   if (NON_GAME_CALLBACK_NAMES.includes(callbackData as (typeof NON_GAME_CALLBACK_NAMES)[number])) {
@@ -276,34 +278,32 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     sessionPrice?: number;
   }): Promise<number | null> => {
     const { tokenMint, sessionPrice } = input;
-    if (sessionPrice != null && Number.isFinite(sessionPrice) && sessionPrice > 0) {
-      return sessionPrice;
+    const price = sessionPrice ?? 0;
+    if (Number.isFinite(price) && price > 0) {
+      return price;
     }
+    let fetched: number | null = null;
     try {
-      return await deps.fetchTokenPriceUSD({ tokenMint });
+      fetched = await deps.fetchTokenPriceUSD({ tokenMint });
     } catch {
-      return null;
+      // Fall back to null when price lookup fails.
     }
+    return fetched;
   };
 
   const formatUsdApproximation = (
     amountNumber: number,
     tokenPriceUSD: number | null,
   ): string | null => {
-    if (!Number.isFinite(amountNumber) || amountNumber <= 0) return null;
-    if (tokenPriceUSD == null || !Number.isFinite(tokenPriceUSD) || tokenPriceUSD <= 0) {
-      return null;
-    }
-    const usdValue = amountNumber * tokenPriceUSD;
+    const price = tokenPriceUSD ?? 0;
+    if (!(amountNumber > 0) || !(price > 0)) return null;
+    const usdValue = amountNumber * price;
     if (!Number.isFinite(usdValue) || usdValue <= 0) return null;
-    const formatted = formatUsdValue(usdValue, {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-      fallback: "0",
-    });
-    if (!formatted) return null;
-    return `$${formatted}`;
+    return `$${formatUsdValue(usdValue)}`;
   };
+
+  const maxPlayersLimitFor = (session?: GameSetupSessionState): number =>
+    session?.maxPlayersLimit ?? deps.getOracleMaxPlayers();
 
   const resolveChatSettingsForContext = (
     ctx: Context,
@@ -367,7 +367,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     error: unknown,
     action: string,
   ): Promise<void> => {
-    await handleCallbackErrorSafe(ctx, error, action, { maxLength: 180 });
+    await handleCallbackErrorSafe(ctx, error, action);
   };
 
   const handleCompletedGameCallback = async (ctx: Context, game: any) => {
@@ -468,7 +468,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             : "Game";
 
           // Use the callback message ID so the recreated message replies to the /active or /public list
-          const replyToMessageId = ctx.callbackQuery?.message?.message_id;
+          const replyToMessageId = callbackMessageOf(ctx)?.message_id;
 
           await gameManager.createGameMessage(
             ctx,
@@ -486,13 +486,15 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       }
     }
 
-    const displayNameFromContext = (() => {
+    const senderIdentity = (() => {
       const from = ctx.from;
       if (!from) return null;
 
       if (typeof from.username === "string" && from.username.trim().length > 0) {
         const normalizedHandle = from.username.trim().replace(/^@+/, "");
-        return normalizedHandle.length > 0 ? `@${normalizedHandle}` : null;
+        return normalizedHandle.length > 0
+          ? { displayName: `@${normalizedHandle}`, hasUsername: true }
+          : null;
       }
 
       const nameParts = [
@@ -504,15 +506,17 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
         return null;
       }
 
-      return nameParts.join(" ");
+      return { displayName: nameParts.join(" "), hasUsername: false };
     })();
 
-    if (displayNameFromContext) {
+    const displayNameFromContext = senderIdentity?.displayName ?? null;
+
+    if (senderIdentity) {
       gameManager.primeUsernameCache(
         ctx,
         telegramIdStr,
-        displayNameFromContext,
-        Boolean(ctx.from?.username?.trim()),
+        senderIdentity.displayName,
+        senderIdentity.hasUsername,
       );
     }
 
@@ -772,7 +776,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           userSession.gameType as "coinflip" | "giveaway",
           players,
           userSession,
-          userSession.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+          maxPlayersLimitFor(userSession),
           chatSettings,
         );
 
@@ -860,7 +864,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       if (!tokenPriceUSD) {
         tokenPriceUSD = await resolveTokenPriceUSDForSetup({
           tokenMint: userSession.tokenMint ?? DEFAULT_TOKEN_MINT,
-          sessionPrice: sessionSnapshot?.tokenPriceUSD,
+          sessionPrice: sessionSnapshot.tokenPriceUSD,
         });
       }
 
@@ -919,7 +923,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
   };
 
   const handleGenericGameCallbackQuery = async (ctx: Context, next: NextFunction) => {
-    const callbackData = ctx.callbackQuery?.data ?? "";
+    const callbackData = callbackDataOf(ctx) ?? "";
     console.log("📢 Generic callback handler received:", callbackData);
 
     if (!callbackData || !ctx.from) {
@@ -933,13 +937,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       return;
     }
 
-    const splitData = callbackData.split("_");
-    if (splitData.length < 2) {
-      await next();
-      return;
-    }
-
-    const [action, gameAddress] = splitData;
+    const [action, gameAddress] = callbackData.split("_");
     if (!action || !gameAddress) {
       await next();
       return;
@@ -1040,7 +1038,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       waitingFor: "setup",
       gameType,
       userBalance: session?.userBalance ?? 0,
-      messageId: ctx.callbackQuery?.message?.message_id ?? session?.messageId,
+      messageId: callbackMessageOf(ctx)?.message_id ?? session?.messageId,
       chatId: ctx.chat?.id ?? session?.chatId ?? 0,
       amount,
       tokenPriceUSD: tokenPriceUSD ?? undefined,
@@ -1098,13 +1096,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
         deps.withCreatorContext(
           {
             name: "amount_compact",
-            resolveCreatorId: (ctx) =>
-              decodeAmountSelectionPayload(ctx.callbackQuery?.data)?.creatorId,
+            resolveCreatorId: (ctx) => decodeAmountSelectionPayload(callbackDataOf(ctx))?.creatorId,
             failureText: "🚫 Only the game creator can modify this game setup!",
           },
           async (ctx, creatorContext) => {
             // resolveCreatorId decoded this payload; undecodable data never reaches here.
-            const payload = decodeAmountSelectionPayload(ctx.callbackQuery?.data)!;
+            const payload = decodeAmountSelectionPayload(callbackDataOf(ctx))!;
             await handleAmountSelection(ctx, creatorContext, {
               gameType: payload.gameType,
               amount: payload.amount,
@@ -1122,12 +1119,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           {
             name: "players_compact",
             resolveCreatorId: (ctx) =>
-              decodePlayersSelectionPayload(ctx.callbackQuery?.data)?.creatorId,
+              decodePlayersSelectionPayload(callbackDataOf(ctx))?.creatorId,
             failureText: "🚫 Only the game creator can modify this game setup!",
           },
           async (ctx, { session, tokenContext, updateSession, creatorId }) => {
             // resolveCreatorId decoded this payload; undecodable data never reaches here.
-            const payload = decodePlayersSelectionPayload(ctx.callbackQuery?.data)!;
+            const payload = decodePlayersSelectionPayload(callbackDataOf(ctx))!;
 
             const { gameType, amount, players } = payload;
             if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
@@ -1138,7 +1135,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               gameType,
               players,
               session,
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
               chatSettings,
             );
 
@@ -1165,7 +1162,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               waitingFor: "setup",
               gameType,
               userBalance: session?.userBalance ?? 0,
-              messageId: ctx.callbackQuery?.message?.message_id ?? session?.messageId,
+              messageId: callbackMessageOf(ctx)?.message_id ?? session?.messageId,
               chatId: ctx.chat?.id ?? session?.chatId ?? 0,
               amount,
               players,
@@ -1203,7 +1200,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               gameType,
               players,
               session,
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
               chatSettings,
             );
 
@@ -1230,7 +1227,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               waitingFor: "setup",
               gameType,
               userBalance: session?.userBalance ?? 0,
-              messageId: ctx.callbackQuery?.message?.message_id ?? session?.messageId,
+              messageId: callbackMessageOf(ctx)?.message_id ?? session?.messageId,
               chatId: ctx.chat?.id ?? session?.chatId ?? 0,
               amount,
               players,
@@ -1253,12 +1250,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
         deps.withCreatorContext(
           {
             name: "confirm_visibility",
-            resolveCreatorId: (ctx) => decodeVisibilityPayload(ctx.callbackQuery?.data)?.creatorId,
+            resolveCreatorId: (ctx) => decodeVisibilityPayload(callbackDataOf(ctx))?.creatorId,
             failureText: "🚫 Only the game creator can adjust visibility!",
           },
           async (ctx, { session, tokenContext, updateSession, creatorId }) => {
             // resolveCreatorId decoded this payload; undecodable data never reaches here.
-            const payload = decodeVisibilityPayload(ctx.callbackQuery?.data)!;
+            const payload = decodeVisibilityPayload(callbackDataOf(ctx))!;
 
             const { gameType, amount, players } = payload;
             if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
@@ -1268,7 +1265,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               gameType,
               players,
               { ...session, isPrivate },
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
               resolveChatSettingsForContext(ctx, session),
             );
 
@@ -1296,7 +1293,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               waitingFor: "setup",
               gameType,
               userBalance: session?.userBalance ?? 0,
-              messageId: ctx.callbackQuery?.message?.message_id ?? session?.messageId,
+              messageId: callbackMessageOf(ctx)?.message_id ?? session?.messageId,
               chatId: ctx.chat?.id ?? session?.chatId ?? 0,
               amount,
               players,
@@ -1319,13 +1316,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
         deps.withCreatorContext(
           {
             name: "confirm_timeout",
-            resolveCreatorId: (ctx) =>
-              decodeTimeoutChangePayload(ctx.callbackQuery?.data)?.creatorId,
+            resolveCreatorId: (ctx) => decodeTimeoutChangePayload(callbackDataOf(ctx))?.creatorId,
             failureText: "🚫 Only the game creator can set a custom timeout!",
           },
           async (ctx, { session, tokenContext, updateSession, creatorId }) => {
             // resolveCreatorId decoded this payload; undecodable data never reaches here.
-            const payload = decodeTimeoutChangePayload(ctx.callbackQuery?.data)!;
+            const payload = decodeTimeoutChangePayload(callbackDataOf(ctx))!;
 
             const { gameType, amount, players, deltaMinutes } = payload;
             if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
@@ -1339,7 +1335,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               gameType,
               players,
               { ...session, timeoutSeconds: nextTimeoutSeconds },
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
               resolveChatSettingsForContext(ctx, session),
             );
 
@@ -1367,7 +1363,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               waitingFor: "setup",
               gameType,
               userBalance: session?.userBalance ?? 0,
-              messageId: ctx.callbackQuery?.message?.message_id ?? session?.messageId,
+              messageId: callbackMessageOf(ctx)?.message_id ?? session?.messageId,
               chatId: ctx.chat?.id ?? session?.chatId ?? 0,
               amount,
               players,
@@ -1391,12 +1387,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           {
             name: "confirm_min_players",
             resolveCreatorId: (ctx) =>
-              decodeMinPlayersChangePayload(ctx.callbackQuery?.data)?.creatorId,
+              decodeMinPlayersChangePayload(callbackDataOf(ctx))?.creatorId,
             failureText: "🚫 Only the game creator can adjust minimum players!",
           },
           async (ctx, { session, tokenContext, updateSession, creatorId }) => {
             // resolveCreatorId decoded this payload; undecodable data never reaches here.
-            const payload = decodeMinPlayersChangePayload(ctx.callbackQuery?.data)!;
+            const payload = decodeMinPlayersChangePayload(callbackDataOf(ctx))!;
 
             const { gameType, amount, players, deltaPlayers: delta } = payload;
             if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
@@ -1406,13 +1402,13 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               gameType,
               session?.minPlayers ?? minPlayersFloor,
               players,
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
             );
             const nextMinPlayers = clampMinPlayers(
               gameType,
               currentMinPlayers + delta,
               players,
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
             );
 
             const advanced = resolveAdvancedOptionsForContext(
@@ -1420,7 +1416,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               gameType,
               players,
               { ...session, minPlayers: nextMinPlayers },
-              session?.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+              maxPlayersLimitFor(session),
               resolveChatSettingsForContext(ctx, session),
             );
 
@@ -1448,7 +1444,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               waitingFor: "setup",
               gameType,
               userBalance: session?.userBalance ?? 0,
-              messageId: ctx.callbackQuery?.message?.message_id ?? session?.messageId,
+              messageId: callbackMessageOf(ctx)?.message_id ?? session?.messageId,
               chatId: ctx.chat?.id ?? session?.chatId ?? 0,
               amount,
               players,
@@ -1473,7 +1469,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       deps.withCreatorContext(
         {
           name: "confirm_game",
-          resolveCreatorId: (ctx) => decodeGameConfirmPayload(ctx.callbackQuery?.data)?.creatorId,
+          resolveCreatorId: (ctx) => decodeGameConfirmPayload(callbackDataOf(ctx))?.creatorId,
           failureText: "❌ Only the game creator can confirm this setup!",
         },
         async (ctx, { session, tokenContext, clearSession, creatorId }) => {
@@ -1482,8 +1478,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             gameManager.hasGameCreationRequest?.(
               getTelegramId(ctx),
               ctx.chat?.id,
-              ctx.callbackQuery?.message?.reply_to_message?.message_id ??
-                ctx.callbackQuery?.message?.message_id,
+              callbackMessageOf(ctx)?.reply_to_message?.message_id ??
+                callbackMessageOf(ctx)?.message_id,
             )
           ) {
             await safeAnswerCallbackQuery(ctx);
@@ -1495,7 +1491,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           let restoreConfirmCard: ((notice: string) => Promise<boolean>) | undefined;
           try {
             // resolveCreatorId decoded this payload; undecodable data never reaches here.
-            const payload = decodeGameConfirmPayload(ctx.callbackQuery?.data)!;
+            const payload = decodeGameConfirmPayload(callbackDataOf(ctx))!;
 
             const gameType = payload.gameType;
             const amount = Number.parseFloat(payload.amount);
@@ -1516,12 +1512,14 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             // answered below, a second answer with this error would be dropped.
             const decimals = tokenContext.tokenDecimals;
             const amountFixed = amount.toFixed(decimals);
-            const [wholePart = "0", fractionalPartRaw = ""] = amountFixed.split(".");
-            const fractionalPart = fractionalPartRaw.padEnd(decimals, "0").slice(0, decimals);
+            const dotIndex = amountFixed.indexOf(".");
+            const wholePart = dotIndex === -1 ? amountFixed : amountFixed.slice(0, dotIndex);
+            const fractionalPart = dotIndex === -1 ? "" : amountFixed.slice(dotIndex + 1);
             let amountRawBigInt: bigint | null = null;
             try {
               amountRawBigInt =
-                BigInt(wholePart) * 10n ** BigInt(decimals) + BigInt(fractionalPart || "0");
+                BigInt(wholePart) * 10n ** BigInt(decimals) +
+                (fractionalPart ? BigInt(fractionalPart) : 0n);
             } catch {
               // toFixed returns exponent notation for very large amounts.
             }
@@ -1541,12 +1539,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             }
 
             const chatId = ctx.chat?.id;
-            const messageId = ctx.callbackQuery?.message?.message_id;
+            const messageId = callbackMessageOf(ctx)?.message_id;
             let confirmMessageMissing = false;
             const confirmationFallbackReplyTo =
-              ctx.callbackQuery?.message?.reply_to_message?.message_id;
-            const confirmSnapshot = snapshotConfirmMessage(ctx.callbackQuery?.message);
-            const confirmData = ctx.callbackQuery?.data;
+              callbackMessageOf(ctx)?.reply_to_message?.message_id;
+            const confirmSnapshot = snapshotConfirmMessage(callbackMessageOf(ctx));
+            const confirmData = callbackDataOf(ctx);
             restoreConfirmCard = async (notice: string) => {
               if (!chatId || !messageId || confirmMessageMissing) return false;
               return restoreConfirmMessage(
@@ -1594,6 +1592,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               };
 
               const callerTelegramId = getTelegramId(ctx);
+              const callbackMessageDate = callbackMessageOf(ctx)?.date;
               const result = await gameManager.createGame(
                 gameType,
                 gameData,
@@ -1603,15 +1602,11 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
                 callerTelegramId,
                 {
                   isPrivate,
-                  replyToMessageId:
-                    ctx.callbackQuery?.message?.reply_to_message?.message_id ??
-                    ctx.callbackQuery?.message?.message_id,
+                  replyToMessageId: confirmationFallbackReplyTo ?? messageId,
                   creationMessageId: messageId,
                 },
                 ctx.chat?.id,
-                ctx.callbackQuery?.message?.date != null
-                  ? ctx.callbackQuery.message.date * 1_000
-                  : undefined,
+                callbackMessageDate != null ? callbackMessageDate * 1_000 : undefined,
               );
 
               if (!result.success) {
@@ -1694,8 +1689,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
 
               const creatorUsername = ctx.from?.username ? `@${ctx.from.username}` : "Unknown";
 
-              const replyToUserMessageId = ctx.callbackQuery?.message?.reply_to_message
-                ?.message_id as number | undefined;
+              const replyToUserMessageId = callbackMessageOf(ctx)?.reply_to_message?.message_id as
+                number | undefined;
 
               if (chatId && messageId && !confirmMessageMissing) {
                 try {
@@ -1788,9 +1783,6 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
                 },
                 {
                   allowContextEdit: false,
-                  skipEdit: false,
-                  replyToMessageId: undefined,
-                  logLabel: "confirm_game_failure_notice",
                 },
               );
             } catch (notifyError) {
@@ -1912,12 +1904,12 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       deps.withCreatorContext(
         {
           name: "custom_players_compact",
-          resolveCreatorId: (ctx) => decodeCustomPlayersPayload(ctx.callbackQuery?.data)?.creatorId,
+          resolveCreatorId: (ctx) => decodeCustomPlayersPayload(callbackDataOf(ctx))?.creatorId,
           failureText: "❌ Only the game creator can modify this setup!",
         },
         async (ctx, creatorContext) => {
           // resolveCreatorId decoded this payload; undecodable data never reaches here.
-          const payload = decodeCustomPlayersPayload(ctx.callbackQuery?.data)!;
+          const payload = decodeCustomPlayersPayload(callbackDataOf(ctx))!;
 
           const { gameType, amount } = payload;
           const amountNumber = Number(amount);
@@ -2032,7 +2024,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
 
             const suggestionLabel = deps.gameSetupCopy[gameType]?.suggestionLabel;
 
-            if (suggestionLabel && suggestedAmounts.length > 0) {
+            if (suggestionLabel) {
               warningMessage += `\n\n${suggestionLabel}:\n`;
               for (const { amount, usdTarget } of suggestedAmounts) {
                 const amountDisplay = formatTokenDisplay(amount, {
@@ -2041,10 +2033,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
                 warningMessage += `• ${amountDisplay} ${tokenContext.tokenTicker}`;
                 // getSuggestedStakeAmounts sets usdTarget on every suggestion when priced.
                 if (usdTarget !== undefined) {
-                  const usdFormatted = formatUsdValue(usdTarget, {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: 2,
-                  });
+                  const usdFormatted = formatUsdValue(usdTarget);
                   warningMessage += ` ($${usdFormatted})`;
                 }
                 warningMessage += "\n";
@@ -2080,12 +2069,6 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     return async (ctx, next) => {
       // Guard next() to prevent "next already called" errors from concurrent callbacks
       const guardedNext = createNextGuard(next, "game-setup-text-input");
-
-      if (ctx.message?.text === undefined) {
-        await guardedNext();
-        return;
-      }
-
       await handleGameSetupTextInput(ctx, guardedNext);
     };
   };

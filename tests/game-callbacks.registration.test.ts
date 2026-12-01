@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { Context } from "grammy";
 import { clearAllGameSetupSessions } from "../src/utils/user-state";
+import { fake } from "./helpers/fakes";
 import { makeGameCallbacksHarness } from "./helpers/game-callbacks-harness";
 
 let spies: Array<{ mockRestore(): void }>;
@@ -19,7 +21,28 @@ afterEach(() => {
 describe("game callback registration", () => {
   test("registers every setup button with its pattern and error answer", () => {
     const h = makeGameCallbacksHarness();
-    expect(h.onHandlers.map(({ event }) => event)).toEqual(["callback_query"]);
+    expect(h.onHandlers.map(({ event, wrap }) => [event, wrap])).toEqual([
+      ["callback_query", { action: "generic game callback" }],
+    ]);
+    expect(h.creatorOptions.map(({ name }) => name)).toEqual([
+      "amount",
+      "amount_compact",
+      "players_compact",
+      "players",
+      "confirm_visibility",
+      "confirm_timeout",
+      "confirm_min_players",
+      "confirm_game",
+      "custom_amount",
+      "custom_players",
+      "custom_players_compact",
+      "cancel_game_setup",
+      "back_to_amounts",
+    ]);
+    const emptyCtx = fake<Context>({});
+    for (const option of h.creatorOptions) {
+      expect(option.resolveCreatorId(emptyCtx)).toBeUndefined();
+    }
     expect(h.registered.map(({ pattern, wrap }) => [String(pattern), wrap])).toEqual([
       [
         String(/^confirm_(?:game|timeout|visibility|min_players)_/),

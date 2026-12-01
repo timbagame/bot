@@ -160,10 +160,10 @@ describe("buildGameConfirmMenuConfig", () => {
 
 type EditCall = [string, Record<string, unknown>];
 
-const menuCtx = (chatType: string) => {
+const menuCtx = (chatType?: string) => {
   const editMessageText = mock(async (..._args: EditCall) => true);
   const ctx = fake<Context>({
-    chat: { id: -100, type: chatType },
+    ...(chatType ? { chat: { id: -100, type: chatType } } : {}),
     callbackQuery: { id: "cb", data: "x", message: { message_id: 5, chat: { id: -100 } } },
     editMessageText,
   });
@@ -171,7 +171,7 @@ const menuCtx = (chatType: string) => {
 };
 
 describe("presentConfirmMenu", () => {
-  const present = (chatType: string, logLabel?: string) => {
+  const present = (chatType?: string, logLabel?: string) => {
     const call = menuCtx(chatType);
     const params = {
       ctx: call.ctx,
@@ -191,6 +191,7 @@ describe("presentConfirmMenu", () => {
   test.each([
     ["private", { lockVisibilityToPublic: true }],
     ["supergroup", undefined],
+    [undefined, undefined],
   ] as const)("edits the callback message in a %s chat", async (chatType, ui) => {
     const { editMessageText, done } = present(chatType);
     await done;

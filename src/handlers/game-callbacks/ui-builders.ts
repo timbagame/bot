@@ -21,7 +21,7 @@ export const toTitleCase = (value: string): string => {
 };
 
 export const determineFractionDigits = (value: string, maxDecimals: number): number => {
-  const [_, fraction = ""] = value.split(".");
+  const [, fraction] = value.split(".");
   if (!fraction) {
     return Math.min(6, maxDecimals);
   }

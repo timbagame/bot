@@ -275,12 +275,6 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
         userBalance = await createDeps.wallet.getTokenBalance(telegramId, parsedAmount.tokenMint);
       }
 
-      if (!needsNativeSolCheck && userBalance < parsedAmount.amount) {
-        const shortageMessage = `❌ Not enough ${parsedAmount.tokenTicker}. Add more ${parsedAmount.tokenTicker} or try a smaller amount.`;
-        await replyEphemeralToSender(ctx, shortageMessage, { parse_mode: "HTML" });
-        return;
-      }
-
       if (needsNativeSolCheck) {
         const totalLamports = userBalance + nativeSolBalance;
         if (totalLamports < parsedAmount.amount) {
@@ -290,6 +284,10 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
           await replyEphemeralToSender(ctx, shortageMessage, { parse_mode: "HTML" });
           return;
         }
+      } else if (userBalance < parsedAmount.amount) {
+        const shortageMessage = `❌ Not enough ${parsedAmount.tokenTicker}. Add more ${parsedAmount.tokenTicker} or try a smaller amount.`;
+        await replyEphemeralToSender(ctx, shortageMessage, { parse_mode: "HTML" });
+        return;
       }
 
       const tokenTickerForGame =
@@ -311,7 +309,7 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
           : resolveGamePrivacy(options.gameType, chatSettings);
 
       const creationMessage = await ctx.reply("⏳ Creating game…");
-      if (creationMessage?.chat?.id != null && creationMessage?.message_id != null) {
+      if (creationMessage?.chat?.id != null && creationMessage.message_id != null) {
         creationMessageInfo = {
           chatId: creationMessage.chat.id,
           messageId: creationMessage.message_id,
@@ -462,7 +460,17 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
         return;
       }
 
-      const args = ctx.message?.text?.trim().split(/\s+/) ?? [];
+      const rawText = ctx.message?.text?.trim();
+      if (!rawText) {
+        await deps.startInteractiveGameSetup(
+          ctx,
+          telegramId,
+          deps.gameSetupCopy.giveaway,
+          undefined,
+        );
+        return;
+      }
+      const args = rawText.split(/\s+/);
       const input = parseGameCommandInput(args.slice(1));
       if (input.mode === "menu") {
         const override = input.token
