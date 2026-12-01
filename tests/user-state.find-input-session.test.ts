@@ -5,6 +5,9 @@ import {
   clearAllInputSessions,
   findInputSession,
   getGameSetupSession,
+  getInputSession,
+  isInputSessionReplyOnly,
+  markInputSessionReplyOnly,
   setInputSession,
   upsertGameSetupSession,
 } from "../src/utils/user-state";
@@ -90,4 +93,15 @@ test("a prompt that is set again is newer than one set between the two writes", 
   } finally {
     clock.mockRestore();
   }
+});
+
+test("markInputSessionReplyOnly marks an open prompt and never opens a closed one", () => {
+  setInputSession("chat_open", { type: "chat_defaults", chatId: 10, initiatorId: "20" });
+
+  markInputSessionReplyOnly("chat_open");
+  markInputSessionReplyOnly("chat_closed");
+
+  const open = getInputSession("chat_open");
+  expect(open && isInputSessionReplyOnly(open)).toBe(true);
+  expect(getInputSession("chat_closed")).toBeUndefined();
 });

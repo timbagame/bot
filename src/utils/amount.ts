@@ -1,6 +1,23 @@
 import { formatAmount } from "./format-amount";
 
-import { parseTokenAmount } from "@timbagame/protocol/amounts";
+import { parseTokenAmount, TokenAmountError } from "@timbagame/protocol/amounts";
+
+/** Why an amount was refused. "zero-percentage" has its own help text. */
+export type AmountInputReason = "amount" | "zero-percentage";
+
+/**
+ * An amount that the user typed and that the bot refuses, for example a bad format or more
+ * than the balance. The message is for the user. Other errors from amount code are bugs.
+ */
+export class AmountInputError extends Error {
+  override name = "AmountInputError";
+  readonly reason: AmountInputReason;
+
+  constructor(message: string, reason: AmountInputReason = "amount", options?: ErrorOptions) {
+    super(message, options);
+    this.reason = reason;
+  }
+}
 
 export interface ParseDecimalAmountNumberOptions {
   returnType?: "number";
@@ -30,11 +47,20 @@ export function parseDecimalAmount(
   decimals: number,
   options: ParseDecimalAmountOptions = {},
 ): number | bigint {
-  const rawAmount = parseTokenAmount(value, decimals);
+  let rawAmount: bigint;
+  try {
+    rawAmount = parseTokenAmount(value, decimals);
+  } catch (error) {
+    // A bad format or too many decimal places is user input. Bad decimals is a bug in token data.
+    if (error instanceof TokenAmountError && error.code !== "decimals") {
+      throw new AmountInputError(error.message, "amount", { cause: error });
+    }
+    throw error;
+  }
 
   const allowZero = options.allowZero ?? false;
   if (!allowZero && rawAmount === 0n) {
-    throw new Error("Amount must be greater than zero");
+    throw new AmountInputError("Amount must be greater than zero");
   }
 
   if (options.returnType === "bigint") {
@@ -42,7 +68,7 @@ export function parseDecimalAmount(
   }
 
   if (rawAmount > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("Amount is too large");
+    throw new AmountInputError("Amount is too large");
   }
 
   return Number(rawAmount);
@@ -57,7 +83,7 @@ export const parseTradeAmountInput = (amount: string): TradeAmountParseResult =>
   const trimmed = amount.trim();
 
   if (!trimmed) {
-    throw new Error("Amount cannot be empty");
+    throw new AmountInputError("Amount cannot be empty");
   }
 
   const lower = trimmed.toLowerCase();
@@ -69,7 +95,7 @@ export const parseTradeAmountInput = (amount: string): TradeAmountParseResult =>
     const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*%$/i.exec(trimmed);
     const percentage = Number(match?.[1]);
     if (!(percentage > 0 && percentage <= 100)) {
-      throw new Error("Invalid percentage format");
+      throw new AmountInputError("Invalid percentage format");
     }
 
     return { kind: "percentage", percentage };
@@ -82,6 +108,20 @@ export const parseTradeAmountInput = (amount: string): TradeAmountParseResult =>
 export interface TradeTokenBalanceSnapshot {
   balance: number;
 }
+
+/**
+ * The hint that names the SOL a trade must keep for fees, for example " (keep ~0.01 SOL for fees)".
+ * Without a formatter it gives the raw lamports. A buffer of 0 or less keeps nothing, so it gives "".
+ */
+export const formatSolFeeBufferHint = (
+  solFeeBufferLamports: number,
+  formatSol?: (lamports: number) => string,
+): string =>
+  solFeeBufferLamports > 0
+    ? ` (keep ~${
+        formatSol ? `${formatSol(solFeeBufferLamports)} SOL` : `${solFeeBufferLamports} lamports`
+      } for fees)`
+    : "";
 
 export interface EvaluateTradeAmountParams {
   amount: string;
@@ -130,7 +170,7 @@ export const evaluateTradeAmount = ({
 
   const getTokenSnapshot = (): TradeTokenBalanceSnapshot => {
     if (!tokenBalance || tokenBalance.balance <= 0) {
-      throw new Error(`No ${assetTicker} balance found`);
+      throw new AmountInputError(`No ${assetTicker} balance found`);
     }
     return tokenBalance;
   };
@@ -142,12 +182,10 @@ export const evaluateTradeAmount = ({
 
     if (spendable <= 0) {
       const bufferHint =
-        applySolFeeBuffer && solFeeBufferLamports > 0 && !omitSolFeeBufferHint
-          ? ` (keep ~${
-              formatSol?.(solFeeBufferLamports) ?? `${solFeeBufferLamports} lamports`
-            } for fees)`
+        applySolFeeBuffer && !omitSolFeeBufferHint
+          ? formatSolFeeBufferHint(solFeeBufferLamports, formatSol)
           : "";
-      throw new Error(`${insufficientSolForFeesMessage}${bufferHint}`);
+      throw new AmountInputError(`${insufficientSolForFeesMessage}${bufferHint}`);
     }
 
     return spendable;
@@ -169,7 +207,7 @@ export const evaluateTradeAmount = ({
 
       if (availableLamports <= 0) {
         const formattedBuffer = formatSol?.(bufferLamports) ?? `${bufferLamports} lamports`;
-        throw new Error(
+        throw new AmountInputError(
           insufficientSolMaxBufferMessage ??
             `Not enough SOL to keep ${formattedBuffer} as a safety buffer when using max amount`,
         );
@@ -187,7 +225,7 @@ export const evaluateTradeAmount = ({
     const rawAmount = Math.floor(tokenSnapshot.balance);
 
     if (rawAmount <= 0) {
-      throw new Error(`No ${assetTicker} balance found`);
+      throw new AmountInputError(`No ${assetTicker} balance found`);
     }
 
     return {
@@ -206,7 +244,7 @@ export const evaluateTradeAmount = ({
       const rawAmount = Math.floor(spendableLamports * fraction);
 
       if (rawAmount <= 0) {
-        throw new Error("Percentage results in zero amount");
+        throw new AmountInputError("Percentage results in zero amount", "zero-percentage");
       }
 
       const formatted = formatAmount(rawAmount, decimals);
@@ -223,7 +261,7 @@ export const evaluateTradeAmount = ({
     const rawAmount = Math.floor(tokenSnapshot.balance * fraction);
 
     if (rawAmount <= 0) {
-      throw new Error("Percentage results in zero amount");
+      throw new AmountInputError("Percentage results in zero amount", "zero-percentage");
     }
 
     const formatted = formatAmount(rawAmount, decimals);
@@ -244,7 +282,7 @@ export const evaluateTradeAmount = ({
   if (isSolAsset) {
     const feeBuffer = applySolFeeBuffer ? solFeeBufferLamports : 0;
     if (rawAmount + feeBuffer > solBalance) {
-      throw new Error(insufficientSolBalanceMessage);
+      throw new AmountInputError(insufficientSolBalanceMessage);
     }
 
     return {
@@ -257,7 +295,7 @@ export const evaluateTradeAmount = ({
 
   const tokenSnapshot = getTokenSnapshot();
   if (rawAmount > tokenSnapshot.balance) {
-    throw new Error("Insufficient token balance");
+    throw new AmountInputError("Insufficient token balance");
   }
 
   return {

@@ -217,6 +217,14 @@ const NON_GAME_CALLBACK_PREFIXES = [
   "games_tab:",
   "games_refresh:",
   "buy_alert_",
+  // EVM network, token, chain choice, wallet, withdrawal and game buttons (src/evm/bot.ts).
+  // The EVM handlers are registered after this handler, so it must pass these on. EVM game
+  // ids are base64url, which can contain "_".
+  "game_network",
+  "game_token:",
+  "game_choice:",
+  "evm_wallet_",
+  "evm:",
 ] as const;
 
 const shouldSkipGenericGameCallback = (callbackData: string): boolean => {
@@ -323,6 +331,35 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     );
 
     return isFromDM(ctx) ? { ...advanced, isPrivate: false } : advanced;
+  };
+
+  /** The player counts a setup accepts: the game's floor up to the setup's ceiling. */
+  const playersRangeFor = (
+    gameType: "coinflip" | "giveaway",
+    session?: Pick<GameSetupSessionState, "maxPlayersLimit">,
+  ) => {
+    const min = getMinPlayersFloor(gameType);
+    return { min, max: Math.max(min, session?.maxPlayersLimit ?? deps.getOracleMaxPlayers()) };
+  };
+
+  /**
+   * Answers the callback and returns true when its player count is out of range.
+   * Callback data comes from the client, so a forged button must not choose a
+   * player count that the typed reply refuses.
+   */
+  const refusePlayersOutOfRange = async (
+    ctx: Context,
+    gameType: "coinflip" | "giveaway",
+    players: number,
+    session?: GameSetupSessionState,
+  ): Promise<boolean> => {
+    const { min, max } = playersRangeFor(gameType, session);
+    if (players >= min && players <= max) return false;
+    await safeAnswerCallbackQuery(
+      ctx,
+      `❌ Invalid number of players. Choose between ${min} and ${max}.`,
+    );
+    return true;
   };
 
   const handleCallbackError = async (
@@ -712,10 +749,9 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
 
       if (userSession.waitingFor === "players_input") {
         const players = parseDecimalInteger(inputText);
-        const minPlayers = getMinPlayersFloor(userSession.gameType as "coinflip" | "giveaway");
-        const maxPlayers = Math.max(
-          minPlayers,
-          userSession.maxPlayersLimit ?? deps.getOracleMaxPlayers(),
+        const { min: minPlayers, max: maxPlayers } = playersRangeFor(
+          userSession.gameType as "coinflip" | "giveaway",
+          userSession,
         );
 
         console.log(
@@ -1094,6 +1130,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             const payload = decodePlayersSelectionPayload(ctx.callbackQuery?.data)!;
 
             const { gameType, amount, players } = payload;
+            if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
 
             const chatSettings = resolveChatSettingsForContext(ctx, session);
             const advanced = resolveAdvancedOptionsForContext(
@@ -1158,6 +1195,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             const gameType = ctx.match![1] as "coinflip" | "giveaway";
             const amount = ctx.match![2] as string;
             const players = Number.parseInt(ctx.match![3] as string, 10);
+            if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
 
             const chatSettings = resolveChatSettingsForContext(ctx, session);
             const advanced = resolveAdvancedOptionsForContext(
@@ -1223,6 +1261,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             const payload = decodeVisibilityPayload(ctx.callbackQuery?.data)!;
 
             const { gameType, amount, players } = payload;
+            if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
             const isPrivate = payload.isPrivate;
             const advanced = resolveAdvancedOptionsForContext(
               ctx,
@@ -1289,6 +1328,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             const payload = decodeTimeoutChangePayload(ctx.callbackQuery?.data)!;
 
             const { gameType, amount, players, deltaMinutes } = payload;
+            if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
 
             const nextTimeoutSeconds = clampTimeoutSeconds(
               (session?.timeoutSeconds ?? DEFAULT_GAME_TIMEOUT) + deltaMinutes * 60,
@@ -1359,6 +1399,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             const payload = decodeMinPlayersChangePayload(ctx.callbackQuery?.data)!;
 
             const { gameType, amount, players, deltaPlayers: delta } = payload;
+            if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
 
             const minPlayersFloor = getMinPlayersFloor(gameType);
             const currentMinPlayers = clampMinPlayers(
@@ -1435,7 +1476,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           resolveCreatorId: (ctx) => decodeGameConfirmPayload(ctx.callbackQuery?.data)?.creatorId,
           failureText: "❌ Only the game creator can confirm this setup!",
         },
-        async (ctx, { tokenContext, clearSession, creatorId }) => {
+        async (ctx, { session, tokenContext, clearSession, creatorId }) => {
           const gameManager = getGameManager();
           if (
             gameManager.hasGameCreationRequest?.(
@@ -1459,6 +1500,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             const gameType = payload.gameType;
             const amount = Number.parseFloat(payload.amount);
             const players = payload.players;
+            if (await refusePlayersOutOfRange(ctx, gameType, players, session)) return;
             const timeoutSeconds = clampTimeoutSeconds(payload.timeoutSeconds);
             const minPlayersSelected = clampMinPlayers(
               gameType,
@@ -1469,8 +1511,6 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             // Force public visibility for DM-created games
             const isFromDM = ctx.chat?.type === "private";
             const isPrivate = isFromDM ? false : payload.isPrivate;
-
-            const maxPlayers = Math.max(players, gameType === "coinflip" ? 2 : 1);
 
             // Validate before touching the confirm message: once the callback is
             // answered below, a second answer with this error would be dropped.
@@ -1557,7 +1597,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
               const result = await gameManager.createGame(
                 gameType,
                 gameData,
-                maxPlayers,
+                players,
                 minPlayersSelected,
                 timeoutSeconds,
                 callerTelegramId,
@@ -1825,8 +1865,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
             });
 
             const formattedGameType = toTitleCase(gameType);
-            const minPlayers = gameType === "coinflip" ? 2 : 1;
-            const maxPlayers = Math.max(minPlayers, deps.getOracleMaxPlayers());
+            const { min: minPlayers, max: maxPlayers } = playersRangeFor(gameType);
 
             const playersMessage = [
               `👥 <b>Type Custom Players - ${formattedGameType}</b>`,
@@ -1891,8 +1930,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           });
 
           const formattedGameType = toTitleCase(gameType);
-          const minPlayers = gameType === "coinflip" ? 2 : 1;
-          const maxPlayers = Math.max(minPlayers, deps.getOracleMaxPlayers());
+          const { min: minPlayers, max: maxPlayers } = playersRangeFor(gameType);
 
           const playersMessage = [
             `👥 <b>Type Custom Players - ${formattedGameType}</b>`,
