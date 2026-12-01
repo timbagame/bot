@@ -249,7 +249,7 @@ The disable at `wallet.ts:2586` (ObjectLiteral) is on `main` and unchanged. Revi
 5. `git diff --stat origin/main HEAD` shows 36 files, all part of this PR, and `git diff --stat origin/main -- package.json bun.lock .npmrc` prints nothing. The branch contains `main` at `8f795b6`.
 6. Changed-code mutants on `798972e`: see **Changed-code mutants**.
 7. User-like check on the final head (`final3`, run on `ce5e380`, whose `src/` is the same as `798972e`): see **User-like check**. Bug 1's step pays once (50,005,000 lamports).
-8. CI on `71e5add` (the review 2 head): **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code**, **CodeQL** and the 3 **Analyze** jobs pass. The publish and weekly-mutant jobs are skipped, as on every PR.
+8. CI on the final head `798972e`: **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code**, **CodeQL** and the 3 **Analyze** jobs pass. The publish and weekly-mutant jobs are skipped, as on every PR.
 
 ## Done when
 
