@@ -50,7 +50,7 @@ import { PromptInputError } from "../utils/errors/prompt-input";
 const refuseSettingReply = (reason: string): PromptInputError =>
   new PromptInputError(`${reason}\n\nReply to the prompt to try again.`);
 
-const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string) => {
+export const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string) => {
   const safeTicker = escapeHtml(tokenTicker);
   const safeMint = escapeHtml(tokenMint);
   return (

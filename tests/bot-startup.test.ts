@@ -10,7 +10,8 @@ import {
   stub,
   useBotHarness,
 } from "./helpers/bot-harness";
-import { FaucetDatabase } from "../src/utils/faucet-database";
+import { FaucetDatabase, type FaucetRecord } from "../src/utils/faucet-database";
+import { fake } from "./helpers/fakes";
 import {
   FEE_SWEEP_INTERVAL_MS,
   EXPIRED_GAMES_CHECK_INTERVAL_MS,
@@ -145,7 +146,9 @@ describe("startBot", () => {
 
     await botModule.startBot(env.runtime);
     env.rejectTask(new Error("polling crashed"));
-    env.signals.get("SIGINT")!();
+    const sigint = env.signals.get("SIGINT");
+    if (!sigint) throw new Error("expected SIGINT handler");
+    sigint();
     await Bun.sleep(5);
 
     expect(env.exits).toEqual([1]);
@@ -217,6 +220,41 @@ describe("startBot", () => {
     });
     env.interval(24 * 60 * 60 * 1000).handler();
     expect(logged(errorSpy, "Database cleanup failed")).toBe(true);
+    cleanup.mockRestore();
+  });
+
+  test("the scheduled jobs log a count only when something changed", async () => {
+    const env = createRuntime();
+    await botModule.startBot(env.runtime);
+    const faucets = FaucetDatabase.getInstance();
+    const gameDb = botModule.__test_getGameDatabase();
+    stub(bot.api, "editMessageText", async () => true);
+    const lines = (text: string) =>
+      logSpy.mock.calls
+        .map((call: unknown[]) => String(call[0]))
+        .filter((line: string) => line.includes(text));
+
+    const expired = spyOn(faucets, "expireDue");
+    for (const count of [0, 1, 2]) {
+      expired.mockReturnValue(Array.from({ length: count }, (_, id) => fake<FaucetRecord>({ id })));
+      await env.interval(60_000).handler();
+    }
+    expect(lines("Expired")).toEqual(["⌛ Expired 1 faucet", "⌛ Expired 2 faucets"]);
+    expired.mockRestore();
+
+    const cleanup = spyOn(gameDb, "cleanupOldGames");
+    for (const [games, participants] of [
+      [0, 0],
+      [0, 3],
+      [2, 0],
+    ] as const) {
+      cleanup.mockReturnValue({ gamesDeleted: games, participantsDeleted: participants });
+      env.interval(24 * 60 * 60 * 1000).handler();
+    }
+    expect(lines("Database cleanup:")).toEqual([
+      "🧹 Database cleanup: removed 0 games and 3 participants older than 30 days",
+      "🧹 Database cleanup: removed 2 games and 0 participants older than 30 days",
+    ]);
     cleanup.mockRestore();
   });
 });
@@ -298,6 +336,7 @@ describe("expired game sweep", () => {
       await scans.at(-1)!.handler();
 
       expect((handleExpiredGame.mock.calls[0] as any[])[0].toBase58()).toBe(expired);
+      expect(isExpired.mock.calls.map((call: unknown[]) => call[1])).toEqual([1_000]);
       expect(completed).toEqual([
         [expired, "cancelled"],
         [orphan, "cancelled"],
@@ -331,9 +370,13 @@ describe("internal API", () => {
   });
 
   test("unknown routes and methods are not found", async () => {
-    expect((await botModule.handleInternalApiRequest(new Request("http://bot/nope"))).status).toBe(
-      404,
-    );
+    const notFound = await botModule.handleInternalApiRequest(new Request("http://bot/nope"));
+    expect(notFound.status).toBe(404);
+    expect(await notFound.json()).toEqual({ error: "Not found" });
+    expect(
+      (await botModule.handleInternalApiRequest(new Request("http://bot/internal/completed")))
+        .status,
+    ).toBe(404);
     expect(
       (
         await botModule.handleInternalApiRequest(
@@ -523,5 +566,150 @@ describe("program setup", () => {
 
     expect((outcome as Error).message).toBe("bad IDL");
     expect(logged(errorSpy, "Error initializing Timba program")).toBe(true);
+  });
+});
+
+describe("startBot services", () => {
+  const services = () => {
+    const gameDb = botModule.__test_getGameDatabase();
+    return {
+      lightningStart: spyOn(botModule.__test_lightningDeposits, "start").mockImplementation(
+        () => {},
+      ),
+      lightningStop: spyOn(botModule.__test_lightningDeposits, "stop").mockImplementation(() => {}),
+      financeStart: spyOn(botModule.__test_financeBackfillWorker, "start").mockImplementation(
+        () => {},
+      ),
+      financeStop: spyOn(botModule.__test_financeBackfillWorker, "stop").mockImplementation(
+        () => {},
+      ),
+      alertsStart: spyOn(botModule.__test_buyAlertService, "start").mockImplementation(() => {}),
+      alertsStop: spyOn(botModule.__test_buyAlertService, "stop").mockImplementation(() => {}),
+      recovery: spyOn(gameDb, "resumeGameCreationRecovery").mockImplementation(() => {}),
+    };
+  };
+  let spies: ReturnType<typeof services>;
+
+  beforeEach(() => {
+    spies = services();
+  });
+
+  afterEach(() => {
+    for (const spy of Object.values(spies)) spy.mockRestore();
+  });
+
+  const started = () =>
+    Object.fromEntries(Object.entries(spies).map(([name, spy]) => [name, spy.mock.calls.length]));
+
+  test("starting runs each background service once, and a signal stops them", async () => {
+    const env = createRuntime();
+
+    await botModule.startBot(env.runtime);
+
+    expect(started()).toEqual({
+      lightningStart: 1,
+      lightningStop: 0,
+      financeStart: 1,
+      financeStop: 0,
+      alertsStart: 1,
+      alertsStop: 0,
+      recovery: 1,
+    });
+
+    const sigint = env.signals.get("SIGINT");
+    if (!sigint) throw new Error("expected SIGINT handler");
+    sigint();
+    await Bun.sleep(5);
+
+    expect(started()).toEqual({
+      lightningStart: 1,
+      lightningStop: 1,
+      financeStart: 1,
+      financeStop: 1,
+      alertsStart: 1,
+      alertsStop: 1,
+      recovery: 1,
+    });
+    expect(env.exits).toEqual([0]);
+  });
+
+  test("the private and group menus each leave out the other chat type's command", async () => {
+    await botModule.startBot(createRuntime().runtime);
+
+    const menus = callsTo("setMyCommands").map((call) =>
+      (call.payload.commands as Array<{ command: string }>).map((entry) => entry.command),
+    );
+    expect(menus).toHaveLength(3);
+    const [all, privateMenu, groupMenu] = menus;
+    if (!all) throw new Error("expected all-commands menu");
+    expect(all).toContain("deposit");
+    expect(all).toContain("leaderboard");
+    expect(privateMenu).toEqual(all.filter((command) => command !== "leaderboard"));
+    expect(groupMenu).toEqual(all.filter((command) => command !== "deposit"));
+  });
+
+  test("the internal API listens on port 3002 by default", async () => {
+    const env = createRuntime();
+    const previousPort = process.env.BOT_INTERNAL_PORT;
+    delete process.env.BOT_INTERNAL_PORT;
+    try {
+      await botModule.startBot(env.runtime);
+
+      expect(env.served.map((server) => server.port)).toEqual([3002]);
+    } finally {
+      if (previousPort === undefined) delete process.env.BOT_INTERNAL_PORT;
+      else process.env.BOT_INTERNAL_PORT = previousPort;
+    }
+  });
+
+  test("the RPC failover listener is watched from start until shutdown", async () => {
+    const cleanup = mock(() => {});
+    const watch = mock(() => cleanup);
+    stub(botModule.wallet, "onRpcEndpointChange", watch);
+    const env = createRuntime();
+
+    await botModule.startBot(env.runtime);
+    expect(watch).toHaveBeenCalledTimes(1);
+
+    const sigterm = env.signals.get("SIGTERM");
+    if (!sigterm) throw new Error("expected SIGTERM handler");
+    sigterm();
+    await Bun.sleep(5);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(env.exits).toEqual([0]);
+  });
+
+  test("shutdown still succeeds when the RPC failover listener could not be attached", async () => {
+    stub(botModule.wallet, "onRpcEndpointChange", () => {
+      throw new Error("no endpoint manager");
+    });
+    const env = createRuntime();
+
+    await botModule.startBot(env.runtime);
+    const sigterm = env.signals.get("SIGTERM");
+    if (!sigterm) throw new Error("expected SIGTERM handler");
+    sigterm();
+    await Bun.sleep(5);
+
+    expect(env.exits).toEqual([0]);
+  });
+
+  test("a runner that is not running has no task to watch", async () => {
+    const env = createRuntime({
+      runBot: () => ({ stop: async () => {}, task: () => undefined }),
+    });
+
+    await botModule.startBot(env.runtime);
+
+    expect(logged(errorSpy, "Failed to set up program client")).toBe(false);
+    expect([...env.signals.keys()]).toEqual(["SIGINT", "SIGTERM"]);
+  });
+});
+
+describe("update polling", () => {
+  test("asks Telegram for messages and button presses only", () => {
+    expect(botModule.__test_botRunnerOptions).toEqual({
+      runner: { fetch: { allowed_updates: ["message", "callback_query"] } },
+    });
   });
 });

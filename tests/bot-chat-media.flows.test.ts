@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  answers,
   bot,
   botModule,
   callsTo,
@@ -8,6 +9,7 @@ import {
   messageCalls,
   stub,
   overrideApiMethod,
+  press,
   resetCalls,
   restoreStubs,
   texts,
@@ -19,6 +21,7 @@ import {
   markInputSessionProcessing,
   setInputSession,
 } from "../src/utils/user-state";
+import * as pricesModule from "../src/utils/prices";
 
 useBotHarness();
 
@@ -539,5 +542,74 @@ describe("typed replies to chat default prompts", () => {
     const last = messageCalls().at(-1)!;
     expect(last.method).toBe("sendMessage");
     expect(last.payload.text).toContain("❌ <b>Error processing input</b>");
+  });
+});
+
+describe("who can change chat defaults", () => {
+  const openCoinflipDefaults = (chatType: "private" | "supergroup") =>
+    press("chat_defaults_game_coinflip", {
+      userId: ADMIN,
+      chatId: chatType === "private" ? ADMIN : CHAT,
+      chatType,
+    });
+  const REFUSAL = "Only admins can change chat defaults";
+
+  test.each(["administrator", "creator"])("a chat %s can open the defaults", async (status) => {
+    overrideApiMethod("getChatMember", (payload) => ({ status, user: { id: payload.user_id } }));
+
+    await openCoinflipDefaults("supergroup");
+
+    expect(callsTo("getChatMember").map((call) => call.payload)).toEqual([
+      { chat_id: CHAT, user_id: ADMIN },
+    ]);
+    expect(answers()).not.toContain(REFUSAL);
+  });
+
+  test("a plain member cannot", async () => {
+    overrideApiMethod("getChatMember", (payload) => ({
+      status: "member",
+      user: { id: payload.user_id },
+    }));
+
+    await openCoinflipDefaults("supergroup");
+
+    expect(answers()).toEqual([REFUSAL]);
+  });
+
+  test("nobody can in a private chat, and no membership is read", async () => {
+    await openCoinflipDefaults("private");
+
+    expect(answers()).toEqual([REFUSAL]);
+    expect(callsTo("getChatMember")).toHaveLength(0);
+  });
+});
+
+describe("buy alert messages", () => {
+  const WSOL = "So11111111111111111111111111111111111111112";
+
+  test("a test alert is HTML without a link preview and prices the spend in USD", async () => {
+    const prices = spyOn(pricesModule, "getPricesUSD").mockResolvedValue({ [WSOL]: 150 });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async () => new Response("{}", { status: 404 })) as unknown as typeof fetch,
+    );
+    // mockRestore clears the calls, so keep a copy.
+    const priceRequests: unknown[][] = [];
+    try {
+      await botModule.__test_buyAlertService.sendTest(CHAT);
+      priceRequests.push(...prices.mock.calls);
+    } finally {
+      prices.mockRestore();
+      fetchSpy.mockRestore();
+    }
+
+    const sent = lastCall("sendMessage")?.payload;
+    expect(priceRequests).toEqual([[[WSOL]]]);
+    expect(sent).toMatchObject({
+      chat_id: CHAT,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+    expect(sent?.reply_markup?.inline_keyboard?.length).toBeGreaterThan(0);
+    expect(sent?.text).toContain("Spent: <code>1.8998</code> SOL ($284.97)");
   });
 });

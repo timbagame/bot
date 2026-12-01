@@ -106,6 +106,8 @@ describe("global public game feed", async () => {
       "TIMBA",
       "Active",
     ]);
+    // The feed reserves each chat's delivery, so a second copy of the event is not sent.
+    expect(lastCreateArgs.slice(6)).toEqual([undefined, { reserveDelivery: true }]);
 
     gameData = { ...gameData, token_ticker: null };
     await publish();

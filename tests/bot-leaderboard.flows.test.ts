@@ -2,15 +2,18 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:
 import {
   botModule,
   callsTo,
+  lastCall,
   lastText,
   overrideApiMethod,
   resetCalls,
   restoreStubs,
   sendText,
   stub,
+  texts,
   useBotHarness,
   wallet,
 } from "./helpers/bot-harness";
+import { itemAt } from "./helpers/fakes";
 import * as priceService from "../src/utils/price-service";
 import {
   buildEmptyGlobalLeaderboardMessage,
@@ -89,10 +92,19 @@ afterEach(() => {
 });
 
 /** Names carry a word joiner after "@" so they never ping anyone. */
-const plain = () => lastText()!.replaceAll("\u2060", "");
+const plain = () => itemAt(texts(), -1).replaceAll("\u2060", "");
 
 const lb = () => sendText("/lb", { userId: 5, chatId: CHAT });
 const gb = () => sendText("/gb", { userId: 5, chatId: CHAT });
+
+/** The board is HTML and answers the command message. */
+const expectBoardReply = (command: number, text: string) =>
+  expect(lastCall("sendMessage")?.payload).toEqual({
+    chat_id: CHAT,
+    text,
+    parse_mode: "HTML",
+    reply_to_message_id: command,
+  });
 
 describe("/leaderboard", () => {
   test("is only available in groups", async () => {
@@ -101,12 +113,26 @@ describe("/leaderboard", () => {
   });
 
   test("shows an empty board without statistics or active players", async () => {
-    await lb();
-    expect(lastText()).toBe(buildEmptyLeaderboardMessage());
+    expectBoardReply(await lb(), buildEmptyLeaderboardMessage());
 
     fakeDb.getLeaderboardStats.mockImplementation(() => [row("1", { totalGames: 0 })]);
+    expectBoardReply(await lb(), buildEmptyLeaderboardMessage());
+    // Without players, Telegram gets no membership check and nothing is cached.
+    expect(callsTo("getChatMember")).toEqual([]);
+    expect(fakeDb.saveMembershipCacheBatch).not.toHaveBeenCalled();
+  });
+
+  test("shows only the top 5 members", async () => {
+    const ids = ["1", "2", "3", "4", "5", "6"];
+    fakeDb.getLeaderboardStats.mockImplementation(() =>
+      ids.map((id, index) => row(id, { netAmountByToken: { SOL: (10 - index) * 1_000_000_000 } })),
+    );
+    fakeDb.getCachedMemberships.mockImplementation(() => new Map(ids.map((id) => [id, true])));
+
     await lb();
-    expect(lastText()).toBe(buildEmptyLeaderboardMessage());
+
+    expect(plain()).toContain("5. <b>@user5</b>");
+    expect(plain()).not.toContain("<b>@user6</b>");
   });
 
   test("ranks group members by net USD and caches only definitive membership answers", async () => {
@@ -134,9 +160,15 @@ describe("/leaderboard", () => {
       }
     });
 
-    await lb();
+    const command = await lb();
 
+    expect(fakeDb.getCachedMemberships.mock.calls).toEqual([
+      // Ranked by net USD before the membership check.
+      [CHAT, ["1", "3", "4", "5", "2", "999"], 30 * 60 * 1000],
+    ]);
+    expectBoardReply(command, itemAt(texts(), -1));
     const text = plain();
+    expect(text).toContain("🏆 <b>Test Group</b> [30D]");
     expect(text).toContain("1. 🥇 <b>@user1</b>\n+$100.00");
     expect(text).toContain("2. 🥈 <b>@user2</b>\n+$50.00");
     expect(text).toContain("3. 🥉 <b>Player 999</b>\n-$50.00");
@@ -185,9 +217,35 @@ describe("/leaderboard", () => {
     fakeDb.getLeaderboardStats.mockImplementation(() => [row("1")]);
     overrideApiMethod("getChatMember", () => ({ status: "left", user: { id: 1 } }));
 
+    expectBoardReply(await lb(), buildEmptyLeaderboardMessage());
+  });
+
+  test("administrators and owners count as members, and a restricted non-member does not", async () => {
+    fakeDb.getLeaderboardStats.mockImplementation(() => [row("6"), row("7"), row("8")]);
+    const statuses: Record<number, object> = {
+      6: { status: "administrator" },
+      7: { status: "creator" },
+      8: { status: "restricted", is_member: false },
+    };
+    overrideApiMethod("getChatMember", (payload) => ({
+      ...statuses[payload.user_id],
+      user: { id: payload.user_id },
+    }));
+
     await lb();
 
-    expect(lastText()).toBe(buildEmptyLeaderboardMessage());
+    expect(fakeDb.saveMembershipCacheBatch.mock.calls).toEqual([
+      [
+        CHAT,
+        [
+          { telegramId: "6", isMember: true },
+          { telegramId: "7", isMember: true },
+          { telegramId: "8", isMember: false },
+        ],
+      ],
+    ]);
+    expect(plain()).toContain("@user6");
+    expect(plain()).not.toContain("@user8");
   });
 
   test("tokens without metadata or price are left out of the USD total", async () => {
@@ -221,12 +279,52 @@ describe("/leaderboard", () => {
 
 describe("/globalboard", () => {
   test("shows an empty board without statistics or active players", async () => {
-    await gb();
-    expect(lastText()).toBe(buildEmptyGlobalLeaderboardMessage());
+    expectBoardReply(await gb(), buildEmptyGlobalLeaderboardMessage());
 
     fakeDb.getGlobalLeaderboardStats.mockImplementation(() => [row("1", { totalGames: 0 })]);
+    expectBoardReply(await gb(), buildEmptyGlobalLeaderboardMessage());
+  });
+
+  test("values each token at its price and decimals, and shows wins, losses and win rate", async () => {
+    const NO_DECIMALS = "NoDecimals111111111111111111111111111111111";
+    const NO_METADATA = "NoMetadata111111111111111111111111111111111";
+    const ENDLESS = "EndlessPrice1111111111111111111111111111111";
+    const NEGATIVE = "NegativePrice111111111111111111111111111111";
+    const prices: Record<string, number> = { [ENDLESS]: Infinity, [NEGATIVE]: -1 };
+    priceSpy.mockImplementation(async ({ tokenMint }: { tokenMint: string }) => ({
+      price: prices[tokenMint] ?? (tokenMint === WSOL_MINT ? 100 : 0.5),
+    }));
+    stub(wallet, "getTokenMetadata", async (mint: string) =>
+      mint === NO_METADATA ? undefined : { decimals: mint === NO_DECIMALS ? null : 2 },
+    );
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(() => [
+      row("1", { netAmountByToken: { [WSOL_MINT]: 2_000_000_000 } }),
+      row("2", { netAmountByToken: { [NO_DECIMALS]: 5_000_000_000 } }),
+      row("3", { netAmountByToken: { [NO_METADATA]: 3_000_000_000 } }),
+      row("4", { netAmountByToken: { [ENDLESS]: 100, [NEGATIVE]: 100 } }),
+    ]);
+
     await gb();
-    expect(lastText()).toBe(buildEmptyGlobalLeaderboardMessage());
+
+    const text = plain();
+    expect(text).toContain("<b>@user1</b>\n+$200.00 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("<b>@user2</b>\n+$2.50 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("<b>@user3</b>\n+$1.50 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("<b>@user4</b>\n$0 • 3 wins • 1 loss • 75% WR");
+  });
+
+  test("shows only the top 5 players", async () => {
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(() =>
+      ["1", "2", "3", "4", "5", "6"].map((id, index) =>
+        row(id, { netAmountByToken: { SOL: (10 - index) * 1_000_000_000 } }),
+      ),
+    );
+
+    const command = await gb();
+
+    expectBoardReply(command, itemAt(texts(), -1));
+    expect(plain()).toContain("5. <b>@user5</b>");
+    expect(plain()).not.toContain("<b>@user6</b>");
   });
 
   test("ranks every player without membership checks", async () => {

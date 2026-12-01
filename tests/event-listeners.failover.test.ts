@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { TimbaProgram } from "../src/utils/timba-program";
+import { fake } from "./helpers/fakes";
 import BN from "bn.js";
 import { Keypair } from "#solana";
 import type { ActiveEndpointChange } from "../src/utils/rpc-endpoints";
@@ -101,20 +103,22 @@ describe("program event listener management", () => {
     await __test_registerProgramEventListeners();
 
     let remainingFailures = 3;
-    __test_setProgram({
-      addEventListener: async (eventName: string) => {
-        addCalls.push(eventName);
-        return nextListenerId++;
-      },
-      removeEventListener: async (id: number) => {
-        removeCalls.push(id);
-        // The fourth call succeeds so an incorrect retry loop fails the
-        // retained-handle assertion instead of starving the test deadline.
-        if (id === 1 && remainingFailures-- > 0) {
-          throw new Error("remove failed");
-        }
-      },
-    } as any);
+    __test_setProgram(
+      fake<TimbaProgram>({
+        addEventListener: async (eventName: string) => {
+          addCalls.push(eventName);
+          return nextListenerId++;
+        },
+        removeEventListener: async (id: number) => {
+          removeCalls.push(id);
+          // The fourth call succeeds so an incorrect retry loop fails the
+          // retained-handle assertion instead of starving the test deadline.
+          if (id === 1 && remainingFailures-- > 0) {
+            throw new Error("remove failed");
+          }
+        },
+      }),
+    );
 
     const removed = await __test_unregisterProgramEventListeners();
     expect(removed).toBe(false);
@@ -146,18 +150,20 @@ describe("program event listener management", () => {
     addCalls = [];
     removeCalls = [];
 
-    __test_setProgram({
-      addEventListener: async (eventName: string) => {
-        addCalls.push(eventName);
-        return nextListenerId++;
-      },
-      removeEventListener: async (id: number) => {
-        removeCalls.push(id);
-        if (id === 1 && remainingFailures-- > 0) {
-          throw new Error("remove failed");
-        }
-      },
-    } as any);
+    __test_setProgram(
+      fake<TimbaProgram>({
+        addEventListener: async (eventName: string) => {
+          addCalls.push(eventName);
+          return nextListenerId++;
+        },
+        removeEventListener: async (id: number) => {
+          removeCalls.push(id);
+          if (id === 1 && remainingFailures-- > 0) {
+            throw new Error("remove failed");
+          }
+        },
+      }),
+    );
 
     __test_attachRpcEndpointFailoverHandler();
 
@@ -266,6 +272,65 @@ describe("program event listener management", () => {
     expect(addCalls).toEqual([]);
   });
 
+  test("without a program client the registered handles are kept", async () => {
+    await __test_registerProgramEventListeners();
+    __test_setProgram(undefined);
+
+    expect(await __test_unregisterProgramEventListeners()).toBe(true);
+
+    expect(removeCalls).toEqual([]);
+    expect(__test_getProgramEventListenerState()).toMatchObject({
+      gameCreatedListenerId: 1,
+      playerRefundedListenerId: 4,
+      programEventListenersReady: true,
+    });
+  });
+
+  test("a listener that cannot be removed is retried after 200 ms and 400 ms, then reported", async () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+    const delays: number[] = [];
+    try {
+      await __test_registerProgramEventListeners();
+      __test_setSleepImplementation(async (ms) => {
+        delays.push(ms);
+      });
+      let failing = true;
+      __test_setProgram(
+        fake<TimbaProgram>({
+          addEventListener: async () => nextListenerId++,
+          removeEventListener: async (id: number) => {
+            if (id === 1 && failing) throw new Error("remove failed");
+          },
+        }),
+      );
+
+      expect(await __test_unregisterProgramEventListeners()).toBe(false);
+
+      expect(delays).toEqual([200, 400]);
+      expect(warnSpy.mock.calls.at(-1)).toEqual([
+        "⚠️ One or more program event listeners could not be removed; aborting re-registration to prevent duplicate subscriptions.",
+      ]);
+      failing = false;
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  test("removing every listener does not warn", async () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await __test_registerProgramEventListeners();
+
+      expect(await __test_unregisterProgramEventListeners()).toBe(true);
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   test("endpoint changes are ignored until listeners are registered", async () => {
     const callbacks = captureRpcListener();
     __test_attachRpcEndpointFailoverHandler();
@@ -283,12 +348,14 @@ describe("program event listener management", () => {
       const callbacks = captureRpcListener();
       await __test_registerProgramEventListeners();
       __test_attachRpcEndpointFailoverHandler();
-      __test_setProgram({
-        addEventListener: async () => {
-          throw new Error("websocket closed");
-        },
-        removeEventListener: async () => undefined,
-      } as any);
+      __test_setProgram(
+        fake<TimbaProgram>({
+          addEventListener: async () => {
+            throw new Error("websocket closed");
+          },
+          removeEventListener: async () => undefined,
+        }),
+      );
 
       callbacks[0]!(change);
       await Bun.sleep(0);
@@ -331,13 +398,15 @@ describe("program event listener management", () => {
       await __test_registerProgramEventListeners();
       __test_resetSleepImplementation();
       let failures = 1;
-      __test_setProgram({
-        addEventListener: async () => nextListenerId++,
-        removeEventListener: async (id: number) => {
-          removeCalls.push(id);
-          if (id === 1 && failures-- > 0) throw new Error("remove failed");
-        },
-      } as any);
+      __test_setProgram(
+        fake<TimbaProgram>({
+          addEventListener: async () => nextListenerId++,
+          removeEventListener: async (id: number) => {
+            removeCalls.push(id);
+            if (id === 1 && failures-- > 0) throw new Error("remove failed");
+          },
+        }),
+      );
 
       const started = Date.now();
       expect(await __test_unregisterProgramEventListeners()).toBe(true);
@@ -359,13 +428,15 @@ describe("GameCompleted program events", () => {
   beforeEach(async () => {
     handlers = {};
     __test_setSleepImplementation(async () => {});
-    __test_setProgram({
-      addEventListener: async (name: string, handler: any) => {
-        handlers[name] = handler;
-        return Object.keys(handlers).length;
-      },
-      removeEventListener: async () => undefined,
-    } as any);
+    __test_setProgram(
+      fake<TimbaProgram>({
+        addEventListener: async (name: string, handler: any) => {
+          handlers[name] = handler;
+          return Object.keys(handlers).length;
+        },
+        removeEventListener: async () => undefined,
+      }),
+    );
     // No finance recording, so completion never reaches the RPC for fees.
     __test_setGameDatabase({} as any);
     processed = mock(async () => undefined);
