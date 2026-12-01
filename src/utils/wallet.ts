@@ -2476,10 +2476,11 @@ export class WalletManager {
       return null;
     };
 
-    /** True when the node that answered had reached `slot`, so its empty answer counts. */
-    const answeredAfter = (read: StatusRead, slot: bigint) =>
-      // Stryker disable next-line ConditionalExpression: undefined >= slot is false too; the check narrows the type.
-      read.slot !== undefined && read.slot >= slot;
+    /**
+     * True when the node that answered had reached `slot`, so its empty answer counts.
+     * A reply without a slot counts as slot -1, before every real slot.
+     */
+    const answeredAfter = (read: StatusRead, slot: bigint) => (read.slot ?? -1n) >= slot;
 
     /**
      * One read for the proof that an expired transaction was dropped: the history of this
