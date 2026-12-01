@@ -126,10 +126,13 @@ const finiteUsdValue = (amount: number, price?: number): number => {
   return Number.isFinite(value) ? value : 0;
 };
 
-const normalizeTimestampMs = (timestamp: number): number => {
-  if (!Number.isFinite(timestamp)) return timestamp;
-  return timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp;
-};
+// A non-finite timestamp stays non-finite: NaN and Infinity are not below the limit, and
+// -Infinity times 1000 is -Infinity.
+const normalizeTimestampMs = (timestamp: number): number =>
+  timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp;
+
+const positiveFinite = (value: number | null | undefined): value is number =>
+  Number.isFinite(value) && (value ?? 0) > 0;
 
 const validateSolPriceData = (
   priceData: SolPriceData | null | undefined,
@@ -138,18 +141,17 @@ const validateSolPriceData = (
     previousPrice?: number;
     maxDriftRatio?: number;
   },
-): { isValid: boolean; reason?: string } => {
-  const solPrice = priceData?.price ?? 0;
-  if (!Number.isFinite(solPrice) || solPrice <= 0) {
+): { isValid: true } | { isValid: false; reason: string } => {
+  if (!priceData || !positiveFinite(priceData.price)) {
     return { isValid: false, reason: "missing or non-positive price" };
   }
+  const solPrice = priceData.price;
 
+  // A timestamp that is not a number fails the finite check below, like a missing one.
   const timestamp =
-    typeof priceData?.resolvedAt === "number"
+    typeof priceData.resolvedAt === "number"
       ? priceData.resolvedAt
-      : typeof priceData?.timestamp === "number"
-        ? priceData.timestamp
-        : Number.NaN;
+      : (priceData.timestamp ?? Number.NaN);
 
   // A missing timestamp is NaN here, so one finite check rejects it.
   if (!Number.isFinite(timestamp)) {
@@ -165,14 +167,8 @@ const validateSolPriceData = (
     return { isValid: false, reason: "stale timestamp" };
   }
 
-  if (
-    typeof previousPrice === "number" &&
-    Number.isFinite(previousPrice) &&
-    previousPrice > 0 &&
-    typeof maxDriftRatio === "number" &&
-    Number.isFinite(maxDriftRatio) &&
-    maxDriftRatio > 0
-  ) {
+  // A drift ratio of 0 turns the drift check off.
+  if (positiveFinite(previousPrice) && positiveFinite(maxDriftRatio)) {
     const driftRatio = Math.abs(solPrice - previousPrice) / previousPrice;
     if (driftRatio > maxDriftRatio) {
       return {
@@ -217,16 +213,14 @@ const shouldSkipTokenToSolSweeps = async (options: {
     priceResolver,
   );
 
-  const { isValid, reason } = validateSolPriceData(solPriceData, {
+  const check = validateSolPriceData(solPriceData, {
     maxAgeMs: FEE_SWEEP_SOL_PRICE_MAX_AGE_MS,
     previousPrice: cachedSolPrice?.price,
     maxDriftRatio: FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO,
   });
-  if (!isValid) {
+  if (!check.isValid) {
     console.warn(
-      `⚠️  skipping due to unreliable SOL price${
-        reason ? ` (${reason})` : ""
-      }; skipping token-to-SOL sweeps.`,
+      `⚠️  skipping due to unreliable SOL price (${check.reason}); skipping token-to-SOL sweeps.`,
     );
     return true;
   }
@@ -677,12 +671,9 @@ export const sweepFees = async (options: FeeSweepOptions = {}): Promise<FeeSweep
   const referralSweeper = options.referralSweeper ?? runReferralSweep;
   const tokenToSolSweeper = options.tokenToSolSweeper ?? sweepTokensToSol;
   const contextFactory = options.contextFactory ?? createProgramContext;
-  const solUsdThreshold =
-    typeof options.solUsdThreshold === "number" &&
-    Number.isFinite(options.solUsdThreshold) &&
-    options.solUsdThreshold > 0
-      ? options.solUsdThreshold
-      : FEE_SWEEP_SOL_USD_THRESHOLD;
+  const solUsdThreshold = positiveFinite(options.solUsdThreshold)
+    ? options.solUsdThreshold
+    : FEE_SWEEP_SOL_USD_THRESHOLD;
 
   const { provider, program } = contextFactory({
     rpcUrl,
@@ -768,4 +759,5 @@ export const __test_unwrapWsolBalance = unwrapWsolBalance;
 export const __test_runReferralSweep = runReferralSweep;
 export const __test_processTokenFee = processTokenFee;
 export const __test_resolveFeeSweepTokens = resolveFeeSweepTokens;
+export const __test_validateSolPriceData = validateSolPriceData;
 export { unwrapWsolBalance };
