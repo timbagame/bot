@@ -69,12 +69,20 @@ const rateLimited = (retryAfter?: string) =>
     headers: retryAfter ? { "retry-after": retryAfter } : {},
   });
 
+/** A witness answer by host: one node is behind the deadline, the other is past it. */
+const WITNESS_B = "https://witness-b.drop.test";
+const WITNESS_B_HOST = new URL(WITNESS_B).host;
+
 const statusReads = (requests: RpcRequest[], host: string) =>
   requests.filter((request) => request.host === host && request.method === "getSignatureStatuses")
     .length;
 
 /** A transfer past its blockhash deadline that this bot's RPC never saw. */
-function expiredTransfer(options: { endpoints: string[]; rpcEndpoint?: string; ownSlot?: bigint }) {
+function expiredTransfer(options: {
+  endpoints: string[];
+  rpcEndpoint?: string;
+  ownSlot?: unknown;
+}) {
   const wallet = WalletManager.createForTest(mnemonic, {
     connection: fake<Connection>({
       rpcEndpoint: options.rpcEndpoint ?? PRIMARY,
@@ -238,6 +246,46 @@ test("a status reply without a slot is not an empty answer", async () => {
   expect(result.outcome).toBe(UNKNOWN);
 });
 
+test("one fresh empty answer is enough when another RPC is behind", async () => {
+  stubHosts(({ host }) => {
+    if (host === WITNESS_HOST) return emptyAt(DEADLINE_SLOT - 1n);
+    return host === WITNESS_B_HOST ? emptyAt(DEADLINE_SLOT) : rateLimited();
+  });
+
+  const result = await confirmQuietly(
+    expiredTransfer({ endpoints: [PRIMARY, WITNESS, WITNESS_B] }),
+  );
+
+  expect(result.outcome).toBe(EXPIRED);
+  expect(result.elapsed).toBe(5_200);
+});
+
+// A slot that is not a whole number, or not a number, is no slot. The RPC never sends one, so
+// the bot must not trust it. A fractional slot must not throw out of the proof either.
+test.each([
+  ["text", String(FRESH_SLOT)],
+  ["a fraction", Number(FRESH_SLOT) + 0.5],
+])("an own answer with %s as its slot is not an empty answer", async (_label, ownSlot) => {
+  stubHosts(() => rpcResult("local-genesis"));
+
+  const result = await confirmQuietly(expiredTransfer({ endpoints: [PRIMARY], ownSlot }));
+
+  expect(result.outcome).toBe(UNKNOWN);
+  expect(result.warnings).toContain(
+    `⚠️ This bot's RPC answered for ${signature} at slot unknown, before the deadline slot ${DEADLINE_SLOT}`,
+  );
+});
+
+test("an own answer with a bigint slot counts", async () => {
+  stubHosts(() => rpcResult("local-genesis"));
+
+  const result = await confirmQuietly(
+    expiredTransfer({ endpoints: [PRIMARY], ownSlot: DEADLINE_SLOT }),
+  );
+
+  expect(result.outcome).toBe(EXPIRED);
+});
+
 // Review 4, item 4: an unproven drop waits DROPPED_PROOF_READ_SPACING_MS before the next
 // proof, so a stuck transfer does not read every other RPC each second.
 test("a transfer that another RPC holds unconfirmed is read at most once per 2 s", async () => {
@@ -254,6 +302,37 @@ test("a transfer that another RPC holds unconfirmed is read at most once per 2 s
   // Block height checks run every 1.2 s. After each unproven proof, the next one waits 2 s, so
   // proofs run at 1.2 s, 3.6 s, 6.0 s and so on, plus one at the final check: 20, not 38.
   expect(statusReads(requests, WITNESS_HOST)).toBe(20);
+});
+
+// Each kind of unproven drop waits 2 s before the next proof, not only an unconfirmed status.
+test.each([
+  ["this bot's RPC is behind", DEADLINE_SLOT - 1n, FRESH_SLOT],
+  ["every other RPC is behind", FRESH_SLOT, DEADLINE_SLOT - 1n],
+])("a stale proof because %s waits 2 s", async (_label, ownSlot, witnessSlot) => {
+  const requests = stubHosts(({ host }) =>
+    host === WITNESS_HOST ? emptyAt(witnessSlot) : rateLimited(),
+  );
+
+  const result = await confirmQuietly(expiredTransfer({ endpoints: [PRIMARY, WITNESS], ownSlot }));
+
+  expect(result.outcome).toBe(UNKNOWN);
+  expect(statusReads(requests, WITNESS_HOST)).toBe(20);
+});
+
+// The next proof runs at the first block height check at or past the wait, not after it.
+test("the next proof runs when the 2 s wait has just passed", async () => {
+  const requests = stubHosts(({ host }) =>
+    host === WITNESS_HOST ? emptyAt(DEADLINE_SLOT - 1n) : rateLimited(),
+  );
+  const wallet = expiredTransfer({ endpoints: [PRIMARY, WITNESS] });
+  // One poll and one block height check per second. A proof runs at 1 s, 3 s, ... 43 s and at
+  // the final check: 23. A proof that waited past 2 s would run at 1 s, 4 s, ...: 16.
+  Object.defineProperty(wallet, "signaturePollIntervalMs", { value: 1_000 });
+
+  const result = await confirmQuietly(wallet);
+
+  expect(result.outcome).toBe(UNKNOWN);
+  expect(statusReads(requests, WITNESS_HOST)).toBe(23);
 });
 
 test("a witness in a rate limit cooldown gets no request, and counts as no answer", async () => {

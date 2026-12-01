@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Connection } from "#solana";
 import {
   DEFAULT_MAINNET_ENDPOINT,
+  MAINNET_GENESIS_HASH,
   RpcEndpointManager,
   parseRpcEndpointList,
   redactRpcEndpoint,
@@ -320,6 +321,12 @@ describe("Foreground read recovery", () => {
     await expect(manager.getConnection().getSlot()).rejects.toThrow("timed out");
     expect(calls).toBe(1);
   });
+});
+
+// getGenesisHash on api.mainnet-beta.solana.com. A wrong value would hide the public fallback
+// witness from every mainnet bot.
+test("the mainnet genesis hash is the hash that mainnet-beta reports", () => {
+  expect(MAINNET_GENESIS_HASH).toBe("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d");
 });
 
 test("subscription removals retain their owner while new listeners follow HTTP failover", async () => {

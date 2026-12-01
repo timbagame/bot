@@ -4,7 +4,9 @@ import {
   backgroundRpc,
   foregroundRpc,
   noteRpcRateLimit,
+  rpcCoolingDown,
   RpcRetryLaterError,
+  __test_resetRpcLanes,
 } from "../src/utils/rpc-request-budget";
 import { mockDateNowWithReadLimit } from "./helpers/timers";
 
@@ -46,6 +48,19 @@ test("Retry-After supports seconds and dates", () => {
   expect(noteRpcRateLimit("https://seconds.test", "7", 1000)).toBe(8000);
   expect(noteRpcRateLimit("https://date.test", "Thu, 01 Jan 1970 00:00:10 GMT", 1000)).toBe(10000);
 });
+test("a host cools down until its retry time, and not at that time", () => {
+  expect(noteRpcRateLimit("https://cooling.test/key-a", "5", 1_000)).toBe(6_000);
+  expect(rpcCoolingDown("https://cooling.test/key-b", 5_999)).toBe(true);
+  expect(rpcCoolingDown("https://cooling.test/key-b", 6_000)).toBe(false);
+  expect(rpcCoolingDown("https://other.test", 1_000)).toBe(false);
+});
+
+test("the test reset forgets every cooldown", () => {
+  noteRpcRateLimit("https://reset.test", "60", 1_000);
+  __test_resetRpcLanes();
+  expect(rpcCoolingDown("https://reset.test", 1_000)).toBe(false);
+});
+
 test("aborted background work never calls the provider", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
