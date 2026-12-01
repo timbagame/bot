@@ -11,7 +11,11 @@ import {
   buildOracleSignableGameTransaction,
   finalizeOracleSignedGameTransaction,
 } from "../src/utils/game-transaction";
-import { DEFAULT_MAINNET_ENDPOINT, type RpcEndpointManager } from "../src/utils/rpc-endpoints";
+import {
+  DEFAULT_MAINNET_ENDPOINT,
+  MAINNET_GENESIS_HASH,
+  type RpcEndpointManager,
+} from "../src/utils/rpc-endpoints";
 import { noteRpcRateLimit, RpcRetryLaterError } from "../src/utils/rpc-request-budget";
 import { fake } from "./helpers/fakes";
 import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
@@ -236,31 +240,86 @@ test("the public mainnet endpoint is not checked against itself", async () => {
   expect(requests).toEqual([]);
 });
 
-test("the mainnet fallback check is cached for exactly one minute", async () => {
-  const requests = stubFetch(() => rpcResult("mainnet-genesis"));
+test("the mainnet fallback check asks only the bot's RPC and is cached for one minute", async () => {
+  const requests = stubFetch(() => rpcResult(MAINNET_GENESIS_HASH));
   let now = 1_700_000_000_000;
   const clock = spyOn(Date, "now").mockImplementation(() => now);
   const wallet = walletWith("https://solo.fallback.test");
   const withFallback = ["https://solo.fallback.test", DEFAULT_MAINNET_ENDPOINT];
   try {
-    await expect(wallet["gameRecoveryEndpointsWithFallback"]()).resolves.toEqual(withFallback);
+    await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
+      endpoints: withFallback,
+      complete: true,
+    });
     now += 59_999;
     await expect(wallet["gameRecoveryEndpointsWithFallback"]()).resolves.toEqual(withFallback);
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(1);
     now += 1;
     await expect(wallet["gameRecoveryEndpointsWithFallback"]()).resolves.toEqual(withFallback);
     expect(requests.map(({ url, method, params }) => ({ url, method, params }))).toEqual(
-      [1, 2].flatMap(() =>
-        ["https://solo.fallback.test", DEFAULT_MAINNET_ENDPOINT].map((url) => ({
-          url,
-          method: "getGenesisHash",
-          params: [],
-        })),
-      ),
+      [1, 2].map(() => ({
+        url: "https://solo.fallback.test",
+        method: "getGenesisHash",
+        params: [],
+      })),
     );
   } finally {
     clock.mockRestore();
   }
+});
+
+test("another cluster has no fallback, and its endpoint list is complete", async () => {
+  const requests = stubFetch(() => rpcResult("devnet-genesis"));
+  const wallet = walletWith("https://solo.devnet.test");
+
+  await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
+    endpoints: ["https://solo.devnet.test"],
+    complete: true,
+  });
+  expect(requests).toHaveLength(1);
+});
+
+test.each([
+  ["an HTTP error", () => new Response("unavailable", { status: 503 })],
+  ["a reply without a hash", () => rpcResult(null)],
+])(
+  "a fallback check that gets %s is incomplete and is checked again after 5 s",
+  async (_label, failure) => {
+    let fail = true;
+    const requests = stubFetch(() => (fail ? failure() : rpcResult("local-genesis")));
+    let now = 1_700_000_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const wallet = walletWith("https://flaky.fallback.test");
+    const incomplete = { endpoints: ["https://flaky.fallback.test"], complete: false };
+    try {
+      await expect(wallet["recoveryEndpoints"]()).resolves.toEqual(incomplete);
+      fail = false;
+      now += 4_999;
+      await expect(wallet["recoveryEndpoints"]()).resolves.toEqual(incomplete);
+      expect(requests).toHaveLength(1);
+      now += 1;
+      await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
+        endpoints: ["https://flaky.fallback.test"],
+        complete: true,
+      });
+      expect(requests).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("a fallback check of a cooling RPC sends nothing and is incomplete", async () => {
+  const endpoint = "https://cooling.fallback.test";
+  noteRpcRateLimit(endpoint, "60");
+  const requests = stubFetch(() => rpcResult(MAINNET_GENESIS_HASH));
+  const wallet = walletWith(endpoint);
+
+  await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
+    endpoints: [endpoint],
+    complete: false,
+  });
+  expect(requests).toEqual([]);
 });
 
 test("a recovery RPC request posts JSON-RPC and follows the caller's abort signal", async () => {
@@ -349,9 +408,9 @@ test.each([
 });
 
 test("endpoints on one provider are not independent witnesses for a creation proof", async () => {
-  const requests = stubFetch(({ url, method }) =>
+  const requests = stubFetch(({ method }) =>
     method === "getGenesisHash"
-      ? rpcResult(url.startsWith(DEFAULT_MAINNET_ENDPOINT) ? "mainnet-genesis" : "local-genesis")
+      ? rpcResult("local-genesis")
       : Response.json({ jsonrpc: "2.0", id: 1, error: { message: "unexpected request" } }),
   );
   const wallet = walletWith("https://same.provider.test/a", [
@@ -364,7 +423,6 @@ test("endpoints on one provider are not independent witnesses for a creation pro
   ).resolves.toBe(false);
   expect(requests.map(({ url, method }) => ({ url, method }))).toEqual([
     { url: "https://same.provider.test/a", method: "getGenesisHash" },
-    { url: DEFAULT_MAINNET_ENDPOINT, method: "getGenesisHash" },
   ]);
 });
 

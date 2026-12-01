@@ -6,6 +6,7 @@ import { LAMPORTS_PER_SOL } from "../src/utils/constants";
 import { fake } from "./helpers/fakes";
 import { stubInstantTimers } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
+import { epochAt, FRESH_SLOT } from "./helpers/chain";
 
 // Retry/backoff/poll sleeps are not under test here; run them instantly.
 let instantTimers: ReturnType<typeof stubInstantTimers>;
@@ -100,7 +101,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
           if (calls > 2) throw new Error("Unexpected third retry-status lookup");
           return { value: [{ confirmationStatus: "confirmed" }] };
         },
-        getBlockHeight: async () => 1,
+        getEpochInfo: async () => epochAt(1),
       };
       const wm = WalletManager.createForTest(MNEMONIC, {
         connection: conn as unknown as Connection,
@@ -129,8 +130,8 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
 
   test("confirmTransaction throws when blockhash expires", async () => {
     const conn: any = {
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => 105,
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => epochAt(105),
     };
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
@@ -165,10 +166,11 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
         lookups.push(options);
         return {
+          context: { slot: FRESH_SLOT },
           value: [options === undefined ? null : { confirmationStatus: "finalized", err: null }],
         };
       },
-      getBlockHeight: async () => 1_013,
+      getEpochInfo: async () => epochAt(1_013),
     });
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
@@ -205,11 +207,11 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     const conn = fake<Connection>({
       getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
         lookups.push(options);
-        return { value: [null] };
+        return { context: { slot: FRESH_SLOT }, value: [null] };
       },
       // Height checks run at 1.2 s, 2.4 s and so on. The seventh, at 8.4 s, is the first after
       // the history search starts at 8 s.
-      getBlockHeight: async () => (++heightReads < 7 ? 100 : 105),
+      getEpochInfo: async () => epochAt(++heightReads < 7 ? 100 : 105),
     });
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
@@ -246,10 +248,10 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     const conn = fake<Connection>({
       getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
         lookups.push(options);
-        return { value: [null] };
+        return { context: { slot: FRESH_SLOT }, value: [null] };
       },
       // The blockhash stays valid for the whole 45 s poll, then expires.
-      getBlockHeight: async () => (clock.elapsed() < 45_000 ? 100 : 105),
+      getEpochInfo: async () => epochAt(clock.elapsed() < 45_000 ? 100 : 105),
     });
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
@@ -297,7 +299,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
         }
         return { meta: { err: null } };
       },
-      getSignatureStatus: async () => ({ value: [null] }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {
@@ -323,7 +325,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
         }
         return { meta: { err: null } };
       },
-      getSignatureStatus: async () => ({ value: [null] }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {
@@ -353,14 +355,14 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     const conn: any = {
       getSignatureStatuses: async () => {
         statusCalls += 1;
-        return { value: [null] };
+        return { context: { slot: FRESH_SLOT }, value: [null] };
       },
-      getBlockHeight: async () => 50,
+      getEpochInfo: async () => epochAt(50),
       getTransaction: async () => {
         probeCalls += 1;
         return { meta: { err: null } };
       },
-      getSignatureStatus: async () => ({ value: null }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {
@@ -398,10 +400,10 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
 
   test("confirmTransaction throws timeout error when probes cannot find signature", async () => {
     const conn: any = {
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => 50,
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => epochAt(50),
       getTransaction: async () => null,
-      getSignatureStatus: async () => ({ value: null }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {

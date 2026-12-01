@@ -2,6 +2,7 @@ import {
   backgroundRpc,
   foregroundRpc,
   noteRpcRateLimit,
+  rpcCoolingDown,
   RpcRetryLaterError,
 } from "./rpc-request-budget";
 import {
@@ -73,6 +74,7 @@ import {
   BLOCK_HEIGHT_EXPIRATION_GRACE,
   DROPPED_PROOF_READS,
   DROPPED_PROOF_READ_SPACING_MS,
+  RECOVERY_FALLBACK_RETRY_MS,
   TRANSACTION_RESUBMIT_ATTEMPTS,
   SIGNATURE_POLL_INTERVAL_MS,
   REBROADCAST_INTERVAL_MS,
@@ -100,6 +102,7 @@ import { TokenDatabase } from "./token-database";
 import { TokenManager } from "./token-manager";
 import {
   DEFAULT_MAINNET_ENDPOINT,
+  MAINNET_GENESIS_HASH,
   RpcEndpointManager,
   isRetryableRpcError,
   parseRpcEndpointList,
@@ -323,6 +326,21 @@ type MetadataLoader = {
 
 /** Resolves after `ms` milliseconds. */
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The slot in an RPC reply context, or undefined when the reply has no usable slot. */
+function contextSlot(context: { slot?: unknown } | null | undefined): bigint | undefined {
+  const slot = context?.slot;
+  if (typeof slot === "bigint") return slot;
+  return typeof slot === "number" && Number.isSafeInteger(slot) ? BigInt(slot) : undefined;
+}
+
+/**
+ * The endpoints on another host than `own`. Two URLs on one provider (for example two API
+ * keys) share one backend and its history, so they are never independent witnesses.
+ */
+function independentWitnesses(endpoints: string[], own: string): string[] {
+  return endpoints.filter((endpoint) => new URL(endpoint).hostname !== new URL(own).hostname);
+}
 
 function statusConfirmationCount(value: unknown): number | bigint | null {
   return typeof value === "bigint" || typeof value === "number" ? value : null;
@@ -2301,36 +2319,49 @@ export class WalletManager {
       );
     };
 
+    type FoundStatus = NonNullable<Awaited<ReturnType<Connection["getSignatureStatus"]>>["value"]>;
+    /** A status read, and the slot of the node that answered (undefined if the reply has none). */
+    type StatusRead = { status: FoundStatus | null; slot: bigint | undefined };
+
     /** The status from this bot's RPC. */
-    const readStatus = async (useHistory: boolean) => {
+    const readOwnStatus = async (useHistory: boolean): Promise<StatusRead> => {
       if (hasStatusesMethod) {
         const response = await boundGetSignatureStatuses(
           [signature],
           useHistory ? { searchTransactionHistory: true } : undefined,
         );
-        return response?.value?.[0] ?? null;
+        return { status: response?.value?.[0] ?? null, slot: contextSlot(response?.context) };
       }
 
       const response = await this.connection.getSignatureStatus(signature);
-      return response?.value ?? null;
+      return { status: response?.value ?? null, slot: contextSlot(response?.context) };
     };
 
-    type FoundStatus = NonNullable<Awaited<ReturnType<typeof readStatus>>>;
+    const readStatus = async (useHistory: boolean) => (await readOwnStatus(useHistory)).status;
 
-    /** The other configured RPCs, which can see a transaction that this bot's RPC missed. */
-    const otherEndpoints = async () =>
-      (await this.gameRecoveryEndpointsWithFallback()).filter(
-        (endpoint) => endpoint !== this.connection.rpcEndpoint,
-      );
+    /**
+     * The RPCs on other hosts, which can see a transaction that this bot's RPC missed.
+     * `complete` is false when the mainnet fallback check failed.
+     */
+    const otherWitnesses = async () => {
+      const { endpoints, complete } = await this.recoveryEndpoints();
+      // A host in a rate limit cooldown gets no request. It counts as no answer.
+      const witnesses = independentWitnesses(endpoints, this.connection.rpcEndpoint);
+      return {
+        witnesses,
+        ready: witnesses.filter((endpoint) => !rpcCoolingDown(endpoint)),
+        complete,
+      };
+    };
 
     /** The status from the history of another RPC. */
-    const readOtherStatus = async (endpoint: string): Promise<FoundStatus | null> => {
+    const readOtherStatus = async (endpoint: string): Promise<StatusRead> => {
       const result = await this.recoveryRpc(endpoint, AbortSignal.timeout(1_500))(
         "getSignatureStatuses",
         [[signature], { searchTransactionHistory: true }],
       );
       // A reply without a status list throws here, so it never counts as an empty answer.
-      return result.value[0] ?? null;
+      return { status: result.value[0] ?? null, slot: contextSlot(result.context) };
     };
 
     const isLanded = (status: FoundStatus | null): status is FoundStatus =>
@@ -2339,11 +2370,11 @@ export class WalletManager {
     const fetchStatus = async (useHistory: boolean) => {
       const status = await readStatus(useHistory);
       if (!status && useHistory && trackedSignature?.gameCreation) {
-        const endpoints = await otherEndpoints();
+        const { ready } = await otherWitnesses();
         try {
           return await Promise.any(
-            endpoints.map(async (endpoint) => {
-              const alternate = await readOtherStatus(endpoint);
+            ready.map(async (endpoint) => {
+              const { status: alternate } = await readOtherStatus(endpoint);
               // Stryker disable next-line StringLiteral: the catch below drops the Promise.any rejection and its message.
               if (!isLanded(alternate)) throw new Error("No confirmed fallback status");
               return alternate;
@@ -2399,10 +2430,12 @@ export class WalletManager {
       return false;
     };
 
-    let knownExpiry: string | null = null;
+    /** A passed blockhash deadline, and the slot at which an RPC node saw it pass. */
+    type Expiry = { message: string; slot: bigint };
+    let knownExpiry: Expiry | null = null;
 
-    /** The expiry message once the blockhash deadline has passed, or null. */
-    const checkForExpiration = async (now: number, force: boolean): Promise<string | null> => {
+    /** The expiry once the blockhash deadline has passed, or null. */
+    const checkForExpiration = async (now: number, force: boolean): Promise<Expiry | null> => {
       // The blockhash deadline only rules out a transaction that has not landed.
       // A processed status can still confirm even when a later RPC read is empty.
       if (!trackedSignature || firstStatusObservedAt !== null) {
@@ -2419,12 +2452,16 @@ export class WalletManager {
       if (knownExpiry) return knownExpiry;
 
       try {
-        const currentBlockHeight = await this.connection.getBlockHeight();
+        // One reply gives the height and its slot, so both come from the same node and moment.
+        const { blockHeight, absoluteSlot } = await this.connection.getEpochInfo();
         const expiryThreshold =
           trackedSignature.lastValidBlockHeight + BLOCK_HEIGHT_EXPIRATION_GRACE;
 
-        if (currentBlockHeight > expiryThreshold) {
-          knownExpiry = `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
+        if (blockHeight > expiryThreshold) {
+          knownExpiry = {
+            message: `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${blockHeight})`,
+            slot: BigInt(absoluteSlot),
+          };
           return knownExpiry;
         }
       } catch (blockHeightError: any) {
@@ -2436,28 +2473,57 @@ export class WalletManager {
       return null;
     };
 
+    /** True when the node that answered had reached `slot`, so its empty answer counts. */
+    const answeredAfter = (read: StatusRead, slot: bigint) =>
+      read.slot !== undefined && read.slot >= slot;
+
     /**
      * One read for the proof that an expired transaction was dropped: the history of this
-     * bot's RPC and of every other configured RPC. "empty" needs an answer from this bot's
-     * RPC and, when there are other RPCs, from at least one of them.
+     * bot's RPC and of every other RPC on another host. "empty" needs an empty answer from
+     * this bot's RPC and, when there are other RPCs, from at least one of them. Each empty
+     * answer must come from a node at or past `deadlineSlot`: a node that is behind has not
+     * seen the blocks where the transaction could have landed.
      */
-    const readForDroppedProof = async (): Promise<FoundStatus | "empty" | "inconclusive"> => {
+    const readForDroppedProof = async (
+      deadlineSlot: bigint,
+    ): Promise<FoundStatus | "empty" | "inconclusive"> => {
       try {
-        const endpoints = await otherEndpoints();
-        const others = Promise.allSettled(endpoints.map(readOtherStatus));
-        const own = await readStatus(true);
-        if (own) return own;
+        const { witnesses, ready, complete } = await otherWitnesses();
+        const others = Promise.allSettled(ready.map(readOtherStatus));
+        const own = await readOwnStatus(true);
+        if (own.status) return own.status;
         const answers = (await others).flatMap((read) =>
           read.status === "fulfilled" ? [read.value] : [],
         );
-        const landed = answers.find(isLanded);
+        const landed = answers.map((answer) => answer.status).find(isLanded);
         if (landed) return landed;
-        if (answers.some((answer) => answer !== null)) {
+        if (answers.some((answer) => answer.status !== null)) {
           console.warn(`⚠️ Another RPC has ${signature}, but it is not confirmed yet`);
           return "inconclusive";
         }
-        if (endpoints.length > 0 && answers.length === 0) {
+        if (!answeredAfter(own, deadlineSlot)) {
+          console.warn(
+            `⚠️ This bot's RPC answered for ${signature} at slot ${own.slot ?? "unknown"}, before the deadline slot ${deadlineSlot}`,
+          );
+          return "inconclusive";
+        }
+        if (!complete) {
+          console.warn(
+            `⚠️ The mainnet fallback check failed, so no other RPC searched for ${signature}`,
+          );
+          return "inconclusive";
+        }
+        if (witnesses.length > 0 && answers.length === 0) {
           console.warn(`⚠️ No other RPC answered the history search for ${signature}`);
+          return "inconclusive";
+        }
+        if (
+          witnesses.length > 0 &&
+          !answers.some((answer) => answeredAfter(answer, deadlineSlot))
+        ) {
+          console.warn(
+            `⚠️ Every other RPC answered for ${signature} before the deadline slot ${deadlineSlot}`,
+          );
           return "inconclusive";
         }
         return "empty";
@@ -2476,13 +2542,19 @@ export class WalletManager {
      * Past the blockhash deadline, a resend pays twice if the old transaction landed.
      * "dropped" needs DROPPED_PROOF_READS empty reads in a row, DROPPED_PROOF_READ_SPACING_MS
      * apart. A status that a read finds counts as seen, so the deadline stops applying.
+     * After an unproven drop, the next proof waits DROPPED_PROOF_READ_SPACING_MS, so the
+     * 1 s block height check does not read every RPC each second.
      */
-    const proveDropped = async (): Promise<"dropped" | "confirmed" | undefined> => {
+    let nextProofAt = 0;
+    const proveDropped = async (expiry: Expiry): Promise<"dropped" | "confirmed" | undefined> => {
       for (let read = 1; read <= DROPPED_PROOF_READS; read += 1) {
         if (read > 1) await this.sleep(DROPPED_PROOF_READ_SPACING_MS);
-        const result = await readForDroppedProof();
+        const result = await readForDroppedProof(expiry.slot);
         // Unproven: the caller checks again later, or reports an unknown outcome.
-        if (result === "inconclusive") return undefined;
+        if (result === "inconclusive") {
+          nextProofAt = Date.now() + DROPPED_PROOF_READ_SPACING_MS;
+          return undefined;
+        }
         if (result !== "empty") {
           historySearchEnabled = true;
           if (hasStatusesMethod) historyEnabledAt ??= Date.now() - startTime;
@@ -2556,15 +2628,15 @@ export class WalletManager {
           }
 
           const expired = await checkForExpiration(now, false);
-          if (expired) {
+          if (expired && now >= nextProofAt) {
             // A landed transaction leaves the recent status cache after about 150
             // blocks, so only history can tell it apart from a dropped one. An
-            // unproven drop is checked again at the next block height check.
-            const proof = await proveDropped();
+            // unproven drop is checked again at a later block height check.
+            const proof = await proveDropped(expired);
             if (proof === "confirmed") return;
             if (proof === "dropped") {
-              console.error(`⛔ ${expired}`);
-              throw new Error(expired);
+              console.error(`⛔ ${expired.message}`);
+              throw new Error(expired.message);
             }
           }
           await rebroadcastIfDue(now);
@@ -2620,13 +2692,13 @@ export class WalletManager {
 
       // A failed RPC request is not an empty status. Verify from history first.
       if (finalStatusAvailable) {
-        const finalExpirationMessage = await checkForExpiration(finalNow, true);
-        if (finalExpirationMessage) {
-          const proof = await proveDropped();
+        const finalExpiry = await checkForExpiration(finalNow, true);
+        if (finalExpiry) {
+          const proof = await proveDropped(finalExpiry);
           if (proof === "confirmed") return;
           if (proof === "dropped") {
-            console.error(`⛔ ${finalExpirationMessage}`);
-            throw new Error(finalExpirationMessage);
+            console.error(`⛔ ${finalExpiry.message}`);
+            throw new Error(finalExpiry.message);
           }
         }
       }
@@ -2957,32 +3029,57 @@ export class WalletManager {
     return [...new Set([this.connection.rpcEndpoint, ...configured].filter(Boolean))];
   }
 
-  private recoveryFallback?: { expiresAt: number; endpoint: Promise<string | null> };
+  /** The last mainnet fallback check: the endpoint, null for another cluster, undefined if it failed. */
+  private recoveryFallback?: { expiresAt: number; endpoint: Promise<string | null | undefined> };
 
   private async gameRecoveryEndpointsWithFallback(): Promise<string[]> {
+    return (await this.recoveryEndpoints()).endpoints;
+  }
+
+  /**
+   * The RPCs that can search for a transaction. `complete` is false when the check for the
+   * public mainnet fallback failed: that RPC may be the only outside witness, so the other
+   * RPCs alone cannot prove that a transaction is absent.
+   */
+  private async recoveryEndpoints(): Promise<{ endpoints: string[]; complete: boolean }> {
     const endpoints = this.gameRecoveryEndpoints();
     const primary = endpoints[0];
     if (
       !primary ||
-      endpoints.some((endpoint) => new URL(endpoint).hostname !== new URL(primary).hostname)
-    )
-      return endpoints;
-    // The public mainnet endpoint is a fallback only after verifying the
-    // cluster identity. Never broadcast a devnet/local transaction to mainnet.
-    if (new URL(primary).hostname === new URL(DEFAULT_MAINNET_ENDPOINT).hostname) return endpoints;
-    if (!this.recoveryFallback || this.recoveryFallback.expiresAt <= Date.now()) {
-      const endpoint = Promise.all([
-        this.recoveryRpc(primary)("getGenesisHash", []),
-        this.recoveryRpc(DEFAULT_MAINNET_ENDPOINT)("getGenesisHash", []),
-      ]).then(
-        (hashes) => (hashes[0] && hashes[0] === hashes[1] ? DEFAULT_MAINNET_ENDPOINT : null),
-        // Stryker disable next-line ArrowFunction: the caller skips an undefined fallback like null.
-        () => null,
-      );
-      this.recoveryFallback = { expiresAt: Date.now() + 60_000, endpoint };
+      independentWitnesses(endpoints, primary).length > 0 ||
+      independentWitnesses([DEFAULT_MAINNET_ENDPOINT], primary).length === 0
+    ) {
+      return { endpoints, complete: true };
     }
-    const fallback = await this.recoveryFallback.endpoint;
-    return fallback ? [...endpoints, fallback] : endpoints;
+    let check = this.recoveryFallback;
+    if (!check || check.expiresAt <= Date.now()) {
+      check = { expiresAt: Date.now() + 60_000, endpoint: this.checkMainnetFallback(primary) };
+      this.recoveryFallback = check;
+    }
+    const fallback = await check.endpoint;
+    if (fallback === undefined) {
+      // A failed check says nothing about the cluster, so it does not stay for 60 s. A later
+      // caller that gets the same failure does not move the retry back.
+      check.expiresAt = Math.min(check.expiresAt, Date.now() + RECOVERY_FALLBACK_RETRY_MS);
+      return { endpoints, complete: false };
+    }
+    return { endpoints: fallback ? [...endpoints, fallback] : endpoints, complete: true };
+  }
+
+  /**
+   * DEFAULT_MAINNET_ENDPOINT when `primary` serves mainnet, null when it serves another
+   * cluster (a devnet or a local validator), and undefined when the check failed. The public
+   * endpoint is a fallback only after this check: a devnet transaction never goes to mainnet.
+   * The mainnet genesis hash never changes, so only `primary` is asked.
+   */
+  private async checkMainnetFallback(primary: string): Promise<string | null | undefined> {
+    // A host that asked callers to wait gets no request. The check runs again later.
+    if (rpcCoolingDown(primary)) return undefined;
+    const genesisHash: unknown = await this.recoveryRpc(primary)("getGenesisHash", []).catch(
+      () => undefined,
+    );
+    if (typeof genesisHash !== "string") return undefined;
+    return genesisHash === MAINNET_GENESIS_HASH ? DEFAULT_MAINNET_ENDPOINT : null;
   }
 
   private recoveryRpc(endpoint: string, signal?: AbortSignal, background = false): RecoveryRpc {
@@ -3030,10 +3127,7 @@ export class WalletManager {
     const endpoints = await this.gameRecoveryEndpointsWithFallback();
     const primary = endpoints[0];
     if (!primary) return false;
-    // Never assume two URLs on one provider are independent witnesses.
-    const witness = endpoints.find(
-      (endpoint) => new URL(endpoint).hostname !== new URL(primary).hostname,
-    );
+    const [witness] = independentWitnesses(endpoints, primary);
     if (!witness) return false;
     const deadline = AbortSignal.timeout(45_000);
     try {

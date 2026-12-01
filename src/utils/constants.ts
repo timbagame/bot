@@ -58,6 +58,9 @@ export const BLOCK_HEIGHT_EXPIRATION_GRACE = 2; // Allow a couple of blocks past
 // node that is behind or does not have the transaction.
 export const DROPPED_PROOF_READS = 3;
 export const DROPPED_PROOF_READ_SPACING_MS = 2000;
+// A failed mainnet fallback check (a 429 or a timeout) says nothing about the cluster, so it
+// is checked again after this long instead of after the 60 s that a real answer is kept.
+export const RECOVERY_FALLBACK_RETRY_MS = 5000;
 export const TRANSACTION_RESUBMIT_ATTEMPTS = 2; // Number of times to rebuild and resend transactions on expiry/timeout
 export const SIGNATURE_POLL_INTERVAL_MS = 400; // About one slot, so a landed transaction is seen right away
 export const REBROADCAST_INTERVAL_MS = 2000; // Resend a pending transaction this often until it lands or expires

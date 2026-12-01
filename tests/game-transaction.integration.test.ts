@@ -14,6 +14,7 @@ import {
   finalizeOracleSignedGameTransaction,
 } from "../src/utils/game-transaction";
 import { WalletManager } from "../src/utils/wallet";
+import { MAINNET_GENESIS_HASH } from "../src/utils/rpc-endpoints";
 
 const MNEMONIC = "test test test test test test test test test test test junk";
 describe("Kit game transaction boundary", () => {
@@ -187,8 +188,11 @@ for (const sameCluster of [true, false]) {
     globalThis.fetch = (async (url: any, options: any) => {
       const { method, params } = JSON.parse(options.body);
       const isPrimary = String(url).includes("primary.test");
-      if (method === "getGenesisHash")
-        return Response.json({ result: isPrimary || sameCluster ? "mainnet" : "other" });
+      // Only the bot's RPC is asked: the mainnet genesis hash is a known constant.
+      if (method === "getGenesisHash") {
+        expect(isPrimary).toBe(true);
+        return Response.json({ result: sameCluster ? MAINNET_GENESIS_HASH : "local-genesis" });
+      }
       if (method === "sendTransaction") {
         sends.push(String(url));
         expect(params[0]).toBe(getBase64EncodedWireTransaction(tx));
