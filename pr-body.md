@@ -241,16 +241,16 @@ The reviewer checked `798972e` and reported 6 items. Items 1 to 4 are fixed in t
 | 5 | The body said each read asks for "every signature of the transaction". | Fixed in **Areas that need a careful look** 1a, the review 3 table and **Done when**: each read asks only for the signature being confirmed. | body | none |
 | 6 | The body did not explain the blockhash context of the 4 s delay. | Fixed in **Areas that need a careful look** 1h. | body | none |
 
-The reviewer's probes, run on worktrees of both heads with a fake clock, each probe in its own process (the rate-limit cooldowns are module state). The probe file fakes `getBlockHeight`, and the new code reads `getEpochInfo`, so the file was adapted: the same fakes, plus `getEpochInfo` and a context slot of 5,000. The probes answer `getGenesisHash` with "GEN", which is not the mainnet hash, so the new code treats the cluster as one with no public fallback (the devnet case). A second variant answers with the mainnet hash.
+The reviewer's probes, run on `798972e` and on `a009f74` with a fake clock (the later commits `abd7d6a` and `17a6b3f` only change how a reply slot is parsed, and the tests above cover it), each probe in its own process (the rate-limit cooldowns are module state). The probe file fakes `getBlockHeight`, and the new code reads `getEpochInfo`, so the file was adapted: the same fakes, plus `getEpochInfo` and a context slot of 5,000. The probes answer `getGenesisHash` with "GEN", which is not the mainnet hash, so the new code treats the cluster as one with no public fallback (the devnet case). A second variant answers with the mainnet hash.
 
-| Probe | `798972e` | Final head, "GEN" | Final head, mainnet hash |
+| Probe | `798972e` | `a009f74`, "GEN" | `a009f74`, mainnet hash |
 |---|---|---|---|
 | K1 (mainnet 429s the genesis check) | expired at 5.2 s on the bot's reads only | expired at 5.2 s: another cluster, so the bot's reads decide. 1 request (the bot's `getGenesisHash`) | unknown at 45.2 s: the public endpoint 429s every status read. 8 requests |
 | K2 (mainnet 429s the status read) | unknown at 45.2 s, 40 requests | expired at 5.2 s (another cluster) | unknown at 45.2 s, 8 requests |
 | L (second key is the only other answer) | expired at 5.2 s on the second key | expired at 5.2 s (another cluster). The second key gets no request | unknown at 45.2 s. The second key gets no request |
 | M (own RPC with a trailing slash) | expired at 5.2 s, with the bot's RPC under the slash spelling read as a witness | expired at 5.2 s. 1 request | expired at 5.2 s: the public endpoint answered empty at a fresh slot, a real witness |
 
-Request counts for one transaction with one witness on another host, measured with a counting fake and the fake clock (`798972e`, then the final head):
+Request counts for one transaction with one witness on another host, measured with a counting fake and the fake clock (`798972e`, then `a009f74`):
 
 | Case | Outcome | Requests | Witness reads | Own history reads |
 |---|---|---:|---:|---:|
