@@ -327,11 +327,14 @@ type MetadataLoader = {
 /** Resolves after `ms` milliseconds. */
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** True for a number that BigInt converts exactly. Number.isSafeInteger is false for other types. */
+const isSafeIntegerNumber = (value: unknown): value is number => Number.isSafeInteger(value);
+
 /** The slot in an RPC reply context, or undefined when the reply has no usable slot. */
 function contextSlot(context: { slot?: unknown } | null | undefined): bigint | undefined {
   const slot = context?.slot;
   if (typeof slot === "bigint") return slot;
-  return typeof slot === "number" && Number.isSafeInteger(slot) ? BigInt(slot) : undefined;
+  return isSafeIntegerNumber(slot) ? BigInt(slot) : undefined;
 }
 
 /**
@@ -2475,6 +2478,7 @@ export class WalletManager {
 
     /** True when the node that answered had reached `slot`, so its empty answer counts. */
     const answeredAfter = (read: StatusRead, slot: bigint) =>
+      // Stryker disable next-line ConditionalExpression: undefined >= slot is false too; the check narrows the type.
       read.slot !== undefined && read.slot >= slot;
 
     /**
