@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import type { Database } from "bun:sqlite";
+import type { Database, Statement } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +119,20 @@ describe("GameDatabase stored values and lookups", () => {
       gamesWon: 0,
       netAmountByToken: { MINT_A: -100 },
     });
+  }
+
+  /**
+   * The parameter count of each statement that `run` prepares. The database caches statements
+   * by SQL text, so a call that prepares nothing runs the same SQL with the same values count.
+   */
+  function preparedParamCounts(run: () => void): number[] {
+    const prepareSpy = spyOn(sqlite(), "prepare");
+    try {
+      run();
+      return prepareSpy.mock.results.map((result) => (result.value as Statement).paramsCount);
+    } finally {
+      prepareSpy.mockRestore();
+    }
   }
 
   beforeEach(() => {
@@ -443,12 +457,28 @@ describe("GameDatabase stored values and lookups", () => {
 
     // The aggregate query bound each member id 3 times and the net amount query bound one
     // value per player. Bun's SQLite allows 250,000 values, so the aggregate query failed above
-    // 83,333 players (also on main) and the net amount query above 250,000 players.
-    test("works for more chat players than one query can bind", () => {
-      oneGameWithPlayers(250_001);
+    // 83,333 players (also on main) and the net amount query above 250,000 players. Now each
+    // query binds the same values for any number of players.
+    test("binds the same values for 1 player and for 300 players", () => {
+      manyPlayerGames("G_SOLO", [["0", []]]);
+      const one = preparedParamCounts(() => {
+        expect(db.getLeaderboardStats(CHAT).map((entry) => entry.telegramId)).toEqual(["0"]);
+      });
+      oneGameWithPlayers(300);
+      let stats: LeaderboardStatsRecord[] = [];
 
-      expectOneGameWithPlayers(db.getLeaderboardStats(CHAT), 250_001);
-    }, 120_000);
+      const many = preparedParamCounts(() => {
+        stats = db.getLeaderboardStats(CHAT);
+      });
+
+      // The member query binds the chat twice, and the other two bind one JSON array.
+      expect(one).toEqual([2, 1, 1]);
+      expect(many).toEqual([]);
+      expectOneGameWithPlayers(
+        stats.filter((entry) => entry.telegramId !== "0"),
+        300,
+      );
+    });
 
     // Every game is in the chat, so the chat stats are the global stats, in the same order.
     test("gives the global rows in the global order when every game is in the chat", () => {
@@ -509,22 +539,31 @@ describe("GameDatabase stored values and lookups", () => {
 
   describe("membership cache", () => {
     // The lookup bound one value per id, and Bun's SQLite allows 250,000. `/leaderboard` asks
-    // for every ranked player in the chat, so above that limit it got no cached answer.
-    test("reads the cached answers for more ids than one query can bind", () => {
-      const ids = Array.from({ length: 250_001 }, (_, index) => String(index + 1));
+    // for every ranked player in the chat, so above that limit it got no cached answer. Now it
+    // binds the same 3 values for any number of ids.
+    test("binds the same values for 1 id and for 300 ids", () => {
+      const ids = Array.from({ length: 300 }, (_, index) => String(index + 1));
       db.saveMembershipCacheBatch(
         CHAT,
         ids.map((telegramId) => ({ telegramId, isMember: telegramId !== "2" })),
       );
+      const one = preparedParamCounts(() => {
+        expect([...db.getCachedMemberships(CHAT, ["2"])]).toEqual([["2", false]]);
+      });
+      let cached = new Map<string, boolean>();
 
-      const cached = db.getCachedMemberships(CHAT, [...ids, "absent"]);
+      const many = preparedParamCounts(() => {
+        cached = db.getCachedMemberships(CHAT, [...ids, "absent"]);
+      });
 
-      expect(cached.size).toBe(250_001);
+      expect(one).toEqual([3]);
+      expect(many).toEqual([]);
+      expect(cached.size).toBe(300);
       expect(cached.get("1")).toBe(true);
       expect(cached.get("2")).toBe(false);
-      expect(cached.get("250001")).toBe(true);
+      expect(cached.get("300")).toBe(true);
       expect(cached.has("absent")).toBe(false);
-    }, 60_000);
+    });
   });
 
   describe("getPlayerGlobalStats", () => {
@@ -626,12 +665,26 @@ describe("GameDatabase stored values and lookups", () => {
     });
 
     // The net amount query bound one SQL variable per player, and Bun's SQLite allows 250,000.
-    // On main the 3,000-row cut hid this.
-    test("works for more players than one query can bind", () => {
-      oneGameWithPlayers(250_001);
+    // On main the 3,000-row cut hid this. Now neither query binds a value.
+    test("binds no values for 1 player and for 300 players", () => {
+      manyPlayerGames("G_SOLO", [["0", []]]);
+      const one = preparedParamCounts(() => {
+        expect(db.getGlobalLeaderboardStats().map((entry) => entry.telegramId)).toEqual(["0"]);
+      });
+      oneGameWithPlayers(300);
+      let stats: LeaderboardStatsRecord[] = [];
 
-      expectOneGameWithPlayers(db.getGlobalLeaderboardStats(), 250_001);
-    }, 120_000);
+      const many = preparedParamCounts(() => {
+        stats = db.getGlobalLeaderboardStats();
+      });
+
+      expect(one).toEqual([0, 0]);
+      expect(many).toEqual([]);
+      expectOneGameWithPlayers(
+        stats.filter((entry) => entry.telegramId !== "0"),
+        300,
+      );
+    });
 
     test("counts created and played games, the win rate and net amounts for each token", () => {
       db.savePlayerMapping("PK1", "1");
