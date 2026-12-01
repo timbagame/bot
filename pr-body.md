@@ -17,7 +17,7 @@ A fresh Stryker run on `main` (`851c7f0`) scored the whole file: 2,429 mutants, 
 
 These counts are for the mutant-work commit `95d3eb1`. Review 3 later removed one of the 9 disables, because the line it covered was rewritten (see **Disable audit**).
 
-The mutant work edits only `src/utils/wallet.ts`, adds 12 new test files named `tests/wallet.*.mutants.test.ts`, and adds one row to `tests/wallet.blockhash-cache.test.ts`. The bug fixes under **Bugs fixed** and **Review** also change `src/bot.ts`, `src/bot/flows/sol-conversion.ts`, `src/handlers/wallet-transactions.ts`, `src/utils/errors/` (`formatter.ts`, `parser.ts`, new `transaction-outcome.ts`), `src/utils/swap-manager.ts` and `src/utils/transaction-runner.ts`, with their tests. Review 3 adds `src/utils/constants.ts` (two constants for the drop proof) and `tests/wallet-mutation-bounds.test.ts` (one updated test). In total the PR changes 36 files. It does not change `scripts/stryker-ignorers.mjs`, `stryker.conf.mjs`, `package.json`, `bun.lock` or `.npmrc`.
+The mutant work edits only `src/utils/wallet.ts`, adds 12 new test files named `tests/wallet.*.mutants.test.ts`, and adds one row to `tests/wallet.blockhash-cache.test.ts`. The bug fixes under **Bugs fixed** and **Review** also change `src/bot.ts`, `src/bot/flows/sol-conversion.ts`, `src/handlers/wallet-transactions.ts`, `src/utils/errors/` (`formatter.ts`, `parser.ts`, new `transaction-outcome.ts`), `src/utils/swap-manager.ts` and `src/utils/transaction-runner.ts`, with their tests. Review 3 adds `src/utils/constants.ts` (two constants for the drop proof) and `tests/wallet-mutation-bounds.test.ts` (one updated test). Review 4 changes `src/utils/rpc-endpoints.ts` (the mainnet genesis hash), `src/utils/rpc-request-budget.ts` (`rpcCoolingDown` and a test reset), `src/utils/solana.ts` (the `EpochInfo` type), and adds `tests/helpers/chain.ts` and `tests/wallet.drop-proof-witnesses.test.ts`. It also changes 9 existing test files, for the new RPC fakes and new tests. In total the PR changes 46 files. It does not change `scripts/stryker-ignorers.mjs`, `stryker.conf.mjs`, `package.json`, `bun.lock` or `.npmrc`.
 
 ## Changes
 
@@ -98,26 +98,31 @@ The user-like check (below) found bugs 1 to 5 on a real local chain. Review find
 
 ## Areas that need a careful look
 
-1. **Bug 1, the proof that a transaction was dropped** (`confirmTransaction` in `src/utils/wallet.ts`, changed in review 3 by `79351ab`). After the blockhash deadline, a resend pays twice if the old transaction landed. So the bot calls a transaction expired only with strong proof that it did not land:
-   a. Proof: 3 empty history reads in a row (`DROPPED_PROOF_READS`), 2 s apart (`DROPPED_PROOF_READ_SPACING_MS`), both in `src/utils/constants.ts`. Each read is `getSignatureStatuses` with `searchTransactionHistory: true` for every signature of the transaction. The poll's own history read (after 8 s) does not count.
-   b. Each read also asks the other configured endpoints, the same list that game recovery uses (`gameRecoveryEndpointsWithFallback` without the bot's own RPC). When there are other endpoints, at least one of them must answer, with a 1.5 s timeout each.
-   c. Any status found on the way decides at once: confirmed or finalized from any RPC confirms, an error fails the transaction with its error text, and processed from the bot's RPC rules out expiry for the later checks.
-   d. Anything less than proof is "inconclusive": a failed read, no answer from any other RPC, a reply without a status list, or a status from another RPC that is not confirmed yet. The bot logs a warning and starts the proof again at the next block height check, about 1 s later. If the final check after 45 s still has no proof, the result is `TransactionOutcomeUnknownError`. `transaction-runner.ts` then confirms again and does not resend.
-   e. Why this design: one read can hit a node that is behind or does not keep the transaction (the reviewer's probes H and I). Reads spread over 4 s ride out a node that catches up, and other RPCs rule out a gap in one node's history. The reviewer asked for 2 or 3 reads about 2 s apart. I chose 3, because a node that is behind can stay behind for more than one read, and 3 reads cost only 2 s more than 2 reads. More reads only delay a real drop.
-   f. Cost, measured in unit tests with a fake clock: a dropped transaction is resent 4 s later than on `71e5add`. "confirmTransaction throws when blockhash expires" expires at 5.2 s, against 1.2 s before (and on `main`). After 8 s, "after 8 s, a dropped transaction still needs three spaced history reads of its own" expires at 12.4 s, against 8.4 s. Each proof costs 3 history calls on the bot's RPC, plus 3 on each other endpoint.
-   g. Risk: with the public mainnet fallback endpoint, rate limits can make the other RPCs fail to answer. Then the proof stays inconclusive, and the user sees "⏳ Still confirming" in place of a resend. That is the safe side: it never pays twice.
+1. **Bug 1, the proof that a transaction was dropped** (`confirmTransaction` in `src/utils/wallet.ts`, changed in review 3 by `79351ab` and in review 4 by `a009f74`). After the blockhash deadline, a resend pays twice if the old transaction landed. So the bot calls a transaction expired only with strong proof that it did not land:
+   a. Proof: 3 empty history reads in a row (`DROPPED_PROOF_READS`), 2 s apart (`DROPPED_PROOF_READ_SPACING_MS`), both in `src/utils/constants.ts`. Each read is `getSignatureStatuses` with `searchTransactionHistory: true` for the one signature that `confirmTransaction` confirms. The poll's own history read (after 8 s) does not count.
+   b. Deadline slot: the block height check uses `getEpochInfo`, so one reply gives the block height and its slot. The bot keeps the slot where it first saw the deadline pass. An empty answer counts only if its `context.slot` is at or past that slot. A node that is behind has not seen the blocks where the transaction could land. A reply without a usable slot (missing, text or a fraction) is not an empty answer.
+   c. Witnesses: each read also asks the other RPCs on another host. The list is the configured endpoints, plus the public mainnet endpoint when the bot's RPC serves mainnet. A second key or another spelling of the bot's own host is not a witness, because it reads the same backend. `proveGameCreationAbsent` uses the same rule (one helper, `independentWitnesses`). When there are witnesses, at least one must give a fresh empty answer, with a 1.5 s timeout each.
+   d. Mainnet fallback check: the bot asks only its own RPC for `getGenesisHash` and compares it with the mainnet genesis hash, a constant (`MAINNET_GENESIS_HASH`). The public endpoint is never asked for its hash. Three results: mainnet (the public endpoint is a witness), another cluster (no public witness, so the bot's own reads decide), or a failed check (an error, a reply that is not a string, or a host in a rate-limit cooldown). A failed check makes the proof inconclusive, and the bot checks again after 5 s (`RECOVERY_FALLBACK_RETRY_MS`). A known answer is kept for 60 s.
+   e. Any status found on the way decides at once: confirmed or finalized from any RPC confirms, an error fails the transaction with its error text, and processed from the bot's RPC rules out expiry for the later checks.
+   f. Anything less than proof is "inconclusive": a failed read, a stale answer, a failed fallback check, no answer from any witness, a reply without a status list, or a status from another RPC that is not confirmed yet. The bot logs a warning and waits 2 s (`DROPPED_PROOF_READ_SPACING_MS`) before the next proof. A witness in a rate-limit cooldown gets no request and counts as no answer. If the final check after 45 s still has no proof, the result is `TransactionOutcomeUnknownError`. `transaction-runner.ts` then confirms again and does not resend.
+   g. Why this design: one read can hit a node that is behind or does not keep the transaction (the reviewer's probes H and I). Reads spread over 4 s ride out a node that catches up, and an RPC on another host rules out a gap in one backend's history. The reviewer asked for 2 or 3 reads about 2 s apart. I chose 3, because a node that is behind can stay behind for more than one read, and 3 reads cost only 2 s more than 2 reads. More reads only delay a real drop.
+   h. Blockhash context: the bot caches a blockhash for up to 10 s (`BLOCKHASH_CACHE_DURATION`), and a blockhash is valid for about 150 blocks, about 60 s at 400 ms a block. So a transaction usually has 50 s or more before its deadline, and the 45 s confirmation timeout ends first. Most dropped transactions then end as "⏳ Still confirming", on `main` too, and never reach the proof. The proof runs when the deadline passes inside the window, for example after a slow send call (step 33 of the user-like check held the send for 310 s).
+   i. Cost, measured in unit tests with a fake clock, for the transactions that reach the proof: a dropped transaction is resent 4 s later than on `71e5add`. "confirmTransaction throws when blockhash expires" expires at 5.2 s, against 1.2 s before (and on `main`). After 8 s, "after 8 s, a dropped transaction still needs three spaced history reads of its own" expires at 12.4 s, against 8.4 s. Each proof costs 3 history calls on the bot's RPC, plus 3 on each witness. Request counts are under **Review 4**.
+   j. Risk: on mainnet with no other configured host, the public endpoint is the only witness, and its rate limits can leave the proof inconclusive. Then the user sees "⏳ Still confirming" in place of a resend. That is the safe side: it never pays twice.
 2. **Bug 5, `CreateIdempotent`** changes the instruction that creates every associated token account that `findOrCreateAssociatedTokenAccount` builds: wrap, token transfers, swap setup and the fee sweeper (through `ensureAssociatedTokenAccount`), and the token balance check. Instruction data is `[1]` in place of `[0]`, and the accounts are the same. It succeeds when the account already exists, and fails as before when the account exists with another owner.
 3. **Bug 6, the "unknown" status** is new in `WrapFlowResult` and `UnwrapFlowResult`. `handleSolWsolSwap` returns it, and its only caller ignores the value.
 
 ## Changed-code mutants
 
-A local run of `bun run scripts/mutants.ts diff origin/main` on the final head `798972e` mutated the changed regions of 9 source files: 524 mutants, 501 killed, 16 ignored (14 log-text strings and 2 of the disables in the **Disable audit**), 6 survived, 1 timeout, 0 without coverage. On the changed lines, 327 of 331 are caught by a test. The 4 others:
+A local run of `bun run scripts/mutants.ts diff origin/main` on the final head `17a6b3f` mutated the changed regions of 11 source files: 634 mutants, 610 killed, 17 ignored (16 log-text strings and 1 disable in the **Disable audit**), 6 survived, 1 timeout, 0 without coverage. On the changed lines, 437 of 441 are caught by a test. The 4 others:
 
 1. `src/bot/flows/sol-conversion.ts:218`, `{ status: "error" }` → `{ status: "" }` and `{}` (2 mutants, equivalent). `executeSolConversionFlow` is internal: `createSolConversionUtilities` returns only `executeWrapFlow`, `executeUnwrapFlow` and `validatePendingTransaction`. Both wrappers map every status they do not name to `{ status: "error" }`, so the user sees the same result.
 2. `src/bot/flows/sol-conversion.ts:267`, `result.status === "insufficient" || result.status === "unknown"` → `true` (equivalent). The other statuses that reach this line are "error", which the next line also returns as `{ status: "error" }`, and "empty", which a wrap never gives: its `ensureProceed` never returns "empty", `perform` always gives an amount, `treatZeroAmountAsEmpty` is false and `handleEmptyError` is not set.
-3. `src/utils/wallet.ts:2481`, `read += 1` → `read -= 1` in `proveDropped` (timeout, detected). The loop never ends, so the tests time out. Stryker counts a timeout as detected.
+3. `src/utils/wallet.ts:2555`, `read += 1` → `read -= 1` in `proveDropped` (timeout, detected). The loop never ends, so the tests time out. Stryker counts a timeout as detected.
 
 The other 3 survivors are on `src/bot.ts:5116`, a line that this PR does not change: `transaction.fromToken === "SOL" && transaction.toToken === "WSOL"` → `true` (2 mutants) and `||`. They are equivalent: the only caller (`confirm_swap_`, `src/bot.ts:5256`) calls `handleSolWsolSwap` only for SOL to WSOL or WSOL to SOL, so either half of the check decides the direction.
+
+Review 4 mutant fixes: see **Review 4**. The run on `a009f74` found 13 new survivors, and the final head has none of them.
 
 Review 3 mutant fixes:
 
@@ -180,7 +185,7 @@ The reviewer checked `71e5add` and reported 4 findings. Findings 1 to 3 are fixe
 
 | # | Finding | Severity | Outcome | Commit |
 |---|---|---|---|---|
-| 1 | One empty history read past the deadline still led to a resend. A node that is behind, or a history read that flaps, made a landed transaction look dropped (probes H and I). | Should fix | Fixed. A resend needs 3 empty history reads 2 s apart, from the bot's RPC and the other configured RPCs, for every signature. Design, reasons and cost: **Areas that need a careful look**, item 1. 13 new or changed tests. | `79351ab` |
+| 1 | One empty history read past the deadline still led to a resend. A node that is behind, or a history read that flaps, made a landed transaction look dropped (probes H and I). | Should fix | Fixed. A resend needs 3 empty history reads 2 s apart for the signature being confirmed, from the bot's RPC and the other configured RPCs (review 4 limits these to RPCs on another host with a fresh answer). Design, reasons and cost: **Areas that need a careful look**, item 1. 13 new or changed tests. | `79351ab` |
 | 2 | An RPC that rejects history searches ended with a plain `Error`, a hard failure. | Nit | Fixed, and widened: every failed status read after the send (the poll and the final check) now ends as `TransactionOutcomeUnknownError` with the original message as its `cause`. A failed read never proves that the transaction failed. 3 tests that checked the rethrow were updated, and probe J has a test. | `fff33b5`, `79351ab` |
 | 3 | The test "a landed transaction that the expiry search finds confirms even if later history reads are empty" did not check later reads. | Nit | Fixed. Renamed to "a landed transaction that the expiry search finds confirms at once". | `a8a89d8` |
 | 4 | `tests/errors.test.ts` and `tests/sol-conversion.flows.test.ts` fail on `9aff1e2`. | Note | No change. They fail there only because the module `src/utils/errors/transaction-outcome` does not exist on `9aff1e2`. The behavior tests in `tests/wallet-transactions.flows.test.ts` and `tests/sol-wsol-swap.test.ts` fail on behavior. | none |
@@ -223,33 +228,66 @@ Checks that found nothing (from the reviewer, re-checked on the final head):
 9. Finding 4a stays rejected: the reviewer agrees that the two outputs differ.
 10. The typed fakes in the new tests.
 
+### Review 4
+
+The reviewer checked `798972e` and reported 6 items. Items 1 to 4 are fixed in the code, and items 5 and 6 are fixed in this body. The tests in `tests/wallet.drop-proof-witnesses.test.ts` were run against the `798972e` source, with the new helper modules and a `getBlockHeight` fake added. 17 of its 19 tests fail there and pass on the final head. The 2 that pass are controls that must expire on both: "an empty answer from another RPC at the deadline slot" and "one fresh empty answer is enough when another RPC is behind". The `tests/wallet.game-recovery.mutants.test.ts` tests call `recoveryEndpoints`, which `798972e` does not have.
+
+| # | Item | Outcome | Commit | Tests |
+|---|---|---|---|---|
+| 1 | A failed mainnet fallback check left the bot's own RPC as the only witness (probes K1 and K2). | Fixed. The check gives mainnet, another cluster, or failed. A failed check makes the proof inconclusive and is checked again after 5 s, not cached for 60 s. The check asks only the bot's RPC and compares with a constant genesis hash, so the public endpoint gets no genesis request. | `67a0867`, `a009f74` | "a failed mainnet fallback check leaves the drop unproven", "a rate limited mainnet fallback is no answer, so the drop stays unproven" (`tests/wallet.drop-proof-witnesses.test.ts`), "a fallback check that gets %s is incomplete and is checked again after 5 s" (3 cases), "a fallback check of a cooling RPC sends nothing and is incomplete", "another cluster has no fallback, and its endpoint list is complete" (`tests/wallet.game-recovery.mutants.test.ts`) |
+| 2 | A second key on the same provider counted as a witness (probe L). | Fixed. Only an RPC on another host counts. One helper, `independentWitnesses`, serves the drop proof and `proveGameCreationAbsent`. | `a009f74` | "a second key on the bot's own provider is not a witness", "the bot's own RPC under another spelling is not a witness" (probe M) |
+| 3 | An empty answer from a node that is behind counted. | Fixed. The block height check uses `getEpochInfo` and keeps the deadline slot. An empty answer counts only at or past that slot. The test fakes now return real slots, and `tests/helpers/chain.ts` holds the shared values. | `67a0867`, `a009f74`, `abd7d6a`, `17a6b3f`, tests in `d1c8bb0` | "an empty answer from another RPC %s" and "an empty answer from this bot's RPC %s" (one slot behind, at the deadline slot), "a status reply without a slot is not an empty answer", "one fresh empty answer is enough when another RPC is behind", "an own answer with %s as its slot is not an empty answer" (text, a fraction), "an own answer with a bigint slot counts" |
+| 4 | After an inconclusive proof, the next proof ran at the next 1 s block height check, so a stuck transfer read every RPC each second. | Fixed. The next proof waits 2 s. A witness in a rate-limit cooldown gets no request and counts as no answer. | `a009f74`, tests in `d1c8bb0` | "a transfer that another RPC holds unconfirmed is read at most once per 2 s", "a stale proof because %s waits 2 s" (2 cases), "the next proof runs when the 2 s wait has just passed", "a witness in a rate limit cooldown gets no request, and counts as no answer", "a game creation does not read a cooling witness" |
+| 5 | The body said each read asks for "every signature of the transaction". | Fixed in **Areas that need a careful look** 1a, the review 3 table and **Done when**: each read asks only for the signature being confirmed. | body | none |
+| 6 | The body did not explain the blockhash context of the 4 s delay. | Fixed in **Areas that need a careful look** 1h. | body | none |
+
+The reviewer's probes, run on worktrees of both heads with a fake clock, each probe in its own process (the rate-limit cooldowns are module state). The probe file fakes `getBlockHeight`, and the new code reads `getEpochInfo`, so the file was adapted: the same fakes, plus `getEpochInfo` and a context slot of 5,000. The probes answer `getGenesisHash` with "GEN", which is not the mainnet hash, so the new code treats the cluster as one with no public fallback (the devnet case). A second variant answers with the mainnet hash.
+
+| Probe | `798972e` | Final head, "GEN" | Final head, mainnet hash |
+|---|---|---|---|
+| K1 (mainnet 429s the genesis check) | expired at 5.2 s on the bot's reads only | expired at 5.2 s: another cluster, so the bot's reads decide. 1 request (the bot's `getGenesisHash`) | unknown at 45.2 s: the public endpoint 429s every status read. 8 requests |
+| K2 (mainnet 429s the status read) | unknown at 45.2 s, 40 requests | expired at 5.2 s (another cluster) | unknown at 45.2 s, 8 requests |
+| L (second key is the only other answer) | expired at 5.2 s on the second key | expired at 5.2 s (another cluster). The second key gets no request | unknown at 45.2 s. The second key gets no request |
+| M (own RPC with a trailing slash) | expired at 5.2 s, with the bot's RPC under the slash spelling read as a witness | expired at 5.2 s. 1 request | expired at 5.2 s: the public endpoint answered empty at a fresh slot, a real witness |
+
+Request counts for one transaction with one witness on another host, measured with a counting fake and the fake clock (`798972e`, then the final head):
+
+| Case | Outcome | Requests | Witness reads | Own history reads |
+|---|---|---:|---:|---:|
+| Dropped | expired at 5.2 s, both | 11, then 11 | 3, then 3 | 3, then 3 |
+| Landed | confirmed at 1.2 s, both | 7, then 7 | 1, then 1 | 1, then 1 |
+| Stuck (the witness holds it unconfirmed) | unknown at 45.2 s, both | 192, then 156 | 38, then 20 | 132, then 114 |
+
+Mutant fixes for review 4: the first changed-code run on `a009f74` found 13 new survivors. `d1c8bb0` kills 11 with tests: the cooldown boundary and the lane reset, the genesis hash value, reply slots that are text, fractions or bigints, one fresh witness next to a stale one, the 2 s wait after each kind of unproven proof, and a proof that runs exactly when the wait ends. `abd7d6a` removes one equivalent (a `typeof` check before `Number.isSafeInteger`, which is false for other types anyway). The last one was `read.slot !== undefined` → `true` in the freshness check, which is equivalent because `undefined >= slot` is false too. A disable comment for it also hid 3 mutants that tests kill, so `17a6b3f` reads a missing slot as -1 (before every real slot) in place of the disable. The new expression has no equivalent mutant.
+
+Design note: the reviewer suggested a fallback check that fails safe. The constant genesis hash goes further: the bot never asks the public endpoint for its hash, so the check cannot fail on a public rate limit, and each check is 1 request in place of 2.
+
 ### Disable audit
 
 Each `Stryker disable` that this PR adds, with the mutants that the full report on `95d3eb1` shows as ignored on that line. Line numbers are on the final head. The ignorers and `stryker.conf.mjs` are unchanged.
 
 | Line | Mutator | Mutants hidden | Verdict |
 |---|---|---|---|
-| `wallet.ts:2146` | ArrayDeclaration | `["Stryker was here"]` | Correct: `createTransferCheckedInstruction` in `src/utils/token-kit.ts` never reads `_multiSigners` |
-| `wallet.ts:2348` | StringLiteral | `""` | Correct: the `catch` drops the `Promise.any` rejection and its message |
-| `wallet.ts:2710` | ObjectLiteral | `{}` | Correct: `sendVersionedTransactionWithRetry` defaults to `skipPreflight: false`, `"confirmed"` and `BigInt(3)` |
-| `wallet.ts:2841` | OptionalChaining | `result.priorityFeeEstimate` | Correct: a TypeError reaches the same `catch`, which returns the minimum fee |
-| `wallet.ts:2843` | StringLiteral | `""` | Correct: the `catch` drops this message and returns the minimum fee |
-| `wallet.ts:2918` | StringLiteral | `""` | Correct: `Promise.any` drops this message, and the caller reports an unknown outcome |
-| `wallet.ts:2980` | ArrowFunction | `() => undefined` | Correct: the caller checks `fallback ?`, so `undefined` and `null` take the same path |
-| `wallet.ts:3328` | StringLiteral | `""` | Correct: every other throttle key starts with `wallet:` or `mint:`, so `""` paces blockhash reads the same way |
+| `wallet.ts:2166` | ArrayDeclaration | `["Stryker was here"]` | Correct: `createTransferCheckedInstruction` in `src/utils/token-kit.ts` never reads `_multiSigners` |
+| `wallet.ts:2381` | StringLiteral | `""` | Correct: the `catch` drops the `Promise.any` rejection and its message |
+| `wallet.ts:2786` | ObjectLiteral | `{}` | Correct: `sendVersionedTransactionWithRetry` defaults to `skipPreflight: false`, `"confirmed"` and `BigInt(3)` |
+| `wallet.ts:2917` | OptionalChaining | `result.priorityFeeEstimate` | Correct: a TypeError reaches the same `catch`, which returns the minimum fee |
+| `wallet.ts:2919` | StringLiteral | `""` | Correct: the `catch` drops this message and returns the minimum fee |
+| `wallet.ts:2994` | StringLiteral | `""` | Correct: `Promise.any` drops this message, and the caller reports an unknown outcome |
+| `wallet.ts:3426` | StringLiteral | `""` | Correct: every other throttle key starts with `wallet:` or `mint:`, so `""` paces blockhash reads the same way |
 
-The disable at `wallet.ts:2586` (ObjectLiteral) is on `main` and unchanged. Review 3 removed one disable: the OptionalChaining disable on `result?.value[0]` in the game-creation fallback read. That read now throws on purpose for a reply without a status list (so the reply never counts as an empty answer), and "a reply from another RPC without a status list does not count as an empty answer" checks it. So the PR now adds 8 disables. On `95d3eb1` the ignored count was 78: 67 log-text strings from the `console-text` ignorer, 1 disable on `main`, and 10 mutants under the 9 disables of that time. The full-file run was not repeated on the final head; the changed-code run covers the changed lines.
+The disable at `wallet.ts:2662` (ObjectLiteral) is on `main` and unchanged. Review 4 removed the ArrowFunction disable at the old mainnet fallback (`wallet.ts:2980` on `798972e`), because `a009f74` rewrote that code. Review 3 removed one disable: the OptionalChaining disable on `result?.value[0]` in the game-creation fallback read. That read now throws on purpose for a reply without a status list (so the reply never counts as an empty answer), and "a reply from another RPC without a status list does not count as an empty answer" checks it. So the PR now adds 7 disables. On `95d3eb1` the ignored count was 78: 67 log-text strings from the `console-text` ignorer, 1 disable on `main`, and 10 mutants under the 9 disables of that time. The full-file run was not repeated on the final head; the changed-code run covers the changed lines.
 
 ## Evidence
 
 1. `main` (`851c7f0`), full Stryker on `src/utils/wallet.ts`: 2,429 mutants, 1,898 killed, 68 ignored, 432 survived, 18 without coverage, 13 timeouts.
 2. Mutant-work commit `95d3eb1`, full Stryker on the same file: 2,350 mutants, 2,271 killed, 78 ignored, 1 survived (listed above), 0 without coverage, 0 timeouts. Score 99.96%. There are 79 fewer mutants because the rewrites removed code.
 3. Each of the 463 open rows on `main` was matched to the `95d3eb1` report by mutator, column, replacement and line text. This gives the counts under **Scope**.
-4. Local checks on the final head `798972e`: `bun run format:check`, `bun run lint` and `bun run typecheck` pass. Tests with coverage pass for contract v0.3.0 (6,956 pass, 0 fail) and v0.2.0 (6,955 pass, 1 contract-specific skip as on `main`, 0 fail). `scripts/check-coverage.ts` reports 100% with no missing lines.
-5. `git diff --stat origin/main HEAD` shows 36 files, all part of this PR, and `git diff --stat origin/main -- package.json bun.lock .npmrc` prints nothing. The branch contains `main` at `8f795b6`.
-6. Changed-code mutants on `798972e`: see **Changed-code mutants**.
-7. User-like check on the final head (`final3`, run on `ce5e380`, whose `src/` is the same as `798972e`): see **User-like check**. Bug 1's step pays once (50,005,000 lamports).
-8. CI on the final head `798972e`: **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code**, **CodeQL** and the 3 **Analyze** jobs pass. The publish and weekly-mutant jobs are skipped, as on every PR.
+4. Local checks on the final head `17a6b3f`: `bun run format:check`, `bun run lint` and `bun run typecheck` pass. Tests with coverage pass for contract v0.3.0 (6,982 pass, 0 fail) and v0.2.0 (6,981 pass, 1 contract-specific skip as on `main`, 0 fail). `scripts/check-coverage.ts` reports 100% with no missing lines.
+5. `git diff --stat origin/main HEAD` shows 46 files, all part of this PR, and `git diff --stat origin/main -- package.json bun.lock .npmrc` prints nothing. The branch contains `main` at `8f795b6`.
+6. Changed-code mutants on `17a6b3f`: see **Changed-code mutants**.
+7. User-like check on the final head (`final6`, run on `17a6b3f`): see **User-like check**. Bug 1's step pays once (50,005,000 lamports).
+8. CI on the final head `17a6b3f`: **CI / Required**, **Static checks**, **Validate**, **Verify tested source tree**, **Mutants / Changed code**, **CodeQL** and the 3 **Analyze** jobs pass. The publish and weekly-mutant jobs are skipped, as on every PR.
 
 ## Done when
 
@@ -257,16 +295,17 @@ The disable at `wallet.ts:2586` (ObjectLiteral) is on `main` and unchanged. Revi
 - [x] The 5 bugs from the user-like check and bug 6 from the review are fixed, each with a test that fails on `95d3eb1`.
 - [x] Each review 2 finding is fixed with a test that fails before the fix, or rejected with a reason under **Review 2**.
 - [x] Review 3 findings 1 to 3 are fixed with tests that fail on `71e5add` (**Review 3**). Finding 4 needs no change, with the reason.
-- [x] A dropped transaction needs 3 empty history reads 2 s apart, from the bot's RPC and the other configured RPCs, before a resend. It is resent 4 s later than on `71e5add` (5.2 s against 1.2 s in the unit test).
+- [x] Review 4 items 1 to 4 are fixed with tests that fail on `798972e`, and items 5 and 6 are fixed in this body (**Review 4**).
+- [x] A dropped transaction needs 3 empty history reads 2 s apart for the signature being confirmed, from the bot's RPC and from RPCs on another host, before a resend. It is resent 4 s later than on `71e5add` (5.2 s against 1.2 s in the unit test).
 - [x] Format, lint, typecheck, both contract versions and the 100% line coverage gate pass on the final head.
 - [x] The changed-code mutants run against `origin/main` leaves no survivor in changed lines without a reason.
-- [x] The realchain run on the final head matches the review 2 head (`base3`) and `final2` apart from timing: bug 1's step pays once, and the drop steps resend as before.
+- [x] The realchain run on the final head (`final6`) matches `base4` (`798972e`) apart from timing: bug 1's step pays once, every balance matches, and the drop steps send as before.
 - [ ] Agent review.
 - [ ] User-like check.
 
 ## User-like check
 
-**Result:** before the fixes, main (`851c7f0`) and the mutant-work head (`95d3eb1`) gave the same result in every step on a real local Solana chain. Replies, `sendTransaction` counts, landed statuses and every lamport and token balance matched, after masking signatures, blockhashes and times. So the mutant work causes no regression in these flows. The check found 5 bugs that are on main too. Their fixes are now on this branch (see **Bugs fixed**). The run on the review 2 head (`final2`, `71e5add`) matched the fix run (`fix4`) in every balance. After review 3, `base3` (`71e5add` again) and `final3` (the final head) match in every balance and landed status, and bug 1's step pays once.
+**Result:** before the fixes, main (`851c7f0`) and the mutant-work head (`95d3eb1`) gave the same result in every step on a real local Solana chain. Replies, `sendTransaction` counts, landed statuses and every lamport and token balance matched, after masking signatures, blockhashes and times. So the mutant work causes no regression in these flows. The check found 5 bugs that are on main too. Their fixes are now on this branch (see **Bugs fixed**). The run on the review 2 head (`final2`, `71e5add`) matched the fix run (`fix4`) in every balance. After review 3, `base3` (`71e5add` again) and `final3` (`ce5e380`) match in every balance and landed status, and bug 1's step pays once. After review 4, `base4` (`798972e`) and `final6` (the final head) match the same way.
 
 ### Setup
 
@@ -284,7 +323,7 @@ The disable at `wallet.ts:2586` (ObjectLiteral) is on `main` and unchanged. Revi
    c. `drop-all` loses every send of the step, rebroadcasts too.
    d. `pair` holds the first send until a second send arrives, then forwards both.
 7. Measurement: after each step, the runner records the bot's texts, the sends, the landed status of each signature, and the exact balances. It reads the balances straight from the validator, not through the proxy.
-8. Runs: `main4` (`851c7f0`) and `head4` (`95d3eb1`) ran at the same time on the same machine. `fix3` ran with the fix series before it was on the branch. After the merge of `8f795b6`, `main5` (`851c7f0`) and `fix4` (`28226ff`, the fix series) were run again as references, and `final2` ran on `71e5add`. For review 3, `base3` ran on `71e5add` and `final3` on `ce5e380` (its `src/` is the same as the final head `798972e`; only one test file differs). Scripts: `realchain/` on `claude/user-check-harness`.
+8. Runs: `main4` (`851c7f0`) and `head4` (`95d3eb1`) ran at the same time on the same machine. `fix3` ran with the fix series before it was on the branch. After the merge of `8f795b6`, `main5` (`851c7f0`) and `fix4` (`28226ff`, the fix series) were run again as references, and `final2` ran on `71e5add`. For review 3, `base3` ran on `71e5add` and `final3` on `ce5e380` (its `src/` is the same as `798972e`; only one test file differs). For review 4, `base4` ran on `798972e`, `final5` on `d1c8bb0`, and `final6` on the final head `17a6b3f`. Scripts: `realchain/` on `claude/user-check-harness`.
 
 ### Results before the fixes (main4 and head4)
 
@@ -367,6 +406,17 @@ All 5 bugs happen on main, so the mutant work does not cause them. **Bugs fixed*
 3. The Confirm Wrap toast said "✅ Wrap 0.03 SOL submitted" when the wrap failed (step 32).
 4. A transaction that failed on chain showed "❌ Something went wrong" (step 32).
 5. Two wraps at the same time charged a fee for nothing (step 32).
+
+### Review 4 run (final6 against base4)
+
+`base4` ran on `798972e`. `final6` ran the same steps on the final head `17a6b3f`. Compared with `python3 realchain/compare.py`, after masking signatures, blockhashes and times:
+
+1. Every reply, balance and landed status after every step is equal. The end balances are alice 5,003,777,360 and outside 2,199,995,000, the same as `final3`.
+2. Step 33 (`hold`): 1 send in both runs (held 309.3 s in `final6` and 310.5 s in `base4`). The first read of the proof finds the landed transaction: "confirmed in 1217ms" in `final6`, against 1219 ms in `base4`. Alice pays 50,005,000 lamports once.
+3. Step 34 (`drop`): 2 sends in both runs. Step 35 (`drop-all`): 23 sends in both runs, and the same "⏳ Still confirming" reply.
+4. Step 32: the two wraps reached the proxy in the other order (`pair`, then `forward`). Both wraps landed in both runs, with equal balances. This is timing, as in `final2` and `final3`.
+5. RPC calls: the bot asked the validator for its genesis hash once in each run. `final6` made 40 `getEpochInfo` calls where `base4` made 40 `getBlockHeight` calls. The local validator's genesis hash is not the mainnet hash, so `final6` added no public witness. No line of `bot.log` or `http.jsonl` names the mainnet host, and no drop proof warning appears.
+6. An earlier run on `d1c8bb0` (`final5`, before the last refactor) gave the same result: 1 send at step 33, confirmed in 1222 ms, and the same end balances.
 
 ### Review 3 run (final3 against base3)
 
