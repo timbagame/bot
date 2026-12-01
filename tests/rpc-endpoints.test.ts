@@ -489,6 +489,13 @@ describe("rpcProvider", () => {
     expect(rpcProvider(first)).not.toBe(rpcProvider(second));
   });
 
+  test.each(["ac", "co", "com", "edu", "gov", "net", "org"])(
+    "%s is a second-level label under a country code",
+    (label) => {
+      expect(rpcProvider(`https://rpc.provider.${label}.uk/`)).toBe(`provider.${label}.uk`);
+    },
+  );
+
   test.each([
     ["https://mainnet.helius-rpc.com/?api-key=A", "helius-rpc.com"],
     ["https://h.example.:443/", "h.example"],

@@ -42,11 +42,12 @@ const SECOND_LEVEL_LABELS = new Set(["ac", "co", "com", "edu", "gov", "net", "or
 /**
  * The provider that serves an endpoint: its registrable domain, without a trailing dot.
  * `mainnet.helius-rpc.com` and `atlas-mainnet.helius-rpc.com` are one provider. An IP
- * address is compared as it is, because this check cannot tell who runs it.
+ * address is compared as it is, because this check cannot tell who runs it. An IPv6 host
+ * keeps its brackets and has no dots, so it also stays whole.
  */
 export function rpcProvider(endpoint: string): string {
   const host = new URL(endpoint).hostname.replace(/\.$/, "");
-  if (isIP(host.replace(/^\[|\]$/g, "")) !== 0) return host;
+  if (isIP(host) !== 0) return host;
   const labels = host.split(".");
   const registrableLabels = SECOND_LEVEL_LABELS.has(String(labels.at(-2))) ? 3 : 2;
   return labels.slice(-registrableLabels).join(".");
