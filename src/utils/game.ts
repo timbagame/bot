@@ -551,14 +551,15 @@ const formatCompactAmount = (amount: number, decimals: number = 0): string => {
   }
   if (value >= 10) return `${Math.round(value)}`;
   // One decimal place shows 0.05 SOL as "0.1" and 0.01 SOL as "0.0", so a value below 1 keeps
-  // two significant digits instead.
-  if (value > 0 && value < 1) {
+  // two significant digits instead. A value from 1 to 10 has digits = 1, so its rounded text is
+  // 1 or more and it falls through to one decimal place.
+  if (value > 0) {
     const digits = 1 - Math.floor(Math.log10(value));
     // toFixed takes at most 100 digits. A smaller value (a token with more than 100 decimals)
     // uses exponent notation, for example "1.5e-120".
     if (digits > 100) return `${Number(value.toPrecision(2))}`;
     const twoSignificant = value.toFixed(digits);
-    // A value that rounds up to 1 (0.996 -> "1.00") uses the format of 1 below.
+    // A value that rounds up to 1 (0.996 -> "1.00") also uses one decimal place.
     if (Number(twoSignificant) < 1) return twoSignificant.replace(/0+$/, "");
   }
   return value.toFixed(1);
@@ -6437,8 +6438,8 @@ export class GameManager {
   /**
    * Format a single game line for the compact /games output.
    * ✅ 151.1k TIMBA 🔎 • 2/2 • by @seebaacs • 19 Dec 00:02
-   * ❌ 154.0k TIMBA 🔎 • 7/10 • vs @ThrasherMagazinee • 19 Dec 00:00
-   * 🚫 14.0k TIMBA 🔎 • 0/2 • 19 Dec 00:44
+   * ❌ 154k TIMBA 🔎 • 7/10 • vs @ThrasherMagazinee • 19 Dec 00:00
+   * 🚫 14k TIMBA 🔎 • 0/2 • 19 Dec 00:44
    */
   public formatCompactGameLine(game: GameHistoryEntry): string {
     const emoji = game.category === "won" ? "✅" : game.category === "lost" ? "❌" : "🚫";
