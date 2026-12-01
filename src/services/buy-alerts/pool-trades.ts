@@ -101,11 +101,6 @@ function parseFiniteNumber(value: number | string | undefined): number | null {
   return numeric;
 }
 
-function isSolMint(mint: string | undefined): boolean {
-  const normalized = mint?.trim() ?? "";
-  return normalized === WSOL_MINT;
-}
-
 export function parseGeckoPoolTrade(
   mint: string,
   payload: unknown,
@@ -119,21 +114,21 @@ export function parseGeckoPoolTrade(
 
   const attrs = parsed.data.attributes;
   const signature = attrs.tx_hash.trim();
-  const toMint = (attrs.to_token_address ?? "").trim();
-  const fromMint = (attrs.from_token_address ?? "").trim();
-  if (toMint !== mint) {
+  if (attrs.to_token_address?.trim() !== mint) {
     return null;
   }
+  const paidInSol = attrs.from_token_address?.trim() === WSOL_MINT;
 
   const trader = (attrs.tx_from_address ?? "").trim();
   const tokenAmount = parseFiniteNumber(attrs.to_token_amount);
   const fromAmount = parseFiniteNumber(attrs.from_token_amount);
-  if (!signature || !trader || tokenAmount == null || tokenAmount <= 0) {
+  // parseFiniteNumber gives null or a number of at least zero, so zero and null are both falsy.
+  if (!signature || !trader || !tokenAmount) {
     return null;
   }
 
-  const solAmount = isSolMint(fromMint) && fromAmount != null && fromAmount > 0 ? fromAmount : null;
-  const symbol = inputSymbol?.trim() || (isSolMint(fromMint) ? "SOL" : null);
+  const solAmount = paidInSol && fromAmount ? fromAmount : null;
+  const symbol = inputSymbol?.trim() || (paidInSol ? "SOL" : null);
 
   return {
     signature,
@@ -183,16 +178,28 @@ export type PoolTradePoller = BuyFeed & {
   pollNow: () => Promise<void>;
 };
 
-type MintWatch = { since: number };
+/** One watch of a mint. A mint removed and added again gets a new watch with no history. */
+type MintWatch = {
+  since: number;
+  /** Signatures already handled, by pool address. */
+  seen: Map<string, Set<string>>;
+  /** Pools that had one complete snapshot. */
+  primed: Set<string>;
+};
 type PollTarget = { mint: string; pairAddress: string; pair: PairStats; watch: MintWatch };
 
 export function createPoolTradePoller(options: PoolTradePollerOptions = {}): PoolTradePoller {
+  const { fetchPairStats } = options;
   const fetchPoolStats =
     options.fetchPoolStats ??
-    (options.fetchPairStats
+    (fetchPairStats
       ? async (mint: string) => {
-          const pair = await options.fetchPairStats!(mint);
-          return pair ? [pair] : [];
+          const pair = await fetchPairStats(mint);
+          if (!pair) {
+            // Stryker disable next-line ArrayDeclaration: discovery skips a text entry, which has no pool address, just as it skips an empty list.
+            return [];
+          }
+          return [pair];
         }
       : fetchDexScreenerPoolStats);
   const fetchTrades = options.fetchTrades ?? fetchGeckoTrades;
@@ -226,14 +233,13 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     options.wait ??
     ((delayMs: number) => new Promise<void>((resolve) => setTimeout(resolve, delayMs)));
 
-  let mints: string[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
   const handlers = new Set<(event: BuyEvent) => void>();
-  const seen = new Map<string, Map<string, Set<string>>>();
-  const primed = new Map<string, Set<string>>();
-  const watches = new Map<string, MintWatch>();
+  // The watched mints, in the order setMints gave them.
+  let watches = new Map<string, MintWatch>();
   const stillWatching = (mint: string, watch: MintWatch) => watches.get(mint) === watch;
-  let poolQueue: Array<{ mint: string; pairAddress: string }> = [];
+  // Stryker disable next-line ArrayDeclaration: each read keeps only entries with a live target or mint, and a text entry has neither.
+  let poolQueue: PollTarget[] = [];
   let nextTradeFetchAt = 0;
   let consecutiveTradeFailures = 0;
   let rateLimitFailures = 0;
@@ -320,11 +326,9 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     healthySince ??= now();
     if (now() - healthySince >= 5 * 60_000) rateLimitFailures = 0;
     const trades = parsed.data.data;
-    const mintSeen = seen.get(mint) ?? new Map<string, Set<string>>();
-    const known = mintSeen.get(pairAddress) ?? new Set<string>();
-    const mintPrimed = primed.get(mint) ?? new Set<string>();
+    const known = watch.seen.get(pairAddress) ?? new Set<string>();
     // Until a pool has one complete snapshot, skip trades from before the watch started.
-    const isFirstPass = !mintPrimed.has(pairAddress);
+    const isFirstPass = !watch.primed.has(pairAddress);
 
     // GeckoTerminal returns newest trades first. Process the snapshot oldest-first
     // so bounded insertion-order eviction removes signatures that cannot appear
@@ -342,10 +346,8 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       }
     }
 
-    mintSeen.set(pairAddress, known);
-    seen.set(mint, mintSeen);
-    mintPrimed.add(pairAddress);
-    primed.set(mint, mintPrimed);
+    watch.seen.set(pairAddress, known);
+    watch.primed.add(pairAddress);
   };
 
   const discoverMintPools = async (mint: string, watch: MintWatch): Promise<PollTarget[]> => {
@@ -371,7 +373,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
 
   const targetKey = (mint: string, pairAddress: string): string => `${mint}:${pairAddress}`;
 
-  const refreshPoolQueue = (targets: PollTarget[]): Map<string, PollTarget> => {
+  const refreshPoolQueue = (targets: PollTarget[]): void => {
     const targetByKey = new Map<string, PollTarget>();
     for (const target of targets) {
       // A watch that restarted during discovery has newer targets.
@@ -379,39 +381,32 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       targetByKey.set(targetKey(target.mint, target.pairAddress), target);
     }
 
-    poolQueue = poolQueue.filter(({ mint, pairAddress }) =>
-      targetByKey.has(targetKey(mint, pairAddress)),
-    );
+    // Keep the queue order of known pools, with their newest discovery.
+    poolQueue = poolQueue.flatMap(({ mint, pairAddress }) => {
+      const target = targetByKey.get(targetKey(mint, pairAddress));
+      return target ? [target] : [];
+    });
     const queued = new Set(poolQueue.map(({ mint, pairAddress }) => targetKey(mint, pairAddress)));
-    for (const [key, { mint, pairAddress }] of targetByKey) {
+    for (const [key, target] of targetByKey) {
       if (!queued.has(key)) {
-        poolQueue.push({ mint, pairAddress });
+        poolQueue.push(target);
       }
     }
-    return targetByKey;
   };
 
   const pollNow = async () => {
     queuedPolls += 1;
     const run = async () => {
       const targetsByMint = await Promise.all(
-        mints.map(async (mint) => {
-          const watch = watches.get(mint);
-          // Stryker disable next-line ArrayDeclaration: setMints stores a watch for every mint, so this empty list is never returned.
-          if (!watch) return [];
-          return discoverMintPools(mint, watch);
-        }),
+        Array.from(watches, ([mint, watch]) => discoverMintPools(mint, watch)),
       );
-      const targetByKey = refreshPoolQueue(targetsByMint.flat());
+      refreshPoolQueue(targetsByMint.flat());
 
       // Use the initial queue only to bound the cycle. Awaited requests can change the live queue.
       for (const _ of poolQueue.slice(0, poolsPerCycle)) {
-        const queuedTarget = poolQueue.shift();
-        if (!queuedTarget) break;
-        const key = targetKey(queuedTarget.mint, queuedTarget.pairAddress);
-        const target = targetByKey.get(key);
-        if (!target) continue;
-        poolQueue.push(queuedTarget);
+        const target = poolQueue.shift();
+        if (!target) break;
+        poolQueue.push(target);
         await pollPool(target);
       }
     };
@@ -428,7 +423,8 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   };
 
   const startTimer = () => {
-    if (timer || mints.length === 0) return;
+    // setMints starts the timer only with at least one mint.
+    if (timer) return;
     timer = setInterval(() => {
       if (queuedPolls === 0) {
         void pollNow().catch(reportError);
@@ -443,8 +439,7 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
   };
 
   const stopTimer = () => {
-    if (!timer) return;
-    clearInterval(timer);
+    clearInterval(timer ?? undefined);
     timer = null;
   };
 
@@ -452,22 +447,19 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
     setMints: (nextMints) => {
       const normalized = nextMints.map((mint) => mint.trim()).filter((mint) => mint.length > 0);
       const nextSet = new Set(normalized);
-      const previousSet = new Set(mints);
-      for (const mint of mints) {
-        if (!nextSet.has(mint)) {
-          seen.delete(mint);
-          primed.delete(mint);
-          watches.delete(mint);
-        }
-      }
-      for (const mint of nextSet) {
-        if (!previousSet.has(mint)) {
-          watches.set(mint, { since: now() });
-        }
-      }
-      mints = Array.from(nextSet);
+      // A mint that stays keeps its watch. A new mint starts one now.
+      watches = new Map(
+        Array.from(
+          nextSet,
+          (mint) =>
+            [
+              mint,
+              watches.get(mint) ?? { since: now(), seen: new Map(), primed: new Set<string>() },
+            ] as const,
+        ),
+      );
       poolQueue = poolQueue.filter(({ mint }) => nextSet.has(mint));
-      if (mints.length === 0) {
+      if (watches.size === 0) {
         stopTimer();
         return;
       }
@@ -477,11 +469,9 @@ export function createPoolTradePoller(options: PoolTradePollerOptions = {}): Poo
       handlers.add(handler);
     },
     stop: () => {
-      mints = [];
       stopTimer();
-      seen.clear();
-      primed.clear();
       watches.clear();
+      // Stryker disable next-line ArrayDeclaration: each read keeps only entries with a live target or mint, and a text entry has neither.
       poolQueue = [];
       nextTradeFetchAt = 0;
       consecutiveTradeFailures = 0;

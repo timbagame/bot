@@ -108,7 +108,9 @@ import {
   buildLeaderboardMessage,
   buildEmptyGlobalLeaderboardMessage,
   buildGlobalLeaderboardMessage,
+  selectNamedLeaderboardPlayers,
   type LeaderboardPlayerDisplay,
+  type LeaderboardPlayerStats,
 } from "./utils/leaderboard-ui";
 import { formatAmount, escapeHtml, formatRate, formatUsdValue } from "./utils/format-amount";
 import {
@@ -4518,10 +4520,13 @@ const resolveLeaderboardDisplayName = async (ctx: Context, telegramId: string): 
   return `Player ${telegramId}`;
 };
 
-const resolveLeaderboardPlayers = async (
-  ctx: Context,
+/**
+ * Turns the stats rows into players with net USD values, drops players without games, and
+ * sorts them by net USD value, highest first. It looks up token prices but no names.
+ */
+const rankLeaderboardPlayers = async (
   stats: LeaderboardStatsRecord[],
-): Promise<LeaderboardPlayerDisplay[]> => {
+): Promise<LeaderboardPlayerStats[]> => {
   // Get unique token mints from all players' netAmountByToken
   const tokenMints = new Set<string>();
   for (const row of stats) {
@@ -4561,44 +4566,52 @@ const resolveLeaderboardPlayers = async (
     }),
   );
 
-  const players = await Promise.all(
-    stats.map(async (row) => {
-      const displayName = await resolveLeaderboardDisplayName(ctx, row.telegramId);
-      const wins = Math.max(0, row.gamesWon);
-      const totalGames = Math.max(0, row.totalGames);
-      const losses = Math.max(totalGames - wins, 0);
+  const players = stats.map((row): LeaderboardPlayerStats => {
+    const wins = Math.max(0, row.gamesWon);
+    const totalGames = Math.max(0, row.totalGames);
+    const losses = Math.max(totalGames - wins, 0);
 
-      // Calculate net USD from per-token amounts
-      let netWonUsd = 0;
-      for (const [mint, rawAmount] of Object.entries(row.netAmountByToken)) {
-        const tokenInfo = priceMap.get(mint);
-        if (tokenInfo) {
-          const { price, decimals } = tokenInfo;
-          const normalizedAmount = rawAmount / Math.pow(10, decimals);
-          netWonUsd += normalizedAmount * price;
-        }
+    // Calculate net USD from per-token amounts
+    let netWonUsd = 0;
+    for (const [mint, rawAmount] of Object.entries(row.netAmountByToken)) {
+      const tokenInfo = priceMap.get(mint);
+      if (tokenInfo) {
+        const { price, decimals } = tokenInfo;
+        const normalizedAmount = rawAmount / Math.pow(10, decimals);
+        netWonUsd += normalizedAmount * price;
       }
+    }
 
-      return {
-        telegramId: row.telegramId,
-        displayName,
-        totalGames,
-        wins,
-        losses,
-        winRate: Math.max(0, row.winRate),
-        gamesCreated: Math.max(0, row.gamesCreated),
-        gamesJoined: Math.max(0, row.gamesJoined),
-        totalVolume: Math.max(0, row.totalVolume),
-        netWonUsd,
-      } satisfies LeaderboardPlayerDisplay;
-    }),
-  );
+    return {
+      telegramId: row.telegramId,
+      totalGames,
+      wins,
+      losses,
+      winRate: Math.max(0, row.winRate),
+      netWonUsd,
+    };
+  });
 
   // Filter players with games and sort by net USD descending
   return players
     .filter((player) => player.totalGames > 0)
     .sort((a, b) => b.netWonUsd - a.netWonUsd);
 };
+
+/**
+ * Looks up the display names of the players that a leaderboard message names. A lookup can
+ * call Telegram, so the caller passes only the players from selectNamedLeaderboardPlayers.
+ */
+const nameLeaderboardPlayers = (
+  ctx: Context,
+  players: LeaderboardPlayerStats[],
+): Promise<LeaderboardPlayerDisplay[]> =>
+  Promise.all(
+    players.map(async (player) => ({
+      ...player,
+      displayName: await resolveLeaderboardDisplayName(ctx, player.telegramId),
+    })),
+  );
 
 registerCaseInsensitiveCommand(
   ["leaderboard", "lb"],
@@ -4613,8 +4626,8 @@ registerCaseInsensitiveCommand(
   try {
     console.log(`🏆 Generating leaderboard for chat ${chatId}`);
 
-    // Fetch all players for accurate highlights calculation
-    const allStats = gameDb.getLeaderboardStats(chatId, 1000);
+    // Fetch every player: the rank by net USD needs prices, so SQL cannot cut the list
+    const allStats = gameDb.getLeaderboardStats(chatId);
 
     if (allStats.length === 0) {
       return ctx.reply(buildEmptyLeaderboardMessage(), {
@@ -4623,91 +4636,91 @@ registerCaseInsensitiveCommand(
       });
     }
 
-    // Resolve all players for highlights
-    const allPlayersUnfiltered = await resolveLeaderboardPlayers(ctx, allStats);
+    const rankedPlayers = await rankLeaderboardPlayers(allStats);
 
-    if (allPlayersUnfiltered.length === 0) {
-      return ctx.reply(buildEmptyLeaderboardMessage(), {
-        parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
-      });
-    }
-
-    // Filter to only include actual group members (with caching)
+    // Only group members appear (with caching)
     const MEMBERSHIP_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
     const LEADERBOARD_MEMBERSHIP_CONCURRENCY = 8;
-    const telegramIds = allPlayersUnfiltered.map((p) => p.telegramId);
 
     // Check cache first for all players
     const cachedMemberships = gameDb.getCachedMemberships(
       chatId,
-      telegramIds,
+      rankedPlayers.map((p) => p.telegramId),
       MEMBERSHIP_CACHE_TTL_MS,
     );
+    let apiChecks = 0;
 
-    // Separate into cached and uncached
-    const playersNeedingCheck = allPlayersUnfiltered.filter(
-      (p) => !cachedMemberships.has(p.telegramId),
-    );
+    const keepMembers = async (players: LeaderboardPlayerStats[]) => {
+      const playersNeedingCheck = players.filter((p) => !cachedMemberships.has(p.telegramId));
+      apiChecks += playersNeedingCheck.length;
 
-    console.log(
-      `📊 Membership cache: ${cachedMemberships.size} cached, ${playersNeedingCheck.length} need API check`,
-    );
+      // Check membership via API for uncached players. Bounded concurrency keeps a
+      // large leaderboard from bursting into Telegram rate limits (which auto-retry
+      // would turn into a reply delayed by up to a minute).
+      const membershipChecks = await mapWithConcurrency(
+        playersNeedingCheck,
+        LEADERBOARD_MEMBERSHIP_CONCURRENCY,
+        async (player) => {
+          try {
+            const member = await ctx.api.getChatMember(chatId, Number(player.telegramId));
+            // member, administrator, creator are valid members; left, kicked, restricted (without is_member) are not
+            const isMember =
+              ["member", "administrator", "creator"].includes(member.status) ||
+              (member.status === "restricted" && member.is_member);
 
-    // Check membership via API for uncached players. Bounded concurrency keeps a
-    // large leaderboard from bursting into Telegram rate limits (which auto-retry
-    // would turn into a reply delayed by up to a minute).
-    const membershipChecks = await mapWithConcurrency(
-      playersNeedingCheck,
-      LEADERBOARD_MEMBERSHIP_CONCURRENCY,
-      async (player) => {
-        try {
-          const member = await ctx.api.getChatMember(chatId, Number(player.telegramId));
-          // member, administrator, creator are valid members; left, kicked, restricted (without is_member) are not
-          const isMember =
-            ["member", "administrator", "creator"].includes(member.status) ||
-            (member.status === "restricted" && member.is_member);
-
-          return { player, isMember, cacheable: true };
-        } catch (error) {
-          // If we can't check membership (e.g., user never interacted with bot), exclude them
-          console.warn(`Could not check membership for ${player.telegramId}:`, error);
-          // Only cache definitive answers; rate limits and server errors are transient.
-          const errorCode = (error as { error_code?: unknown } | null)?.error_code;
-          return { player, isMember: false, cacheable: errorCode === 400 };
-        }
-      },
-    );
-
-    const freshMemberships = new Map<string, boolean>();
-    for (const { player, isMember } of membershipChecks) {
-      freshMemberships.set(player.telegramId, isMember);
-    }
-    const cacheableChecks = membershipChecks.filter((check) => check.cacheable);
-    if (cacheableChecks.length > 0) {
-      gameDb.saveMembershipCacheBatch(
-        chatId,
-        cacheableChecks.map(({ player, isMember }) => ({
-          telegramId: player.telegramId,
-          isMember,
-        })),
+            return { player, isMember, cacheable: true };
+          } catch (error) {
+            // If we can't check membership (e.g., user never interacted with bot), exclude them
+            console.warn(`Could not check membership for ${player.telegramId}:`, error);
+            // Only cache definitive answers; rate limits and server errors are transient.
+            const errorCode = (error as { error_code?: unknown } | null)?.error_code;
+            return { player, isMember: false, cacheable: errorCode === 400 };
+          }
+        },
       );
-    }
 
-    // Combine cached results with fresh API results
-    const allPlayers = allPlayersUnfiltered.filter(
-      (player) =>
-        cachedMemberships.get(player.telegramId) ??
-        freshMemberships.get(player.telegramId) ??
-        false,
+      const freshMemberships = new Map<string, boolean>();
+      for (const { player, isMember } of membershipChecks) {
+        freshMemberships.set(player.telegramId, isMember);
+      }
+      const cacheableChecks = membershipChecks.filter((check) => check.cacheable);
+      if (cacheableChecks.length > 0) {
+        gameDb.saveMembershipCacheBatch(
+          chatId,
+          cacheableChecks.map(({ player, isMember }) => ({
+            telegramId: player.telegramId,
+            isMember,
+          })),
+        );
+      }
+
+      // Combine cached results with fresh API results
+      return players.filter(
+        (player) =>
+          cachedMemberships.get(player.telegramId) ??
+          freshMemberships.get(player.telegramId) ??
+          false,
+      );
+    };
+
+    // Checks membership only for the players who can appear in the message, so a large
+    // chat costs a few membership checks and name lookups, not one of each per player.
+    const namedMembers = await selectNamedLeaderboardPlayers(
+      rankedPlayers,
+      LEADERBOARD_PLAYER_LIMIT,
+      LEADERBOARD_MEMBERSHIP_CONCURRENCY,
+      keepMembers,
     );
 
-    if (allPlayers.length === 0) {
+    if (namedMembers.length === 0) {
       return ctx.reply(buildEmptyLeaderboardMessage(), {
         parse_mode: "HTML",
         reply_to_message_id: ctx.message?.message_id,
       });
     }
+
+    // The message names only these members, so they are enough for the highlights.
+    const allPlayers = await nameLeaderboardPlayers(ctx, namedMembers);
 
     // Top 5 are for display
     const displayedPlayers = allPlayers.slice(0, LEADERBOARD_PLAYER_LIMIT);
@@ -4715,7 +4728,7 @@ registerCaseInsensitiveCommand(
     const leaderboardText = buildLeaderboardMessage({
       chatTitle: ctx.chat?.title ?? null,
       players: displayedPlayers,
-      allPlayers, // Pass all members for accurate highlights
+      allPlayers,
     });
 
     await ctx.reply(leaderboardText, {
@@ -4724,7 +4737,7 @@ registerCaseInsensitiveCommand(
     });
 
     console.log(
-      `✅ Leaderboard generated for chat ${chatId} with ${displayedPlayers.length} players (${allPlayers.length} members, ${playersNeedingCheck.length} API checks, ${allPlayersUnfiltered.length} candidates)`,
+      `✅ Leaderboard generated for chat ${chatId} with ${displayedPlayers.length} players (${allPlayers.length} named, ${cachedMemberships.size} cached memberships, ${apiChecks} API checks, ${rankedPlayers.length} candidates)`,
     );
   } catch (error) {
     console.error("Error generating leaderboard:", error);
@@ -4740,8 +4753,8 @@ registerCaseInsensitiveCommand(
   try {
     console.log("🌐 Generating global leaderboard");
 
-    // Fetch all players globally for accurate highlights calculation
-    const allStats = gameDb.getGlobalLeaderboardStats(1000);
+    // Fetch every player: the rank by net USD needs prices, so SQL cannot cut the list
+    const allStats = gameDb.getGlobalLeaderboardStats();
 
     if (allStats.length === 0) {
       return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {
@@ -4750,15 +4763,24 @@ registerCaseInsensitiveCommand(
       });
     }
 
-    // Resolve all players for highlights
-    const allPlayers = await resolveLeaderboardPlayers(ctx, allStats);
+    const rankedPlayers = await rankLeaderboardPlayers(allStats);
 
-    if (allPlayers.length === 0) {
+    // The message names only these players, so they are enough for the highlights.
+    const namedPlayers = await selectNamedLeaderboardPlayers(
+      rankedPlayers,
+      LEADERBOARD_PLAYER_LIMIT,
+      LEADERBOARD_PLAYER_LIMIT,
+      async (players) => players,
+    );
+
+    if (namedPlayers.length === 0) {
       return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {
         parse_mode: "HTML",
         reply_to_message_id: ctx.message?.message_id,
       });
     }
+
+    const allPlayers = await nameLeaderboardPlayers(ctx, namedPlayers);
 
     // Top 5 are for display
     const displayedPlayers = allPlayers.slice(0, LEADERBOARD_PLAYER_LIMIT);
@@ -4774,7 +4796,7 @@ registerCaseInsensitiveCommand(
     });
 
     console.log(
-      `✅ Global leaderboard generated with ${displayedPlayers.length} players (${allPlayers.length} total)`,
+      `✅ Global leaderboard generated with ${displayedPlayers.length} players (${allPlayers.length} named, ${rankedPlayers.length} total)`,
     );
   } catch (error) {
     console.error("Error generating global leaderboard:", error);

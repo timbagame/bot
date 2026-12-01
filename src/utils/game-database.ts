@@ -1,3 +1,4 @@
+import type { Changes } from "bun:sqlite";
 import type { GameData, PlayerMapping } from "../types";
 import { BaseDatabase, initializeDatabaseSingleton } from "./base-database";
 
@@ -236,6 +237,16 @@ export class GameDatabase extends BaseDatabase {
     this.ensurePendingGameCreationSchema();
   }
 
+  /** Runs a statement that binds no values. SQLite ignores extra values, so none are passed. */
+  private runWithoutValues(sql: string, operation: string): Changes {
+    return this.run(sql, undefined, operation);
+  }
+
+  /** Reads rows with a query that binds no values. */
+  private allWithoutValues<T>(sql: string, operation: string): T[] {
+    return this.all<T>(sql, undefined, operation);
+  }
+
   private ensurePendingGameCreationSchema(): void {
     const columns = new Set(
       this.all<{ name: string }>("PRAGMA table_info(pending_game_creations)").map(
@@ -270,9 +281,8 @@ export class GameDatabase extends BaseDatabase {
     ] as const;
     for (const [column, type] of additions) {
       if (!columns.has(column)) {
-        this.run(
+        this.runWithoutValues(
           `ALTER TABLE pending_game_creations ADD COLUMN ${column} ${type}`,
-          [],
           `adding pending game creation ${column}`,
         );
       }
@@ -356,16 +366,14 @@ export class GameDatabase extends BaseDatabase {
     expiresAtMs?: number,
     createdAtMsOverride?: number,
   ): void {
-    const normalizedTimeoutSeconds =
-      typeof timeoutSeconds === "number" && Number.isFinite(timeoutSeconds) ? timeoutSeconds : null;
-
-    const normalizedExpiresAtMs =
-      typeof expiresAtMs === "number" && Number.isFinite(expiresAtMs) ? expiresAtMs : null;
-
-    const normalizedCreatedAtMs =
-      typeof createdAtMsOverride === "number" && Number.isFinite(createdAtMsOverride)
-        ? createdAtMsOverride
-        : Date.now();
+    // Number.isFinite is false for every non-number, and Number keeps a finite number as is.
+    const normalizedTimeoutSeconds = Number.isFinite(timeoutSeconds)
+      ? Number(timeoutSeconds)
+      : null;
+    const normalizedExpiresAtMs = Number.isFinite(expiresAtMs) ? Number(expiresAtMs) : null;
+    const normalizedCreatedAtMs = Number.isFinite(createdAtMsOverride)
+      ? Number(createdAtMsOverride)
+      : Date.now();
 
     this.run(
       `INSERT INTO games (
@@ -481,7 +489,8 @@ export class GameDatabase extends BaseDatabase {
     movedParticipant?: string | null,
   ): void {
     const addresses = this.getGameParticipantAddresses(gameAddress);
-    const index = Number.isInteger(ticketIndex) && ticketIndex >= 0 ? ticketIndex : -1;
+    // A negative index fails the range check below.
+    const index = Number.isInteger(ticketIndex) ? ticketIndex : -1;
 
     if (movedParticipant && index >= 0 && index < addresses.length) {
       addresses[index] = movedParticipant;
@@ -544,7 +553,7 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getAllGames(): GameData[] {
-    return this.all<GameData>("SELECT * FROM games", [], "getting all games");
+    return this.allWithoutValues<GameData>("SELECT * FROM games", "getting all games");
   }
 
   public getCompletedGameFinance(
@@ -640,7 +649,8 @@ export class GameDatabase extends BaseDatabase {
 
     const { gamesDeleted, participantsDeleted } = removeExpired();
 
-    if (gamesDeleted > 0 || participantsDeleted > 0) {
+    // Participants are deleted only together with their game, so a cleanup always deletes a game.
+    if (gamesDeleted > 0) {
       console.log(
         `🧹 Cleaned up ${gamesDeleted} games and ${participantsDeleted} participants older than ${daysOld} days`,
       );
@@ -652,6 +662,7 @@ export class GameDatabase extends BaseDatabase {
   public getGamesExpiringBefore(
     cutoffMs: number,
     limit = 25,
+    // Stryker disable next-line ArrayDeclaration: a filler address drops only a games row whose address is NULL or the filler text. saveGame writes every game with its address, so no such row exists.
     excludeAddresses: string[] = [],
   ): GameData[] {
     const expireClause = `status != 'completed' AND expires_at IS NOT NULL AND expires_at <= ?`;
@@ -1013,10 +1024,9 @@ export class GameDatabase extends BaseDatabase {
       return record ? [record] : [];
     }
 
-    return this.all<PendingGameCreationRecord>(
+    return this.allWithoutValues<PendingGameCreationRecord>(
       `SELECT * FROM pending_game_creations
        ORDER BY updated_at DESC, created_at DESC`,
-      [],
       "loading pending game creation audit records",
     );
   }
@@ -1261,7 +1271,7 @@ export class GameDatabase extends BaseDatabase {
       expectedSignature?: string;
     } = {},
   ): boolean {
-    if (expectedStates.length === 0) return false;
+    // With no states, SQLite reads the empty IN () as false, so nothing changes and this returns false.
     const now = options.now ?? Date.now();
     const placeholders = expectedStates.map(() => "?").join(", ");
     const clearLease = options.clearSubmissionLease === true;
@@ -1301,7 +1311,7 @@ export class GameDatabase extends BaseDatabase {
     gameAddress: string,
     expectedStates: PendingGameCreationState[],
   ): boolean {
-    if (expectedStates.length === 0) return false;
+    // With no states, SQLite reads the empty IN () as false, so nothing changes and this returns false.
     const placeholders = expectedStates.map(() => "?").join(", ");
     const changes = this.run(
       `DELETE FROM pending_game_creations
@@ -1329,7 +1339,10 @@ export class GameDatabase extends BaseDatabase {
     if (!trimmedReason || !trimmedResolvedBy) return false;
 
     const current = this.getPendingGameCreation(gameAddress);
-    if (!current || current.state !== expectedState) return false;
+    if (!current) return false;
+    // Decide from the row as read. The UPDATE WHERE below checks the state and lease
+    // again, so a row that changed after the read is refused too.
+    if (current.state !== expectedState) return false;
     const currentLeaseExpiresAt =
       current.submission_lease_expires_at == null
         ? null
@@ -1573,13 +1586,13 @@ export class GameDatabase extends BaseDatabase {
   ): void {
     const normalized =
       typeof normalizedUsername === "string" ? normalizedUsername.trim().toLowerCase() : "";
-    const trimmedId = typeof telegramId === "string" ? telegramId.trim() : "";
     const trimmedDisplay =
       typeof displayName === "string" && displayName.trim().length > 0 ? displayName.trim() : null;
 
-    if (!normalized || !/^\d+$/.test(trimmedId)) {
+    if (!normalized || typeof telegramId !== "string" || !/^\d+$/.test(telegramId.trim())) {
       return;
     }
+    const trimmedId = telegramId.trim();
 
     const save = this.db.transaction(() => {
       this.run(
@@ -1676,8 +1689,9 @@ export class GameDatabase extends BaseDatabase {
       [telegramId],
       "getting player display name",
     );
-    const name = result?.display_name?.trim();
-    return name && name.length > 0 ? name : null;
+    // The query returns only rows with a display name.
+    const name = result?.display_name.trim();
+    return name || null;
   }
 
   public findTelegramIdByNormalizedUsername(normalizedUsername: string): string | null {
@@ -1705,25 +1719,17 @@ export class GameDatabase extends BaseDatabase {
     }
 
     const trimmed = username.trim();
-    if (trimmed.length === 0) {
-      return null;
-    }
-
     const withoutAt = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
-    const normalized = withoutAt.trim().toLowerCase();
-    if (normalized.length === 0) {
-      return null;
-    }
 
+    // The lookup trims and lowercases the name, and returns null for an empty one.
     // Display names are user-controlled, even when they start with "@".
     // Only mappings saved from Telegram's username field may resolve an account.
-    return this.findTelegramIdByNormalizedUsername(normalized);
+    return this.findTelegramIdByNormalizedUsername(withoutAt);
   }
 
   public getAllPlayerMappings(): PlayerMapping[] {
-    return this.all<PlayerMapping>(
+    return this.allWithoutValues<PlayerMapping>(
       "SELECT * FROM player_mappings",
-      [],
       "getting all player mappings",
     );
   }
@@ -1731,58 +1737,50 @@ export class GameDatabase extends BaseDatabase {
   // Game participant methods
   private ensureGameParticipantSchema(): void {
     try {
-      const columns = this.all<{ name: string }>(
+      const columns = this.allWithoutValues<{ name: string }>(
         "PRAGMA table_info(game_participants)",
-        [],
         "reading game_participants schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
 
       if (!columnNames.has("status")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE game_participants ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed'",
-          [],
           "adding status column to game_participants",
         );
       }
 
       if (!columnNames.has("join_signature")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE game_participants ADD COLUMN join_signature TEXT",
-          [],
           "adding join_signature column to game_participants",
         );
       }
 
       if (!columnNames.has("last_verified_at")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE game_participants ADD COLUMN last_verified_at INTEGER",
-          [],
           "adding last_verified_at column to game_participants",
         );
       }
 
-      this.run(
+      this.runWithoutValues(
         "UPDATE game_participants SET status = 'confirmed' WHERE status IS NULL",
-        [],
         "normalizing participant status defaults",
       );
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_game_participants_game_status ON game_participants (game_address, status)",
-        [],
         "ensuring game participants index on game and status",
       );
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_game_participants_game_status_joined ON game_participants (game_address, status, joined_at)",
-        [],
         "ensuring game participants index on game, status, joined_at",
       );
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_game_participants_telegram_status ON game_participants (telegram_id, status)",
-        [],
         "ensuring game participants index on telegram and status",
       );
     } catch (error) {
@@ -1792,23 +1790,20 @@ export class GameDatabase extends BaseDatabase {
 
   private ensurePlayerMappingSchema(): void {
     try {
-      const columns = this.all<{ name: string }>(
+      const columns = this.allWithoutValues<{ name: string }>(
         "PRAGMA table_info(player_mappings)",
-        [],
         "reading player_mappings schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
 
       if (!columnNames.has("display_name")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE player_mappings ADD COLUMN display_name TEXT",
-          [],
           "adding display_name column to player_mappings",
         );
       }
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_player_mappings_telegram_id ON player_mappings (telegram_id)",
-        [],
         "creating player_mappings telegram_id index",
       );
     } catch (error) {
@@ -1818,7 +1813,7 @@ export class GameDatabase extends BaseDatabase {
 
   private ensureUsernameMappingSchema(): void {
     try {
-      this.run(
+      this.runWithoutValues(
         `CREATE TABLE IF NOT EXISTS username_mappings (
           normalized_username TEXT PRIMARY KEY,
           telegram_id TEXT NOT NULL,
@@ -1826,7 +1821,6 @@ export class GameDatabase extends BaseDatabase {
           updated_at INTEGER NOT NULL,
           trusted INTEGER NOT NULL DEFAULT 0
         )`,
-        [],
         "ensuring username_mappings schema",
       );
       const columns = this.all<{ name: string }>("PRAGMA table_info(username_mappings)");
@@ -1835,9 +1829,8 @@ export class GameDatabase extends BaseDatabase {
         // them for recovery, but exclude them until Telegram reports a handle.
         this.run("ALTER TABLE username_mappings ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0");
       }
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_username_mappings_telegram_id ON username_mappings (telegram_id)",
-        [],
         "creating username_mappings telegram_id index",
       );
     } catch (error) {
@@ -1847,92 +1840,79 @@ export class GameDatabase extends BaseDatabase {
 
   private ensureGameSchema(): void {
     try {
-      const columns = this.all<{ name: string }>(
+      const columns = this.allWithoutValues<{ name: string }>(
         "PRAGMA table_info(games)",
-        [],
         "reading games schema",
       );
       const columnNames = new Set(columns.map((col) => col.name));
 
       if (!columnNames.has("timeout_seconds")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN timeout_seconds INTEGER",
-          [],
           "adding timeout_seconds column to games",
         );
       }
 
       if (!columnNames.has("expires_at")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN expires_at INTEGER",
-          [],
           "adding expires_at column to games",
         );
       }
 
       if (!columnNames.has("total_amount")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN total_amount INTEGER",
-          [],
           "adding total_amount column to games",
         );
       }
 
       if (!columnNames.has("participant_addresses")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN participant_addresses TEXT",
-          [],
           "adding participant_addresses column to games",
         );
       }
 
       if (!columnNames.has("fee_amount_raw")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN fee_amount_raw TEXT",
-          [],
           "adding fee_amount_raw column to games",
         );
       }
 
       if (!columnNames.has("completion_signature")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN completion_signature TEXT",
-          [],
           "adding completion_signature column to games",
         );
       }
 
       if (!columnNames.has("completion_network_fee_lamports")) {
-        this.run(
+        this.runWithoutValues(
           "ALTER TABLE games ADD COLUMN completion_network_fee_lamports TEXT",
-          [],
           "adding completion_network_fee_lamports column to games",
         );
       }
 
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_chat_id ON games (chat_id)",
-        [],
         "ensuring games chat_id index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_creator_id ON games (creator_telegram_id)",
-        [],
         "ensuring games creator index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_winner_address ON games (winner_address)",
-        [],
         "ensuring games winner address index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_expires_at ON games (expires_at)",
-        [],
         "ensuring games expires_at index",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_games_status_expires_created ON games (status, expires_at, created_at)",
-        [],
         "ensuring games status/expires_at/created_at index",
       );
     } catch (error) {
@@ -2037,7 +2017,7 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getGameParticipantsCount(gameAddress: string): number {
-    const result = this.get<{ count: number }>(
+    return this.getCount(
       `
         SELECT COUNT(*) as count
         FROM game_participants
@@ -2046,14 +2026,11 @@ export class GameDatabase extends BaseDatabase {
       [gameAddress],
       "counting game participants",
     );
-    return result?.count ?? 0;
   }
 
   public getGameParticipantsPreview(gameAddress: string, limit: number): string[] {
+    // A limit of 0 gives LIMIT 0, which returns no rows.
     const normalizedLimit = Math.max(0, Math.trunc(limit));
-    if (normalizedLimit === 0) {
-      return [];
-    }
 
     const results = this.all<{ telegram_id: string }>(
       `
@@ -2155,7 +2132,7 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getAllActivePublicGames(): GameData[] {
-    return this.all<GameData>(
+    return this.allWithoutValues<GameData>(
       `
         SELECT g.* FROM games g
         WHERE g.status = 'active' AND g.chat_id < 0
@@ -2164,35 +2141,32 @@ export class GameDatabase extends BaseDatabase {
           g.expires_at ASC,
           g.created_at ASC
       `,
-      [],
       "getting all active public games",
     );
   }
 
   public countActiveGamesByCreator(telegramId: string): number {
-    const result = this.get<{ active_count: number }>(
+    return this.getCount(
       `
-        SELECT COUNT(*) as active_count
+        SELECT COUNT(*) as count
         FROM games
         WHERE creator_telegram_id = ? AND status = 'active'
       `,
       [telegramId],
       "counting active games by creator",
     );
-    return result?.active_count ?? 0;
   }
 
   public countRecentGamesByCreator(telegramId: string, createdAfter: number): number {
-    const result = this.get<{ recent_count: number }>(
+    return this.getCount(
       `
-        SELECT COUNT(*) as recent_count
+        SELECT COUNT(*) as count
         FROM games
         WHERE creator_telegram_id = ? AND created_at >= ?
       `,
       [telegramId, createdAfter],
       "counting recent games by creator",
     );
-    return result?.recent_count ?? 0;
   }
 
   // Get recent completed games for a player
@@ -2252,8 +2226,8 @@ export class GameDatabase extends BaseDatabase {
         "updating game last slot timestamp",
       );
 
-      const didUpdate = typeof result?.changes === "number" && result.changes > 0;
-      if (didUpdate && (process.env["TIMBA_DEBUG"] ?? "").toLowerCase() === "true") {
+      const didUpdate = result.changes > 0;
+      if (didUpdate && process.env["TIMBA_DEBUG"]?.toLowerCase() === "true") {
         console.log(
           `🕐 Updated lastSlot for game ${gameAddress} to ${lastSlot} (timestamp: ${timestamp})`,
         );
@@ -2280,10 +2254,12 @@ export class GameDatabase extends BaseDatabase {
         [gameAddress],
         "getting game last slot with timestamp",
       );
+      // Stryker disable OptionalChaining: for a missing game the plain read throws, and the catch returns the same nulls.
       return {
         lastSlot: result?.last_slot ?? null,
         timestamp: result?.last_slot_timestamp ?? null,
       };
+      // Stryker restore OptionalChaining
     } catch {
       return { lastSlot: null, timestamp: null };
     }
@@ -2299,6 +2275,7 @@ export class GameDatabase extends BaseDatabase {
         [gameAddress],
         "getting game last slot",
       );
+      // Stryker disable next-line OptionalChaining: for a missing game the plain read throws, and the catch returns the same null.
       return result?.last_slot ?? null;
     } catch {
       return null;
@@ -2363,7 +2340,8 @@ export class GameDatabase extends BaseDatabase {
    */
   public getPlayerGlobalStats(telegramId: string): LeaderboardStatsRecord | null {
     try {
-      const playerKey = this.getPlayerPublicKey(telegramId);
+      // A blank stored key is no wallet key: NULL matches no winner address, not even a blank one.
+      const playerKey = this.getPlayerPublicKey(telegramId) || null;
 
       // First query: get aggregate stats for this player
       const aggregateRow = this.get<any>(
@@ -2451,7 +2429,7 @@ export class GameDatabase extends BaseDatabase {
           ) AS win_rate
         FROM player_game_summary pgs
       `,
-        [telegramId, telegramId, telegramId, playerKey ?? ""],
+        [telegramId, telegramId, telegramId, playerKey],
         "getting player global stats",
       );
 
@@ -2550,7 +2528,7 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY COALESCE(pgs.token_mint, 'SOL')
       `,
-        [telegramId, telegramId, telegramId, playerKey ?? ""],
+        [telegramId, telegramId, telegramId, playerKey],
         "getting player won/lost amounts per token",
       );
 
@@ -2587,8 +2565,11 @@ export class GameDatabase extends BaseDatabase {
   /**
    * Get leaderboard statistics for players who have played in a specific chat,
    * but aggregate their stats GLOBALLY across all chats.
+   *
+   * Returns every such player with a completed game. The caller ranks them by net USD value,
+   * which needs token prices, so the SQL cannot cut the list to the top players.
    */
-  public getLeaderboardStats(chatId: number, limit: number = 10): LeaderboardStatsRecord[] {
+  public getLeaderboardStats(chatId: number): LeaderboardStatsRecord[] {
     try {
       // Step 1: Find all telegram_ids that have participated in games in this chat
       const chatMembersRows = this.all<any>(
@@ -2617,7 +2598,7 @@ export class GameDatabase extends BaseDatabase {
           -- Winners of games in this chat (via player_mappings)
           SELECT pm.telegram_id
           FROM games g
-          JOIN player_mappings pm ON pm.public_key = g.winner_address
+          JOIN player_mappings pm ON pm.public_key = g.winner_address AND pm.public_key <> ''
           WHERE g.chat_id = ? AND pm.telegram_id IS NOT NULL
         )
       `,
@@ -2625,23 +2606,20 @@ export class GameDatabase extends BaseDatabase {
         "getting chat member telegram ids",
       );
 
-      if (chatMembersRows.length === 0) {
-        return [];
-      }
-
       const chatMemberIds = chatMembersRows
-        .map((row: any) => String(row.telegram_id ?? "").trim())
+        // Each branch of the query skips a NULL id.
+        .map((row: any) => String(row.telegram_id).trim())
         .filter((id: string) => id.length > 0);
 
-      if (chatMemberIds.length === 0) {
-        return [];
-      }
-
-      // Step 2: Get GLOBAL stats for these players (no chat_id filter on games)
-      const memberPlaceholders = chatMemberIds.map(() => "?").join(",");
+      // Step 2: Get GLOBAL stats for these players (no chat_id filter on games). The ids are
+      // bound as one JSON array, so the query binds one value for any number of players.
       const aggregateRows = this.all<any>(
         `
-        WITH all_games AS (
+        WITH member_ids AS (
+          SELECT value AS telegram_id
+          FROM json_each(?)
+        ),
+        all_games AS (
           SELECT *
           FROM games
           WHERE game_type != 'giveaway'
@@ -2658,7 +2636,7 @@ export class GameDatabase extends BaseDatabase {
             'creator' AS role
           FROM all_games ag
           WHERE ag.creator_telegram_id IS NOT NULL
-            AND ag.creator_telegram_id IN (${memberPlaceholders})
+            AND ag.creator_telegram_id IN (SELECT telegram_id FROM member_ids)
 
           UNION
 
@@ -2676,7 +2654,7 @@ export class GameDatabase extends BaseDatabase {
             ON gp.game_address = ag.game_address
            AND gp.status = 'confirmed'
           WHERE gp.telegram_id IS NOT NULL
-            AND gp.telegram_id IN (${memberPlaceholders})
+            AND gp.telegram_id IN (SELECT telegram_id FROM member_ids)
 
           UNION
 
@@ -2692,8 +2670,9 @@ export class GameDatabase extends BaseDatabase {
           FROM all_games ag
           JOIN player_mappings pm
             ON pm.public_key = ag.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
-            AND pm.telegram_id IN (${memberPlaceholders})
+            AND pm.telegram_id IN (SELECT telegram_id FROM member_ids)
         ),
         player_game_summary AS (
           SELECT
@@ -2731,26 +2710,28 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY pgs.telegram_id
         HAVING COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
-        LIMIT ?
       `,
-        [...chatMemberIds, ...chatMemberIds, ...chatMemberIds, limit * 3],
+        [JSON.stringify(chatMemberIds)],
         "getting leaderboard aggregate stats (global for chat members)",
       );
 
-      if (aggregateRows.length === 0) {
-        return [];
-      }
-
-      const telegramIds = aggregateRows
-        .map((row: any) => String(row.telegram_id ?? "").trim())
-        .filter((id: string) => id.length > 0);
+      // Without rows, json_each('[]') gives no ids, so the net amount query returns [].
+      // The aggregate query keeps only the member ids above, which are trimmed and not empty.
+      const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
 
       // Step 3: Get per-token net amounts GLOBALLY for each player
       // Uses actual participant count instead of assuming 2 players for total_amount fallback
-      const placeholders = telegramIds.map(() => "?").join(",");
+      // Each UNION branch keeps only the ranked ids, so the GROUP BY sorts only their rows.
+      // The unary + stops SQLite from using the id list to drive the game_participants
+      // primary key once per game, which is about 15 times slower for a 300-player chat.
+      // The columns are TEXT and json_each gives TEXT, so the + does not change the matches.
       const netAmountRows = this.all<any>(
         `
-        WITH all_games AS (
+        WITH ranked_ids AS (
+          SELECT value AS telegram_id
+          FROM json_each(?)
+        ),
+        all_games AS (
           SELECT *
           FROM games
           WHERE status = 'completed'
@@ -2777,6 +2758,7 @@ export class GameDatabase extends BaseDatabase {
           FROM all_games ag
           LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
           WHERE ag.creator_telegram_id IS NOT NULL
+            AND +ag.creator_telegram_id IN (SELECT telegram_id FROM ranked_ids)
 
           UNION
 
@@ -2794,6 +2776,7 @@ export class GameDatabase extends BaseDatabase {
             ON gp.game_address = ag.game_address
            AND gp.status = 'confirmed'
           WHERE gp.telegram_id IS NOT NULL
+            AND +gp.telegram_id IN (SELECT telegram_id FROM ranked_ids)
 
           UNION
 
@@ -2809,7 +2792,9 @@ export class GameDatabase extends BaseDatabase {
           LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
           JOIN player_mappings pm
             ON pm.public_key = ag.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
+            AND +pm.telegram_id IN (SELECT telegram_id FROM ranked_ids)
         ),
         player_game_summary AS (
           SELECT
@@ -2833,31 +2818,28 @@ export class GameDatabase extends BaseDatabase {
             END
           ) AS net_amount
         FROM player_game_summary pgs
-        WHERE pgs.telegram_id IN (${placeholders})
         GROUP BY pgs.telegram_id, COALESCE(pgs.token_mint, 'SOL')
       `,
-        [...telegramIds],
+        [JSON.stringify(telegramIds)],
         "getting leaderboard net amounts per token (global)",
       );
 
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
-        const telegramId = String(row.telegram_id ?? "").trim();
+        // The net amount query keeps only the ids above, so each id is trimmed and not empty.
+        const telegramId = String(row.telegram_id);
         const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
-        if (!telegramId) continue;
-
-        if (!netAmountMap.has(telegramId)) {
-          netAmountMap.set(telegramId, {});
-        }
-        netAmountMap.get(telegramId)![tokenMint] = netAmount;
+        const amounts = netAmountMap.get(telegramId) ?? {};
+        amounts[tokenMint] = netAmount;
+        netAmountMap.set(telegramId, amounts);
       }
 
       return aggregateRows.map((row: any) => {
         // The query only returns rows for the non-empty member ids selected above.
-        const telegramId = String(row.telegram_id ?? "").trim();
+        const telegramId = String(row.telegram_id);
 
         return {
           telegramId,
@@ -2876,12 +2858,15 @@ export class GameDatabase extends BaseDatabase {
   }
 
   /**
-   * Get global leaderboard statistics for all players across all chats
+   * Get global leaderboard statistics for all players across all chats.
+   *
+   * Returns every player with a completed game. The caller ranks them by net USD value,
+   * which needs token prices, so the SQL cannot cut the list to the top players.
    */
-  public getGlobalLeaderboardStats(limit: number = 10): LeaderboardStatsRecord[] {
+  public getGlobalLeaderboardStats(): LeaderboardStatsRecord[] {
     try {
       // First query: get aggregate stats per player (no chat_id filter)
-      const aggregateRows = this.all<any>(
+      const aggregateRows = this.allWithoutValues<any>(
         `
         WITH relevant_games AS (
           SELECT *
@@ -2932,6 +2917,7 @@ export class GameDatabase extends BaseDatabase {
           FROM relevant_games rg
           JOIN player_mappings pm
             ON pm.public_key = rg.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
         ),
         player_game_summary AS (
@@ -2970,28 +2956,16 @@ export class GameDatabase extends BaseDatabase {
         FROM player_game_summary pgs
         GROUP BY pgs.telegram_id
         HAVING COUNT(DISTINCT CASE WHEN pgs.status = 'completed' AND pgs.is_cancelled = 0 THEN pgs.game_address END) > 0
-        LIMIT ?
       `,
-        [limit * 3], // Fetch extra to ensure we have enough after USD conversion and re-sorting
         "getting global leaderboard aggregate stats",
       );
 
-      if (aggregateRows.length === 0) {
-        return [];
-      }
-
-      const telegramIds = aggregateRows
-        .map((row: any) => String(row.telegram_id ?? "").trim())
-        .filter((id: string) => id.length > 0);
-
-      if (telegramIds.length === 0) {
-        return [];
-      }
-
       // Second query: get per-token net amounts for each player (no chat_id filter)
-      // Uses actual participant count instead of assuming 2 players for total_amount fallback
-      const placeholders = telegramIds.map(() => "?").join(",");
-      const netAmountRows = this.all<any>(
+      // Uses actual participant count instead of assuming 2 players for total_amount fallback.
+      // It binds no player ids, so it works for any number of players. Each of its players has
+      // a completed game that is not cancelled, in the same roles as above, so the first query
+      // returns that player too: the rows are the same as with a filter on those ids.
+      const netAmountRows = this.allWithoutValues<any>(
         `
         WITH relevant_games AS (
           SELECT *
@@ -3052,6 +3026,7 @@ export class GameDatabase extends BaseDatabase {
           LEFT JOIN game_participant_counts gpc ON gpc.game_address = rg.game_address
           JOIN player_mappings pm
             ON pm.public_key = rg.winner_address
+           AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
         ),
         player_game_summary AS (
@@ -3076,31 +3051,30 @@ export class GameDatabase extends BaseDatabase {
             END
           ) AS net_amount
         FROM player_game_summary pgs
-        WHERE pgs.telegram_id IN (${placeholders})
         GROUP BY pgs.telegram_id, COALESCE(pgs.token_mint, 'SOL')
       `,
-        [...telegramIds],
         "getting global leaderboard net amounts per token",
       );
 
       // Build a map of telegram_id -> { token_mint -> net_amount }
       const netAmountMap = new Map<string, Record<string, number>>();
       for (const row of netAmountRows) {
-        const telegramId = String(row.telegram_id ?? "").trim();
+        // Each key is an id as stored.
+        const telegramId = String(row.telegram_id);
         const tokenMint = String(row.token_mint).trim();
         const netAmount = Number(row.net_amount ?? 0);
 
-        if (!telegramId) continue;
-
-        if (!netAmountMap.has(telegramId)) {
-          netAmountMap.set(telegramId, {});
-        }
-        netAmountMap.get(telegramId)![tokenMint] = netAmount;
+        const amounts = netAmountMap.get(telegramId) ?? {};
+        amounts[tokenMint] = netAmount;
+        netAmountMap.set(telegramId, amounts);
       }
 
       return aggregateRows
         .map((row: any) => {
-          const telegramId = String(row.telegram_id ?? "").trim();
+          // The lookup uses the trimmed id, so a padded stored id finds the amounts of the same id
+          // stored without padding, or none. No writer stores a padded id: ids come from
+          // number.toString(), and savePlayerMapping trims them.
+          const telegramId = String(row.telegram_id).trim();
           if (!telegramId) {
             return null;
           }
@@ -3128,7 +3102,7 @@ export class GameDatabase extends BaseDatabase {
 
   private ensureMembershipCacheSchema(): void {
     try {
-      this.run(
+      this.runWithoutValues(
         `CREATE TABLE IF NOT EXISTS chat_membership_cache (
           chat_id INTEGER NOT NULL,
           telegram_id TEXT NOT NULL,
@@ -3136,12 +3110,10 @@ export class GameDatabase extends BaseDatabase {
           checked_at INTEGER NOT NULL,
           PRIMARY KEY (chat_id, telegram_id)
         )`,
-        [],
         "ensuring membership cache schema",
       );
-      this.run(
+      this.runWithoutValues(
         "CREATE INDEX IF NOT EXISTS idx_membership_cache_checked_at ON chat_membership_cache (checked_at)",
-        [],
         "creating membership cache index",
       );
     } catch (error) {
@@ -3234,11 +3206,11 @@ export class GameDatabase extends BaseDatabase {
 
     try {
       const minCheckedAt = Date.now() - maxAgeMs;
-      const placeholders = telegramIds.map(() => "?").join(",");
+      // The ids are bound as one JSON array, so the query binds 3 values for any number of ids.
       const rows = this.all<{ telegram_id: string; is_member: number }>(
         `SELECT telegram_id, is_member FROM chat_membership_cache
-         WHERE chat_id = ? AND telegram_id IN (${placeholders}) AND checked_at >= ?`,
-        [chatId, ...telegramIds, minCheckedAt],
+         WHERE chat_id = ? AND telegram_id IN (SELECT value FROM json_each(?)) AND checked_at >= ?`,
+        [chatId, JSON.stringify(telegramIds), minCheckedAt],
         "getting cached memberships",
       );
       for (const row of rows) {

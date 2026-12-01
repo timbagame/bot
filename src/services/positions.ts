@@ -73,6 +73,9 @@ export type TokenPosition = {
   usdtSpent: number;
 };
 
+/** A token whose decimals are known, by `mint` or by `token_mint`. */
+type KnownToken = { mint?: string; token_mint?: string; decimals: number };
+
 export type DecimalResolver = (mint: string, ticker: string) => number | null;
 
 export type PositionSnapshotLoader = {
@@ -80,7 +83,7 @@ export type PositionSnapshotLoader = {
   getHoldings: () => Promise<TokenHolding[]>;
   getSwaps: () => SwapStatRecord[];
   fetchPricesUSD: (mints: string[]) => Promise<Record<string, number>>;
-  knownTokens?: Array<{ mint?: string; token_mint?: string; decimals: number }>;
+  knownTokens?: KnownToken[];
 };
 
 type PositionWorkCache = {
@@ -115,9 +118,7 @@ export function resolveTokenDecimals(
   );
 }
 
-export function createDecimalResolver(
-  known: Array<{ mint?: string; token_mint?: string; decimals: number }>,
-): DecimalResolver {
+export function createDecimalResolver(known: KnownToken[]): DecimalResolver {
   const byMint = new Map<string, number>();
   for (const token of known) {
     const mint = token.mint ?? token.token_mint;
@@ -128,7 +129,8 @@ export function createDecimalResolver(
   return (mint, ticker) => resolveTokenDecimals(mint, ticker, byMint);
 }
 
-export function rawAmountToNumber(raw: string | undefined, decimals: number): number {
+/** Gives 0 for a missing amount or unknown decimals. */
+export function rawAmountToNumber(raw: string | undefined, decimals: number | null): number {
   if (!raw || !isMintDecimals(decimals)) {
     return 0;
   }
@@ -169,13 +171,15 @@ export function fillsFromSwaps(
       continue;
     }
 
-    const inputDecimals = resolveDecimals(inputMint, swap.input_ticker);
-    const outputDecimals = resolveDecimals(outputMint, swap.output_ticker);
-    if (inputDecimals == null || outputDecimals == null) {
-      continue;
-    }
-    const amountIn = rawAmountToNumber(swap.amount_in, inputDecimals);
-    const amountOut = rawAmountToNumber(swap.amount_out, outputDecimals);
+    // An amount with unknown decimals reads as 0, so the check below skips the swap.
+    const amountIn = rawAmountToNumber(
+      swap.amount_in,
+      resolveDecimals(inputMint, swap.input_ticker),
+    );
+    const amountOut = rawAmountToNumber(
+      swap.amount_out,
+      resolveDecimals(outputMint, swap.output_ticker),
+    );
     if (amountIn <= 0 || amountOut <= 0) {
       continue;
     }
@@ -307,8 +311,9 @@ function aggregateTokenHoldings(holdings: TokenHolding[]): TokenHolding[] {
 }
 
 function reduceLot(lot: TokenLot, tokenAmount: number): LotCost {
+  // sold is at most lot.qty, so an empty lot also stops here.
   const sold = Math.min(tokenAmount, lot.qty);
-  if (lot.qty <= 0 || sold <= 0) {
+  if (sold <= 0) {
     return { costSol: 0, costUsdc: 0, costUsdt: 0 };
   }
   const fraction = sold / lot.qty;
@@ -323,40 +328,40 @@ function reduceLot(lot: TokenLot, tokenAmount: number): LotCost {
 }
 
 function addCashCost(lot: TokenLot, quoteMint: string, quoteAmount: number): void {
-  if (quoteAmount <= 0) {
-    return;
-  }
+  // A negative amount adds no cost.
+  const amount = Math.max(quoteAmount, 0);
   if (quoteMint === WSOL_MINT) {
-    lot.costSol += quoteAmount;
+    lot.costSol += amount;
     return;
   }
   if (quoteMint === USDC_MINT) {
-    lot.costUsdc += quoteAmount;
+    lot.costUsdc += amount;
     return;
   }
   if (quoteMint === USDT_MINT) {
-    lot.costUsdt += quoteAmount;
+    lot.costUsdt += amount;
   }
 }
 
 export function applyFillsToLots(fills: PositionFill[]): Map<string, TokenLot> {
   const lots = new Map<string, TokenLot>();
-  const rotatedCost = new Map<string, LotCost>();
+  // A rotate buy reads this map only by a non-empty group id.
+  const rotatedCost = new Map<string | undefined, LotCost>();
 
   for (const fill of [...fills].sort(compareFills)) {
     const lot = getOrCreateLot(lots, fill.mint, fill.ticker);
-    const source = fill.source ?? "cash";
+    // A fill without a source is a cash fill.
+    const rotate = fill.source === "rotate";
 
-    if (source === "rotate" && fill.side === "sell") {
+    if (rotate && fill.side === "sell") {
       const moved = reduceLot(lot, fill.tokenAmount);
-      if (fill.groupId) {
-        rotatedCost.set(fill.groupId, moved);
-      }
+      rotatedCost.set(fill.groupId, moved);
       lot.sellCount += 1;
       continue;
     }
 
-    if (source === "rotate" && fill.side === "buy") {
+    // A rotate sell continued above, so this is a rotate buy.
+    if (rotate) {
       const moved = (fill.groupId ? rotatedCost.get(fill.groupId) : undefined) ?? {
         costSol: 0,
         costUsdc: 0,
@@ -383,17 +388,26 @@ export function applyFillsToLots(fills: PositionFill[]): Map<string, TokenLot> {
   return lots;
 }
 
+/** The lot of a held token that has a quantity and a cost to show, or null. */
+function costedLotFor(lots: Map<string, TokenLot>, holding: TokenHolding): TokenLot | null {
+  if (holding.balance <= 0 || isQuoteMint(holding.mint)) {
+    return null;
+  }
+  const lot = lots.get(holding.mint);
+  if (!lot || lot.qty <= 0 || !lotHasCost(lot)) {
+    return null;
+  }
+  return lot;
+}
+
 function collectPositionPriceMints(fills: PositionFill[], holdings: TokenHolding[]): string[] {
   const lots = applyFillsToLots(fills);
   const tokenMints = new Set<string>();
   let needsSolPrice = false;
 
   for (const holding of aggregateTokenHoldings(holdings)) {
-    if (holding.balance <= 0 || isQuoteMint(holding.mint)) {
-      continue;
-    }
-    const lot = lots.get(holding.mint);
-    if (!lot || lot.qty <= 0 || !lotHasCost(lot)) {
+    const lot = costedLotFor(lots, holding);
+    if (!lot) {
       continue;
     }
     tokenMints.add(holding.mint);
@@ -413,12 +427,8 @@ export function buildTokenPositions(args: {
   const positions: TokenPosition[] = [];
 
   for (const holding of aggregateTokenHoldings(args.holdings)) {
-    if (holding.balance <= 0 || isQuoteMint(holding.mint)) {
-      continue;
-    }
-
-    const lot = lots.get(holding.mint);
-    if (!lot || lot.qty <= 0 || !lotHasCost(lot)) {
+    const lot = costedLotFor(lots, holding);
+    if (!lot) {
       continue;
     }
 
@@ -436,10 +446,8 @@ export function buildTokenPositions(args: {
     const avgEntrySol = costSol > 0 ? costSol / qty : null;
     const priceUsd = args.pricesUsd[holding.mint] ?? 0;
     const avgEntryUsd = Number.isFinite(markedUsd) && markedUsd > 0 ? markedUsd / qty : null;
-    const pnlPercent =
-      avgEntryUsd != null && avgEntryUsd > 0 && priceUsd > 0
-        ? (priceUsd - avgEntryUsd) / avgEntryUsd
-        : null;
+    // avgEntryUsd is null or at least zero. A zero average (an underflow) has no percent.
+    const pnlPercent = avgEntryUsd && priceUsd > 0 ? (priceUsd - avgEntryUsd) / avgEntryUsd : null;
     const markedQty = Math.min(holding.balance, qty);
     const unrealizedUsd =
       avgEntryUsd != null && priceUsd > 0 ? (priceUsd - avgEntryUsd) * markedQty : null;
@@ -468,10 +476,11 @@ export function buildTokenPositions(args: {
 }
 
 export function positionUsdValue(position: TokenPosition): number {
-  if (position.priceUsd == null || position.priceUsd <= 0 || position.balance <= 0) {
+  const priceUsd = position.priceUsd ?? 0;
+  if (priceUsd <= 0 || position.balance <= 0) {
     return 0;
   }
-  return position.balance * position.priceUsd;
+  return position.balance * priceUsd;
 }
 
 export function sortTokenPositions(positions: TokenPosition[]): TokenPosition[] {
@@ -531,7 +540,8 @@ function formatPositionBag(position: TokenPosition): string {
   const raw = position.rawBalance?.trim();
   const decimals = position.decimals;
   if (raw && /^-?\d+$/.test(raw) && Number.isInteger(decimals) && decimals >= 0) {
-    return formatAmount(raw, decimals, { trim: true });
+    // formatAmount trims trailing zeros by default.
+    return formatAmount(raw, decimals);
   }
   if (Number.isInteger(decimals) && decimals >= 0) {
     return formatExactTokenAmount(position.balance, decimals);
@@ -601,10 +611,8 @@ export function formatUnrealizedScopeLine(position: TokenPosition): string | nul
     return null;
   }
 
-  const swapUsd =
-    position.priceUsd != null && position.priceUsd > 0
-      ? ` ($${formatUsdValue(tracked * position.priceUsd)})`
-      : "";
+  const priceUsd = position.priceUsd ?? 0;
+  const swapUsd = priceUsd > 0 ? ` ($${formatUsdValue(tracked * priceUsd)})` : "";
   return `on ${swapQty}${swapUsd}`;
 }
 
@@ -628,40 +636,19 @@ function mergePricedMints(
   missingPrices: string[],
 ): void {
   for (const mint of missingPrices) {
-    const price = fetched[mint];
-    if (price && Number.isFinite(price) && price > 0) {
+    const price = fetched[mint] ?? 0;
+    if (Number.isFinite(price) && price > 0) {
       pricesUsd[mint] = price;
       pricedMints.add(mint);
     }
   }
 }
 
+/** Changes when the swap list changes. Only compared with an earlier fingerprint. */
 function fingerprintSwaps(swaps: SwapStatRecord[]): string {
-  if (swaps.length === 0) {
-    return "0";
-  }
   const first = swaps[0];
-  const last = swaps[swaps.length - 1];
-  return `${swaps.length}:${first?.signature ?? ""}:${last?.signature ?? ""}:${last?.timestamp ?? 0}`;
-}
-
-function collectKnownMints(
-  knownTokens: Array<{ mint?: string; token_mint?: string; decimals: number }> | undefined,
-  holdings: TokenHolding[],
-): Set<string> {
-  const mints = new Set<string>();
-  for (const token of knownTokens ?? []) {
-    const mint = token.mint ?? token.token_mint;
-    if (mint) {
-      mints.add(mint);
-    }
-  }
-  for (const holding of holdings) {
-    if (holding.mint) {
-      mints.add(holding.mint);
-    }
-  }
-  return mints;
+  const last = swaps.at(-1);
+  return `${swaps.length}:${first?.signature}:${last?.signature}:${last?.timestamp}`;
 }
 
 function knownMintsGrew(previous: Set<string>, next: Set<string>): boolean {
@@ -673,21 +660,18 @@ function knownMintsGrew(previous: Set<string>, next: Set<string>): boolean {
   return false;
 }
 
-function buildFillsForHoldings(
-  swaps: SwapStatRecord[],
-  knownTokens: Array<{ mint?: string; token_mint?: string; decimals: number }> | undefined,
-  holdings: TokenHolding[],
-): PositionFill[] {
-  return fillsFromSwaps(swaps, createDecimalResolver([...(knownTokens ?? []), ...holdings]));
-}
-
 async function resolvePositionWork(
   args: PositionSnapshotLoader,
   holdings: TokenHolding[],
   swaps: SwapStatRecord[],
 ): Promise<PositionWorkCache> {
   const swapFingerprint = fingerprintSwaps(swaps);
-  const fillKnownMints = collectKnownMints(args.knownTokens, holdings);
+  // Stryker disable next-line ArrayDeclaration: a text entry has no mint, so it adds no decimals and no known mint.
+  const extraTokens: KnownToken[] = args.knownTokens ?? [];
+  const knownTokens: KnownToken[] = [...extraTokens, ...holdings];
+  const fillKnownMints = new Set(
+    knownTokens.flatMap((token) => (token.mint ?? token.token_mint) || []),
+  );
   const cached = positionWorkCache.get(args.walletAddress);
   const now = Date.now();
   const cacheFresh = cached !== undefined && cached.expiresAt > now;
@@ -701,7 +685,7 @@ async function resolvePositionWork(
       : undefined;
   // Fills stay paired with the mints they were built with: a rebuild knows only the current ones.
   const fillWork = reusable ?? {
-    fills: buildFillsForHoldings(swaps, args.knownTokens, holdings),
+    fills: fillsFromSwaps(swaps, createDecimalResolver(knownTokens)),
     fillKnownMints,
   };
   const { fills } = fillWork;
