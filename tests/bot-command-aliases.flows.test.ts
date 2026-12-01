@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { calls, lastCall, resetCalls, sendText, texts, useBotHarness } from "./helpers/bot-harness";
+import type { TokenManager } from "../src/utils/token-manager";
+import {
+  botModule,
+  calls,
+  lastCall,
+  overrideApiMethod,
+  resetCalls,
+  sendText,
+  texts,
+  useBotHarness,
+} from "./helpers/bot-harness";
+import { fake } from "./helpers/fakes";
 
 useBotHarness();
 
@@ -22,8 +33,15 @@ afterEach(() => {
   errorSpy.mockRestore();
 });
 
-/** What the bot answers to `text` from a new user in a private chat: method and text of each call. */
-const answerTo = async (text: string, options: { caption?: boolean } = {}) => {
+/** What the bot answers to `text` from a new user: method and text of each call. */
+const answerTo = async (
+  text: string,
+  options: {
+    caption?: boolean;
+    chatId?: number;
+    chatType?: "private" | "group" | "supergroup";
+  } = {},
+) => {
   resetCalls();
   await sendText(text, { userId: USER, ...options });
   return calls.map((call) => ({
@@ -44,9 +62,41 @@ describe("command aliases answer like their main command", () => {
   });
 
   test("a /settings alias with a token answers like /settings with that token", async () => {
-    const expected = await answerTo("/settings BONK");
-    expect(expected.length).toBeGreaterThan(0);
-    expect(await answerTo("/config BONK")).toEqual(expected);
+    const group = { chatId: -100_451_000 - USER, chatType: "supergroup" as const };
+    const asAdmin = () =>
+      overrideApiMethod("getChatMember", () => ({
+        status: "administrator",
+        user: { id: USER },
+      }));
+    const savedTokens = botModule.__test_getTokenManager();
+    botModule.__test_setTokenManager(
+      fake<TokenManager>({
+        removeChatDefaultToken: () => {},
+      }),
+    );
+    try {
+      resetCalls();
+      asAdmin();
+      await sendText("/settings CLEAR", { userId: USER, ...group });
+      const expected = calls.map((call) => ({
+        method: call.method,
+        text: (call.payload?.text ?? call.payload?.caption) as unknown,
+      }));
+      expect(texts()).toEqual([
+        "✅ Default token cleared for this chat. Using bot default token now.",
+      ]);
+
+      resetCalls();
+      asAdmin();
+      await sendText("/config CLEAR", { userId: USER, ...group });
+      const aliasCalls = calls.map((call) => ({
+        method: call.method,
+        text: (call.payload?.text ?? call.payload?.caption) as unknown,
+      }));
+      expect(aliasCalls).toEqual(expected);
+    } finally {
+      botModule.__test_setTokenManager(savedTokens);
+    }
   });
 });
 

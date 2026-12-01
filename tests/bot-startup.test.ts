@@ -146,7 +146,9 @@ describe("startBot", () => {
 
     await botModule.startBot(env.runtime);
     env.rejectTask(new Error("polling crashed"));
-    env.signals.get("SIGINT")!();
+    const sigint = env.signals.get("SIGINT");
+    if (!sigint) throw new Error("expected SIGINT handler");
+    sigint();
     await Bun.sleep(5);
 
     expect(env.exits).toEqual([1]);
@@ -614,7 +616,9 @@ describe("startBot services", () => {
       recovery: 1,
     });
 
-    env.signals.get("SIGINT")!();
+    const sigint = env.signals.get("SIGINT");
+    if (!sigint) throw new Error("expected SIGINT handler");
+    sigint();
     await Bun.sleep(5);
 
     expect(started()).toEqual({
@@ -637,19 +641,25 @@ describe("startBot services", () => {
     );
     expect(menus).toHaveLength(3);
     const [all, privateMenu, groupMenu] = menus;
+    if (!all) throw new Error("expected all-commands menu");
     expect(all).toContain("deposit");
     expect(all).toContain("leaderboard");
-    expect(privateMenu).toEqual(all!.filter((command) => command !== "leaderboard"));
-    expect(groupMenu).toEqual(all!.filter((command) => command !== "deposit"));
+    expect(privateMenu).toEqual(all.filter((command) => command !== "leaderboard"));
+    expect(groupMenu).toEqual(all.filter((command) => command !== "deposit"));
   });
 
   test("the internal API listens on port 3002 by default", async () => {
     const env = createRuntime();
+    const previousPort = process.env.BOT_INTERNAL_PORT;
     delete process.env.BOT_INTERNAL_PORT;
+    try {
+      await botModule.startBot(env.runtime);
 
-    await botModule.startBot(env.runtime);
-
-    expect(env.served.map((server) => server.port)).toEqual([3002]);
+      expect(env.served.map((server) => server.port)).toEqual([3002]);
+    } finally {
+      if (previousPort === undefined) delete process.env.BOT_INTERNAL_PORT;
+      else process.env.BOT_INTERNAL_PORT = previousPort;
+    }
   });
 
   test("the RPC failover listener is watched from start until shutdown", async () => {
@@ -661,7 +671,9 @@ describe("startBot services", () => {
     await botModule.startBot(env.runtime);
     expect(watch).toHaveBeenCalledTimes(1);
 
-    env.signals.get("SIGTERM")!();
+    const sigterm = env.signals.get("SIGTERM");
+    if (!sigterm) throw new Error("expected SIGTERM handler");
+    sigterm();
     await Bun.sleep(5);
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(env.exits).toEqual([0]);
@@ -674,7 +686,9 @@ describe("startBot services", () => {
     const env = createRuntime();
 
     await botModule.startBot(env.runtime);
-    env.signals.get("SIGTERM")!();
+    const sigterm = env.signals.get("SIGTERM");
+    if (!sigterm) throw new Error("expected SIGTERM handler");
+    sigterm();
     await Bun.sleep(5);
 
     expect(env.exits).toEqual([0]);

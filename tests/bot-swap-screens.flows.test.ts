@@ -444,15 +444,27 @@ describe("confirming a stored swap", () => {
     expect(lastText()).toContain("Received ~1.5 USDC");
   });
 
+  test("a callback containing confirm_swap_ after another prefix does not trigger swap confirmation", async () => {
+    await at("info_confirm_swap_123");
+    expect(answers()).toEqual([]);
+
+    resetCalls();
+    await at("confirm_other_confirm_swap_123");
+    expect(answers()).toEqual([]);
+  });
+
   test("a failed swap shows the reason as plain text and goes back to the wallet", async () => {
+    stub(wallet, "formatSolBalance", () => "<0.01>");
     execute.mockImplementation(async () => {
-      throw new Error("Insufficient funds <b>");
+      throw new Error("insufficient lamports 0, need 0");
     });
     store("failing");
 
     await at("confirm_swap_failing");
 
-    expect(lastText()).not.toContain("<b>Insufficient");
+    expect(lastText()).toContain("💰 Not enough SOL");
+    expect(lastText()).toContain("&lt;0.01&gt;");
+    expect(lastText()).not.toContain("<0.01>");
     expect(lastMessage()?.payload.parse_mode).toBe("HTML");
     expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
     expect(answers()).toEqual(["✅ Swap submitted"]);

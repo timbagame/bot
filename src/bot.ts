@@ -5130,7 +5130,6 @@ const handleSolWsolSwap = async (
 export const __test_handleSolWsolSwap = handleSolWsolSwap;
 
 // Handle swap confirmation
-// Stryker disable next-line Regex: an earlier callback handler answers other data that contains confirm_swap_, so only data that starts with it gets here
 bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
   try {
     const txId = ctx.callbackQuery.data.replace("confirm_swap_", "");
