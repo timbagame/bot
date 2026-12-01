@@ -489,7 +489,7 @@ describe("GameDatabase error context", () => {
     ],
     [
       "getting leaderboard net amounts per token (global)",
-      { parts: ["WITH all_games AS", "net_amount"] },
+      { parts: ["WITH ranked_ids AS", "net_amount"] },
       () => db.getLeaderboardStats(-100),
       seedCompletedGame,
     ],

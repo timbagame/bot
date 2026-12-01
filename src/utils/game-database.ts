@@ -2715,15 +2715,23 @@ export class GameDatabase extends BaseDatabase {
         "getting leaderboard aggregate stats (global for chat members)",
       );
 
-      // Without rows, the net amount query reads an empty IN () as false, and the result is [].
+      // Without rows, json_each('[]') gives no ids, so the net amount query returns [].
       // The aggregate query keeps only the member ids above, which are trimmed and not empty.
       const telegramIds: string[] = aggregateRows.map((row: any) => String(row.telegram_id));
 
       // Step 3: Get per-token net amounts GLOBALLY for each player
       // Uses actual participant count instead of assuming 2 players for total_amount fallback
+      // Each UNION branch keeps only the ranked ids, so the GROUP BY sorts only their rows.
+      // The unary + stops SQLite from using the id list to drive the game_participants
+      // primary key once per game, which is about 15 times slower for a 300-player chat.
+      // The columns are TEXT and json_each gives TEXT, so the + does not change the matches.
       const netAmountRows = this.all<any>(
         `
-        WITH all_games AS (
+        WITH ranked_ids AS (
+          SELECT value AS telegram_id
+          FROM json_each(?)
+        ),
+        all_games AS (
           SELECT *
           FROM games
           WHERE status = 'completed'
@@ -2750,6 +2758,7 @@ export class GameDatabase extends BaseDatabase {
           FROM all_games ag
           LEFT JOIN game_participant_counts gpc ON gpc.game_address = ag.game_address
           WHERE ag.creator_telegram_id IS NOT NULL
+            AND +ag.creator_telegram_id IN (SELECT telegram_id FROM ranked_ids)
 
           UNION
 
@@ -2767,6 +2776,7 @@ export class GameDatabase extends BaseDatabase {
             ON gp.game_address = ag.game_address
            AND gp.status = 'confirmed'
           WHERE gp.telegram_id IS NOT NULL
+            AND +gp.telegram_id IN (SELECT telegram_id FROM ranked_ids)
 
           UNION
 
@@ -2784,6 +2794,7 @@ export class GameDatabase extends BaseDatabase {
             ON pm.public_key = ag.winner_address
            AND pm.public_key <> ''
           WHERE pm.telegram_id IS NOT NULL
+            AND +pm.telegram_id IN (SELECT telegram_id FROM ranked_ids)
         ),
         player_game_summary AS (
           SELECT
@@ -2807,7 +2818,6 @@ export class GameDatabase extends BaseDatabase {
             END
           ) AS net_amount
         FROM player_game_summary pgs
-        WHERE pgs.telegram_id IN (SELECT value FROM json_each(?))
         GROUP BY pgs.telegram_id, COALESCE(pgs.token_mint, 'SOL')
       `,
         [JSON.stringify(telegramIds)],
