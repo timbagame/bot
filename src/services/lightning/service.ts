@@ -41,6 +41,7 @@ export class LightningDeposits {
       parseTokenAmount(order.from.amount, 8) !== BigInt(deposit.sats) ||
       (deposit.order && order.id !== deposit.order.id)
     )
+      // Stryker disable next-line StringLiteral: both callers catch this error and drop it, so the message is never read.
       throw new Error("Order details do not match the deposit");
   }
   async create(id: string, owner: string) {
@@ -61,6 +62,7 @@ export class LightningDeposits {
         !invoiceMatchesSats(order.from.address, deposit.sats) ||
         order.time.expiration * 1000 <= Date.now()
       )
+        // Stryker disable next-line StringLiteral: the catch below drops this error, so the message is never read.
         throw new Error("Invoice unavailable");
       this.store.update(id, "active", order);
     } catch (error) {
@@ -133,7 +135,9 @@ export function hasSettlementTransfer(tx: unknown, destination: string, expected
   };
   if (!data.meta || data.meta.err !== null) return false;
   const instructions = [
+    // Stryker disable next-line ArrayDeclaration: the loop skips a text entry, because it is not a system program transfer.
     ...(data.transaction?.message?.instructions ?? []),
+    // Stryker disable next-line ArrayDeclaration: a text entry has no instructions, so it adds only undefined, which the loop skips.
     ...(data.meta.innerInstructions ?? []).flatMap((i) => i.instructions),
   ];
   let received = 0n;

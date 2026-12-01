@@ -93,7 +93,8 @@ export function formatBuyAlertMessage({
   const quote = escapeHtml(
     event.quoteSymbol?.trim() || event.inputSymbol?.trim() || pair?.quoteSymbol || "Unknown",
   );
-  const sourceDexId = event.dexId?.trim() || (event.dex === "unknown" ? pair?.dexId?.trim() : null);
+  // dexLabel and dexMark trim the id themselves.
+  const sourceDexId = event.dexId?.trim() || (event.dex === "unknown" ? pair?.dexId : null);
   const venue = escapeHtml(dexLabel(event.dex, sourceDexId));
   const mark = dexMark(event.dex, sourceDexId);
 

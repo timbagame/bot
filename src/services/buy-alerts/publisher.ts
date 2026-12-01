@@ -89,7 +89,7 @@ export function createBuyAlertPublisher(deps: BuyAlertPublisherDeps) {
   const allowChat = (chatId: number): boolean => {
     const current = now();
     const windowStart = current - 60_000;
-    const stamps = (chatWindows.get(chatId) ?? []).filter((stamp) => stamp > windowStart);
+    const stamps = chatWindows.get(chatId)?.filter((stamp) => stamp > windowStart) ?? [];
     const allowed = stamps.length < maxAlertsPerMinute;
     if (allowed) stamps.push(current);
     chatWindows.set(chatId, stamps);
