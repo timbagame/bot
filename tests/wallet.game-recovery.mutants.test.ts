@@ -146,7 +146,7 @@ test("a game transaction over the size limit is rejected before it is sent", asy
 test.each([
   ["a blank address", "  ", "https://mainnet.helius-rpc.com/?api-key=k", null],
   ["a non-Helius host", "Rebate111", "http://localhost:8899", null],
-  ["a host that only starts like Helius", "Rebate111", "https://helius-rpc.com.evil.test", null],
+  ["a host that only starts like Helius", "Rebate111", "https://helius-rpc-com-evil.test", null],
   ["the bare Helius host", "Rebate111", "https://helius-rpc.com", "Rebate111"],
 ] as const)(
   "the rebate address on a game send with %s",
@@ -174,14 +174,14 @@ test.each([
 test("a game rebroadcast sends with preflight to every independent RPC", async () => {
   const { tx, signature } = await gameTransaction();
   const requests = stubFetch(() => rpcResult(signature));
-  const wallet = walletWith("https://primary.rebroadcast.test", [
-    "https://primary.rebroadcast.test",
-    "https://witness.rebroadcast.test",
+  const wallet = walletWith("https://primary-rebroadcast.test", [
+    "https://primary-rebroadcast.test",
+    "https://witness-rebroadcast.test",
   ]);
 
   await expect(wallet.sendFullySignedGameTransaction(tx, blockhash, true)).resolves.toBe(signature);
   expect(requests.map(({ url, method, params }) => ({ url, method, params }))).toEqual(
-    ["https://primary.rebroadcast.test/", "https://witness.rebroadcast.test"].map((url) => ({
+    ["https://primary-rebroadcast.test/", "https://witness-rebroadcast.test"].map((url) => ({
       url,
       method: "sendTransaction",
       params: [
@@ -200,9 +200,9 @@ test("a game rebroadcast sends with preflight to every independent RPC", async (
 test("a game rebroadcast that only gets another signature back has an unknown outcome", async () => {
   const { tx, signature } = await gameTransaction();
   stubFetch(() => rpcResult("another-signature"));
-  const wallet = walletWith("https://primary.wrong-signature.test", [
-    "https://primary.wrong-signature.test",
-    "https://witness.wrong-signature.test",
+  const wallet = walletWith("https://primary-wrong-signature.test", [
+    "https://primary-wrong-signature.test",
+    "https://witness-wrong-signature.test",
   ]);
 
   const caught = await wallet
@@ -223,7 +223,7 @@ test("recovery endpoints leave out empty URLs", () => {
 
 test("independent recovery endpoints need no cluster check", async () => {
   const requests = stubFetch(() => rpcResult("genesis"));
-  const endpoints = ["https://one.independent.test", "https://two.independent.test"];
+  const endpoints = ["https://one-independent.test", "https://two-independent.test"];
   const wallet = walletWith(endpoints[0] ?? "", endpoints);
 
   await expect(wallet["gameRecoveryEndpointsWithFallback"]()).resolves.toEqual(endpoints);
@@ -244,8 +244,8 @@ test("the mainnet fallback check asks only the bot's RPC and is cached for one m
   const requests = stubFetch(() => rpcResult(MAINNET_GENESIS_HASH));
   let now = 1_700_000_000_000;
   const clock = spyOn(Date, "now").mockImplementation(() => now);
-  const wallet = walletWith("https://solo.fallback.test");
-  const withFallback = ["https://solo.fallback.test", DEFAULT_MAINNET_ENDPOINT];
+  const wallet = walletWith("https://solo-fallback.test");
+  const withFallback = ["https://solo-fallback.test", DEFAULT_MAINNET_ENDPOINT];
   try {
     await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
       endpoints: withFallback,
@@ -258,7 +258,7 @@ test("the mainnet fallback check asks only the bot's RPC and is cached for one m
     await expect(wallet["gameRecoveryEndpointsWithFallback"]()).resolves.toEqual(withFallback);
     expect(requests.map(({ url, method, params }) => ({ url, method, params }))).toEqual(
       [1, 2].map(() => ({
-        url: "https://solo.fallback.test",
+        url: "https://solo-fallback.test",
         method: "getGenesisHash",
         params: [],
       })),
@@ -270,10 +270,10 @@ test("the mainnet fallback check asks only the bot's RPC and is cached for one m
 
 test("another cluster has no fallback, and its endpoint list is complete", async () => {
   const requests = stubFetch(() => rpcResult("devnet-genesis"));
-  const wallet = walletWith("https://solo.devnet.test");
+  const wallet = walletWith("https://solo-devnet.test");
 
   await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
-    endpoints: ["https://solo.devnet.test"],
+    endpoints: ["https://solo-devnet.test"],
     complete: true,
   });
   expect(requests).toHaveLength(1);
@@ -289,8 +289,8 @@ test.each([
     const requests = stubFetch(() => (fail ? failure() : rpcResult("local-genesis")));
     let now = 1_700_000_000_000;
     const clock = spyOn(Date, "now").mockImplementation(() => now);
-    const wallet = walletWith("https://flaky.fallback.test");
-    const incomplete = { endpoints: ["https://flaky.fallback.test"], complete: false };
+    const wallet = walletWith("https://flaky-fallback.test");
+    const incomplete = { endpoints: ["https://flaky-fallback.test"], complete: false };
     try {
       await expect(wallet["recoveryEndpoints"]()).resolves.toEqual(incomplete);
       fail = false;
@@ -299,7 +299,7 @@ test.each([
       expect(requests).toHaveLength(1);
       now += 1;
       await expect(wallet["recoveryEndpoints"]()).resolves.toEqual({
-        endpoints: ["https://flaky.fallback.test"],
+        endpoints: ["https://flaky-fallback.test"],
         complete: true,
       });
       expect(requests).toHaveLength(2);
@@ -310,7 +310,7 @@ test.each([
 );
 
 test("a fallback check of a cooling RPC sends nothing and is incomplete", async () => {
-  const endpoint = "https://cooling.fallback.test";
+  const endpoint = "https://cooling-fallback.test";
   noteRpcRateLimit(endpoint, "60");
   const requests = stubFetch(() => rpcResult(MAINNET_GENESIS_HASH));
   const wallet = walletWith(endpoint);
@@ -326,10 +326,10 @@ test("a recovery RPC request posts JSON-RPC and follows the caller's abort signa
   const requests = stubFetch(() => rpcResult(7));
   const controller = new AbortController();
   controller.abort();
-  const wallet = walletWith("https://request.recovery.test");
+  const wallet = walletWith("https://request-recovery.test");
 
   await expect(
-    wallet["recoveryRpc"]("https://request.recovery.test", controller.signal)("getSlot", [1]),
+    wallet["recoveryRpc"]("https://request-recovery.test", controller.signal)("getSlot", [1]),
   ).resolves.toBe(7);
   const init = requests[0]?.init;
   expect(init?.method).toBe("POST");
@@ -344,7 +344,7 @@ test("a recovery RPC request posts JSON-RPC and follows the caller's abort signa
 });
 
 test("a foreground recovery request ignores a background cooldown", async () => {
-  const endpoint = "https://cooling.foreground.test";
+  const endpoint = "https://cooling-foreground.test";
   noteRpcRateLimit(endpoint, "60");
   stubFetch(() => rpcResult("slot"));
   const wallet = walletWith(endpoint);
@@ -365,7 +365,7 @@ async function recoveryFailure(endpoint: string, response: () => Response) {
 
 test("an HTTP 429 recovery response is a rate limit", async () => {
   const caught = await recoveryFailure(
-    "https://http-429.recovery.test",
+    "https://http-429-recovery.test",
     () => new Response("Too Many Requests", { status: 429 }),
   );
   expect(caught).toBeInstanceOf(RpcRetryLaterError);
@@ -375,7 +375,7 @@ test("an HTTP 429 recovery response is a rate limit", async () => {
 test("an HTTP error recovery response is retried after five seconds", async () => {
   const before = Date.now();
   const caught = await recoveryFailure(
-    "https://http-500.recovery.test",
+    "https://http-500-recovery.test",
     () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 1 }), { status: 500 }),
   );
   expect(caught).toBeInstanceOf(RpcRetryLaterError);
@@ -387,7 +387,7 @@ test("an HTTP error recovery response is retried after five seconds", async () =
 });
 
 test("a JSON-RPC rate limit error is a rate limit", async () => {
-  const caught = await recoveryFailure("https://json-429.recovery.test", () =>
+  const caught = await recoveryFailure("https://json-429-recovery.test", () =>
     Response.json({ jsonrpc: "2.0", id: 1, error: { code: 429, message: "Too Many Requests" } }),
   );
   expect(caught).toBeInstanceOf(RpcRetryLaterError);
@@ -399,7 +399,7 @@ test.each([
   ["an error and a result", { error: { code: -32_000, message: "Node is behind" }, result: 1 }],
   ["no result", {}],
 ])("a recovery response with %s has no usable result", async (_label, body) => {
-  const caught = await recoveryFailure("https://unusable.recovery.test", () =>
+  const caught = await recoveryFailure("https://unusable-recovery.test", () =>
     Response.json({ jsonrpc: "2.0", id: 1, ...body }),
   );
   expect(caught).toBeInstanceOf(Error);
@@ -413,16 +413,16 @@ test("endpoints on one provider are not independent witnesses for a creation pro
       ? rpcResult("local-genesis")
       : Response.json({ jsonrpc: "2.0", id: 1, error: { message: "unexpected request" } }),
   );
-  const wallet = walletWith("https://same.provider.test/a", [
-    "https://same.provider.test/a",
-    "https://same.provider.test/b",
+  const wallet = walletWith("https://same-provider.test/a", [
+    "https://same-provider.test/a",
+    "https://same-provider.test/b",
   ]);
 
   await expect(
     withinTestDeadline(wallet.proveGameCreationAbsent(expiredCreation), "same-provider proof"),
   ).resolves.toBe(false);
   expect(requests.map(({ url, method }) => ({ url, method }))).toEqual([
-    { url: "https://same.provider.test/a", method: "getGenesisHash" },
+    { url: "https://same-provider.test/a", method: "getGenesisHash" },
   ]);
 });
 
@@ -431,8 +431,8 @@ test.each(["primary", "witness"] as const)(
   async (cooling) => {
     stubFetch(({ url }) => rpcResult(`genesis-${url}`));
     const endpoints = {
-      primary: `https://primary.cooling-${cooling}.test`,
-      witness: `https://witness.cooling-${cooling}.test`,
+      primary: `https://primary-cooling-${cooling}.test`,
+      witness: `https://witness-cooling-${cooling}.test`,
     };
     noteRpcRateLimit(endpoints[cooling], "60");
     const wallet = walletWith(endpoints.primary, [endpoints.primary, endpoints.witness]);
@@ -450,9 +450,9 @@ test("an interrupted creation proof keeps its checkpoint and retries after five 
   stubFetch(() => {
     throw new Error("socket hang up");
   });
-  const wallet = walletWith("https://primary.interrupted.test", [
-    "https://primary.interrupted.test",
-    "https://witness.interrupted.test",
+  const wallet = walletWith("https://primary-interrupted.test", [
+    "https://primary-interrupted.test",
+    "https://witness-interrupted.test",
   ]);
   const before = Date.now();
 

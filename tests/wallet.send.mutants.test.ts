@@ -204,7 +204,7 @@ test("the compute unit simulation uses the cached blockhash", async () => {
 test("a rebroadcast that every RPC accepts logs no failure", async () => {
   const sent: Array<{ bytes: string; options: unknown }> = [];
   const wallet = walletWith({
-    rpcEndpoint: "http://rebroadcast.send.test",
+    rpcEndpoint: "http://rebroadcast-send.test",
     sendRawTransaction: async (bytes, options) => {
       sent.push({ bytes: Buffer.from(bytes).toString("base64"), options });
       return "signature";

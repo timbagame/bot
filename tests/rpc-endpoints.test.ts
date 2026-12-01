@@ -7,6 +7,7 @@ import {
   parseRpcEndpointList,
   redactRpcEndpoint,
   resolvePrimaryRpcEndpoint,
+  rpcProvider,
   type ActiveEndpointChange,
 } from "../src/utils/rpc-endpoints";
 
@@ -460,4 +461,43 @@ test("an underlying listener without a numeric ID does not consume a proxy ID", 
   const connection = manager.getConnection();
   expect(connection.onLogs("all", () => {})).toBeUndefined();
   expect(connection.onLogs("all", () => {})).toBe(1);
+});
+
+// Review 5, item 2: two endpoints of one provider share one backend, so the drop proof must
+// see them as one provider.
+describe("rpcProvider", () => {
+  test.each([
+    ["a trailing dot and the default port", "https://h.example/", "https://h.example.:443/"],
+    ["www", "https://h.example/?api-key=A", "https://www.h.example/?api-key=B"],
+    [
+      "subdomains of one provider",
+      "https://mainnet.helius-rpc.com/?api-key=A",
+      "https://atlas-mainnet.helius-rpc.com/?api-key=B",
+    ],
+    ["a known second-level label", "https://rpc.provider.co.uk/", "https://eu.provider.co.uk/"],
+    ["upper case", "https://RPC.Example.com/", "https://rpc.example.com/"],
+  ])("%s is one provider", (_label, first, second) => {
+    expect(rpcProvider(first)).toBe(rpcProvider(second));
+  });
+
+  test.each([
+    ["two providers under one country code", "https://one.co.uk/", "https://two.co.uk/"],
+    ["two domains", "https://rpc.one.test/", "https://rpc.two.test/"],
+    ["two IPv4 addresses", "http://10.0.0.1:8899/", "http://10.1.0.1:8899/"],
+    ["two IPv6 addresses", "http://[::1]:8899/", "http://[::2]:8899/"],
+  ])("%s are two providers", (_label, first, second) => {
+    expect(rpcProvider(first)).not.toBe(rpcProvider(second));
+  });
+
+  test.each([
+    ["https://mainnet.helius-rpc.com/?api-key=A", "helius-rpc.com"],
+    ["https://h.example.:443/", "h.example"],
+    ["https://rpc.provider.co.uk/", "provider.co.uk"],
+    ["https://provider.com.ar/", "provider.com.ar"],
+    ["http://localhost:8899/", "localhost"],
+    ["http://127.0.0.1:8899/", "127.0.0.1"],
+    ["http://[::1]:8899/", "[::1]"],
+  ])("the provider of %s is %s", (endpoint, provider) => {
+    expect(rpcProvider(endpoint)).toBe(provider);
+  });
 });

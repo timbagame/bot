@@ -1202,25 +1202,25 @@ describe("game transaction submission", () => {
 
 describe("game recovery endpoints", () => {
   test("endpoints from different providers are used as they are", async () => {
-    const wallet = walletWith({ rpcEndpoint: "https://a.rpc.test" });
+    const wallet = walletWith({ rpcEndpoint: "https://a-rpc.test" });
     (wallet as any).rpcEndpointManager = {
-      getAllEndpoints: () => ["https://a.rpc.test", "https://b.rpc.test"],
+      getAllEndpoints: () => ["https://a-rpc.test", "https://b-rpc.test"],
     };
 
     expect(await (wallet as any).gameRecoveryEndpointsWithFallback()).toEqual([
-      "https://a.rpc.test",
-      "https://b.rpc.test",
+      "https://a-rpc.test",
+      "https://b-rpc.test",
     ]);
   });
 
   test("a failed cluster check leaves the mainnet fallback out", async () => {
-    const wallet = walletWith({ rpcEndpoint: "https://devnet.rpc.test" });
+    const wallet = walletWith({ rpcEndpoint: "https://devnet-rpc.test" });
     (wallet as any).recoveryRpc = () => async () => {
       throw new Error("genesis hash unavailable");
     };
 
     expect(await (wallet as any).gameRecoveryEndpointsWithFallback()).toEqual([
-      "https://devnet.rpc.test",
+      "https://devnet-rpc.test",
     ]);
   });
 
@@ -1235,7 +1235,7 @@ describe("game recovery endpoints", () => {
       const wallet = walletWith({});
 
       const result = await (wallet as any).recoveryRpc(
-        "https://background.rpc.test",
+        "https://background-rpc.test",
         undefined,
         true,
       )("getVersion", []);

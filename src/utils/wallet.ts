@@ -106,6 +106,7 @@ import {
   RpcEndpointManager,
   isRetryableRpcError,
   parseRpcEndpointList,
+  rpcProvider,
   type ActiveEndpointChange,
   type PinnedRpc,
 } from "./rpc-endpoints";
@@ -341,11 +342,12 @@ function contextSlot(context: { slot?: unknown } | null | undefined): bigint | u
 }
 
 /**
- * The endpoints on another host than `own`. Two URLs on one provider (for example two API
- * keys) share one backend and its history, so they are never independent witnesses.
+ * The endpoints of another provider than `own`. Two URLs on one provider (for example two
+ * API keys, or two subdomains) share one backend and its history, so they are never
+ * independent witnesses.
  */
 function independentWitnesses(endpoints: string[], own: string): string[] {
-  return endpoints.filter((endpoint) => new URL(endpoint).hostname !== new URL(own).hostname);
+  return endpoints.filter((endpoint) => rpcProvider(endpoint) !== rpcProvider(own));
 }
 
 function statusConfirmationCount(value: unknown): number | bigint | null {

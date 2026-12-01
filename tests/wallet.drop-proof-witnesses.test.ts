@@ -19,8 +19,8 @@ import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock"
 const mnemonic =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const signature = "drop-proof-signature";
-const PRIMARY = "https://primary.drop.test";
-const WITNESS = "https://witness.drop.test";
+const PRIMARY = "https://primary-drop.test";
+const WITNESS = "https://witness-drop.test";
 const PRIMARY_HOST = new URL(PRIMARY).host;
 const WITNESS_HOST = new URL(WITNESS).host;
 const MAINNET_HOST = new URL(DEFAULT_MAINNET_ENDPOINT).host;
@@ -70,7 +70,7 @@ const rateLimited = (retryAfter?: string) =>
   });
 
 /** A witness answer by host: one node is behind the deadline, the other is past it. */
-const WITNESS_B = "https://witness-b.drop.test";
+const WITNESS_B = "https://witness-b-drop.test";
 const WITNESS_B_HOST = new URL(WITNESS_B).host;
 
 const statusReads = (requests: RpcRequest[], host: string) =>
@@ -184,6 +184,33 @@ test("a second key on the bot's own provider is not a witness", async () => {
 
   expect(result.outcome).toBe(UNKNOWN);
   expect(statusReads(requests, PRIMARY_HOST)).toBe(0);
+});
+
+// Review 5, item 2 and probe P2: another spelling of the bot's own provider (a trailing dot,
+// `www.`, or another subdomain) is the same backend, so it is not a witness either.
+test.each([
+  ["a trailing dot and port", "https://h.example/?api-key=A", "https://h.example.:443/?api-key=B"],
+  ["www", "https://h.example/?api-key=A", "https://www.h.example/?api-key=B"],
+  [
+    "another subdomain",
+    "https://mainnet.helius-rpc.com/?api-key=A",
+    "https://atlas-mainnet.helius-rpc.com/?api-key=B",
+  ],
+])("the bot's own provider under %s is not a witness", async (_label, own, other) => {
+  const otherHost = new URL(other).host;
+  const requests = stubHosts(({ host, method }) => {
+    if (host === MAINNET_HOST) return rateLimited();
+    return method === "getGenesisHash" ? rpcResult(MAINNET_GENESIS_HASH) : emptyAt(FRESH_SLOT);
+  });
+
+  const result = await confirmQuietly(
+    expiredTransfer({ rpcEndpoint: own, endpoints: [own, other] }),
+  );
+
+  expect(result.outcome).toBe(UNKNOWN);
+  expect(statusReads(requests, otherHost)).toBe(0);
+  // The public endpoint is the outside witness, so the proof asked it.
+  expect(statusReads(requests, MAINNET_HOST)).toBeGreaterThan(0);
 });
 
 // Probe M: the configured URL and the connection URL differ only by a trailing slash.

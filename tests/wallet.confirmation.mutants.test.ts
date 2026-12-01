@@ -64,9 +64,9 @@ function stubRecoveryFetch(result: (request: RecordedRequest) => unknown) {
 
 /** A tracked game creation with a primary and an independent witness RPC. */
 function gameCreationWallet(rpc: Partial<Connection>) {
-  const wallet = walletWith({ rpcEndpoint: "http://primary.confirm.test", ...rpc });
+  const wallet = walletWith({ rpcEndpoint: "http://primary-confirm.test", ...rpc });
   wallet["rpcEndpointManager"] = fake<RpcEndpointManager>({
-    getAllEndpoints: () => ["http://primary.confirm.test", "http://witness.confirm.test"],
+    getAllEndpoints: () => ["http://primary-confirm.test", "http://witness-confirm.test"],
   });
   wallet["pendingSignatures"].set(signature, {
     blockhash: "blockhash",
@@ -116,7 +116,7 @@ test("a game creation confirms from another RPC's history when the primary has n
     ).resolves.toBeUndefined();
     expect(requests).toEqual([
       {
-        url: "http://witness.confirm.test",
+        url: "http://witness-confirm.test",
         method: "getSignatureStatuses",
         params: [[signature], { searchTransactionHistory: true }],
       },
@@ -641,7 +641,7 @@ test("another RPC's history confirms any transaction past its deadline", async (
   expect(result.outcome).toBe("confirmed");
   expect(requests).toEqual([
     {
-      url: "http://witness.confirm.test",
+      url: "http://witness-confirm.test",
       method: "getSignatureStatuses",
       params: [[signature], { searchTransactionHistory: true }],
     },

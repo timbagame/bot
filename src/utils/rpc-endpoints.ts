@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { stringifyErrorDetail } from "./errors/parser";
 import { boundedRpc, foregroundRpc } from "./rpc-request-budget";
 import { Connection, type Commitment } from "#solana";
@@ -34,6 +35,22 @@ export type PinnedRpc = {
   endpoint: string;
   read: <T>(request: (connection: Connection) => Promise<T>) => Promise<T>;
 };
+
+/** Second-level labels under a country code, as in `example.co.uk`. */
+const SECOND_LEVEL_LABELS = new Set(["ac", "co", "com", "edu", "gov", "net", "org"]);
+
+/**
+ * The provider that serves an endpoint: its registrable domain, without a trailing dot.
+ * `mainnet.helius-rpc.com` and `atlas-mainnet.helius-rpc.com` are one provider. An IP
+ * address is compared as it is, because this check cannot tell who runs it.
+ */
+export function rpcProvider(endpoint: string): string {
+  const host = new URL(endpoint).hostname.replace(/\.$/, "");
+  if (isIP(host.replace(/^\[|\]$/g, "")) !== 0) return host;
+  const labels = host.split(".");
+  const registrableLabels = SECOND_LEVEL_LABELS.has(String(labels.at(-2))) ? 3 : 2;
+  return labels.slice(-registrableLabels).join(".");
+}
 const DEFAULT_COMMITMENT: Commitment = "confirmed";
 const TRANSIENT_ERROR_TOKENS = [
   "429",
