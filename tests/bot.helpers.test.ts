@@ -264,17 +264,6 @@ describe("Bot helper utilities", () => {
     ).toEqual({ isValid: true });
   });
 
-  test("chat initialization helpers work correctly", async () => {
-    // Test that chat initialization helpers are accessible and work
-    botModule.__test_resetInitiatedChats();
-    expect(botModule.__test_getInitiatedChats().size).toBe(0);
-
-    // showBotInfoScreen was removed as part of cleanup
-    // This test now focuses on the remaining helper functions
-    expect(botModule.__test_resetInitiatedChats).toBeDefined();
-    expect(botModule.__test_getInitiatedChats).toBeDefined();
-  });
-
   test("presentSpendAmount handles percentage-based SOL spend", () => {
     const buffer = Math.ceil(MIN_SOL_FOR_TX * LAMPORTS_PER_SOL);
     const solBalance = buffer * 5;
@@ -384,7 +373,7 @@ describe("Bot helper utilities", () => {
     });
   });
 
-  test("formatTradeConfirmationSummary labels Jupiter routes and defaults slippage", () => {
+  test("formatTradeConfirmationSummary labels Jupiter routes and shows slippage", () => {
     const rawAmount = 500_000_000; // 0.5 SOL
     const quote = {
       inputMint: "So11111111111111111111111111111111111111112",
@@ -393,7 +382,8 @@ describe("Bot helper utilities", () => {
       inputAmountRaw: rawAmount.toString(),
       outputAmount: "45",
       estimatedRate: 90,
-      slippage: undefined as any,
+      // Every quote producer sets the slippage.
+      slippage: 1,
       provider: "jupiter" as const,
     };
 

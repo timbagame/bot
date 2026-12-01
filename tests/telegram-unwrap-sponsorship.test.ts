@@ -144,7 +144,7 @@ describe("Telegram unwrap sponsorship", () => {
   test("the direct unwrap confirmation also sponsors a zero-SOL wallet", async () => {
     const fixture = await prepare(0n);
     await press("unwrap_confirm", { userId });
-    expect(answers()).toContain("✅ WSOL unwrapped");
+    expect(answers()).toContain("✅ Unwrapped WSOL to SOL");
     expect(fixture.submissions).toHaveLength(1);
     expect(fixture.submissions[0]!.signers).toEqual([fixture.operator, fixture.user]);
   });

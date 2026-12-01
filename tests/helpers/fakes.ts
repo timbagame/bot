@@ -41,3 +41,10 @@ export function itemAt<T>(items: readonly T[], index: number): T {
   }
   return item;
 }
+
+/** Returns the first item that matches, or fails the test. */
+export function findItem<T>(items: readonly T[], matches: (item: T) => boolean): T {
+  const item = items.find(matches);
+  if (item === undefined) throw new Error("Expected an item that matches, but none does");
+  return item;
+}

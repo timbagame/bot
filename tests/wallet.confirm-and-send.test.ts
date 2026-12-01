@@ -3,8 +3,10 @@ import { Connection, Keypair, PublicKey } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { WalletManager } from "../src/utils/wallet";
 import { LAMPORTS_PER_SOL } from "../src/utils/constants";
+import { fake } from "./helpers/fakes";
 import { stubInstantTimers } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
+import { epochAt, FRESH_SLOT } from "./helpers/chain";
 
 // Retry/backoff/poll sleeps are not under test here; run them instantly.
 let instantTimers: ReturnType<typeof stubInstantTimers>;
@@ -99,7 +101,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
           if (calls > 2) throw new Error("Unexpected third retry-status lookup");
           return { value: [{ confirmationStatus: "confirmed" }] };
         },
-        getBlockHeight: async () => 1,
+        getEpochInfo: async () => epochAt(1),
       };
       const wm = WalletManager.createForTest(MNEMONIC, {
         connection: conn as unknown as Connection,
@@ -128,8 +130,8 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
 
   test("confirmTransaction throws when blockhash expires", async () => {
     const conn: any = {
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => 105,
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => epochAt(105),
     };
     const wm = WalletManager.createForTest(MNEMONIC, {
       connection: conn,
@@ -148,8 +150,141 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
       await expect(wm.confirmTransaction("EXPIREME")).rejects.toThrow(
         /expired before confirmation/,
       );
-      expect(clock.elapsed()).toBe(1_200);
+      // The block height check at 1.2 s, then three empty history reads 2 s apart.
+      expect(clock.elapsed()).toBe(5_200);
     } finally {
+      clock.restore();
+    }
+  });
+
+  // Seen on a real validator: the send RPC hung for about 310 s, so the landed
+  // transaction had left the recent status cache. The bot called it expired
+  // and the caller paid the withdrawal a second time.
+  test("confirmTransaction searches history before it calls a landed transaction expired", async () => {
+    const lookups: unknown[] = [];
+    const conn = fake<Connection>({
+      getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
+        lookups.push(options);
+        return {
+          context: { slot: FRESH_SLOT },
+          value: [options === undefined ? null : { confirmationStatus: "finalized", err: null }],
+        };
+      },
+      getEpochInfo: async () => epochAt(1_013),
+    });
+    const wm = WalletManager.createForTest(MNEMONIC, {
+      connection: conn,
+      timeNow: () => Date.now(),
+    });
+    wm["pendingSignatures"].set("LANDEDLONGAGO", {
+      blockhash: "BH",
+      lastValidBlockHeight: 321,
+      recordedAt: Date.now() - 310_000,
+    });
+
+    const clock = useWalletConfirmationClock(wm);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await wm.confirmTransaction("LANDEDLONGAGO");
+      const recent = undefined;
+      const history = { searchTransactionHistory: true };
+      // Four recent-cache polls. The block height check at 1.2 s searches
+      // history and confirms from the status it finds.
+      expect(lookups).toEqual([recent, recent, recent, recent, history]);
+      expect(log.mock.calls.at(-1)).toEqual([
+        "✅ Transaction LANDEDLONGAGO confirmed in 1200ms (4 polls, history=enabled@1200ms, firstStatus=1200ms, networkRetries=0)",
+      ]);
+      expect(wm["pendingSignatures"].has("LANDEDLONGAGO")).toBe(false);
+    } finally {
+      log.mockRestore();
+      clock.restore();
+    }
+  });
+
+  test("after 8 s, a dropped transaction still needs three spaced history reads of its own", async () => {
+    const lookups: unknown[] = [];
+    let heightReads = 0;
+    const conn = fake<Connection>({
+      getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
+        lookups.push(options);
+        return { context: { slot: FRESH_SLOT }, value: [null] };
+      },
+      // Height checks run at 1.2 s, 2.4 s and so on. The seventh, at 8.4 s, is the first after
+      // the history search starts at 8 s.
+      getEpochInfo: async () => epochAt(++heightReads < 7 ? 100 : 105),
+    });
+    const wm = WalletManager.createForTest(MNEMONIC, {
+      connection: conn,
+      timeNow: () => Date.now(),
+    });
+    wm["pendingSignatures"].set("DROPPED", {
+      blockhash: "BH",
+      lastValidBlockHeight: 100,
+      recordedAt: Date.now(),
+    });
+
+    const clock = useWalletConfirmationClock(wm);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(wm.confirmTransaction("DROPPED")).rejects.toThrow(/expired before confirmation/);
+      expect(clock.elapsed()).toBe(12_400);
+      // Twenty recent-cache polls and two history polls. The poll's own empty history read
+      // at 8.4 s does not count: three more reads, 2 s apart, decide the expiry.
+      expect(lookups).toEqual([
+        ...Array.from({ length: 20 }, () => undefined),
+        ...Array.from({ length: 5 }, () => ({ searchTransactionHistory: true })),
+      ]);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+      clock.restore();
+    }
+  });
+
+  test("the final check reports expiry only after three spaced history reads", async () => {
+    const lookups: unknown[] = [];
+    let lookupsAtFinalCheck: number | null = null;
+    const conn = fake<Connection>({
+      getSignatureStatuses: async (_sigs: string[], options?: unknown) => {
+        lookups.push(options);
+        return { context: { slot: FRESH_SLOT }, value: [null] };
+      },
+      // The blockhash stays valid for the whole 45 s poll, then expires.
+      getEpochInfo: async () => epochAt(clock.elapsed() < 45_000 ? 100 : 105),
+    });
+    const wm = WalletManager.createForTest(MNEMONIC, {
+      connection: conn,
+      timeNow: () => Date.now(),
+    });
+    wm["pendingSignatures"].set("DROPPEDLATE", {
+      blockhash: "BH",
+      lastValidBlockHeight: 100,
+      recordedAt: Date.now(),
+    });
+
+    const clock = useWalletConfirmationClock(wm);
+    const log = spyOn(console, "log").mockImplementation((message: unknown) => {
+      if (String(message).startsWith("🔄 Performing final status check")) {
+        lookupsAtFinalCheck = lookups.length;
+      }
+    });
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(wm.confirmTransaction("DROPPEDLATE")).rejects.toThrow(
+        "Transaction DROPPEDLATE expired before confirmation (last valid block height 100, current 105)",
+      );
+      // The final status read, then the three reads of the proof that it was dropped.
+      expect(lookupsAtFinalCheck).not.toBeNull();
+      expect(lookups.slice(lookupsAtFinalCheck ?? 0)).toEqual(
+        Array.from({ length: 4 }, () => ({ searchTransactionHistory: true })),
+      );
+      expect(error.mock.calls).toContainEqual([
+        "⛔ Transaction DROPPEDLATE expired before confirmation (last valid block height 100, current 105)",
+      ]);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
       clock.restore();
     }
   });
@@ -164,7 +299,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
         }
         return { meta: { err: null } };
       },
-      getSignatureStatus: async () => ({ value: [null] }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {
@@ -190,7 +325,7 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
         }
         return { meta: { err: null } };
       },
-      getSignatureStatus: async () => ({ value: [null] }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {
@@ -220,14 +355,14 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
     const conn: any = {
       getSignatureStatuses: async () => {
         statusCalls += 1;
-        return { value: [null] };
+        return { context: { slot: FRESH_SLOT }, value: [null] };
       },
-      getBlockHeight: async () => 50,
+      getEpochInfo: async () => epochAt(50),
       getTransaction: async () => {
         probeCalls += 1;
         return { meta: { err: null } };
       },
-      getSignatureStatus: async () => ({ value: null }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {
@@ -265,10 +400,10 @@ describe("WalletManager confirmTransaction and sendTransaction", () => {
 
   test("confirmTransaction throws timeout error when probes cannot find signature", async () => {
     const conn: any = {
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => 50,
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => epochAt(50),
       getTransaction: async () => null,
-      getSignatureStatus: async () => ({ value: null }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
     };
 
     const wm = WalletManager.createForTest(MNEMONIC, {

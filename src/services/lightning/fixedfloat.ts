@@ -92,16 +92,15 @@ export function invoiceMatchesSats(invoice: string, sats: string): boolean {
   const units = BigInt(match[1]);
   // Stryker disable next-line StringLiteral: the group ([munp]?) always takes part in a match, so match[2] is always a string.
   const unit = match[2] ?? "";
-  const scale: Record<string, bigint> = {
-    "": 100_000_000_000n,
-    m: 100_000_000n,
-    u: 100_000n,
-    n: 100n,
+  // Pico-BTC per invoice unit. One sat is 10,000 pico-BTC. The regex allows only these units.
+  const picoBtcPerUnit: Record<string, bigint> = {
+    "": 1_000_000_000_000n,
+    m: 1_000_000_000n,
+    u: 1_000_000n,
+    n: 1_000n,
+    p: 1n,
   };
-  const expected = BigInt(sats) * 1000n;
-  if (unit === "p") return units === expected * 10n;
-  const multiplier = scale[unit];
-  return multiplier !== undefined && units * multiplier === expected;
+  return units * (picoBtcPerUnit[unit] ?? 0n) === BigInt(sats) * 10_000n;
 }
 
 export class FixedFloatClient {

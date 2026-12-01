@@ -150,12 +150,25 @@ const chatFor = ({
 
 export const sendText = async (
   text: string,
-  options: ChatOptions & { replyTo?: number; messageId?: number } = {},
+  options: ChatOptions & {
+    replyTo?: number;
+    messageId?: number;
+    /** Send the text as a photo caption. Telegram commands can come this way too. */
+    caption?: boolean;
+  } = {},
 ) => {
   const userId = options.userId ?? 1001;
   const messageId = options.messageId ?? ++nextMessageId;
   const chat = chatFor({ ...options, userId });
   const command = text.startsWith("/") ? text.split(/\s+/)[0]! : undefined;
+  const entities = command ? [{ type: "bot_command", offset: 0, length: command.length }] : [];
+  const content = options.caption
+    ? {
+        photo: [{ file_id: "photo", file_unique_id: "photo", width: 1, height: 1 }],
+        caption: text,
+        ...(command ? { caption_entities: entities } : {}),
+      }
+    : { text, ...(command ? { entities } : {}) };
   await bot.handleUpdate({
     update_id: ++updateId,
     message: {
@@ -168,10 +181,7 @@ export const sendText = async (
         first_name: "Tester",
         ...(options.username ? { username: options.username } : {}),
       },
-      text,
-      ...(command
-        ? { entities: [{ type: "bot_command", offset: 0, length: command.length }] }
-        : {}),
+      ...content,
       ...(options.replyTo
         ? {
             reply_to_message: {

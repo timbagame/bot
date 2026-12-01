@@ -48,12 +48,11 @@ const asString = (value: unknown): string => {
   return String(value ?? "");
 };
 
+// String() reads a BN or another object through its toString. A missing or malformed value
+// throws in BigInt and counts as zero.
 const asBigInt = (value: unknown): bigint => {
   try {
-    if (value && typeof value === "object" && "toString" in value) {
-      return BigInt((value as { toString: () => string }).toString());
-    }
-    return BigInt(String(value ?? "0"));
+    return BigInt(String(value));
   } catch {
     return 0n;
   }
@@ -101,7 +100,9 @@ export function referralDeltaFromTransaction(
 function inferTransactionMint(transaction: VersionedTransactionResponse): string | null {
   const mints = new Set<string>();
   for (const balance of [
+    // Stryker disable next-line ArrayDeclaration: a text entry has no mint, so the loop adds nothing for it.
     ...(transaction.meta?.preTokenBalances ?? []),
+    // Stryker disable next-line ArrayDeclaration: the same reason.
     ...(transaction.meta?.postTokenBalances ?? []),
   ]) {
     if (balance.mint) mints.add(balance.mint);

@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { mapWithConcurrency } from "../src/utils/concurrency";
+import { inBatches, mapWithConcurrency } from "../src/utils/concurrency";
 
 test("maps empty input without calling the mapper", async () => {
   const mapper = mock(async (value: number) => value * 2);
@@ -45,4 +45,10 @@ test("keeps one result slot per item given, even when the mapper removes items",
   expect(results).toHaveLength(3);
   expect(results.slice(0, 2)).toEqual(["A", "B"]);
   expect(2 in results).toBe(false);
+});
+
+test("splits items into batches of the given size, in order", () => {
+  expect([...inBatches([1, 2, 3, 4, 5], 2)]).toEqual([[1, 2], [3, 4], [5]]);
+  expect([...inBatches([1, 2, 3, 4], 4)]).toEqual([[1, 2, 3, 4]]);
+  expect([...inBatches([], 3)]).toEqual([]);
 });

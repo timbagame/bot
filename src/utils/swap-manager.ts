@@ -42,6 +42,7 @@ import { getReferralConfig } from "./token-registry";
 import { SwapService } from "./swap/service";
 import { calculateRouteCosts, DEFAULT_ROUTE_LAMPORTS_PADDING } from "./swap/route-cost";
 import { boundedRpc } from "./rpc-request-budget";
+import { transactionErrorText } from "./errors/parser";
 import {
   DEFAULT_REFERRAL_BASE_FEE_BPS,
   DEFAULT_MAX_EXTRA_FEE_BPS,
@@ -1679,7 +1680,7 @@ export class SwapManager {
 
     if (simulationResult.value.err) {
       throw new Error(
-        `Jupiter build fallback simulation failed: ${JSON.stringify(simulationResult.value.err)}`,
+        `Jupiter build fallback simulation failed: ${transactionErrorText(simulationResult.value.err)}`,
       );
     }
 
@@ -1797,7 +1798,7 @@ export class SwapManager {
 
     if (confirmation.value.err) {
       throw new Error(
-        `Jupiter build fallback transaction confirmed with error: ${JSON.stringify(confirmation.value.err)}`,
+        `Jupiter build fallback transaction confirmed with error: ${transactionErrorText(confirmation.value.err)}`,
       );
     }
 

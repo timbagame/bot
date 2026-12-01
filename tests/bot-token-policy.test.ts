@@ -52,7 +52,13 @@ afterEach(() => {
 
 describe("getTokenPolicyMinimumAmount", () => {
   test("uses the decimals hint to format the on-chain minimum", async () => {
+    // The hint wins, so the token metadata is not read.
+    const metadata = mock(async () => ({ decimals: 9 }));
+    stub(wallet, "getTokenMetadata", metadata);
+
     const minimum = await botModule.getTokenPolicyMinimumAmount(MINT, 6);
+
+    expect(metadata).not.toHaveBeenCalled();
 
     expect(minimum).toEqual({ formatted: 1.5, raw: 1_500_000, decimals: 6 });
     expect(fetchedMints).toEqual(contractCapabilities.gameTokenAccount ? ["gameToken"] : [MINT]);

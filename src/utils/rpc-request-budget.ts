@@ -43,6 +43,16 @@ export function noteRpcRateLimit(
   return lane.cooldown;
 }
 
+/** True while a rate limit from this endpoint's host asks callers to wait. */
+export function rpcCoolingDown(endpoint: string, now = Date.now()): boolean {
+  return laneFor(endpoint).cooldown > now;
+}
+
+/** Test only: forget the cooldown and pacing of every host. */
+export function __test_resetRpcLanes(): void {
+  lanes.clear();
+}
+
 export async function foregroundRpc<T>(request: () => Promise<T>): Promise<T> {
   foregroundRequests++;
   try {

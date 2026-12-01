@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
+import { fake, itemAt } from "./helpers/fakes";
+
 process.env.TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || "TEST_TOKEN";
 process.env.MNEMONIC =
   process.env.MNEMONIC || "test walk nut penalty hip pave soap entry language right filter choice";
@@ -163,5 +165,60 @@ describe("swap quote provider retry", () => {
       "❌ This quote belongs to someone else",
       "⌛ This quote expired. Pick the amount again.",
     ]);
+  });
+  test("a slow retry shows the pending toast and keeps the saved token overrides", async () => {
+    type QuoteParams = Parameters<
+      Parameters<typeof botModule.__test_setPrepareTokenTradeQuote>[0]
+    >[0];
+    const assets: Array<{ ticker: string; mint: string; decimals: number }> = [];
+    let firstRun = true;
+    botModule.__test_setPrepareTokenTradeQuote(async (params: QuoteParams) => {
+      const context = fake<Parameters<QuoteParams["inputFactory"]>[0]>({
+        telegramId: TELEGRAM_ID,
+        tokenBalances: [],
+      });
+      const input = await params.inputFactory(context);
+      const output = await params.outputFactory(context);
+      assets.push(
+        { ticker: input.ticker, mint: input.mint, decimals: input.decimals },
+        { ticker: output.ticker, mint: output.mint, decimals: output.decimals },
+      );
+      if (firstRun) {
+        firstRun = false;
+        await params.onError(timeout());
+        return;
+      }
+      // Outlive the callback grace period, so the pending toast answers the tap.
+      while (!apiCalls.some(([method]) => method === "answerCallbackQuery")) {
+        await Bun.sleep(20);
+      }
+    });
+    const data = botModule.__test_swapQuoteRetryStore.save({
+      userId: TELEGRAM_ID.toString(),
+      fromTokenIdentifier: "SOL",
+      toToken: "ZZZ",
+      amount: "1",
+      overrides: { fromMint: "FromMint111", fromDecimals: 7, toMint: "ToMint111", toDecimals: 6 },
+    });
+
+    // The first retry times out again and saves a new retry with the same overrides.
+    await pressRetry(data, Number(TELEGRAM_ID), 9004);
+    const [, edit] = itemAt(
+      apiCalls.filter(([method]) => method === "editMessageText"),
+      -1,
+    );
+    const [[retry]] = edit.reply_markup.inline_keyboard;
+    apiCalls.length = 0;
+    await pressRetry(retry.callback_data, Number(TELEGRAM_ID), 9005);
+
+    const expected = [
+      { ticker: "SOL", mint: "FromMint111", decimals: 7 },
+      { ticker: "ZZZ", mint: "ToMint111", decimals: 6 },
+    ];
+    expect(assets).toEqual([...expected, ...expected]);
+    const answers = apiCalls
+      .filter(([method]) => method === "answerCallbackQuery")
+      .map(([, payload]) => payload.text);
+    expect(answers).toEqual(["⏳ Getting a quote…"]);
   });
 });

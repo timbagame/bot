@@ -1,9 +1,11 @@
-import { describe, test, expect, beforeAll, beforeEach, afterEach } from "bun:test";
-import { PublicKey, Keypair } from "#solana";
+import { describe, test, expect, beforeAll, beforeEach, afterEach, mock, spyOn } from "bun:test";
+import { PublicKey, Keypair, type Connection } from "#solana";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GameData } from "../src/types";
+import type { TimbaProgram } from "../src/utils/timba-program";
+import { fake } from "./helpers/fakes";
 
 process.env["NODE_ENV"] = "test";
 process.env["MNEMONIC"] ??= "test test test test test test test test test test test junk";
@@ -469,6 +471,40 @@ describe("Game completion recovery", () => {
     expect(stubGameRecord.winner_address).toBe("RecoveredWinner");
   });
 
+  test.each([
+    ["a game the bot does not know", undefined],
+    ["a completed game", { status: "completed" }],
+  ] as const)("cleanup leaves %s alone", async (_name, record) => {
+    const gameAddress = await createTestGameAddress();
+    const gameDb = botModule.__test_getGameDatabase();
+    const gameDbAny = gameDb as unknown as {
+      getGame: (address: string) => unknown;
+      completeGame: (address: string) => void;
+    };
+    const originalGetGame = gameDbAny.getGame;
+    const originalCompleteGame = gameDbAny.completeGame;
+    const completed: string[] = [];
+    const historyCalls: string[] = [];
+    gameDbAny.getGame = (address) => (address === gameAddress ? record : originalGetGame(address));
+    gameDbAny.completeGame = (address) => {
+      completed.push(address);
+    };
+    botModule.__test_setCompletionHistoryFetcher(async (address: string) => {
+      historyCalls.push(address);
+      return null;
+    });
+
+    try {
+      await botModule.__test_cleanupOrphanedGame(gameAddress);
+    } finally {
+      gameDbAny.getGame = originalGetGame;
+      gameDbAny.completeGame = originalCompleteGame;
+    }
+
+    expect(historyCalls).toEqual([]);
+    expect(completed).toEqual([]);
+  });
+
   test("cleanup skips when completion is already running", async () => {
     const gameAddress = await createTestGameAddress();
     const gameDb = botModule.__test_getGameDatabase();
@@ -565,5 +601,106 @@ describe("Game completion recovery", () => {
         releaseCompletion();
       }
     }
+  });
+});
+
+describe("completion history reads", () => {
+  type ParserFactory = Parameters<typeof botModule.__test_setCompletionEventParserFactory>[0];
+  type Parser = ReturnType<ParserFactory>;
+  let botModule: Awaited<typeof botModulePromise>;
+  let gameAddress: string;
+
+  const TX_OPTIONS = { commitment: "confirmed", maxSupportedTransactionVersion: 0 };
+
+  /** A chain where each signature maps to its transaction (null when not found). */
+  const useHistory = (transactions: Record<string, { meta: unknown } | null>) => {
+    const getSignaturesForAddress = mock(async (_address: PublicKey, _options: unknown) =>
+      Object.keys(transactions).map((signature) => ({ signature })),
+    );
+    const getTransaction = mock(
+      async (signature: string, _options: unknown) => transactions[signature] ?? null,
+    );
+    spyOn(botModule.wallet, "getConnection").mockReturnValue(
+      fake<Connection>({ getSignaturesForAddress, getTransaction }),
+    );
+    return { getSignaturesForAddress, getTransaction };
+  };
+
+  /** Finds the completion only in logs that contain "completed". */
+  const useParser = () =>
+    botModule.__test_setCompletionEventParserFactory(() =>
+      fake<Parser>({
+        parseLogs: (logs: string[]) =>
+          logs.includes("completed") ? [createCompletionEvent(gameAddress)] : [],
+      }),
+    );
+
+  beforeAll(async () => {
+    botModule = await botModulePromise;
+  });
+
+  beforeEach(async () => {
+    gameAddress = await createTestGameAddress();
+    botModule.__test_setProgram(
+      fake<TimbaProgram>({
+        programId: new PublicKey("32Jr4JnXWvqq9GqPQynkooHsszaucUUvZfNLh2hdX2L5"),
+      }),
+    );
+    useParser();
+  });
+
+  afterEach(() => {
+    mock.restore();
+    botModule.__test_resetCompletionEventParserFactory();
+    botModule.__test_resetProgram();
+  });
+
+  test("without a program, the history is not read", async () => {
+    const history = useHistory({ done: { meta: { logMessages: ["completed"] } } });
+    botModule.__test_setProgram(undefined);
+
+    expect(await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress)).toBeNull();
+    expect(history.getSignaturesForAddress).not.toHaveBeenCalled();
+  });
+
+  test("the last 25 signatures are read 4 at a time, up to the batch with the completion", async () => {
+    const history = useHistory({
+      s0: { meta: { logMessages: ["other"] } },
+      s1: { meta: { logMessages: ["completed"], fee: 5_000 } },
+      s2: { meta: { logMessages: ["other"] } },
+      s3: { meta: { logMessages: ["other"] } },
+      s4: { meta: { logMessages: ["completed"] } },
+    });
+
+    const details = await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress);
+
+    expect(details).toMatchObject({ signature: "s1", networkFeeLamports: 5_000 });
+    const [address, options] = history.getSignaturesForAddress.mock.calls[0] ?? [];
+    expect(String(address?.toBase58())).toBe(gameAddress);
+    expect(options).toEqual({ limit: 25 });
+    expect(history.getTransaction.mock.calls).toEqual([
+      ["s0", TX_OPTIONS],
+      ["s1", TX_OPTIONS],
+      ["s2", TX_OPTIONS],
+      ["s3", TX_OPTIONS],
+    ]);
+  });
+
+  test("a blank signature, a missing transaction and a transaction without meta are skipped", async () => {
+    const history = useHistory({
+      "": { meta: { logMessages: ["completed"] } },
+      missing: null,
+      "no-meta": { meta: null },
+      done: { meta: { logMessages: ["completed"], fee: 7_000 } },
+    });
+
+    const details = await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress);
+
+    expect(details).toMatchObject({ signature: "done", networkFeeLamports: 7_000 });
+    expect(history.getTransaction.mock.calls.map(([signature]) => signature)).toEqual([
+      "missing",
+      "no-meta",
+      "done",
+    ]);
   });
 });

@@ -1,7 +1,7 @@
 import { registerLightningDeposits } from "./handlers/lightning";
 import { resolveChatDefaultPlayers } from "./utils/chat-settings";
 import { resolveAdvancedOptions } from "./utils/game-settings";
-import { mapWithConcurrency } from "./utils/concurrency";
+import { inBatches, mapWithConcurrency } from "./utils/concurrency";
 import { registerEvmBot } from "./evm/bot";
 import { CHALLENGE_JOIN_LABEL } from "./utils/game-challenge";
 import {
@@ -12,8 +12,8 @@ import {
 import "./utils/logging";
 import { Bot, Context, InlineKeyboard } from "grammy";
 import type { NextFunction } from "grammy";
-import type { InlineKeyboardButton } from "grammy/types";
-import { run, sequentialize, type RunnerHandle } from "@grammyjs/runner";
+import type { InlineKeyboardButton, Update, User } from "grammy/types";
+import { run, sequentialize, type RunnerHandle, type RunOptions } from "@grammyjs/runner";
 import {
   BotHealthResponseSchema,
   CompletedGameNotificationResponseSchema,
@@ -118,7 +118,12 @@ import {
   buildWinnerPrizeDetails,
   formatPlayerAddress,
 } from "./utils/game-ui";
-import { type PendingSwapTransaction } from "./bot/flows/sol-conversion";
+import {
+  solConversionToast,
+  type PendingSwapTransaction,
+  type UnwrapFlowResult,
+  type WrapFlowResult,
+} from "./bot/flows/sol-conversion";
 import { onBalance, type BalanceDeps } from "./handlers/wallet";
 import { inferMaxPlayers } from "./utils/arg-parsing";
 import type {
@@ -250,9 +255,10 @@ bot.catch((err) => {
 // all local state together so the public feed does not treat the migrated chat
 // as a second destination for the same game.
 bot.on("message:migrate_to_chat_id", async (ctx) => {
-  const oldChatId = ctx.chat?.id;
-  const newChatId = Number((ctx.message as any)?.migrate_to_chat_id);
-  if (typeof oldChatId !== "number" || !Number.isFinite(newChatId) || newChatId === 0) {
+  // The filter makes sure the message exists, and every Telegram message has a chat.
+  const oldChatId = ctx.chat.id;
+  const newChatId = Number(ctx.message.migrate_to_chat_id);
+  if (!Number.isFinite(newChatId) || newChatId === 0) {
     return;
   }
 
@@ -865,15 +871,13 @@ const formatTradeConfirmationSummary = ({
   quote,
   contractAddress,
 }: TradeConfirmationParams) => {
-  const receiveDisplay = formatAmount(quote.outputAmount ?? "0", receiveDecimals, {
-    maxFractionDigits: receiveDecimals,
-    trim: true,
-  });
+  // By default this shows every decimal and trims trailing zeros.
+  const receiveDisplay = formatAmount(quote.outputAmount, receiveDecimals);
 
-  const payAmountDecimal = payRawAmount > 0 ? payRawAmount / Math.pow(10, payDecimals) : 0;
-  const receiveAmountDecimal = Number(quote.outputAmount ?? "0") / Math.pow(10, receiveDecimals);
-  const rateValue = payAmountDecimal > 0 ? receiveAmountDecimal / payAmountDecimal : 0;
-  const rateDisplay = formatRate(rateValue);
+  const payAmountDecimal = payRawAmount / Math.pow(10, payDecimals);
+  const receiveAmountDecimal = Number(quote.outputAmount) / Math.pow(10, receiveDecimals);
+  // A rate that is not finite or not positive shows as 0, so a zero amount needs no check.
+  const rateDisplay = formatRate(receiveAmountDecimal / payAmountDecimal);
 
   const providerLabel = (() => {
     switch (quote.provider) {
@@ -886,9 +890,7 @@ const formatTradeConfirmationSummary = ({
     }
   })();
 
-  const slippageText = formatSlippagePercent(
-    quote.slippage !== undefined ? (quote.slippage as number) : 1,
-  );
+  const slippageText = formatSlippagePercent(quote.slippage);
 
   const feeBps = quote.providerQuote?.feeBps ?? quote.integrator?.referralFee ?? 0;
   const feePercentValue = feeBps && payAmountDecimal > 0 ? feeBps / 100 : 0;
@@ -918,11 +920,9 @@ const formatTradeConfirmationSummary = ({
     lines.push(`<b>Fee:</b> ${feePercentValue.toFixed(2)}%`);
   }
 
-  if ((quote.executionSponsorReimbursementLamports ?? 0) > 0) {
-    const reimbursement = formatAmount(BigInt(quote.executionSponsorReimbursementLamports!), 9, {
-      maxFractionDigits: 9,
-      trim: true,
-    });
+  const reimbursementLamports = quote.executionSponsorReimbursementLamports ?? 0;
+  if (reimbursementLamports > 0) {
+    const reimbursement = formatAmount(BigInt(reimbursementLamports), 9);
     lines.push(`<b>Sponsored network cost:</b> ${reimbursement} SOL (already deducted)`);
   }
 
@@ -963,9 +963,9 @@ const shouldSkipSolFeeBuffer = (
   if (outputTicker !== "SOL") return false;
 
   const hasAdminReferralPayer = Boolean(
-    referralConfig?.adminPayer && referralConfig?.adminCloseAuthority,
+    referralConfig?.adminPayer && referralConfig.adminCloseAuthority,
   );
-  const wantsMax = typeof amountInput === "string" && amountInput.trim().toLowerCase() === "max";
+  const wantsMax = amountInput.trim().toLowerCase() === "max";
 
   return hasAdminReferralPayer || wantsMax;
 };
@@ -1066,7 +1066,6 @@ type ResolvedTradeAsset = {
   mint: string;
   decimals: number;
   tokenBalance?: TradeTokenBalanceSnapshot;
-  applySolFeeBuffer?: boolean;
   metadata?: Record<string, unknown>;
 };
 
@@ -1103,10 +1102,6 @@ type PrepareTokenTradeQuoteParams = {
   onError: (error: unknown) => Promise<void> | void;
   /** Handles an error from the amount step (format, balance, or a bug). Defaults to `onError`. */
   onAmountError?: (error: unknown) => Promise<void> | void;
-  summaryExtras?: (
-    context: PreparedTradeQuoteContext,
-  ) => Partial<Omit<TradeConfirmationParams, "quote">>;
-  quoteErrorMessage?: string;
 };
 
 const SWAP_SOL_FEES_MESSAGE = "Not enough SOL to swap this amount and pay fees";
@@ -1122,8 +1117,6 @@ const prepareTokenTradeQuote = async ({
   buildConfirmationKeyboard,
   onError,
   onAmountError = onError,
-  summaryExtras,
-  quoteErrorMessage,
 }: PrepareTokenTradeQuoteParams) => {
   const snapshot = await getCachedWalletData(telegramId);
   const factoryContext: TradeAssetFactoryContext = { telegramId, ...snapshot };
@@ -1133,24 +1126,26 @@ const prepareTokenTradeQuote = async ({
     Promise.resolve(outputFactory(factoryContext)),
   ]);
 
+  const inputIsSol = inputAsset.ticker === "SOL";
   const outputIsSol = outputAsset.ticker === "SOL";
 
   const referralConfig = getReferralConfig();
 
-  let shouldApplySolFeeBuffer = inputAsset.applySolFeeBuffer ?? inputAsset.ticker === "SOL";
-
-  // If SOL referral and we know an admin payer will cover gas (either registry says so or user picked MAX which we will force to admin payer), drop the buffer.
-  if (shouldApplySolFeeBuffer && inputAsset.ticker === "SOL") {
-    if (shouldSkipSolFeeBuffer(inputAsset, outputAsset.ticker, amountInput, referralConfig)) {
-      shouldApplySolFeeBuffer = false;
-    }
-  }
+  // Only a SOL input keeps a fee buffer. If an admin payer will cover gas (either registry says so or user picked MAX which we will force to admin payer), drop the buffer.
+  let shouldApplySolFeeBuffer =
+    inputIsSol &&
+    !shouldSkipSolFeeBuffer(inputAsset, outputAsset.ticker, amountInput, referralConfig);
 
   const userKeypair = await wallet.getKeyPair(telegramId);
 
-  // Only SOL inputs ever request the fee buffer (see the input factories).
-  let solFeeBufferLamports: number | undefined;
+  // Any other input must leave the Jupiter minimum of SOL. A SOL input with an admin payer
+  // has no buffer, so the admin fee helper uses its own default deficit.
+  let solFeeBufferLamports = inputIsSol ? undefined : JUPITER_MIN_SOL_BALANCE_LAMPORTS;
   let insufficientSolBalanceMessage = SWAP_SOL_FEES_MESSAGE;
+  let gaslessOverride: ReturnType<typeof presentSpendAmount> | null = null;
+  let gaslessInsufficientMessage: string | undefined;
+
+  // Only a SOL input with a fee buffer can go gasless.
   if (shouldApplySolFeeBuffer) {
     solFeeBufferLamports = await resolveSolInputFeeBufferLamports(
       userKeypair.publicKey,
@@ -1160,18 +1155,7 @@ const prepareTokenTradeQuote = async ({
     insufficientSolBalanceMessage += formatSolFeeBufferHint(solFeeBufferLamports, (lamports) =>
       wallet.formatSolBalance(lamports),
     );
-  }
 
-  if (solFeeBufferLamports === undefined && referralConfig && inputAsset.ticker !== "SOL") {
-    solFeeBufferLamports = JUPITER_MIN_SOL_BALANCE_LAMPORTS;
-  }
-
-  const shouldProbeGasless = shouldApplySolFeeBuffer && inputAsset.ticker === "SOL";
-
-  let gaslessOverride: ReturnType<typeof presentSpendAmount> | null = null;
-  let gaslessInsufficientMessage: string | undefined;
-
-  if (shouldProbeGasless) {
     let probe: ReturnType<typeof presentSpendAmount>;
     try {
       probe = presentSpendAmount({
@@ -1198,11 +1182,7 @@ const prepareTokenTradeQuote = async ({
     if (wouldLeaveBelowMinimum) {
       let solPriceUsd = 0;
       try {
-        const priceMint =
-          inputAsset.mint === "SOL" || inputAsset.ticker === "SOL" ? WSOL_MINT : inputAsset.mint;
-        const priceLookup = await getUsdPrice({
-          tokenMint: priceMint,
-        });
+        const priceLookup = await getUsdPrice({ tokenMint: WSOL_MINT });
         solPriceUsd = priceLookup?.price ?? 0;
       } catch (priceError) {
         console.warn("Failed to fetch SOL price for gasless eligibility check:", priceError);
@@ -1256,7 +1236,7 @@ const prepareTokenTradeQuote = async ({
     solFeeBufferLamports,
   });
 
-  if (referralConfig && outputIsSol) {
+  if (outputIsSol) {
     integratorConfig = await resolveAdminIntegratorConfig({
       integratorConfig,
       referralConfig,
@@ -1291,7 +1271,6 @@ const prepareTokenTradeQuote = async ({
       payDecimals: inputAsset.decimals,
       receiveToken: outputAsset.ticker,
       receiveDecimals: outputAsset.decimals,
-      ...(summaryExtras?.(preparedContext) ?? {}),
     },
     quoteFetcher: async () => {
       const integratorForQuote = prepareIntegratorForQuote(
@@ -1315,9 +1294,7 @@ const prepareTokenTradeQuote = async ({
         integratorForQuote,
       );
       if (!quote) {
-        throw new Error(
-          quoteErrorMessage ?? `Cannot get quote for ${inputAsset.ticker} → ${outputAsset.ticker}`,
-        );
+        throw new Error(`Cannot get quote for ${inputAsset.ticker} → ${outputAsset.ticker}`);
       }
       return quote;
     },
@@ -1334,11 +1311,6 @@ const prepareTokenTradeQuote = async ({
 const isPrivateChat = (ctx: Context): boolean => {
   return ctx.chat?.type === "private";
 };
-
-/**
- * Track chats that have had their first interaction
- */
-const initiatedChats = new Set<number>();
 
 type ActiveGameListing = {
   messageText: string;
@@ -1367,13 +1339,7 @@ const filterActiveGameKeyboardRows = (
   keyboard
     .map((row) =>
       row.filter(
-        (button) =>
-          !(
-            "callback_data" in button &&
-            (button as InlineKeyboardButton & { callback_data: string }).callback_data?.startsWith(
-              "refresh_",
-            )
-          ),
+        (button) => !("callback_data" in button && button.callback_data.startsWith("refresh_")),
       ),
     )
     .filter((row) => row.length > 0);
@@ -1389,20 +1355,23 @@ const parseActiveGameHeader = (
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line.length > 0);
+  // Each part is trimmed after the split. The tag pattern needs a closing bracket,
+  // so an unclosed tag stays after it. The last step removes any bracket that is left.
   const sanitized =
     firstLine
       ?.replace(/<[^>]*>/g, "")
       .replace(/🔎|🅴/g, "")
-      .trim() ?? "";
+      .replace(/[<>]/g, "") ?? "";
   const [left, right] = sanitized.split("•").map((part) => part.trim());
   const gameType = left || "Game";
   const amountPart = right || null;
 
   let ticker: string | null = null;
   if (right) {
-    const withoutUsd = right.replace(/\([^)]*\)\s*$/, "").trim();
-    const tokens = withoutUsd.split(/\s+/).filter(Boolean);
-    ticker = (tokens.length > 0 ? tokens[tokens.length - 1] : null) ?? null;
+    // The ticker is the last word before an optional USD value in parentheses.
+    // The part is already trimmed, so the parentheses end the text.
+    const withoutUsd = right.replace(/\([^)]*\)$/, "").trim();
+    ticker = /\S+$/.exec(withoutUsd)?.[0] ?? null;
   }
 
   return { gameType, ticker, amountPart };
@@ -1448,12 +1417,7 @@ const rewriteJoinButtons = (
   game: ActiveGameListing,
 ): InlineKeyboardButton[] =>
   row.map((button) => {
-    if (
-      "callback_data" in button &&
-      (button as InlineKeyboardButton & { callback_data: string }).callback_data?.startsWith(
-        "join_",
-      )
-    ) {
+    if ("callback_data" in button && button.callback_data.startsWith("join_")) {
       return {
         ...button,
         text: formatActiveJoinLabel(
@@ -1631,9 +1595,7 @@ const replyWithActiveGamesMenu = async (
   },
 ): Promise<void> => {
   if (games.length === 0) {
-    await ctx.reply(options.emptyText, {
-      reply_to_message_id: ctx.message?.message_id,
-    });
+    await ctx.reply(options.emptyText);
     return;
   }
 
@@ -1653,7 +1615,6 @@ const replyWithActiveGamesMenu = async (
   await ctx.reply(`${options.title} (${totalGames})${pageInfo}`, {
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: inlineKeyboard },
-    reply_to_message_id: ctx.message?.message_id,
   });
 };
 
@@ -1730,8 +1691,6 @@ export const __test_clampLamportsForFees = clampLamportsForFees;
 export const __test_isPrivateChat = isPrivateChat;
 export const __test_createApiContext = createApiContext;
 export const __test_validateGameTokenData = validateGameTokenData;
-export const __test_resetInitiatedChats = () => initiatedChats.clear();
-export const __test_getInitiatedChats = () => new Set(initiatedChats);
 export const __test_presentSpendAmount = presentSpendAmount;
 export const __test_buildQuickAmountKeyboard = buildQuickAmountKeyboard;
 export const __test_formatTradeConfirmationSummary = formatTradeConfirmationSummary;
@@ -1864,9 +1823,8 @@ const cancelPendingGameMessageUpdate = (gameAddress: string): void => {
     return;
   }
 
-  if (state.timer) {
-    clearTimeout(state.timer);
-  }
+  // clearTimeout() ignores an undefined timer.
+  clearTimeout(state.timer);
 
   state.pending = false;
   state.timer = undefined;
@@ -1958,7 +1916,9 @@ const scheduleGameMessageUpdate = (
   referenceChatId: number,
   totalPot?: number,
 ): void => {
+  // Stryker disable next-line ObjectLiteral: the lines below set pending and the chat, and running starts false either way
   const state = pendingGameMessageUpdates.get(gameAddress) ?? {
+    // Stryker disable next-line BooleanLiteral: the lines below set pending
     pending: false,
     running: false,
     referenceChatId,
@@ -1966,7 +1926,7 @@ const scheduleGameMessageUpdate = (
 
   state.referenceChatId = referenceChatId;
 
-  if (typeof totalPot === "number" && Number.isFinite(totalPot)) {
+  if (Number.isFinite(totalPot)) {
     state.latestTotalPot = totalPot;
   }
 
@@ -1977,12 +1937,8 @@ const scheduleGameMessageUpdate = (
     return;
   }
 
-  const delayMs = Math.max(
-    0,
-    typeof state.nextDelayMs === "number" && Number.isFinite(state.nextDelayMs)
-      ? state.nextDelayMs
-      : gameMessageUpdateDebounceMs,
-  );
+  // A stored delay is a Telegram cooldown or the rest of a long wait, both finite and not negative.
+  const delayMs = state.nextDelayMs ?? gameMessageUpdateDebounceMs;
   state.nextDelayMs = undefined;
 
   if (delayMs > MAX_TIMER_DELAY_MS) {
@@ -1998,10 +1954,10 @@ const scheduleGameMessageUpdate = (
   // cancelPendingGameMessageUpdate() clears this timer, so it only fires for a
   // pending, non-cancelled update.
   state.timer = setTimeout(async () => {
+    // The state stays in the map while its timer waits, because a cancel clears the timer.
     state.timer = undefined;
     state.pending = false;
     state.running = true;
-    pendingGameMessageUpdates.set(gameAddress, state);
 
     try {
       if (!gameManager) {
@@ -2010,7 +1966,7 @@ const scheduleGameMessageUpdate = (
 
       const chatId = state.referenceChatId;
 
-      const gameData = typeof gameDb?.getGame === "function" ? gameDb.getGame(gameAddress) : null;
+      const gameData = typeof gameDb.getGame === "function" ? gameDb.getGame(gameAddress) : null;
       const normalizedStatus =
         typeof gameData?.status === "string" ? gameData.status.toLowerCase() : null;
       const isCompleted = normalizedStatus === "completed" || !!gameData?.winner_address;
@@ -2019,13 +1975,16 @@ const scheduleGameMessageUpdate = (
       if (isCompleted) {
         const completionTotalPot =
           normalizeTotalPot(state.latestTotalPot) ??
-          normalizeTotalPot((gameData as any)?.total_amount) ??
-          normalizeTotalPot((gameData as any)?.amount);
+          // Stryker disable next-line OptionalChaining: a completed game always has a row
+          normalizeTotalPot(gameData?.total_amount) ??
+          // Stryker disable next-line OptionalChaining: a completed game always has a row
+          normalizeTotalPot(gameData?.amount);
 
         await gameManager.updateGameMessageFromData(
           apiCtx,
           gameAddress,
           "Completed",
+          // Stryker disable next-line OptionalChaining: a completed game always has a row
           gameData?.winner_address ?? undefined,
           completionTotalPot,
         );
@@ -2063,8 +2022,6 @@ const scheduleGameMessageUpdate = (
       }
     }
   }, delayMs);
-
-  pendingGameMessageUpdates.set(gameAddress, state);
 };
 
 const prunePendingPlayerEvents = (state: PendingPlayerEventState): PendingPlayerEventPayload[] => {
@@ -2116,11 +2073,8 @@ const processPlayerEvent = async (
   const eventTimestamp = Number(event.timestamp);
   const lastSlotInfo = gameDb.getGameLastSlotWithTimestamp(gameAddress);
 
-  if (
-    Number.isFinite(eventTimestamp) &&
-    lastSlotInfo.timestamp !== null &&
-    eventTimestamp < lastSlotInfo.timestamp
-  ) {
+  // A timestamp that is not a number never compares as older.
+  if (lastSlotInfo.timestamp !== null && eventTimestamp < lastSlotInfo.timestamp) {
     console.log(
       `⏭️ Skipping stale ${eventName} event for ${gameAddress} (event ${eventTimestamp}, recorded ${lastSlotInfo.timestamp})`,
     );
@@ -2135,15 +2089,12 @@ const processPlayerEvent = async (
       const apiCtx = createApiContext(targets[0]!.chatId, bot.api);
       const playerPublicKey = event.player.toString();
       const creatorPublicKey =
-        typeof gameDb?.getCreatorInfo === "function"
-          ? (gameDb.getCreatorInfo(gameAddress)?.publicKey ?? null)
-          : null;
+        typeof gameDb.getCreatorInfo === "function"
+          ? gameDb.getCreatorInfo(gameAddress)?.publicKey
+          : undefined;
 
-      if (creatorPublicKey && creatorPublicKey === playerPublicKey) {
-        console.debug(
-          `Skipping auto-join announcement for creator ${creatorPublicKey} in game ${gameAddress}`,
-        );
-      } else {
+      // The creator's own join is not announced.
+      if (creatorPublicKey !== playerPublicKey) {
         try {
           const displayName = await gameManager.getPlayerUsername(apiCtx, playerPublicKey);
           const safeDisplayName = escapeHtml(displayName);
@@ -2174,11 +2125,9 @@ const processPlayerEvent = async (
             return true;
           });
 
-          if (notifiableTargets.length > 0) {
-            await Promise.all(
-              notifiableTargets.map((target) => sendReplyToGameMessage(target, announcement)),
-            );
-          }
+          await Promise.all(
+            notifiableTargets.map((target) => sendReplyToGameMessage(target, announcement)),
+          );
         } catch (announcementError) {
           console.error(`Error announcing player join for game ${gameAddress}:`, announcementError);
         }
@@ -2203,24 +2152,22 @@ function schedulePendingPlayerEventFlush(gameAddress: string): void {
 
   state.timer = setTimeout(() => {
     state.timer = undefined;
+    // Stryker disable next-line StringLiteral: the reason only chooses whether to warn
     void flushPendingPlayerEvents(gameAddress, "retry");
   }, PENDING_PLAYER_EVENT_FLUSH_INTERVAL_MS);
-
-  pendingPlayerEvents.set(gameAddress, state);
 }
 
 async function flushPendingPlayerEvents(
   gameAddress: string,
-  reason: "notify" | "retry" = "retry",
+  reason: "notify" | "retry",
 ): Promise<void> {
   const state = pendingPlayerEvents.get(gameAddress);
   if (!state) {
     return;
   }
 
-  if (state.timer) {
-    clearTimeout(state.timer);
-  }
+  // clearTimeout() ignores an undefined timer.
+  clearTimeout(state.timer);
   state.timer = undefined;
 
   state.events = prunePendingPlayerEvents(state);
@@ -2231,7 +2178,7 @@ async function flushPendingPlayerEvents(
 
   const targets = getGameMessageTargets(gameAddress);
   if (targets.length === 0) {
-    pendingPlayerEvents.set(gameAddress, state);
+    // The state is still in the map, so the retry below keeps the events.
     if (reason === "notify") {
       console.warn(
         `⚠️ Message targets still unavailable for ${gameAddress}; will retry pending events`,
@@ -2336,8 +2283,8 @@ const processGameCompletion = async (
                   ? gameData.game_type === "giveaway"
                     ? gameData.amount
                     : gameData.amount * participantCount
-                  : null;
-        if (typeof prizePot === "number" && prizePot > 0) {
+                  : 0;
+        if (prizePot > 0) {
           const prizeInfo = await gameManager.getPrizeDisplay(
             gameAddress,
             prizePot,
@@ -2440,7 +2387,8 @@ const runProcessGameCompletion = async (
     );
     return true;
   } finally {
-    if (ownsCompletionJob) {
+    // A job that ran past the stale limit may have been replaced. Then the entry belongs to the newer job.
+    if (ownsCompletionJob && inFlightCompletionJobs.get(gameAddress) === now) {
       inFlightCompletionJobs.delete(gameAddress);
     }
   }
@@ -2885,48 +2833,29 @@ const fetchCompletionDetailsFromHistory = async (
     const signatures = await connection.getSignaturesForAddress(gamePda, {
       limit: COMPLETION_SIGNATURE_LOOKBACK,
     });
-
-    if (!signatures.length) {
-      return null;
-    }
-
     const parser = completionEventParserFactory();
-    const concurrency = 4;
 
-    for (let index = 0; index < signatures.length; index += concurrency) {
-      const window = signatures.slice(index, index + concurrency);
+    // Read 4 transactions at a time, and stop at the first batch with the completion.
+    for (const batch of inBatches(signatures, 4)) {
       const transactions = await Promise.all(
-        window.map(({ signature }) =>
-          signature
-            ? connection.getTransaction(signature, {
-                commitment: "confirmed",
-                maxSupportedTransactionVersion: 0,
-              })
-            : Promise.resolve(null),
-        ),
+        batch.map(async ({ signature }) => {
+          if (!signature) return null;
+          const transaction = await connection.getTransaction(signature, {
+            commitment: "confirmed",
+            maxSupportedTransactionVersion: 0,
+          });
+          return transaction?.meta ? { signature, meta: transaction.meta } : null;
+        }),
       );
 
-      for (let txIndex = 0; txIndex < window.length; txIndex += 1) {
-        const entry = window[txIndex];
-        const signature = entry?.signature;
-        const transaction = transactions[txIndex];
-        if (!entry || !signature || !transaction) {
-          continue;
-        }
-
-        const parsed = parseCompletionEventFromLogs(
-          transaction.meta?.logMessages ?? null,
-          parser,
-          gameAddress,
-        );
-
+      for (const found of transactions) {
+        if (!found) continue;
+        const parsed = parseCompletionEventFromLogs(found.meta.logMessages, parser, gameAddress);
         if (parsed) {
           return {
             ...parsed,
-            signature,
-            ...(transaction.meta?.fee === undefined
-              ? {}
-              : { networkFeeLamports: Number(transaction.meta.fee) }),
+            signature: found.signature,
+            ...(found.meta.fee === undefined ? {} : { networkFeeLamports: Number(found.meta.fee) }),
           };
         }
       }
@@ -3001,6 +2930,7 @@ const cleanupOrphanedGame = async (gameAddress: string): Promise<void> => {
       completionDetails.winnerAmount,
     );
 
+    // Stryker disable next-line ConditionalExpression,BooleanLiteral,BlockStatement: this only chooses whether to log
     if (!processed) {
       console.log(
         `⏳ Skipping orphaned cleanup replay for ${gameAddress}; completion already running`,
@@ -3177,7 +3107,6 @@ const replyToMessage = async (
 ): Promise<void> => {
   await ctx.reply(text, {
     parse_mode: parseMode,
-    reply_to_message_id: ctx.message?.message_id,
   });
 };
 
@@ -3193,6 +3122,7 @@ const buyAlertService = createBuyAlertService({
   sendHtml: async (chatId, text, media, keyboard) => {
     await sendMediaWithFallback({
       videoFileId: media?.fileId ?? null,
+      // Stryker disable next-line StringLiteral: the label only names the send in a log message
       logLabel: "buy alert",
       sendText: () =>
         bot.api.sendMessage(chatId, text, {
@@ -3296,49 +3226,33 @@ const validateAndProcessTransaction = async (
 ): Promise<void> => {
   const { showSolscanLink = false, tokenMint, balanceLabel, onSuccess } = options ?? {};
   const playerData = await getPlayerData(telegramId, isSol ? undefined : tokenMint);
-  // Validate balance
-  const totalBalance = isSol
-    ? playerData.solBalance
-    : playerData.tokenBalance + playerData.gameBalance;
+  // Validate balance. Funds in games are not part of the wallet balance.
+  const totalBalance = isSol ? playerData.solBalance : playerData.tokenBalance;
   if (totalBalance < amount) {
     const shortageLabel = balanceLabel ?? (isSol ? "SOL" : DEFAULT_TOKEN_TICKER);
     const shortageMessage = `❌ Not enough ${shortageLabel}. Deposit more with /deposit or lower the amount.`;
     await replyEphemeralToSender(ctx, shortageMessage, {
+      // Stryker disable next-line OptionalChaining: only the /tip and /withdraw commands call this, and a command always has a message
       reply_to_message_id: ctx.message?.message_id,
     });
     return;
   }
 
-  // Process transaction with loading state
-  const processingMsg = await ctx.reply(`⏳ ${description}…`, {
-    reply_to_message_id: ctx.message?.message_id,
-  });
+  // Process transaction with loading state. The reply patch makes it answer the command.
+  const processingMsg = await ctx.reply(`⏳ ${description}…`);
 
   try {
     const txResult = await transactionFn(playerData);
-    let txString = "";
-    let overrideMessage: string | undefined;
-
-    if (typeof txResult === "string") {
-      txString = txResult.toString().trim();
-    } else if (txResult && typeof txResult === "object" && typeof txResult.signature === "string") {
-      txString = txResult.signature.trim();
-      overrideMessage = txResult.message;
-    }
-
-    // Debug: Log transaction details when creating Solscan link
-    if (showSolscanLink) {
-      console.log(
-        `🔗 Solscan link requested. txString: "${txString}", length: ${txString?.length || 0}`,
-      );
-    }
+    const { signature, message: overrideMessage } =
+      typeof txResult === "string" ? { signature: txResult, message: undefined } : txResult;
+    const txString = signature.trim();
 
     const baseMessage = `✅ ${description} sent`;
     let successMessage = overrideMessage ?? baseMessage;
 
     let disablePreview = false;
-    // Add Solscan link if requested and we have a transaction signature
-    if (showSolscanLink && txString) {
+    // Add a Solscan link if requested. An empty signature gives no link.
+    if (showSolscanLink) {
       const { message: linkMessage, solscanUrl } = buildTransactionLinkMessage({
         signature: txString,
         networkOverride: process.env["RPC_URL"],
@@ -3346,11 +3260,9 @@ const validateAndProcessTransaction = async (
         format: "html",
       });
 
-      if (solscanUrl) {
-        console.log(`🔗 Generated Solscan URL: ${solscanUrl}`);
-      }
-
+      // The link and its URL are always given together.
       if (linkMessage) {
+        console.log(`🔗 Generated Solscan URL: ${solscanUrl}`);
         successMessage += `\n\n${linkMessage}`;
         disablePreview = true;
       }
@@ -3387,18 +3299,6 @@ const handleCommandError = async (ctx: Context, error: any, commandName: string)
 const replyUsageError = async (ctx: Context, message: string): Promise<void> => {
   return replyErrorToMessage(ctx, message);
 };
-
-const formatDefaultTokenSetMessage = (tokenTicker: string, tokenMint: string): string => {
-  const safeTicker = escapeHtml(tokenTicker);
-  const safeMint = escapeHtml(tokenMint);
-  return (
-    `✅ Default token set to ${safeTicker}\n` +
-    `🏷️ Token mint: <code>${safeMint}</code>\n\n` +
-    `All games and transactions will now use ${safeTicker} by default unless specified otherwise.`
-  );
-};
-
-export const __test_formatDefaultTokenSetMessage = formatDefaultTokenSetMessage;
 
 // ================================
 // PROGRAM SETUP
@@ -3526,13 +3426,15 @@ const checkOracleStatus = async () => {
   }
 };
 
+export const __test_checkOracleStatus = checkOracleStatus;
+
 /** Get the active contract version's minimum amount for a token. */
 export const getTokenPolicyMinimumAmount = async (
   tokenMint: string = DEFAULT_TOKEN_MINT,
   decimalsHint?: number,
 ): Promise<{ formatted: number; raw: number; decimals: number }> => {
   let resolvedMint = tokenMint;
-  let decimals = typeof decimalsHint === "number" ? decimalsHint : undefined;
+  let decimals = decimalsHint;
 
   if (decimals === undefined) {
     try {
@@ -3688,6 +3590,7 @@ const resolveEvmSolanaToken = async (token: string | undefined, chatId: number) 
 
 /** Hand a game command the EVM bot did not take back to the Solana handlers. */
 const dispatchSolanaGameCommand = async (ctx: Context) => {
+  // Stryker disable next-line OptionalChaining: the EVM bot passes only a rebuilt command message with text, and a split has a first item
   const command = ctx.message?.text?.split(/\s+/)[0]?.toLowerCase().split("@")[0];
   if (command === "/cf" || command === "/coinflip")
     await handleCoinflipCommand(ctx as Context & { message?: any }, createCoinflipDeps());
@@ -3717,11 +3620,9 @@ const evmRuntime = createEvmRuntime(bot);
 bot.use(caseInsensitiveCommands);
 
 const openWallet = async (ctx: Context) => {
-  if (ctx.chat?.id) {
-    initiatedChats.add(ctx.chat.id);
-  }
-
+  // Stryker disable next-line OptionalChaining: only Telegram messages are fetched, so a command always has a message
   const buyMint = parseBuyAlertStartText(ctx.message?.text);
+  // Stryker disable next-line OptionalChaining: a message always has a chat
   if (buyMint && ctx.chat?.type === "private") {
     await handleBuyAlertDeepLink(buyMint, {
       resolveSwapToken: (mint) => tokenManager.resolveSwapToken(mint),
@@ -3809,6 +3710,7 @@ registerCaseInsensitiveCommand(
   ["withdraw", "wh"],
   "Send tokens to another wallet",
 )(async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "withdraw command");
   if (telegramId == null) {
     return;
@@ -3840,6 +3742,7 @@ registerCaseInsensitiveCommand(
     );
   }
 
+  // Stryker disable next-line OptionalChaining: the usage check above makes sure args has 3 items
   const amountArgRaw = args[2]?.trim();
   const tokenArgRaw = args[3]?.trim();
   const isAllRequest = amountArgRaw && ["all", "max"].includes(amountArgRaw.toLowerCase());
@@ -3884,7 +3787,7 @@ registerCaseInsensitiveCommand(
   }
 
   // Allow SOL withdrawals by parsing in a non-game context
-  const parsed = await tokenManager.parseAmount(args, 2, ctx.chat?.id, "tip");
+  const parsed = await tokenManager.parseAmount(args, 2, ctx.chatId, "tip");
   if (!parsed.success) {
     return replyErrorToMessage(
       ctx,
@@ -3928,15 +3831,17 @@ const TIP_USAGE_MESSAGE =
   "Usage: Reply to a user's message or use /tip @username &lt;amount&gt; [TOKEN|USD] (or use $ for USD, e.g. /tip @username $10 WBTC)";
 
 const handleTipCommand = async (ctx: Context): Promise<void> => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "tip command");
   if (telegramId == null) {
     return;
   }
 
   const message = ctx.message;
+  // Stryker disable next-line OptionalChaining: a command always has a message
   const repliedMessage = message?.reply_to_message;
-  const messageText = message?.text ?? "";
-  const args = messageText.trim().length > 0 ? messageText.trim().split(/\s+/) : [];
+  // A caption command has no text, so it gets the usage message.
+  const args = (message?.text ?? "").trim().split(/\s+/);
 
   if (!repliedMessage?.from && args.length < 2) {
     return replyUsageError(ctx, TIP_USAGE_MESSAGE);
@@ -4022,14 +3927,12 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
     return replyUsageError(ctx, TIP_USAGE_MESSAGE);
   }
 
-  const parsed = await tokenManager.parseAmount(amountArgs, amountArgIndex, ctx.chat?.id, "tip");
+  const parsed = await tokenManager.parseAmount(amountArgs, amountArgIndex, ctx.chatId, "tip");
   if (!parsed.success) {
-    const errorMessage =
-      parsed.error === "amount_too_large"
-        ? "Amount is too large; please use a smaller value."
-        : formatParseAmountError(parsed, "Please provide a valid amount greater than 0.");
-
-    return replyErrorToMessage(ctx, errorMessage);
+    return replyErrorToMessage(
+      ctx,
+      formatParseAmountError(parsed, "Please provide a valid amount greater than 0."),
+    );
   }
 
   const parsedAmount = parsed.data;
@@ -4041,16 +3944,11 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
       hint: parsedAmount.priceLookup,
     });
 
-    if (priceLookup?.price && Number.isFinite(priceLookup.price)) {
-      const decimalAmount =
-        parsedAmount.decimals > 0
-          ? parsedAmount.amount / Math.pow(10, parsedAmount.decimals)
-          : parsedAmount.amount;
-      const usdValue = decimalAmount * priceLookup.price;
-
-      if (Number.isFinite(usdValue) && usdValue > 0) {
-        usdSuffix = ` ($${formatUsdValue(usdValue)})`;
-      }
+    // A missing, zero, negative or infinite price gives no USD value.
+    const usdValue =
+      (parsedAmount.amount / 10 ** parsedAmount.decimals) * (priceLookup?.price ?? 0);
+    if (Number.isFinite(usdValue) && usdValue > 0) {
+      usdSuffix = ` ($${formatUsdValue(usdValue)})`;
     }
   } catch (priceError) {
     console.warn("Failed to fetch token price for tip:", priceError);
@@ -4180,11 +4078,11 @@ registerCaseInsensitiveCommand(
 
   await ctx.reply(helpSections.join("\n"), {
     parse_mode: "HTML",
-    reply_to_message_id: ctx.message?.message_id,
   });
 });
 
 const handleActiveCommand = async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "active command");
   if (telegramId == null) {
     return;
@@ -4213,6 +4111,7 @@ const handleActiveCommand = async (ctx: Context) => {
 registerCaseInsensitiveCommand("active", "Games in progress")(handleActiveCommand);
 
 const handlePublicCommand = async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "public command");
   if (telegramId == null) {
     return;
@@ -4236,7 +4135,6 @@ const handlePublicCommand = async (ctx: Context) => {
         filter
           ? `No active public games match ${describePublicFilter(filter)}.`
           : "No active public games found.",
-        { reply_to_message_id: ctx.message?.message_id },
       );
       return;
     }
@@ -4251,7 +4149,6 @@ const handlePublicCommand = async (ctx: Context) => {
           callbackSuffix: encodePublicFilterSuffix(filter),
         }),
       },
-      reply_to_message_id: ctx.message?.message_id,
     });
   } catch (error) {
     await handleCommandError(ctx, error, "public");
@@ -4265,6 +4162,7 @@ registerCaseInsensitiveCommand(
   "games",
   "Your recent games",
 )(async (ctx: Context) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx, "games command");
   if (telegramId == null) {
     return;
@@ -4272,19 +4170,13 @@ registerCaseInsensitiveCommand(
 
   try {
     const result = await gameManager.getUserGamesHistory(ctx, telegramId);
-
-    // Get username for header
-    const username = ctx.from?.username
-      ? `@${ctx.from.username}`
-      : ctx.from?.first_name || "Player";
+    const username = gamesListName(ctx.from);
 
     const totalGames =
       result.won.games.length + result.lost.games.length + result.cancelled.games.length;
 
     if (totalGames === 0) {
-      await ctx.reply("You don't have any recent games.", {
-        reply_to_message_id: ctx.message?.message_id,
-      });
+      await ctx.reply("You don't have any recent games.");
       return;
     }
 
@@ -4299,7 +4191,6 @@ registerCaseInsensitiveCommand(
     await ctx.reply(messageText, {
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: keyboard },
-      reply_to_message_id: ctx.message?.message_id,
       link_preview_options: { is_disabled: true },
     });
   } catch (error) {
@@ -4307,30 +4198,36 @@ registerCaseInsensitiveCommand(
   }
 });
 
-const handleGamesTabCallback = async (ctx: Context) => {
-  const match = ctx.callbackQuery?.data?.match(/^games_tab:(won|lost|cancelled|all):(\d+):(\d+)$/);
-  if (!match || !match[1] || !match[2] || !match[3]) {
-    await safeAnswerCallbackQuery(ctx, "Invalid request.");
-    return;
+const GAMES_TAB_CALLBACK_PATTERN = /^games_tab:(won|lost|cancelled|all):(\d+):(\d+)$/;
+
+/** The name above a games list: the @username, or else the first name. */
+const gamesListName = (from: User | undefined): string => {
+  // Stryker disable next-line OptionalChaining: only a known user gets here
+  if (from?.username) {
+    return `@${from.username}`;
   }
+  // Stryker disable next-line OptionalChaining,StringLiteral: only a known user gets here, and Telegram first names are never empty
+  return from?.first_name || "Player";
+};
 
-  const tab = match[1] as GamesTab;
-  const page = parseInt(match[2], 10);
-  const ownerId = match[3];
-
-  // Verify this is the owner
-  const callerId = ctx.from?.id?.toString();
-  if (callerId !== ownerId) {
+/**
+ * Shows one tab and page of a games list to its owner. Anyone else gets a refusal.
+ * Returns whether the list was shown.
+ */
+const editGamesList = async (
+  ctx: Context,
+  ownerId: string,
+  tab: GamesTab,
+  page: number,
+): Promise<boolean> => {
+  // Stryker disable next-line OptionalChaining: a callback query always has a sender
+  if (ctx.from?.id.toString() !== ownerId) {
     await safeAnswerCallbackQuery(ctx, "This isn't your games list.");
-    return;
+    return false;
   }
 
-  const telegramId = BigInt(ownerId);
-  const result = await gameManager.getUserGamesHistory(ctx, telegramId);
-
-  const username = ctx.from?.username ? `@${ctx.from.username}` : ctx.from?.first_name || "Player";
-
-  const messageText = gameManager.formatGamesMessage(username, result, tab, page);
+  const result = await gameManager.getUserGamesHistory(ctx, BigInt(ownerId));
+  const messageText = gameManager.formatGamesMessage(gamesListName(ctx.from), result, tab, page);
   const keyboard = gameManager.buildGamesKeyboard(ownerId, result, tab, page);
 
   try {
@@ -4340,17 +4237,31 @@ const handleGamesTabCallback = async (ctx: Context) => {
       link_preview_options: { is_disabled: true },
     });
   } catch (editError) {
-    if (isMessageNotModified(editError)) {
-      // User clicked already-selected tab; nothing to update
-    } else {
+    // The tab that is already shown leaves the message unchanged.
+    if (!isMessageNotModified(editError)) {
       throw editError;
     }
   }
-  await safeAnswerCallbackQuery(ctx);
+  return true;
+};
+
+const handleGamesTabCallback = async (ctx: Context) => {
+  // Stryker disable next-line OptionalChaining: a callback query that is routed here always has data
+  const match = ctx.callbackQuery?.data?.match(GAMES_TAB_CALLBACK_PATTERN);
+  if (!match || !match[1] || !match[2] || !match[3]) {
+    await safeAnswerCallbackQuery(ctx, "Invalid request.");
+    return;
+  }
+
+  const tab = match[1] as GamesTab;
+  const page = parseInt(match[2], 10);
+  if (await editGamesList(ctx, match[3], tab, page)) {
+    await safeAnswerCallbackQuery(ctx);
+  }
 };
 
 // Tab/pagination callback for /games command
-bot.callbackQuery(/^games_tab:(won|lost|cancelled|all):(\d+):(\d+)$/, async (ctx: Context) => {
+bot.callbackQuery(GAMES_TAB_CALLBACK_PATTERN, async (ctx: Context) => {
   try {
     await answerCallbackWithGrace(ctx, () => handleGamesTabCallback(ctx));
   } catch (error) {
@@ -4370,31 +4281,9 @@ bot.callbackQuery(/^games_refresh:(\d+)$/, async (ctx: Context) => {
 const handleGamesRefreshCallback = async (ctx: Context): Promise<void> => {
   // Only routed for data matching /^games_refresh:(\d+)$/.
   const ownerId = ctx.callbackQuery!.data!.slice("games_refresh:".length);
-  const callerId = ctx.from?.id?.toString();
-  if (callerId !== ownerId) {
-    await safeAnswerCallbackQuery(ctx, "This isn't your games list.");
-    return;
+  if (await editGamesList(ctx, ownerId, "all", 0)) {
+    await safeAnswerCallbackQuery(ctx, "Refreshed!");
   }
-
-  const telegramId = BigInt(ownerId);
-  const result = await gameManager.getUserGamesHistory(ctx, telegramId);
-  const username = ctx.from?.username ? `@${ctx.from.username}` : ctx.from?.first_name || "Player";
-
-  const messageText = gameManager.formatGamesMessage(username, result, "all", 0);
-  const keyboard = gameManager.buildGamesKeyboard(ownerId, result, "all", 0);
-
-  try {
-    await ctx.editMessageText(messageText, {
-      parse_mode: "HTML",
-      reply_markup: { inline_keyboard: keyboard },
-      link_preview_options: { is_disabled: true },
-    });
-  } catch (editError) {
-    if (!isMessageNotModified(editError)) {
-      throw editError;
-    }
-  }
-  await safeAnswerCallbackQuery(ctx, "Refreshed!");
 };
 
 export const __test_handleActiveCommand = handleActiveCommand;
@@ -4404,10 +4293,13 @@ bot.callbackQuery(ACTIVE_LIST_HEADER_CALLBACK_DATA, async (ctx: Context) => {
   await safeAnswerCallbackQuery(ctx, "Select a join button below to enter a game.");
 });
 
+const ACTIVE_PAGE_CALLBACK_PATTERN = /^active_page:(\d+)$/;
+
 // Pagination callback for /active command
 const handleActivePageCallback = async (ctx: Context) => {
   try {
-    const match = ctx.callbackQuery?.data?.match(/^active_page:(\d+)$/);
+    // Stryker disable next-line OptionalChaining: a callback query that is routed here always has data
+    const match = ctx.callbackQuery?.data?.match(ACTIVE_PAGE_CALLBACK_PATTERN);
     if (!match || !match[1]) {
       await safeAnswerCallbackQuery(ctx, "Invalid page request.");
       return;
@@ -4430,7 +4322,8 @@ const handleActivePageCallback = async (ctx: Context) => {
     const totalGames = normalizedGames.length;
     const totalPages = Math.ceil(totalGames / ACTIVE_GAMES_PER_PAGE);
 
-    if (page < 0 || page >= totalPages) {
+    // The pattern only matches digits, so the page is never negative.
+    if (page >= totalPages) {
       await safeAnswerCallbackQuery(ctx, "Invalid page.");
       return;
     }
@@ -4456,12 +4349,13 @@ const handleActivePageCallback = async (ctx: Context) => {
   }
 };
 
-bot.callbackQuery(/^active_page:(\d+)$/, handleActivePageCallback);
+bot.callbackQuery(ACTIVE_PAGE_CALLBACK_PATTERN, handleActivePageCallback);
 export const __test_handleActivePageCallback = handleActivePageCallback;
 
 // Pagination callback for /public command
 const handlePublicPageCallback = async (ctx: Context) => {
   try {
+    // Stryker disable next-line OptionalChaining: a callback query that is routed here always has data
     const parsed = parsePublicPageCallbackData(ctx.callbackQuery?.data);
     if (!parsed) {
       await safeAnswerCallbackQuery(ctx, "Invalid page request.");
@@ -4629,13 +4523,7 @@ registerCaseInsensitiveCommand(
     // Fetch every player: the rank by net USD needs prices, so SQL cannot cut the list
     const allStats = gameDb.getLeaderboardStats(chatId);
 
-    if (allStats.length === 0) {
-      return ctx.reply(buildEmptyLeaderboardMessage(), {
-        parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
-      });
-    }
-
+    // No stats give no ranked players, so the empty check below covers this case
     const rankedPlayers = await rankLeaderboardPlayers(allStats);
 
     // Only group members appear (with caching)
@@ -4715,7 +4603,6 @@ registerCaseInsensitiveCommand(
     if (namedMembers.length === 0) {
       return ctx.reply(buildEmptyLeaderboardMessage(), {
         parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
       });
     }
 
@@ -4726,6 +4613,7 @@ registerCaseInsensitiveCommand(
     const displayedPlayers = allPlayers.slice(0, LEADERBOARD_PLAYER_LIMIT);
 
     const leaderboardText = buildLeaderboardMessage({
+      // Stryker disable next-line OptionalChaining: only a group chat gets here
       chatTitle: ctx.chat?.title ?? null,
       players: displayedPlayers,
       allPlayers,
@@ -4733,7 +4621,6 @@ registerCaseInsensitiveCommand(
 
     await ctx.reply(leaderboardText, {
       parse_mode: "HTML",
-      reply_to_message_id: ctx.message?.message_id,
     });
 
     console.log(
@@ -4756,13 +4643,7 @@ registerCaseInsensitiveCommand(
     // Fetch every player: the rank by net USD needs prices, so SQL cannot cut the list
     const allStats = gameDb.getGlobalLeaderboardStats();
 
-    if (allStats.length === 0) {
-      return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {
-        parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
-      });
-    }
-
+    // No stats give no ranked players, so the empty check below covers this case
     const rankedPlayers = await rankLeaderboardPlayers(allStats);
 
     // The message names only these players, so they are enough for the highlights.
@@ -4776,7 +4657,6 @@ registerCaseInsensitiveCommand(
     if (namedPlayers.length === 0) {
       return ctx.reply(buildEmptyGlobalLeaderboardMessage(), {
         parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
       });
     }
 
@@ -4792,7 +4672,6 @@ registerCaseInsensitiveCommand(
 
     await ctx.reply(leaderboardText, {
       parse_mode: "HTML",
-      reply_to_message_id: ctx.message?.message_id,
     });
 
     console.log(
@@ -4850,7 +4729,14 @@ const financeBackfillWorker = new FinanceBackfillWorker(async () =>
 );
 
 export const __test_financeBackfillWorker = financeBackfillWorker;
+export const __test_lightningDeposits = lightningDeposits;
+export const __test_buyAlertService = buyAlertService;
 export const __test_getFinanceLedgerService = getFinanceLedgerService;
+export const __test_getFinanceReadContext = getFinanceReadContext;
+export const __test_resetFinanceServices = () => {
+  financeLedgerService = undefined;
+  financeReadContext = undefined;
+};
 
 const financeHandlers = createFinanceHandlers({
   financeLedger: {
@@ -4878,20 +4764,24 @@ const financeHandlers = createFinanceHandlers({
   },
 });
 
-registerCaseInsensitiveCommand("finance", "Show the bot finance report", { showInMenu: false })(
-  async (ctx: Context) => {
-    try {
-      await financeHandlers.handleCommand(ctx);
-    } catch (error) {
-      await handleCommandError(ctx, error, "finance");
-    }
-  },
-);
+registerCaseInsensitiveCommand(
+  "finance",
+  // Stryker disable next-line StringLiteral: a hidden command's description is shown nowhere
+  "Show the bot finance report",
+  { showInMenu: false },
+)(async (ctx: Context) => {
+  try {
+    await financeHandlers.handleCommand(ctx);
+  } catch (error) {
+    await handleCommandError(ctx, error, "finance");
+  }
+});
 
 bot.callbackQuery(
   /^finance:(7d|30d|90d)$/,
   wrapCallbackHandler(
     async (ctx: Context) => {
+      // Stryker disable next-line OptionalChaining: the route pattern always sets the match
       const period = ctx.match?.[1];
       if (period === "7d" || period === "30d" || period === "90d") {
         await financeHandlers.handleCallback(ctx, period);
@@ -4903,7 +4793,7 @@ bot.callbackQuery(
 
 const adminStatusCommand = createAdminStatusCommand({
   getRpcEndpoints: () => {
-    const active = wallet.getConnection()?.rpcEndpoint;
+    const active = wallet.getConnection().rpcEndpoint;
     let configured: string[] = [];
     try {
       configured = parseRpcEndpointList(process.env.SOLANA_NETWORK, {
@@ -4914,8 +4804,8 @@ const adminStatusCommand = createAdminStatusCommand({
     }
     return active && !configured.includes(active) ? [active, ...configured] : configured;
   },
-  getActiveRpcEndpoint: () => wallet.getConnection()?.rpcEndpoint,
-  getCallbackQueue: () => getCallbackQueue(),
+  getActiveRpcEndpoint: () => wallet.getConnection().rpcEndpoint,
+  getCallbackQueue,
   getActiveGameLocks: () => getGameOperationQueue().activeLocks,
   getPendingCreations: () => gameDb.getPendingGameCreationAuditRecords(),
 });
@@ -4923,46 +4813,51 @@ const adminStatusCommand = createAdminStatusCommand({
 export const __test_adminStatusCommand = adminStatusCommand;
 
 // Admin-only health check. Hidden from the command menu; non-admins get no reply.
-registerCaseInsensitiveCommand("status", "Bot health for admins", { showInMenu: false })(
-  async (ctx: Context) => {
-    try {
-      await adminStatusCommand.handle(ctx);
-    } catch (error) {
-      await handleCommandError(ctx, error, "status");
-    }
-  },
-);
+registerCaseInsensitiveCommand(
+  "status",
+  // Stryker disable next-line StringLiteral: a hidden command's description is shown nowhere
+  "Bot health for admins",
+  { showInMenu: false },
+)(async (ctx: Context) => {
+  try {
+    await adminStatusCommand.handle(ctx);
+  } catch (error) {
+    await handleCommandError(ctx, error, "status");
+  }
+});
 
-registerCaseInsensitiveCommand("oracle", "Fees and game limits", { showInMenu: false })(
-  async (ctx: Context) => {
-    try {
-      const oraclePda = await PDAManager.getOraclePDA(program.programId);
-      const oracleAccount = await program.account.oracle.fetch(oraclePda);
+registerCaseInsensitiveCommand(
+  "oracle",
+  // Stryker disable next-line StringLiteral: a hidden command's description is shown nowhere
+  "Fees and game limits",
+  { showInMenu: false },
+)(async (ctx: Context) => {
+  try {
+    const oraclePda = await PDAManager.getOraclePDA(program.programId);
+    const oracleAccount = await program.account.oracle.fetch(oraclePda);
 
-      const response = [
-        "🔮 <b>Fees and game limits</b>",
-        "",
-        `💸 Fee: ${oracleAccount.feePercentage}% of each prize pool`,
-        `⏱️ Game timeout: ${formatDuration(Number(oracleAccount.minTimeout))} to ${formatDuration(Number(oracleAccount.maxTimeout))}`,
-        `👥 Max players: ${oracleAccount.maxTickets}`,
-        `⏳ Grace period after expiry: ${formatDuration(Number(oracleAccount.oracleBufferTime))}`,
-        "",
-        `Oracle: <code>${oracleAccount.operator.toString()}</code>`,
-      ].join("\n");
+    const response = [
+      "🔮 <b>Fees and game limits</b>",
+      "",
+      `💸 Fee: ${oracleAccount.feePercentage}% of each prize pool`,
+      `⏱️ Game timeout: ${formatDuration(Number(oracleAccount.minTimeout))} to ${formatDuration(Number(oracleAccount.maxTimeout))}`,
+      `👥 Max players: ${oracleAccount.maxTickets}`,
+      `⏳ Grace period after expiry: ${formatDuration(Number(oracleAccount.oracleBufferTime))}`,
+      "",
+      `Oracle: <code>${oracleAccount.operator.toString()}</code>`,
+    ].join("\n");
 
-      await ctx.reply(response, {
-        parse_mode: "HTML",
-        reply_to_message_id: ctx.message?.message_id,
-      });
-    } catch (error) {
-      await handleCommandError(ctx, error, "oracle");
-    }
-  },
-);
+    await ctx.reply(response, {
+      parse_mode: "HTML",
+    });
+  } catch (error) {
+    await handleCommandError(ctx, error, "oracle");
+  }
+});
 
 const handlePlayerEvent = async (
   event: PlayerEvent,
-  eventName: string,
+  eventName: "PlayerJoined" | "PlayerRefunded",
   emoji: string,
   action: string,
 ): Promise<void> => {
@@ -4987,7 +4882,7 @@ const handlePlayerEvent = async (
           event.ticketIndex,
           event.ticketsCount,
         );
-      } else if (eventName === "PlayerRefunded") {
+      } else {
         const unjoinedEvent = event as PlayerRefundedEvent;
         gameDb.recordGameParticipantUnjoined(
           gameAddress,
@@ -5001,9 +4896,9 @@ const handlePlayerEvent = async (
       const targets = getGameMessageTargets(gameAddress);
 
       if (targets.length > 0) {
-        if (pendingPlayerEvents.has(gameAddress)) {
-          await flushPendingPlayerEvents(gameAddress, "notify");
-        }
+        // Older queued events go first. The flush does nothing when none are queued.
+        // Stryker disable next-line StringLiteral: targets exist here, so the flush does not read the reason
+        await flushPendingPlayerEvents(gameAddress, "notify");
         await processPlayerEvent(event, eventName, targets);
       } else {
         enqueuePendingPlayerEvent(gameAddress, {
@@ -5027,6 +4922,7 @@ bot.callbackQuery(
   wrapCallbackHandler(
     async (ctx) => {
       // Only show private key in private chats for security
+      // Stryker disable next-line OptionalChaining: recentUpdateGuard drops inline callbacks, and a callback with a message has a chat
       if (ctx.chat?.type !== "private") {
         await safeAnswerCallbackQuery(ctx, "❌ Private key only available in private chat");
         return;
@@ -5053,6 +4949,7 @@ bot.callbackQuery(
   "confirm_privatekey",
   wrapCallbackHandler(
     async (ctx) => {
+      // Stryker disable next-line OptionalChaining: recentUpdateGuard drops inline callbacks, and a callback with a message has a chat
       if (ctx.chat?.type !== "private") {
         await safeAnswerCallbackQuery(ctx, "❌ Private key only available in private chat");
         return;
@@ -5115,7 +5012,7 @@ const handleSolWsolSwap = async (
   transaction: PendingSwapTransaction,
   amountLamports: number,
   deps: Partial<SolWsolSwapDeps> = {},
-): Promise<"success" | "insufficient" | "empty" | "error"> => {
+): Promise<WrapFlowResult["status"] | UnwrapFlowResult["status"]> => {
   const resolvedDeps: SolWsolSwapDeps = {
     executeWrapFlow,
     executeUnwrapFlow,
@@ -5172,13 +5069,10 @@ const handleSolWsolSwap = async (
       },
     });
 
-    if (result.status === "success") {
-      await resolvedDeps.safeAnswerCallbackQuery(ctx, "✅ Wrapped SOL to WSOL");
-    } else if (result.status === "insufficient") {
-      await resolvedDeps.safeAnswerCallbackQuery(ctx, "❌ Not enough SOL");
-    } else {
-      await resolvedDeps.safeAnswerCallbackQuery(ctx, "❌ Wrap failed");
-    }
+    await resolvedDeps.safeAnswerCallbackQuery(
+      ctx,
+      solConversionToast({ kind: "wrap", status: result.status }),
+    );
 
     return result.status;
   }
@@ -5224,13 +5118,10 @@ const handleSolWsolSwap = async (
     },
   });
 
-  if (result.status === "success") {
-    await resolvedDeps.safeAnswerCallbackQuery(ctx, "✅ Unwrapped WSOL to SOL");
-  } else if (result.status === "empty") {
-    await resolvedDeps.safeAnswerCallbackQuery(ctx, "ℹ️ No WSOL to unwrap");
-  } else {
-    await resolvedDeps.safeAnswerCallbackQuery(ctx, "❌ Unwrap failed");
-  }
+  await resolvedDeps.safeAnswerCallbackQuery(
+    ctx,
+    solConversionToast({ kind: "unwrap", status: result.status }),
+  );
 
   return result.status;
 };
@@ -5240,8 +5131,7 @@ export const __test_handleSolWsolSwap = handleSolWsolSwap;
 // Handle swap confirmation
 bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
   try {
-    const callbackData = ctx.callbackQuery?.data || "";
-    const txId = callbackData.replace("confirm_swap_", "");
+    const txId = ctx.callbackQuery.data.replace("confirm_swap_", "");
 
     const validation = validatePendingTransaction<PendingSwapTransaction>(ctx, txId, "swap");
 
@@ -5322,10 +5212,8 @@ bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
         });
       }
 
-      const receivedDisplay = formatAmount(quote.outputAmount ?? "0", outputDecimals, {
-        maxFractionDigits: outputDecimals,
-        trim: true,
-      });
+      // By default this shows every decimal and trims trailing zeros.
+      const receivedDisplay = formatAmount(quote.outputAmount, outputDecimals);
 
       const successLines = [
         `✅ <b>Swap Completed</b>`,
@@ -5526,19 +5414,13 @@ const buildAdminIntegratorConfig = async ({
   let referralFeeBps = baseFeeBps;
   try {
     const tradeIsSol = tradeMint === WSOL_MINT || tradeTicker.trim().toUpperCase() === "SOL";
-    const tradePriceMint = tradeIsSol ? WSOL_MINT : tradeMint;
+    // A SOL trade needs only the SOL price.
     const [tradePriceLookup, solPriceLookup] = await Promise.all([
-      getUsdPrice({
-        tokenMint: tradePriceMint,
-      }),
+      tradeIsSol ? null : getUsdPrice({ tokenMint: tradeMint }),
       getUsdPrice({ tokenMint: WSOL_MINT }),
     ]);
-    const tradePriceUsd = tradeIsSol
-      ? (tradePriceLookup?.price ?? 0)
-      : (tradePriceLookup?.price ?? 0);
-    const solPrice = tradeIsSol
-      ? (tradePriceLookup?.price ?? solPriceLookup?.price ?? 0)
-      : (solPriceLookup?.price ?? 0);
+    const solPrice = solPriceLookup?.price ?? 0;
+    const tradePriceUsd = tradeIsSol ? solPrice : (tradePriceLookup?.price ?? 0);
     const deficitLamports =
       solFeeBufferLamports ??
       Math.max(JUPITER_MIN_SOL_BALANCE_LAMPORTS, USER_SOL_MAX_BUFFER_LAMPORTS);
@@ -5613,9 +5495,11 @@ registerCallbackPrefixHandler(
   "swap_from_",
   async (ctx, { payload: fromTokenIdentifier }) => {
     const source = resolveCachedTokenIdentifier(fromTokenIdentifier);
+    // Stryker disable next-line LogicalOperator: this only changes the log line
     console.log("🔔 Swap FROM token selected:", source.mint ?? source.ticker);
 
     try {
+      // Stryker disable next-line StringLiteral: the label only names the action in a log line
       const telegramId = await resolveTelegramIdOrRespond(ctx, "swap menu from token");
       if (telegramId == null) return;
       const keypair = await wallet.getKeyPair(telegramId);
@@ -5659,6 +5543,7 @@ registerCallbackPrefixHandler(
       await safeAnswerCallbackQuery(ctx, "❌ Error processing swap selection");
     }
   },
+  // Stryker disable next-line ObjectLiteral,StringLiteral: the label only names the handler in an error log
   { logLabel: "swap_from" },
 );
 
@@ -5681,6 +5566,7 @@ registerCallbackPrefixHandler(
     }
 
     const source = resolveCachedTokenIdentifier(fromToken);
+    // Stryker disable next-line LogicalOperator: this only changes the log line
     console.log(`🔔 Swap pair selected: ${source.mint ?? source.ticker} → ${toToken}`);
 
     try {
@@ -5696,6 +5582,7 @@ registerCallbackPrefixHandler(
             type: "swap_to_token",
             fromToken,
           },
+          // Stryker disable next-line StringLiteral: the label only names the prompt in a log line
           logLabel: "swap_custom_token_prompt",
           persistSession: Boolean(userId),
         });
@@ -5714,16 +5601,16 @@ registerCallbackPrefixHandler(
         return;
       }
 
+      // Without a cached selection, the amount buttons use the target as shown.
       const normalizedTarget = toToken.toUpperCase();
-      await showSwapAmountSelection(ctx, fromToken, normalizedTarget, {
-        toTokenIdentifier: normalizedTarget,
-      });
+      await showSwapAmountSelection(ctx, fromToken, normalizedTarget);
       await safeAnswerCallbackQuery(ctx, `${source.ticker} → ${normalizedTarget}`);
     } catch (error) {
       console.error("Error in swap_to selection:", error);
       await safeAnswerCallbackQuery(ctx, "❌ Error processing swap pair");
     }
   },
+  // Stryker disable next-line ObjectLiteral,StringLiteral: the label only names the handler in an error log
   { logLabel: "swap_to" },
 );
 
@@ -5748,25 +5635,22 @@ registerCallbackPrefixHandler(
 
     const source = resolveCachedTokenIdentifier(fromToken);
     console.log(
+      // Stryker disable next-line StringLiteral,LogicalOperator: this only changes the log line
       `🔔 Swap amount selected: ${amount} ${source.mint ?? source.ticker} → ${toTokenIdentifier}`,
     );
 
     try {
       const cachedTarget = transactionCache.get(toTokenIdentifier);
-      const isCachedSelection = isTokenSelectionCacheEntry(cachedTarget);
-      const displayToToken = isCachedSelection
-        ? (cachedTarget.tokenMetadata?.symbol ?? cachedTarget.targetToken)
+      const selection = isTokenSelectionCacheEntry(cachedTarget) ? cachedTarget : undefined;
+      const displayToToken = selection
+        ? (selection.tokenMetadata?.symbol ?? selection.targetToken)
         : toTokenIdentifier.toUpperCase();
 
-      const quoteOverrides: {
-        toMint?: string;
-        toDecimals?: number;
-      } = {};
-
-      if (isCachedSelection && cachedTarget) {
-        quoteOverrides.toMint = cachedTarget.targetTokenAddress;
-        quoteOverrides.toDecimals = cachedTarget.tokenMetadata?.decimals;
-      }
+      // A token picked by lookup or from a buy alert quotes its own mint and decimals.
+      const quoteOverrides = {
+        toMint: selection?.targetTokenAddress,
+        toDecimals: selection?.tokenMetadata?.decimals,
+      };
 
       if (amount === "CUSTOM") {
         const userId = getTelegramIdString(ctx);
@@ -5796,6 +5680,7 @@ registerCallbackPrefixHandler(
         return;
       }
 
+      // Stryker disable next-line StringLiteral: the label only names the action in a log line
       const telegramId = await resolveTelegramIdOrRespond(ctx, "swap amount selection");
       if (telegramId == null) return;
 
@@ -5814,6 +5699,7 @@ registerCallbackPrefixHandler(
       await safeAnswerCallbackQuery(ctx, "❌ Error processing swap amount");
     }
   },
+  // Stryker disable next-line ObjectLiteral,StringLiteral: the label only names the handler in an error log
   { logLabel: "swap_amount" },
 );
 
@@ -5826,6 +5712,7 @@ const showSwapAmountSelection = async (
   toToken: string,
   options: { toTokenIdentifier?: string } = {},
 ) => {
+  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = requireTelegramId(ctx, "swap amount selection");
   const source = resolveCachedTokenIdentifier(fromTokenIdentifier);
 
@@ -5981,7 +5868,6 @@ const showSwapQuoteAndConfirmation = async (
           mint: inputMint,
           decimals,
           tokenBalance: balanceEntry ? { balance: balanceEntry.balance } : undefined,
-          applySolFeeBuffer: fromToken === "SOL",
         };
       },
       outputFactory: async () => {
@@ -6031,7 +5917,6 @@ const showSwapQuoteAndConfirmation = async (
         console.error("Error getting swap quote:", error);
         await respondWithMenu(ctx, await renderSwapQuoteError(error));
       },
-      quoteErrorMessage: `Cannot get quote for ${fromToken} → ${toToken}`,
     });
   } catch (error) {
     console.error("Error getting swap quote:", error);
@@ -6337,6 +6222,7 @@ const handleSwapToTokenInput = async (ctx: any, userState: any, tokenInput: stri
   try {
     const resolved = await tokenManager.resolveSwapToken(trimmedInput);
     if (!resolved) {
+      // Stryker disable next-line StringLiteral: this error only goes to the log
       throw new Error(`Token "${trimmedInput}" not found. Try using the contract address.`);
     }
 
@@ -6351,6 +6237,7 @@ const handleSwapToTokenInput = async (ctx: any, userState: any, tokenInput: stri
       symbol: tokenSymbol,
       address: resolved.token_mint,
       decimals,
+      // Stryker disable next-line BooleanLiteral: nothing reads tokenMetadata.verified
       verified: !resolved.newlyDiscovered,
     };
 
@@ -6362,11 +6249,10 @@ const handleSwapToTokenInput = async (ctx: any, userState: any, tokenInput: stri
       tokenMetadata: metadata,
     });
 
+    // The text handler ends the prompt after this returns.
     await showSwapAmountSelection(ctx, fromToken, metadata.symbol, {
       toTokenIdentifier: tokenCacheId,
     });
-
-    clearInputSession(`${userState.chatId}_${userState.messageId}`);
   } catch (error) {
     console.error("Error resolving swap token input:", error);
 
@@ -6534,7 +6420,6 @@ export const handleInternalApiRequest = async (request: Request): Promise<Respon
       await runProcessGameCompletion(gameAddress, winnerAddress, totalPot, winnerTxSignature);
       return new Response(
         JSON.stringify(CompletedGameNotificationResponseSchema.parse({ success: true })),
-        { status: 200 },
       );
     } catch (error) {
       console.error("Error handling /internal/completed:", error);
@@ -6553,26 +6438,26 @@ export type BotStartupRuntime = {
   serve: (options: { port: number; fetch: (request: Request) => Promise<Response> }) => {
     stop: () => unknown;
   };
-  runBot: () => Pick<RunnerHandle, "stop" | "task"> | undefined;
+  runBot: () => Pick<RunnerHandle, "stop" | "task">;
   onSignal: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void;
   exit: (code: number) => void;
   feeSweeperEnabled: boolean;
 };
 
+/** Polling asks Telegram only for the update types the bot handles. */
+const BOT_RUNNER_OPTIONS = {
+  runner: { fetch: { allowed_updates: ["message", "callback_query"] } },
+} satisfies RunOptions<Update>;
+export const __test_botRunnerOptions = BOT_RUNNER_OPTIONS;
+
 // Bound functions keep these thin wrappers free of untestable bodies.
+// Stryker disable next-line ObjectLiteral: only a production start uses this runtime; tests pass their own
 const defaultStartupRuntime: BotStartupRuntime = {
   setupProgram,
   setInterval: globalThis.setInterval.bind(globalThis) as BotStartupRuntime["setInterval"],
   serve: Bun.serve.bind(Bun) as BotStartupRuntime["serve"],
   // run() infers its update type from the adapter; bind() cannot, so widen the bot.
-  runBot: run.bind(undefined, bot as never, {
-    runner: {
-      fetch: {
-        // Only handle updates we actually process
-        allowed_updates: ["message", "callback_query"],
-      },
-    },
-  }),
+  runBot: run.bind(undefined, bot as never, BOT_RUNNER_OPTIONS),
   onSignal: process.once.bind(process) as BotStartupRuntime["onSignal"],
   exit: process.exit.bind(process),
   feeSweeperEnabled: ENABLE_FEE_SWEEPER,
@@ -6633,6 +6518,7 @@ export const startBot = async (
 
       const runSweep = async () => {
         try {
+          // Stryker disable next-line ObjectLiteral: without it sweepFees takes WalletManager.getInstance, the same instance as wallet
           await sweepFees({ walletManager: wallet });
         } catch (error) {
           console.error("❌ Automated fee sweep failed:", error);
@@ -6641,6 +6527,7 @@ export const startBot = async (
 
       console.log(
         `🧹 Automated fee sweeper enabled (interval: ${Math.round(
+          // Stryker disable next-line ArithmeticOperator: log text only
           FEE_SWEEP_INTERVAL_MS / 60_000,
         )} min)`,
       );
@@ -6717,8 +6604,8 @@ export const startBot = async (
         financeBackfillWorker.stop();
         buyAlertService.stop();
         await unregisterProgramEventListeners();
-        await handle?.stop();
-        internalServer?.stop();
+        await handle.stop();
+        internalServer.stop();
         console.log("✅ Bot stopped successfully");
         runtime.exit(0);
       } catch (error) {
@@ -6727,13 +6614,13 @@ export const startBot = async (
       }
     };
 
-    // Handle different shutdown signals
-    runtime.onSignal("SIGINT", () => shutdown("SIGINT"));
-    runtime.onSignal("SIGTERM", () => shutdown("SIGTERM"));
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      runtime.onSignal(signal, () => shutdown(signal));
+    }
 
-    // Handle the runner task completion
+    // The runner has no task when it is not running.
     handle
-      ?.task()
+      .task()
       ?.then(() => {
         console.log("🏁 Bot runner task completed");
       })

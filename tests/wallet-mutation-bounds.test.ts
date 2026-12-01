@@ -328,7 +328,7 @@ test("leaves the confirmation count out of the log when the status has none", as
   }
 });
 
-test("rethrows a status lookup that rejects without an error object", async () => {
+test("a status lookup that rejects without an error object ends as an unknown outcome", async () => {
   const wallet = walletWith({
     getSignatureStatuses: async () => {
       throw null;
@@ -337,9 +337,12 @@ test("rethrows a status lookup that rejects without an error object", async () =
   const clock = useWalletConfirmationClock(wallet);
   const error = spyOn(console, "error").mockImplementation(() => {});
   try {
-    await expect(
-      withinTestDeadline(wallet.confirmTransaction(signature), "null status error"),
-    ).rejects.toBeNull();
+    const failure = await withinTestDeadline(
+      wallet.confirmTransaction(signature),
+      "null status error",
+    ).catch((thrown: unknown) => thrown);
+    expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+    expect(failure).toMatchObject({ message: "null", cause: null, signature });
   } finally {
     error.mockRestore();
     clock.restore();

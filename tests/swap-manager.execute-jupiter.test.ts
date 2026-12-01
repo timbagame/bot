@@ -590,7 +590,8 @@ describe("SwapManager.executeJupiterSwap", () => {
     Object.assign(connection, {
       getBalance: async (address: PublicKey) => (address.equals(user.publicKey) ? 0 : 10_000_000),
       simulateTransaction: async () => ({
-        value: { err: "SimulationFailed", unitsConsumed: null },
+        // The Kit-backed RPC client returns instruction indexes and codes as BigInt.
+        value: { err: { InstructionError: [2n, { Custom: 6001n }] }, unitsConsumed: null },
       }),
     });
 
@@ -654,6 +655,7 @@ describe("SwapManager.executeJupiterSwap", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toMatch(/simulation failed/i);
+      expect((error as Error).message).toContain('{"InstructionError":[2,{"Custom":6001}]}');
     }
   });
 
@@ -819,7 +821,9 @@ describe("SwapManager.executeJupiterSwap", () => {
       simulateTransaction: async () => ({ value: { err: null, unitsConsumed: 200_000 } }),
       getFeeForMessage: async () => ({ value: 5_000 }),
       sendTransaction: async () => "SIG_ERR",
-      confirmTransaction: async () => ({ value: { err: "InsufficientFundsForRent" } }),
+      confirmTransaction: async () => ({
+        value: { err: { InstructionError: [1n, "InsufficientFundsForRent"] } },
+      }),
     });
 
     Reflect.get(sm, "jupiterClient").getSwapTransaction = async () => ({
@@ -884,6 +888,9 @@ describe("SwapManager.executeJupiterSwap", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toMatch(/confirmed with error/i);
+      expect((error as Error).message).toContain(
+        '{"InstructionError":[1,"InsufficientFundsForRent"]}',
+      );
     }
   });
 

@@ -3,6 +3,7 @@ import type { SwapQuote } from "../../utils/swap-manager";
 import type { buildTransactionLinkMessage } from "../../utils/network-detector";
 import type { getPendingTransaction } from "../../utils/user-state";
 import { INPUT_TIMEOUT_MS } from "../../utils/constants";
+import { TransactionOutcomeUnknownError } from "../../utils/errors/transaction-outcome";
 
 export type SolConversionValidationResult =
   | { status: "ok"; formattedAmount?: string }
@@ -13,6 +14,7 @@ export type SolConversionFlowOutcome =
   | { status: "success"; signature: string; formattedAmount: string }
   | { status: "insufficient"; formattedAmount: string }
   | { status: "empty"; formattedAmount?: string }
+  | { status: "unknown" }
   | { status: "error" };
 
 export interface SolConversionFlowConfig {
@@ -36,7 +38,7 @@ export interface SolConversionFlowConfig {
 }
 
 export type WrapFlowResult = {
-  status: "success" | "insufficient" | "error";
+  status: "success" | "insufficient" | "unknown" | "error";
   signature?: string;
 };
 
@@ -52,7 +54,7 @@ export type WrapFlowHandlers = {
 };
 
 export type UnwrapFlowResult = {
-  status: "success" | "empty" | "error";
+  status: "success" | "empty" | "unknown" | "error";
   signature?: string;
   formattedAmount?: string;
 };
@@ -68,6 +70,36 @@ export type UnwrapFlowHandlers = {
     solscanUrl?: string | null;
   }) => Promise<void>;
   onError?: (error: unknown) => Promise<void>;
+};
+
+const SOL_CONVERSION_TOASTS = {
+  wrap: {
+    success: "✅ Wrapped SOL to WSOL",
+    insufficient: "❌ Not enough SOL",
+    unknown: "⏳ Wrap still confirming. It may still go through.",
+    error: "❌ Wrap failed",
+  },
+  unwrap: {
+    success: "✅ Unwrapped WSOL to SOL",
+    empty: "ℹ️ No WSOL to unwrap",
+    unknown: "⏳ Unwrap still confirming. It may still go through.",
+    error: "❌ Unwrap failed",
+  },
+} as const;
+
+/** The callback toast for a finished wrap or unwrap, shared by every wrap and unwrap button. */
+export const solConversionToast = (
+  conversion:
+    | { kind: "wrap"; status: WrapFlowResult["status"] }
+    | { kind: "unwrap"; status: UnwrapFlowResult["status"] },
+): string => {
+  // A switch with no default: an unknown kind gives no toast text, so a test sees it.
+  switch (conversion.kind) {
+    case "wrap":
+      return SOL_CONVERSION_TOASTS.wrap[conversion.status];
+    case "unwrap":
+      return SOL_CONVERSION_TOASTS.unwrap[conversion.status];
+  }
 };
 
 export type PendingTransactionValidationResult<T> =
@@ -181,7 +213,9 @@ export const createSolConversionUtilities = ({
 
       if (onError) {
         await onError(error, formattedAmountForError ?? validation.formattedAmount);
-        return { status: "error" };
+        return error instanceof TransactionOutcomeUnknownError
+          ? { status: "unknown" }
+          : { status: "error" };
       }
 
       throw error;
@@ -230,8 +264,8 @@ export const createSolConversionUtilities = ({
       return { status: "success", signature: result.signature };
     }
 
-    if (result.status === "insufficient") {
-      return { status: "insufficient" };
+    if (result.status === "insufficient" || result.status === "unknown") {
+      return { status: result.status };
     }
 
     return { status: "error" };
@@ -287,6 +321,10 @@ export const createSolConversionUtilities = ({
 
     if (result.status === "empty") {
       return { status: "empty", formattedAmount: result.formattedAmount };
+    }
+
+    if (result.status === "unknown") {
+      return { status: "unknown" };
     }
 
     return { status: "error" };

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { fake } from "./helpers/fakes";
+import type { Context } from "grammy";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,9 +9,11 @@ import { Keypair } from "#solana";
 import {
   bot,
   botModule,
+  callsTo,
   lastCall,
   lastText,
   messageCalls,
+  messageIdOf,
   messageText,
   resetCalls,
   restoreStubs,
@@ -21,6 +25,7 @@ import {
 } from "./helpers/bot-harness";
 import { buyAlertStartPayload } from "../src/services/buy-alerts/keyboard";
 import { WSOL_MINT } from "../src/utils/constants";
+import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
 
 useBotHarness();
 
@@ -90,6 +95,12 @@ describe("/withdraw", () => {
     expect(lastText()).toBe("Invalid wallet address. Please provide a valid Solana address.");
   });
 
+  test("/wh is a short name for /withdraw", async () => {
+    await sendText("/wh", { userId: USER });
+
+    expect(lastText()).toContain("Usage: /withdraw &lt;address&gt; &lt;amount&gt;");
+  });
+
   test("all/max only works for SOL", async () => {
     await withdraw(`${recipient} all BONK`);
     expect(lastText()).toContain("`all` is only supported for SOL");
@@ -150,20 +161,70 @@ describe("/withdraw", () => {
     expect(lastText()).toContain("✅ Withdrawal of 2 SOL sent");
   });
 
-  test("mainnet withdrawals link to the transaction on Solscan", async () => {
+  const onMainnet = async (run: () => Promise<unknown>) => {
     const original = process.env["RPC_URL"];
     process.env["RPC_URL"] = "https://api.mainnet-beta.solana.com";
-    stub(wallet, "transferSol", async () => "mainnet-sig");
     try {
-      await withdraw(`${recipient} 2 SOL`);
+      await run();
     } finally {
       if (original === undefined) Reflect.deleteProperty(process.env, "RPC_URL");
       else process.env["RPC_URL"] = original;
     }
+  };
+  const confirmation = (text: string, linked: boolean) => {
+    const progress = callsTo("sendMessage").at(0);
+    return {
+      chat_id: USER,
+      message_id: messageIdOf(progress),
+      text,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: linked },
+    };
+  };
 
-    expect(lastText()).toContain("✅ Withdrawal of 2 SOL sent");
-    expect(lastText()).toContain("🔗 View transaction");
-    expect(lastText()).toContain("mainnet-sig");
+  test("mainnet withdrawals link to the transaction on Solscan", async () => {
+    // The signature is trimmed before it goes into the link.
+    stub(wallet, "transferSol", async () => " mainnet-sig\n");
+
+    await onMainnet(() => withdraw(`${recipient} 2 SOL`));
+
+    expect(lastCall("editMessageText")?.payload).toEqual(
+      confirmation(
+        '✅ Withdrawal of 2 SOL sent\n\n<a href="https://solscan.io/tx/mainnet-sig">🔗 View transaction</a>',
+        true,
+      ),
+    );
+  });
+
+  test("a withdrawal on a network Solscan cannot show is confirmed without a link", async () => {
+    stub(wallet, "transferSol", async () => "local-sig");
+
+    const command = await withdraw(`${recipient} 2 SOL`);
+
+    expect(callsTo("sendMessage").at(0)?.payload).toMatchObject({
+      text: "⏳ Withdrawal of 2 SOL…",
+      reply_to_message_id: command,
+    });
+    expect(lastCall("editMessageText")?.payload).toEqual(
+      confirmation("✅ Withdrawal of 2 SOL sent", false),
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("a full withdrawal on mainnet shows its own message and the link", async () => {
+    stub(wallet, "withdrawAllSol", async () => ({
+      signature: " all-sig ",
+      totalLamportsSent: 4 * LAMPORTS,
+    }));
+
+    await onMainnet(() => withdraw(`${recipient} all`));
+
+    expect(lastCall("editMessageText")?.payload).toEqual(
+      confirmation(
+        '✅ <b>Withdrawal sent</b>\n\n4 SOL is on its way.\n\n<a href="https://solscan.io/tx/all-sig">🔗 View transaction</a>',
+        true,
+      ),
+    );
   });
 
   test("sends token amounts and reports shortfalls by ticker", async () => {
@@ -187,6 +248,42 @@ describe("/withdraw", () => {
     stub(wallet, "getTokenBalance", async () => 1);
     await withdraw(`${recipient} 50 BONK`);
     expect(lastText()).toBe("❌ Not enough BONK. Deposit more with /deposit or lower the amount.");
+  });
+
+  test("a user without a Telegram id only gets the identity error", async () => {
+    const transferSol = mock(async () => "sol-sig");
+    stub(wallet, "transferSol", transferSol);
+
+    await sendText(`/withdraw ${recipient} 2`, { userId: 0 });
+
+    expect(texts()).toEqual([MISSING_TELEGRAM_ID_MESSAGE]);
+    expect(parseAmount).not.toHaveBeenCalled();
+    expect(transferSol).not.toHaveBeenCalled();
+  });
+
+  test("line breaks before the amount and the token are ignored", async () => {
+    const withdrawAll = mock(async () => ({ signature: "all-sig", totalLamportsSent: LAMPORTS }));
+    stub(wallet, "withdrawAllSol", withdrawAll);
+
+    await withdraw(`${recipient} \nall \nsol`);
+
+    expect(withdrawAll).toHaveBeenCalledTimes(1);
+  });
+
+  test("a wallet that cannot be read is reported", async () => {
+    stub(wallet, "getKeyPair", async () => {
+      throw new Error("rpc down");
+    });
+    const transferSol = mock(async () => "sol-sig");
+    stub(wallet, "transferSol", transferSol);
+
+    await withdraw(`${recipient} 2`);
+
+    expect(texts()).toHaveLength(1);
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Error in withdraw command:",
+    ]);
+    expect(transferSol).not.toHaveBeenCalled();
   });
 
   test("a failed transfer is reported", async () => {
@@ -295,6 +392,25 @@ describe("/start buy-alert deep links", () => {
     expect(lastText()).toContain("<b>To:</b> BONK");
   });
 
+  test("in a group chat the link only opens the wallet", async () => {
+    stub(wallet, "getAllWalletTokenBalances", async () => []);
+
+    await sendText("/start", { userId: USER, chatId: -USER });
+    const walletScreen = texts();
+    expect(walletScreen.length).toBeGreaterThan(0);
+    resetCalls();
+
+    await sendText(
+      `/start ${buyAlertStartPayload("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263")}`,
+      {
+        userId: USER,
+        chatId: -USER,
+      },
+    );
+
+    expect(texts()).toEqual(walletScreen);
+  });
+
   test("explains when the token cannot be bought", async () => {
     await sendText(`/start ${buyAlertStartPayload(WSOL_MINT)}`, { userId: USER });
     expect(lastText()).toBe("This token isn't available to buy here.");
@@ -343,20 +459,23 @@ describe("EVM integration hooks", () => {
   });
 
   test("dispatches game commands back to the Solana handlers", async () => {
-    const coinflip = { message: { text: "/coinflip@bot 5" } } as any;
-    const giveaway = { message: { text: "/ga 5" } } as any;
     const handled: string[] = [];
     const game = await import("../src/handlers/game");
-    const spy = spyOn(game, "handleCoinflipCommand").mockImplementation((async () => {
-      handled.push("coinflip");
-    }) as any);
+    const spy = spyOn(game, "handleCoinflipCommand").mockImplementation(async (ctx) => {
+      handled.push(String(ctx.message?.text));
+    });
     try {
-      await botModule.__test_dispatchSolanaGameCommand(coinflip);
+      for (const text of ["/coinflip@bot 5", "/cf 5", "/CF"]) {
+        await botModule.__test_dispatchSolanaGameCommand(fake<Context>({ message: { text } }));
+      }
+      // Other game commands go to the giveaway handler, not to the coinflip one.
+      await botModule
+        .__test_dispatchSolanaGameCommand(fake<Context>({ message: { text: "/ga 5" } }))
+        .catch(() => {});
     } finally {
       spy.mockRestore();
     }
-    expect(handled).toEqual(["coinflip"]);
-    await botModule.__test_dispatchSolanaGameCommand(giveaway).catch(() => {});
+    expect(handled).toEqual(["/coinflip@bot 5", "/cf 5", "/CF"]);
   });
 
   test("the EVM runtime is only created when configured", () => {

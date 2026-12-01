@@ -192,6 +192,24 @@ describe("Bot Main Entry Point Tests", () => {
         typeof expected === "string" ? expected : [...expected],
       );
     });
+
+    test("an update without a Telegram user id has no queue, even for a game button", () => {
+      const context = new Context(
+        {
+          update_id: 11,
+          callback_query: {
+            id: "test-callback",
+            chat_instance: "test-chat",
+            from: { id: 0, is_bot: false, first_name: "Player" },
+            data: "join_GameAddress",
+          },
+        },
+        botModule.bot.api,
+        botModule.bot.botInfo,
+      );
+
+      expect(botModule.__test_getSequentializationKey(context)).toBeUndefined();
+    });
   });
 
   describe("Global State Management", () => {

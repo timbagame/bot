@@ -20,3 +20,10 @@ export const mapWithConcurrency = async <TItem, TResult>(
   await Promise.all(workers);
   return results;
 };
+
+/** Yields consecutive batches of `size` items. The last batch can be smaller. */
+export function* inBatches<T>(items: readonly T[], size: number): Generator<T[]> {
+  for (const offset of items.keys()) {
+    if (offset % size === 0) yield items.slice(offset, offset + size);
+  }
+}

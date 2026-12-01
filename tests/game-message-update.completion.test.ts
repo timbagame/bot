@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Keypair, PublicKey } from "#solana";
 import BN from "bn.js";
+import type { GameData } from "../src/types";
+import type { GameManager } from "../src/utils/game";
+import type { GameDatabase } from "../src/utils/game-database";
+import { fake } from "./helpers/fakes";
 
 process.env.TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN ?? "TEST_TELEGRAM_TOKEN";
 process.env.MNEMONIC =
@@ -9,6 +13,8 @@ process.env.MNEMONIC =
 process.env.SOLANA_NETWORK = process.env.SOLANA_NETWORK ?? "http://localhost:8899";
 
 const botModulePromise = import("../src/bot");
+
+type PlayerEvent = Parameters<Awaited<typeof botModulePromise>["__test_processPlayerEvent"]>[0];
 
 describe("Game message updates during completion", () => {
   let botModule: Awaited<typeof botModulePromise>;
@@ -36,13 +42,16 @@ describe("Game message updates during completion", () => {
     module.wallet.getBlockchainTime = originalGetBlockchainTime;
     module.__test_resetGameMessageUpdateDebounceMs?.();
     module.__test_resetGameDatabase?.();
+    module.__test_resetProcessGameCompletionHandler();
+    module.__test_resetCompletionJobs();
   });
 
-  test("queued active updates cannot override completed message", async () => {
+  /** A game with one join update queued, which a completion must cancel. */
+  const setupJoinedGame = async () => {
     const gameAddress = (await Keypair.generate()).publicKey.toBase58();
     const winnerAddress = (await Keypair.generate()).publicKey.toBase58();
     const target = { chatId: 707, messageId: 808 };
-    const gameRecord = {
+    const gameRecord: Partial<GameData> = {
       game_address: gameAddress,
       chat_id: target.chatId,
       message_id: target.messageId,
@@ -50,24 +59,29 @@ describe("Game message updates during completion", () => {
       amount: 42_000,
       token_ticker: "WIN",
       token_mint: (await Keypair.generate()).publicKey.toBase58(),
-    } as any;
+    };
 
-    const gameDbStub = {
-      getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
-      getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
-      getGameMessages: () => [{ chatId: target.chatId, messageId: target.messageId }],
-      getGame: () => gameRecord,
-      completeGame: (_address: string, winner: string, completedAt?: number, totalPot?: number) => {
-        gameRecord.status = "completed";
-        gameRecord.winner_address = winner;
-        gameRecord.completed_at = completedAt;
-        if (typeof totalPot === "number") {
-          gameRecord.total_amount = totalPot;
-        }
-      },
-    } as any;
-
-    botModule.__test_setGameDatabase(gameDbStub);
+    botModule.__test_setGameDatabase(
+      fake<GameDatabase>({
+        getGameLastSlotWithTimestamp: () => ({ lastSlot: null, timestamp: null }),
+        getCreatorInfo: () => ({ telegramId: null, publicKey: null }),
+        getGameMessages: () => [{ chatId: target.chatId, messageId: target.messageId }],
+        getGame: () => gameRecord,
+        completeGame: (
+          _address: string,
+          winner: string,
+          completedAt?: number,
+          totalPot?: number,
+        ) => {
+          gameRecord.status = "completed";
+          gameRecord.winner_address = winner;
+          gameRecord.completed_at = completedAt;
+          if (typeof totalPot === "number") {
+            gameRecord.total_amount = totalPot;
+          }
+        },
+      }),
+    );
     botModule.__test_setGameMessageUpdateDebounceMs(5);
 
     const messageUpdates: Array<{
@@ -76,60 +90,92 @@ describe("Game message updates during completion", () => {
       totalPot?: number;
     }> = [];
 
-    botModule.__test_setGameManager({
-      updateGameMessageFromData: async (
-        _ctx: any,
-        _game: string,
-        status: string,
-        winner?: string,
-        totalPot?: number,
-      ) => {
-        messageUpdates.push({ status, winner, totalPot });
-      },
-      getPlayerUsername: async () => "WinnerUser",
-      getPrizeDisplay: async (_game: string, amount: number) => ({
-        formattedAmount: `${amount}`,
-        tokenTicker: "WIN",
-        usdApproximation: "$100",
+    botModule.__test_setGameManager(
+      fake<GameManager>({
+        updateGameMessageFromData: async (
+          _ctx: unknown,
+          _game: string,
+          status: string,
+          winner?: string,
+          totalPot?: number,
+        ) => {
+          messageUpdates.push({ status, winner, totalPot });
+        },
+        getPlayerUsername: async () => "WinnerUser",
+        getPrizeDisplay: async (_game: string, amount: number) => ({
+          formattedAmount: `${amount}`,
+          tokenTicker: "WIN",
+          usdApproximation: "$100",
+        }),
+        getActiveGameMessages: () =>
+          new Map([[target.chatId, { chatId: target.chatId, messageId: target.messageId }]]),
       }),
-      getActiveGameMessages: () =>
-        new Map([[target.chatId, { chatId: target.chatId, messageId: target.messageId }]]),
-      getActiveGameMessage: () => ({
-        chatId: target.chatId,
-        messageId: target.messageId,
-      }),
-    } as any);
+    );
 
-    (botModule.wallet as any).getBlockchainTime = async () => 1_000;
+    botModule.wallet.getBlockchainTime = async () => 1_000;
 
-    const joinEvent = {
+    const joinEvent = fake<PlayerEvent>({
       gameKey: new PublicKey(gameAddress),
       player: (await Keypair.generate()).publicKey,
-      totalAmount: new BN(gameRecord.amount),
+      totalAmount: new BN(42_000),
       ticketsCount: 1,
       ticketIndex: 0,
       lastSlot: new BN(1),
       timestamp: new BN(Date.now()),
-    } as any;
+    });
+    const join = () => botModule.__test_processPlayerEvent(joinEvent, "PlayerJoined", [target]);
 
-    await botModule.__test_processPlayerEvent(joinEvent, "PlayerJoined", [target]);
+    return { gameAddress, winnerAddress, messageUpdates, join };
+  };
+
+  test("queued active updates cannot override completed message", async () => {
+    const game = await setupJoinedGame();
+
+    await game.join();
 
     await botModule.__test_processGameCompletion(
-      gameAddress,
-      winnerAddress,
-      gameRecord.amount,
+      game.gameAddress,
+      game.winnerAddress,
+      42_000,
       "WIN_SIGNATURE",
     );
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(messageUpdates.length).toBeGreaterThan(0);
-    expect(messageUpdates.every((update) => update.status === "Completed")).toBe(true);
-    expect(messageUpdates.at(-1)).toMatchObject({
-      status: "Completed",
-      winner: winnerAddress,
-      totalPot: gameRecord.amount,
-    });
+    // The completion cancels the queued join update, so the message is edited once.
+    expect(game.messageUpdates).toEqual([
+      { status: "Completed", winner: game.winnerAddress, totalPot: 42_000 },
+    ]);
+  });
+
+  test("a repeated completion cancels an update queued while the first one runs", async () => {
+    const game = await setupJoinedGame();
+    let finish = () => {};
+    botModule.__test_setProcessGameCompletionHandler(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+
+    const first = botModule.__test_runProcessGameCompletion(
+      game.gameAddress,
+      game.winnerAddress,
+      42_000,
+      "WIN_SIGNATURE",
+    );
+    await game.join();
+    expect(
+      await botModule.__test_runProcessGameCompletion(
+        game.gameAddress,
+        game.winnerAddress,
+        42_000,
+        "WIN_SIGNATURE",
+      ),
+    ).toBe(false);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(game.messageUpdates).toEqual([]);
+
+    finish();
+    expect(await first).toBe(true);
   });
 
   test("a later completion signature enriches an already-completed message", async () => {

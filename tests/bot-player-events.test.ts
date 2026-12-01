@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { fake } from "./helpers/fakes";
+import type { GameManager } from "../src/utils/game";
+import type { PlayerRefundedEvent } from "../src/types";
 import BN from "bn.js";
 import { Keypair } from "#solana";
 import { botModule, resetCalls, useBotHarness } from "./helpers/bot-harness";
@@ -33,13 +36,15 @@ beforeEach(() => {
   };
   botModule.__test_setGameDatabase(gameDb);
   originalManager = botModule.__test_getGameManager();
-  botModule.__test_setGameManager({
-    getActiveGameMessages: () => targets,
-    updateGameMessageFromData: async (_ctx: unknown, address: string) => {
-      updates.push(address);
-    },
-    getPlayerUsername: async () => "@player",
-  } as any);
+  botModule.__test_setGameManager(
+    fake<GameManager>({
+      getActiveGameMessages: () => targets,
+      updateGameMessageFromData: async (_ctx: unknown, address: string) => {
+        updates.push(address);
+      },
+      getPlayerUsername: async () => "@player",
+    }),
+  );
 });
 
 afterEach(() => {
@@ -52,7 +57,9 @@ afterEach(() => {
   errorSpy.mockRestore();
 });
 
-const event = async (overrides: Record<string, unknown> = {}) => ({
+const event = async (
+  overrides: Partial<PlayerRefundedEvent> = {},
+): Promise<PlayerRefundedEvent> => ({
   gameKey: (await Keypair.generate()).publicKey,
   player: (await Keypair.generate()).publicKey,
   totalAmount: new BN(1000),
@@ -68,7 +75,7 @@ describe("player program events", () => {
     const joined = await event();
     targets.set(-5, { chatId: -5, messageId: 9 });
 
-    await botModule.__test_handlePlayerJoinedProgramEvent(joined as any);
+    await botModule.__test_handlePlayerJoinedProgramEvent(joined);
 
     const address = joined.gameKey.toString();
     expect(gameDb.updateGameLastSlotWithTimestamp).toHaveBeenCalledWith(
@@ -90,7 +97,7 @@ describe("player program events", () => {
     const moved = (await Keypair.generate()).publicKey;
     const left = await event({ movedParticipant: moved });
 
-    await botModule.__test_handlePlayerRefundedProgramEvent(left as any);
+    await botModule.__test_handlePlayerRefundedProgramEvent(left);
 
     expect(gameDb.recordGameParticipantUnjoined).toHaveBeenCalledWith(
       left.gameKey.toString(),
@@ -101,16 +108,38 @@ describe("player program events", () => {
     );
   });
 
+  test("a leave without a moved participant records none", async () => {
+    const left = await event();
+
+    await botModule.__test_handlePlayerRefundedProgramEvent(left);
+
+    expect(gameDb.recordGameParticipantUnjoined).toHaveBeenCalledWith(
+      left.gameKey.toString(),
+      left.player.toString(),
+      1,
+      2,
+      undefined,
+    );
+    expect(gameDb.recordGameParticipantJoined).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
   test("events for games without a visible card are queued until one appears", async () => {
     const joined = await event();
     const address = joined.gameKey.toString();
+    const before = Date.now();
 
-    await botModule.__test_handlePlayerJoinedProgramEvent(joined as any);
-    expect(botModule.__test_getPendingPlayerEventsState(address)).toBeDefined();
+    await botModule.__test_handlePlayerJoinedProgramEvent(joined);
+    const queued = botModule.__test_getPendingPlayerEventsState(address);
+    expect(queued?.events).toEqual([
+      { event: joined, eventName: "PlayerJoined", receivedAt: expect.any(Number) },
+    ]);
+    expect(queued?.events[0]?.receivedAt).toBeGreaterThanOrEqual(before);
+    expect(queued?.events[0]?.receivedAt).toBeLessThanOrEqual(Date.now());
 
     targets.set(-5, { chatId: -5, messageId: 9 });
     await botModule.__test_handlePlayerJoinedProgramEvent(
-      (await event({ gameKey: joined.gameKey, lastSlot: new BN(56) })) as any,
+      await event({ gameKey: joined.gameKey, lastSlot: new BN(56) }),
     );
     expect(botModule.__test_getPendingPlayerEventsState(address)).toBeUndefined();
   });
@@ -118,7 +147,7 @@ describe("player program events", () => {
   test("stale events that do not advance the slot are ignored", async () => {
     gameDb.updateGameLastSlotWithTimestamp.mockImplementation(() => false);
 
-    await botModule.__test_handlePlayerJoinedProgramEvent((await event()) as any);
+    await botModule.__test_handlePlayerJoinedProgramEvent(await event());
 
     expect(gameDb.recordGameParticipantJoined).not.toHaveBeenCalled();
   });
@@ -128,7 +157,7 @@ describe("player program events", () => {
       throw new Error("db locked");
     });
 
-    await botModule.__test_handlePlayerRefundedProgramEvent((await event()) as any);
+    await botModule.__test_handlePlayerRefundedProgramEvent(await event());
 
     expect(errorSpy.mock.calls[0]?.[0]).toBe("Error processing PlayerRefunded event:");
   });
