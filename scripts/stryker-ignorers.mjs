@@ -79,16 +79,29 @@ const isPlainText = (node) =>
   isPlainValue(node);
 
 /**
+ * True for a debug trace call whose arguments are all text or plain values.
+ * @param {any} node
+ * @returns {boolean}
+ */
+const isPlainDebugTrace = (node) => isDebugTraceCall(node) && node.arguments.every(isPlainText);
+
+/**
  * Ignores a whole debug trace call only when every argument is text or a plain
  * value, so the call has no side effects. Text in other trace calls is still
  * ignored by the log text ignorer, and their other mutants are tested.
+ * The statement that holds such a call is ignored too: the CallExpression
+ * mutator removes a call statement as a whole, so its mutant sits on the
+ * statement and not on the call.
  * @type {import("@stryker-mutator/api/ignore").Ignorer}
  */
 export const debugTraceIgnorer = {
   shouldIgnore(path) {
     /** @type {any} */
     const node = /** @type {any} */ (path).node;
-    if (isDebugTraceCall(node) && node.arguments.every(isPlainText)) {
+    if (
+      isPlainDebugTrace(node) ||
+      (node?.type === "ExpressionStatement" && isPlainDebugTrace(node.expression))
+    ) {
       return "Debug trace text. It prints only with TIMBA_DEBUG=true, and every argument is text or a plain value.";
     }
     return undefined;

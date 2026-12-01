@@ -152,26 +152,16 @@ const resolveGameMedia = (
         return undefined;
       }
 
-      if (videoId && videoId.length > 0) {
+      if (videoId) {
         const effectiveType = (mediaType as "photo" | "video" | "animation") || "video";
         return { fileId: videoId, mediaType: effectiveType };
       }
     }
   }
 
-  // Fall back to global defaults (always video)
-  if (lower === "coinflip") {
-    const id = getCoinflipVideoId();
-    if (id && id.length > 0) {
-      return { fileId: id, mediaType: "video" };
-    }
-  }
-  if (lower === "giveaway") {
-    const id = getGiveawayVideoId();
-    if (id && id.length > 0) {
-      return { fileId: id, mediaType: "video" };
-    }
-  }
+  // Fall back to the global defaults (always video). Both IDs are fixed, non-empty constants.
+  if (lower === "coinflip") return { fileId: getCoinflipVideoId(), mediaType: "video" };
+  if (lower === "giveaway") return { fileId: getGiveawayVideoId(), mediaType: "video" };
   return undefined;
 };
 
@@ -287,7 +277,7 @@ interface GameFundingPlan {
 const PLAYER_TELEGRAM_ID_POLL_INTERVAL_MS = process.env.NODE_ENV === "test" ? 1 : 40;
 const PLAYER_TELEGRAM_ID_POLL_ATTEMPTS = 5;
 
-const isDebugLoggingEnabled = (process.env["TIMBA_DEBUG"] ?? "").toLowerCase() === "true";
+const isDebugLoggingEnabled = process.env["TIMBA_DEBUG"]?.toLowerCase() === "true";
 
 const debugLog = (...args: unknown[]): void => {
   if (!isDebugLoggingEnabled) {
@@ -311,6 +301,20 @@ const formatRateLimitWindow = (windowMs: number): string => {
 
 export const __test_formatRateLimitWindow = formatRateLimitWindow;
 
+/** The text for a creator who reached the creation limit of the rate window. */
+const formatCreationRateLimitMessage = (
+  windowCreations: number,
+  maxCreations: number,
+  hasPendingRequests: boolean,
+): string =>
+  `Game creation rate limit reached. You have ${windowCreations} game creation${
+    windowCreations === 1 ? "" : "s"
+  } in the last ${formatRateLimitWindow(GAME_CREATION_RATE_LIMIT_WINDOW_MS)} (maximum ${maxCreations}). Please wait before creating a new game.${
+    hasPendingRequests ? " Some requests are still processing." : ""
+  }`;
+
+export const __test_formatCreationRateLimitMessage = formatCreationRateLimitMessage;
+
 // ================================
 // UTILITY FUNCTIONS
 // ================================
@@ -319,6 +323,7 @@ const DEFAULT_FRIENDLY_ERROR_MESSAGE = "❌ Something went wrong. Please try aga
 const PENDING_GAME_CREATION_SUBMISSION_LEASE_MS = 120_000;
 
 const isDefinitiveGameCreationFailure = (error: unknown): boolean => {
+  // Stryker disable next-line ArrayDeclaration: a seeded "Stryker was here" part contains none of the failure phrases below.
   const parts: string[] = [];
   const collect = (value: unknown, seen = new Set<unknown>()): void => {
     if (value == null || seen.has(value)) return;
@@ -378,9 +383,9 @@ const coerceLamportValue = (value: unknown): bigint | null => {
       toNumber?: () => number;
     };
     if (typeof candidate.toString === "function") {
-      const stringified = candidate.toString();
-      if (INTEGER_PATTERN.test(stringified.trim())) {
-        return BigInt(stringified.trim());
+      const stringified = candidate.toString().trim();
+      if (INTEGER_PATTERN.test(stringified)) {
+        return BigInt(stringified);
       }
     }
 
@@ -438,8 +443,8 @@ const formatDate = (timestamp: number): string => {
 
 const formatExpirationTime = async (
   expiresAt: number,
-  walletManager?: WalletManager,
-  prefix: string = "⏰ ",
+  walletManager: WalletManager | undefined,
+  prefix: string,
 ): Promise<string> => {
   const blockTime = walletManager
     ? await walletManager.getBlockchainTime()
@@ -459,7 +464,8 @@ const categorizeGame = (
 
   if (winnerAddress === "cancelled") return "cancelled";
   if (isWinner) return "won";
-  if (winnerAddress && winnerAddress !== playerPublicKey) return "lost";
+  // Any other winner beat this player.
+  if (winnerAddress) return "lost";
   if (isCreator) return "created";
   return "lost";
 };
@@ -521,9 +527,16 @@ const formatCompactDate = (timestamp: number): string => {
     .replace(",", "");
 };
 
+/** A stored game amount as a number. A negative amount or one that is not finite counts as zero. */
+const toNonNegativeAmount = (value: unknown): number => {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.max(amount, 0) : 0;
+};
+
 /**
- * Format an amount with k/M suffix for compact display.
- * e.g., 151100 -> "151.1k", 14000 -> "14.0k"
+ * Format an amount with a k or M suffix for compact display, for example 151100 -> "151.1k" and
+ * 14000 -> "14k". A value below 1 keeps two significant digits, so 0.05 -> "0.05" and
+ * 0.25 -> "0.25".
  */
 const formatCompactAmount = (amount: number, decimals: number = 0): string => {
   const value = decimals > 0 ? amount / Math.pow(10, decimals) : amount;
@@ -536,7 +549,20 @@ const formatCompactAmount = (amount: number, decimals: number = 0): string => {
     const k = value / 1_000;
     return k >= 10 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
   }
-  return value >= 10 ? `${Math.round(value)}` : value.toFixed(1);
+  if (value >= 10) return `${Math.round(value)}`;
+  // One decimal place shows 0.05 SOL as "0.1" and 0.01 SOL as "0.0", so a value below 1 keeps
+  // two significant digits instead. A value from 1 to 10 has digits = 1, so its rounded text is
+  // 1 or more and it falls through to one decimal place.
+  if (value > 0) {
+    const digits = 1 - Math.floor(Math.log10(value));
+    // toFixed takes at most 100 digits. A smaller value (a token with more than 100 decimals)
+    // uses exponent notation, for example "1.5e-120".
+    if (digits > 100) return `${Number(value.toPrecision(2))}`;
+    const twoSignificant = value.toFixed(digits);
+    // A value that rounds up to 1 (0.996 -> "1.00") also uses one decimal place.
+    if (Number(twoSignificant) < 1) return twoSignificant.replace(/0+$/, "");
+  }
+  return value.toFixed(1);
 };
 
 // ================================
@@ -608,11 +634,6 @@ export class GameManager {
     return this.gameDb;
   }
 
-  /** Test doubles can leave out wallet methods, so optional calls look them up first. */
-  private get optionalWallet(): Partial<WalletManager> {
-    return this.wallet;
-  }
-
   private getInFlightCreations(telegramId: string): number {
     return this.inFlightGameCreations.get(telegramId) ?? 0;
   }
@@ -633,8 +654,9 @@ export class GameManager {
   }
 
   private prunePendingCreationRequests(telegramId: string, windowStartMs: number): number {
+    // An empty list is never stored: clearing the last timestamp deletes the entry.
     const existing = this.pendingCreationRequests.get(telegramId);
-    if (!existing || existing.length === 0) {
+    if (!existing) {
       return 0;
     }
 
@@ -645,10 +667,7 @@ export class GameManager {
       return 0;
     }
 
-    if (filtered.length !== existing.length) {
-      this.pendingCreationRequests.set(telegramId, filtered);
-    }
-
+    this.pendingCreationRequests.set(telegramId, filtered);
     return filtered.length;
   }
 
@@ -683,15 +702,14 @@ export class GameManager {
     wallet: WalletManager,
     gameDb: GameDatabase,
   ): GameManager {
-    const depsChanged = (() => {
-      const current = GameManager.instanceDeps;
-      if (!current) {
-        return true;
-      }
-      return current.program !== program || current.wallet !== wallet || current.gameDb !== gameDb;
-    })();
-
-    if (!GameManager.instance || depsChanged) {
+    const current = GameManager.instanceDeps;
+    // The instance and its dependencies are always set and cleared together.
+    if (
+      !current ||
+      current.program !== program ||
+      current.wallet !== wallet ||
+      current.gameDb !== gameDb
+    ) {
       const oracleClient = OracleClient.getInstance(wallet);
       const maybeGetConnection = (wallet as any).getConnection;
       const connection =
@@ -1152,11 +1170,8 @@ export class GameManager {
       return null;
     }
 
+    // A blank name stays blank after the "@" is removed, so the last check covers it.
     const trimmed = username.trim();
-    if (trimmed.length === 0) {
-      return null;
-    }
-
     const withoutAt = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
     const normalized = withoutAt.trim().toLowerCase();
     if (normalized.length === 0) {
@@ -1343,13 +1358,11 @@ export class GameManager {
         throw persistError;
       }
 
-      const existing = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-      existing.set(sentMessage.chat.id, {
+      this.trackGameMessage(gameAddress, {
         messageId: sentMessage.message_id,
         chatId: sentMessage.chat.id,
         usesVideo,
       });
-      this.activeGameMessages.set(gameAddress, existing);
 
       this.gameMessageReadyListener?.(gameAddress);
       return true;
@@ -1608,18 +1621,15 @@ export class GameManager {
       let gameAccount = knownGameAccount;
       if (gameAccount === undefined) {
         const accountInterface = this.program.account.game as any;
-        const fetchNullable = accountInterface?.fetchNullable?.bind(accountInterface);
+        const fetchNullable = accountInterface.fetchNullable?.bind(accountInterface);
         gameAccount = fetchNullable
           ? await fetchNullable(gamePda)
           : await accountInterface.fetch(gamePda);
       }
 
-      if (!gameAccount) {
-        return false;
-      }
-
-      const participants = (gameAccount as any)?.participants;
-      if (!Array.isArray(participants) || participants.length === 0) return false;
+      // A missing account has no participants.
+      const participants = gameAccount?.participants;
+      if (!Array.isArray(participants)) return false;
 
       return participants.some((value: any) => {
         try {
@@ -1703,7 +1713,7 @@ export class GameManager {
       joinedAt?: number;
     }>;
 
-    if (!Array.isArray(pendingParticipants) || pendingParticipants.length === 0) {
+    if (!Array.isArray(pendingParticipants)) {
       return;
     }
 
@@ -1766,11 +1776,12 @@ export class GameManager {
     unmatchedParticipants: string[];
   } {
     const rawParticipants = gameAccount.participants;
-    if (!Array.isArray(rawParticipants) || rawParticipants.length === 0) {
+    if (!Array.isArray(rawParticipants)) {
       return { recovered: [], unmatchedParticipants: [] };
     }
 
-    const onChainParticipants = new Set(
+    // An empty list falls through to the "nothing unmatched" return below.
+    const unmatchedParticipants = new Set<string>(
       rawParticipants.flatMap((participant: any) => {
         try {
           return [String(new PublicKey(participant).toBase58())];
@@ -1779,12 +1790,6 @@ export class GameManager {
         }
       }),
     );
-
-    if (onChainParticipants.size === 0) {
-      return { recovered: [], unmatchedParticipants: [] };
-    }
-
-    const unmatchedParticipants = new Set(onChainParticipants);
 
     for (const telegramId of knownTelegramIds) {
       const publicKey = this.gameDb.getPlayerPublicKey(telegramId);
@@ -1826,6 +1831,7 @@ export class GameManager {
         unmatchedParticipants.delete(String(identifier));
       }
 
+      // Stryker disable next-line BlockStatement: the loop only stops early here; with nothing left to match, the other mappings change nothing.
       if (unmatchedParticipants.size === 0) {
         break;
       }
@@ -1852,13 +1858,15 @@ export class GameManager {
       }
     }
 
+    // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: the block holds only a debug trace, which prints only with TIMBA_DEBUG=true.
     if (recovered.length > 0) {
       debugLog(
         `🔄 Recovered ${recovered.length} participant(s) for ${gamePda.toBase58()} from on-chain data`,
       );
     }
 
-    if (unmatchedParticipants.size > 0 && initialUnmatched === unmatchedParticipants.size) {
+    // initialUnmatched is above 0 here, so an equal size means some are still unmatched.
+    if (initialUnmatched === unmatchedParticipants.size) {
       console.warn(`⚠️ Unable to match any on-chain participants for ${gamePda.toBase58()}`);
     } else if (unmatchedParticipants.size > 0) {
       console.warn(
@@ -1887,13 +1895,14 @@ export class GameManager {
     tokenMint?: string;
     isSol: boolean;
   }> {
-    const normalizedTicker = typeof tokenTicker === "string" ? tokenTicker.toUpperCase() : "";
+    // A stored ticker can be null at runtime, so the type is checked first.
+    const isSolTicker = typeof tokenTicker === "string" && tokenTicker.toUpperCase() === "SOL";
     const gameAddress = gamePda.toBase58();
     const storedGame =
       typeof this.gameDb.getGame === "function" ? this.gameDb.getGame(gameAddress) : undefined;
     let tokenMint = tokenMintHint ?? storedGame?.token_mint ?? undefined;
 
-    let isSolToken = normalizedTicker === "SOL" || tokenMint === "SOL";
+    let isSolToken = isSolTicker || tokenMint === "SOL";
 
     if (!tokenMint && !isSolToken) {
       try {
@@ -1921,7 +1930,7 @@ export class GameManager {
         const lamports = coerceLamportValue(value);
         if (lamports !== null) {
           if (lamports > MAX_SAFE_LAMPORTS) {
-            return formatAmount(lamports, decimals, { trim: true });
+            return formatAmount(lamports, decimals);
           }
           return formatWithWallet(Number(lamports));
         }
@@ -1933,7 +1942,7 @@ export class GameManager {
           }
         }
 
-        return formatAmount(0, decimals, { trim: true });
+        return formatAmount(0, decimals);
       };
     };
 
@@ -1981,27 +1990,18 @@ export class GameManager {
     decimals: number,
     price: number,
   ): string | null {
-    const lamports = coerceLamportValue(amount);
-    if (lamports === null || lamports <= 0n) return null;
-    if (!Number.isFinite(price) || price <= 0) return null;
+    const lamports = coerceLamportValue(amount) ?? 0n;
+    // Zero, negative and unsafe amounts have no USD value. A price that is not a
+    // positive number gives a value that is not positive, which the next check rejects.
+    if (lamports < 1n || lamports > MAX_SAFE_LAMPORTS) return null;
 
-    if (lamports > MAX_SAFE_LAMPORTS) {
-      return null;
-    }
-
-    const normalizedAmount = Number(lamports) / Math.pow(10, decimals);
-    const usdValue = normalizedAmount * price;
+    const usdValue = (Number(lamports) / Math.pow(10, decimals)) * price;
     if (!Number.isFinite(usdValue) || usdValue <= 0) {
       return null;
     }
 
-    const formatted = formatUsdValueText(usdValue, {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-      fallback: "0",
-    });
-
-    return `$${formatted}`;
+    // The formatter defaults are 0 to 2 fraction digits, and a finite value never needs its fallback.
+    return `$${formatUsdValueText(usdValue)}`;
   }
 
   private async getUsdApproximation(
@@ -2150,14 +2150,15 @@ export class GameManager {
     const fetchGameAccountNullable = async (): Promise<any | null> => {
       try {
         const accountInterface = this.program.account.game as any;
-        const fetchNullable = accountInterface?.fetchNullable?.bind(accountInterface);
+        const fetchNullable = accountInterface.fetchNullable?.bind(accountInterface);
         if (fetchNullable) {
           return await fetchNullable(gamePda);
         }
         return await accountInterface.fetch(gamePda);
       } catch (error: any) {
-        const message = error?.message?.toLowerCase?.() ?? "";
-        if (message.includes("account does not exist")) {
+        // A message without toLowerCase ends the whole chain, and a text message always
+        // lowercases to text.
+        if (error?.message?.toLowerCase?.().includes("account does not exist")) {
           return null;
         }
         throw error;
@@ -2166,6 +2167,7 @@ export class GameManager {
 
     if (operationType === "Game creation") {
       probes.push({
+        // Stryker disable next-line StringLiteral: this probe never throws, so its label shows only in debug traces, which print only with TIMBA_DEBUG=true.
         label: "Game account exists",
         check: async () => {
           try {
@@ -2178,6 +2180,7 @@ export class GameManager {
       });
     } else if (operationType === "Game close") {
       probes.push({
+        // Stryker disable next-line StringLiteral: this probe never throws, so its label shows only in debug traces, which print only with TIMBA_DEBUG=true.
         label: "Game account closed",
         check: async () => {
           try {
@@ -2188,10 +2191,8 @@ export class GameManager {
           }
         },
       });
-    } else if (
-      (operationType === "Player join" || operationType === "Player unjoin") &&
-      playerPubkey
-    ) {
+    } else if (playerPubkey) {
+      // Only a player join or a player unjoin is left here.
       probes.push({
         label:
           operationType === "Player join"
@@ -2235,10 +2236,9 @@ export class GameManager {
               "Game account still exists after timeout (attempted recovery).",
             );
           }
-        } else if (
-          (operationType === "Player join" || operationType === "Player unjoin") &&
-          playerPubkey
-        ) {
+        } else if (playerPubkey) {
+          // Only a player join or a player unjoin is left here.
+          // Stryker disable next-line ArrowFunction: undefined and false both mean not joined.
           const isInGame = await this.isPlayerInGame(gamePda, playerPubkey).catch(() => false);
           const violation = operationType === "Player join" ? !isInGame : isInGame;
           if (violation && !hasCause) {
@@ -2620,9 +2620,7 @@ export class GameManager {
         return fallbackCandidate;
       }
 
-      this.usernameCache.delete(cacheKey);
-      this.removeUsernameCacheKey(cacheKey);
-
+      // The cache has no fresh entry here. Every lookup result below replaces any stale one.
       let lookup = this.usernameLookupPromises.get(cacheKey);
       if (!lookup) {
         lookup = (async () => {
@@ -2971,8 +2969,9 @@ export class GameManager {
     const chatId = ctx.chat?.id;
     const media = resolveGameMedia(gameType, chatId);
     const stateUnavailable = formatted.stateUnavailable === true || formatted.skipUpdate === true;
+    // The formatter always returns text, so only a blank card needs the placeholder.
     const messageText =
-      typeof formatted.messageText === "string" && formatted.messageText.trim().length > 0
+      formatted.messageText.trim().length > 0
         ? formatted.messageText
         : buildGameStateUnavailableMessage(gameAddress, gameType);
     const keyboard =
@@ -3028,13 +3027,11 @@ export class GameManager {
     // Save the game message to database and activeGameMessages for future updates
     this.gameDb.saveGameMessage(gameAddress, message.message_id, message.chat.id);
 
-    const existing = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-    existing.set(message.chat.id, {
+    this.trackGameMessage(gameAddress, {
       messageId: message.message_id,
       chatId: message.chat.id,
       usesVideo,
     });
-    this.activeGameMessages.set(gameAddress, existing);
 
     this.gameMessageReadyListener?.(gameAddress);
     if (stateUnavailable) {
@@ -3072,10 +3069,8 @@ export class GameManager {
 
     const amountLamports = typeof amount === "bigint" ? amount : BigInt(Math.trunc(amount));
 
-    const coerceProvidedTotal =
-      providedTotalPot !== undefined && providedTotalPot !== null
-        ? coerceLamportValue(providedTotalPot)
-        : null;
+    // A missing total coerces to null.
+    const coerceProvidedTotal = coerceLamportValue(providedTotalPot);
 
     const gameStats = isCompleted
       ? await this.getCompletedGameStats(gamePda, amountLamports, coerceProvidedTotal ?? undefined)
@@ -3394,8 +3389,9 @@ export class GameManager {
     const media = resolveGameMedia(params.gameType, params.chatId ?? ctx.chat?.id);
     const isUnavailable =
       formatResult.stateUnavailable === true || formatResult.skipUpdate === true;
+    // The formatter always returns text, so only a blank card needs the placeholder.
     const text =
-      typeof formatResult.messageText === "string" && formatResult.messageText.trim().length > 0
+      formatResult.messageText.trim().length > 0
         ? formatResult.messageText
         : buildGameStateUnavailableMessage(params.gameAddress, params.gameType);
     const keyboard =
@@ -3440,7 +3436,7 @@ export class GameManager {
 
       const { formatBalance, decimals, tokenMint, isSol } = await this.resolveTokenFormattingInfo(
         gamePda,
-        resolvedTicker || "",
+        resolvedTicker,
         resolvedMint,
       );
 
@@ -3484,7 +3480,8 @@ export class GameManager {
     },
   ): Promise<number> {
     const deliveryChatId = ctx.chat?.id;
-    let deliveryReserved = false;
+    // The chat whose delivery this call reserved, or null when it reserved none.
+    let reservedChatId: number | null = null;
     let messageSent = false;
     try {
       if (options?.reserveDelivery && typeof deliveryChatId === "number") {
@@ -3492,7 +3489,7 @@ export class GameManager {
         if (!reservation.acquired) {
           return reservation.messageId ?? 0;
         }
-        deliveryReserved = true;
+        reservedChatId = deliveryChatId;
       }
 
       const cachedPrice = options?.priceHint ?? this.gamePriceCache.get(gameAddress) ?? null;
@@ -3555,19 +3552,17 @@ export class GameManager {
       const message: any = sendResult.result;
       const usesVideo = sendResult.usedVideo;
 
-      if (deliveryReserved && typeof deliveryChatId === "number") {
-        this.gameDb.completeGameMessageDelivery(gameAddress, deliveryChatId, message.message_id);
+      if (reservedChatId !== null) {
+        this.gameDb.completeGameMessageDelivery(gameAddress, reservedChatId, message.message_id);
       } else {
         this.gameDb.saveGameMessage(gameAddress, message.message_id, message.chat.id);
       }
 
-      const existing = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-      existing.set(message.chat.id, {
+      this.trackGameMessage(gameAddress, {
         messageId: message.message_id,
         chatId: message.chat.id,
         usesVideo,
       });
-      this.activeGameMessages.set(gameAddress, existing);
 
       this.gameMessageReadyListener?.(gameAddress);
       if (payload.stateUnavailable === true || payload.skipUpdate === true) {
@@ -3576,8 +3571,8 @@ export class GameManager {
 
       return message.message_id;
     } catch (error) {
-      if (deliveryReserved && !messageSent && typeof deliveryChatId === "number") {
-        this.gameDb.releaseGameMessageDelivery(gameAddress, deliveryChatId);
+      if (reservedChatId !== null && !messageSent) {
+        this.gameDb.releaseGameMessageDelivery(gameAddress, reservedChatId);
       }
       throw error;
     }
@@ -3632,6 +3627,13 @@ export class GameManager {
         updateOptions,
       ),
     );
+  }
+
+  /** Records how a chat shows a game card. A game without tracked cards gets a new map. */
+  private trackGameMessage(gameAddress: string, message: GameMessage): void {
+    const tracked = this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
+    tracked.set(message.chatId, message);
+    this.activeGameMessages.set(gameAddress, tracked);
   }
 
   private async updateGameMessageInternal(
@@ -3718,9 +3720,6 @@ export class GameManager {
       );
     };
 
-    let messageTextValue = "";
-    let inlineKeyboardValue: any;
-
     try {
       const priceHint = this.gamePriceCache.get(gameAddress) ?? null;
       const formatted = await this.formatGameMessage(
@@ -3756,11 +3755,9 @@ export class GameManager {
       if (formatted.skipUpdate) {
         return;
       }
-      messageTextValue = formatted.messageText;
 
       const inlineKeyboard =
         formatted.keyboard.length > 0 ? { inline_keyboard: formatted.keyboard } : undefined;
-      inlineKeyboardValue = inlineKeyboard;
       const lowerStatus = status.toLowerCase();
 
       // Edit every chat's copy in parallel (bounded) instead of one after another.
@@ -3823,6 +3820,33 @@ export class GameManager {
           return;
         }
         const winnerMedia = payload.media;
+        // Sends a new card for a deleted one. It returns false when the error is not a
+        // missing message, and true when it recreated the card or another update is doing so.
+        const recreateMissingMessage = async (err: unknown): Promise<boolean> => {
+          if (!formatted.messageText || !isMessageMissing(err)) {
+            return false;
+          }
+
+          // The key holds the chat, so the lock does not block updates to other chats.
+          const lockKey = `${gameAddress}:${gameMessage.chatId}`;
+          if (this.messageRecreationLocks.has(lockKey)) {
+            return true;
+          }
+
+          this.messageRecreationLocks.add(lockKey);
+          try {
+            await this.recreateMissingGameMessage(ctx, gameAddress, {
+              chatId: gameMessage.chatId,
+              messageText: formatted.messageText,
+              inlineKeyboard,
+              gameType,
+            });
+          } finally {
+            this.messageRecreationLocks.delete(lockKey);
+          }
+
+          return true;
+        };
         try {
           const supportsVideo = gameMessage.usesVideo !== false;
 
@@ -3833,6 +3857,14 @@ export class GameManager {
             });
 
           let fallbackUsesVideo = false;
+          const trackAsMedia = () =>
+            this.trackGameMessage(gameAddress, { ...gameMessage, usesVideo: true });
+          // A fallback keeps what another update stored for this chat, with the new media flag.
+          const trackFallback = () =>
+            this.trackGameMessage(gameAddress, {
+              ...(this.activeGameMessages.get(gameAddress)?.get(gameMessage.chatId) ?? gameMessage),
+              usesVideo: fallbackUsesVideo,
+            });
           const recoverMediaAsText = async (
             textError: unknown,
             tryCaption = false,
@@ -3901,31 +3933,6 @@ export class GameManager {
             return null;
           };
 
-          const recreateMissingMessage = async (err: unknown): Promise<boolean> => {
-            if (!messageTextValue || !isMessageMissing(err)) {
-              return false;
-            }
-
-            const lockKey = `${gameAddress}:${gameMessage.chatId}`;
-            if (this.messageRecreationLocks.has(lockKey)) {
-              return true;
-            }
-
-            this.messageRecreationLocks.add(lockKey);
-            try {
-              await this.recreateMissingGameMessage(ctx, gameAddress, {
-                chatId: gameMessage.chatId,
-                messageText: messageTextValue,
-                inlineKeyboard: inlineKeyboardValue,
-                gameType,
-              });
-            } finally {
-              this.messageRecreationLocks.delete(lockKey);
-            }
-
-            return true;
-          };
-
           if (winnerMedia && supportsVideo) {
             try {
               const isCompleted = lowerStatus === "completed";
@@ -3941,15 +3948,7 @@ export class GameManager {
                     }
                   },
                   logLabel: `game media update (${gameMessage.chatId})`,
-                  onFallback: () => {
-                    const current =
-                      this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                    current.set(gameMessage.chatId, {
-                      ...(current.get(gameMessage.chatId) ?? gameMessage),
-                      usesVideo: fallbackUsesVideo,
-                    });
-                    this.activeGameMessages.set(gameAddress, current);
-                  },
+                  onFallback: trackFallback,
                 });
 
               const queueKey = `${gameMessage.chatId}:${gameMessage.messageId}`;
@@ -3977,10 +3976,10 @@ export class GameManager {
                         reply_markup: inlineKeyboard,
                       }),
                     ),
-                    skipped: false,
                   };
 
-              if (queuedEditResult.skipped || !queuedEditResult.result) {
+              // Only an edit that a newer queued edit replaced has no result.
+              if (!queuedEditResult.result) {
                 return;
               }
 
@@ -3991,13 +3990,7 @@ export class GameManager {
               }
 
               if (!usedFallback) {
-                const current =
-                  this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                current.set(gameMessage.chatId, {
-                  ...gameMessage,
-                  usesVideo: true,
-                });
-                this.activeGameMessages.set(gameAddress, current);
+                trackAsMedia();
               }
 
               return;
@@ -4033,15 +4026,7 @@ export class GameManager {
                   }
                 },
                 logLabel: `game caption update (${gameMessage.chatId})`,
-                onFallback: () => {
-                  const current =
-                    this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                  current.set(gameMessage.chatId, {
-                    ...(current.get(gameMessage.chatId) ?? gameMessage),
-                    usesVideo: fallbackUsesVideo,
-                  });
-                  this.activeGameMessages.set(gameAddress, current);
-                },
+                onFallback: trackFallback,
               });
 
               if (skipped) {
@@ -4049,13 +4034,7 @@ export class GameManager {
               }
 
               if (!usedFallback) {
-                const current =
-                  this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-                current.set(gameMessage.chatId, {
-                  ...gameMessage,
-                  usesVideo: true,
-                });
-                this.activeGameMessages.set(gameAddress, current);
+                trackAsMedia();
               }
 
               return;
@@ -4072,7 +4051,8 @@ export class GameManager {
             }
           }
 
-          const { skipped, usedFallback: textUsedFallback } = await editMediaWithFallback({
+          // Nothing follows this edit, so a skipped edit or a caption fallback needs no check.
+          await editMediaWithFallback({
             edit: () => editAsText(),
             fallback: async () => {
               // Text edit failed - try caption as fallback (message might actually be media)
@@ -4092,46 +4072,11 @@ export class GameManager {
               }
             },
             logLabel: `game text update (${gameMessage.chatId})`,
-            onFallback: () => {
-              // Text failed but caption worked - message is actually media
-              const current =
-                this.activeGameMessages.get(gameAddress) ?? new Map<number, GameMessage>();
-              current.set(gameMessage.chatId, {
-                ...gameMessage,
-                usesVideo: true,
-              });
-              this.activeGameMessages.set(gameAddress, current);
-            },
+            // Text failed but caption worked - message is actually media
+            onFallback: trackAsMedia,
           });
-
-          if (textUsedFallback) {
-            // Text failed but caption worked - already marked usesVideo: true
-            return;
-          }
-
-          if (skipped) {
-            return;
-          }
         } catch (error) {
-          if (messageTextValue && isMessageMissing(error)) {
-            // Only lock/recreate for this specific message instance
-            // We use a composite key for the lock to avoid blocking updates to other chats
-            const lockKey = `${gameAddress}:${gameMessage.chatId}`;
-            if (this.messageRecreationLocks.has(lockKey)) {
-              return;
-            }
-
-            this.messageRecreationLocks.add(lockKey);
-            try {
-              await this.recreateMissingGameMessage(ctx, gameAddress, {
-                chatId: gameMessage.chatId,
-                messageText: messageTextValue,
-                inlineKeyboard: inlineKeyboardValue,
-                gameType,
-              });
-            } finally {
-              this.messageRecreationLocks.delete(lockKey);
-            }
+          if (await recreateMissingMessage(error)) {
             return;
           }
           console.error(`Error in updateGameMessage for chat ${gameMessage.chatId}:`, error);
@@ -4174,36 +4119,31 @@ export class GameManager {
       winnerSignature,
     };
     try {
-      let gameData = this.gameDb.getGame(gameAddress);
-      if (!gameData) {
+      const storedGame = this.gameDb.getGame(gameAddress);
+      if (!storedGame) {
         console.warn(`No game data found for ${gameAddress}`);
         return;
       }
-
-      let persistedStatus = String(gameData.status ?? "active").toLowerCase();
-      let terminalStatus = persistedStatus === "completed" || !!gameData.winner_address;
-      let effectiveStatus = terminalStatus ? "Completed" : status;
-      let effectiveWinner = terminalStatus ? gameData.winner_address : winnerAddress;
-      let effectiveTotalPot =
-        terminalStatus && typeof gameData.total_amount === "number"
-          ? gameData.total_amount
-          : totalPot;
-      let effectiveWinnerSignature = winnerSignature ?? gameData.completion_signature ?? undefined;
       const creatorUsername = await this.getGameCreatorUsername(ctx, gameAddress);
 
       // Username lookup can yield to completion persistence. Re-read all terminal fields
       // immediately before formatting so an active snapshot cannot win the race.
-      gameData = this.gameDb.getGame(gameAddress) ?? gameData;
-      persistedStatus = String(gameData.status ?? "active").toLowerCase();
-      terminalStatus = persistedStatus === "completed" || !!gameData.winner_address;
-      effectiveStatus = terminalStatus ? "Completed" : status;
-      effectiveWinner = terminalStatus ? gameData.winner_address : winnerAddress;
-      effectiveTotalPot =
+      const gameData = this.gameDb.getGame(gameAddress) ?? storedGame;
+      // A missing status reads as "undefined", which is not terminal, like "active".
+      const terminalStatus =
+        String(gameData.status).toLowerCase() === "completed" || !!gameData.winner_address;
+      const effectiveStatus = terminalStatus ? "Completed" : status;
+      const effectiveWinner = terminalStatus ? gameData.winner_address : winnerAddress;
+      const effectiveTotalPot =
         terminalStatus && typeof gameData.total_amount === "number"
           ? gameData.total_amount
           : totalPot;
-      effectiveWinnerSignature =
-        winnerSignature ?? gameData.completion_signature ?? effectiveWinnerSignature;
+      // The first read keeps a signature that the second read lost.
+      const effectiveWinnerSignature =
+        winnerSignature ??
+        gameData.completion_signature ??
+        storedGame.completion_signature ??
+        undefined;
 
       const gameType = gameData.game_type
         ? gameData.game_type.charAt(0).toUpperCase() + gameData.game_type.slice(1)
@@ -4241,7 +4181,7 @@ export class GameManager {
 
       // Get token info from database
       const gameData = this.gameDb.getGame(gamePda.toBase58());
-      if (!gameData?.token_mint || !gameData?.token_ticker) {
+      if (!gameData?.token_mint || !gameData.token_ticker) {
         return `Error: Game token information not found`;
       }
 
@@ -4252,7 +4192,7 @@ export class GameManager {
       const creatorInfo =
         creatorUsername !== "Unknown" ? creatorUsername : `<code>${creatorPubkey}</code>`;
 
-      const status = gameData?.status ?? "active";
+      const status = gameData.status ?? "active";
       const formatted = await this.formatGameMessage(
         ctx,
         gamePda,
@@ -4261,7 +4201,7 @@ export class GameManager {
         creatorInfo,
         status,
         tokenTicker,
-        gameData?.winner_address,
+        gameData.winner_address,
         Number(gameAccount.totalAmount) || undefined,
         undefined,
         { suppressMentions: true, gameAccount },
@@ -4283,8 +4223,7 @@ export class GameManager {
         ctx,
         gameData.creator_telegram_id,
       );
-      const rawAmount = Number(gameData.amount);
-      const amount = Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : 0;
+      const amount = toNonNegativeAmount(gameData.amount);
       const gameAddress = gameData.game_address as string | undefined;
       const getCount = (this.gameDb as any).getGameParticipantsCount?.bind(this.gameDb) as
         ((address: string) => number) | undefined;
@@ -4303,8 +4242,8 @@ export class GameManager {
         }
       }
       const storedMax = Number(gameData.max_players);
-      const maxTickets =
-        Number.isFinite(storedMax) && storedMax > 0 ? storedMax : Math.max(currentTickets, 0);
+      // The ticket count is never negative, so it is the fallback capacity as it is.
+      const maxTickets = Number.isFinite(storedMax) && storedMax > 0 ? storedMax : currentTickets;
       const playerCountDisplay =
         maxTickets > 0 ? `${currentTickets}/${maxTickets}` : `${currentTickets}`;
       const gameTypeText = formatGameTypeWithEmoji(gameData.game_type);
@@ -4329,20 +4268,18 @@ export class GameManager {
         ? sanitizeTelegramDisplayNameWithoutMention(creatorUsername)
         : `Player ${String(gameData.creator_telegram_id).slice(0, 6)}...`;
 
-      // Handle different winner states
-      let winnerLine = "";
+      // A cancelled game and a game without a winner have no winner section.
+      let winnerSection = "";
       if (
-        gameData.winner_address === "cancelled" ||
-        gameData.winner_address === DEFAULT_NULL_ADDRESS
+        gameData.winner_address !== "cancelled" &&
+        gameData.winner_address !== DEFAULT_NULL_ADDRESS
       ) {
-        winnerLine = "";
-      } else {
         const winnerUsername = await this.getPlayerUsername(ctx, gameData.winner_address);
         const safeWinner =
           winnerUsername === this.formatAddress(gameData.winner_address)
             ? buildPlayerProfileLink(gameData.winner_address)
             : escapeHtml(sanitizeTelegramDisplayNameWithoutMention(winnerUsername));
-        winnerLine = `Winner: ${safeWinner}`;
+        winnerSection = `\n\nWinner: ${safeWinner}`;
       }
 
       const amountDisplay = formatCompactTokenDisplay(formatBalanceForDisplay(amount));
@@ -4355,7 +4292,6 @@ export class GameManager {
         `\nCreator: ${safeCreator} • ${safePlayerCount} players`;
 
       // Build simple message without participants list
-      const winnerSection = winnerLine ? `\n\n${winnerLine}` : "";
       let composed = message + winnerSection;
 
       if (composed.length > TELEGRAM_MESSAGE_CHAR_LIMIT) {
@@ -4493,14 +4429,13 @@ export class GameManager {
     const totalWindowCreations = pendingCount + recentCreationCount;
 
     if (totalWindowCreations >= MAX_GAMES_PER_CREATOR_WINDOW) {
-      const windowLabel = formatRateLimitWindow(GAME_CREATION_RATE_LIMIT_WINDOW_MS);
       return {
         success: false,
-        error: `Game creation rate limit reached. You have ${totalWindowCreations} game creation${
-          totalWindowCreations === 1 ? "" : "s"
-        } in the last ${windowLabel} (maximum ${MAX_GAMES_PER_CREATOR_WINDOW}). Please wait before creating a new game.${
-          pendingCount > 0 ? " Some requests are still processing." : ""
-        }`,
+        error: formatCreationRateLimitMessage(
+          totalWindowCreations,
+          MAX_GAMES_PER_CREATOR_WINDOW,
+          pendingCount > 0,
+        ),
       };
     }
 
@@ -4521,7 +4456,6 @@ export class GameManager {
       | undefined;
     let pendingCreationPersisted = false;
     let pendingCreationState: PendingGameCreationState = "prepared";
-    let creationConfirmed = false;
     let activeSubmissionLeaseId: string | null = null;
     const buildPendingCreationInput = (state: PendingGameCreationState) => ({
       gameAddress: pendingCreation!.gameAddress,
@@ -4553,7 +4487,11 @@ export class GameManager {
       const setStateIfCurrent = database.setPendingGameCreationStateIfCurrent;
       const errorMessage = error instanceof Error ? error.message : error ? String(error) : null;
 
-      if (state === "prepared" && typeof savePending === "function" && !pendingCreationPersisted) {
+      if (state === "prepared") {
+        // A prepared record is the proof that no send path has started. Once it
+        // exists, no later error handler may write prepared back over a durable
+        // submission admission.
+        if (typeof savePending !== "function" || pendingCreationPersisted) return;
         savePending.call(this.gameDb, buildPendingCreationInput(state));
         pendingCreationPersisted = true;
         if (options?.creationMessageId)
@@ -4563,11 +4501,6 @@ export class GameManager {
           );
         return;
       }
-
-      // A prepared record is the proof that no send path has started. Once it
-      // exists, no later error handler may write prepared back over a durable
-      // submission admission.
-      if (state === "prepared") return;
 
       const expectedStates: PendingGameCreationState[] =
         state === "confirmed" ? ["submitted", "unknown", "confirmed"] : ["submitted", "unknown"];
@@ -4949,83 +4882,58 @@ export class GameManager {
         ];
       }
 
-      let preparedCreation:
-        | {
-            transaction: Awaited<ReturnType<typeof finalizeOracleSignedGameTransaction>>;
-            blockhash: { blockhash: string; lastValidBlockHeight: number };
-            signature: string;
-          }
-        | undefined;
-      let submissionAttempted = false;
-      const sendCreationTransaction = async () => {
-        if (!preparedCreation) {
-          const latestBlockhash = await this.wallet.getLatestBlockhash();
-          const prepared = await buildOracleSignableGameTransaction({
-            instructions: creationInstructions,
-            creator: playerKp,
-            blockhash: latestBlockhash,
-          });
-          const oracleSignedBase64 = await this.oracleClient.signGameTransaction(prepared.txBase64);
-          const fullySigned = await finalizeOracleSignedGameTransaction({
-            oracleSignedBase64,
-            expectedMessageBytes: prepared.messageBytes,
-            creator: playerKp,
-          });
-          const signature = getSignatureFromTransaction(fullySigned);
-          preparedCreation = {
-            transaction: fullySigned,
-            blockhash: latestBlockhash,
-            signature,
-          };
-          pendingCreation = {
-            gameAddress: gamePda.toBase58(),
-            transactionSignature: signature,
-            blockhash: latestBlockhash.blockhash,
-            lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
-            signedTransactionBase64: getBase64EncodedWireTransaction(fullySigned),
-          };
-
-          // The exact signed transaction and its stable PDA/signature identity
-          // must be durable before the first broadcast. A prepared record is
-          // known not to have entered the send path yet, so recovery can safely
-          // resolve it as never-sent once its blockhash lifetime expires.
-          pendingCreationState = "prepared";
-          persistPendingCreation("prepared");
-          confirmedCreation = {
-            gameAddress: pendingCreation.gameAddress,
-            confirmedSignature: pendingCreation.transactionSignature,
-          };
-        }
-
-        const initialAttempt = !submissionAttempted;
-        const submissionLeaseId = admitPendingCreationSubmission();
-        submissionAttempted = true;
-        pendingCreationState = "submitted";
-        try {
-          const prepared = preparedCreation;
-          if (!prepared) throw new Error("Game creation transaction was not prepared");
-          const signature = await this.wallet.sendFullySignedGameTransaction(
-            prepared.transaction,
-            prepared.blockhash,
-          );
-          finishPendingCreationSubmission(submissionLeaseId, "submitted");
-          return signature;
-        } catch (error) {
-          const nextState =
-            initialAttempt && isDefinitiveGameCreationFailure(error) ? "failed" : "unknown";
-          const durableTransitionCompleted = finishPendingCreationSubmission(
-            submissionLeaseId,
-            nextState,
-            error,
-          );
-          // If the post-send state write failed, the durable admission remains
-          // submitted (or its lease remains recoverable). Never report a
-          // failed state locally in a way that could invite a second creation.
-          pendingCreationState = durableTransitionCompleted ? nextState : "submitted";
-          throw error;
-        }
+      const latestBlockhash = await this.wallet.getLatestBlockhash();
+      const prepared = await buildOracleSignableGameTransaction({
+        instructions: creationInstructions,
+        creator: playerKp,
+        blockhash: latestBlockhash,
+      });
+      const oracleSignedBase64 = await this.oracleClient.signGameTransaction(prepared.txBase64);
+      const fullySigned = await finalizeOracleSignedGameTransaction({
+        oracleSignedBase64,
+        expectedMessageBytes: prepared.messageBytes,
+        creator: playerKp,
+      });
+      pendingCreation = {
+        gameAddress: gamePda.toBase58(),
+        transactionSignature: getSignatureFromTransaction(fullySigned),
+        blockhash: latestBlockhash.blockhash,
+        lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+        signedTransactionBase64: getBase64EncodedWireTransaction(fullySigned),
       };
-      const creationTx = await sendCreationTransaction();
+
+      // The exact signed transaction and its stable PDA/signature identity
+      // must be durable before the first broadcast. A prepared record is
+      // known not to have entered the send path yet, so recovery can safely
+      // resolve it as never-sent once its blockhash lifetime expires.
+      // pendingCreationState is still "prepared" here.
+      persistPendingCreation("prepared");
+      confirmedCreation = {
+        gameAddress: pendingCreation.gameAddress,
+        confirmedSignature: pendingCreation.transactionSignature,
+      };
+
+      const submissionLeaseId = admitPendingCreationSubmission();
+      pendingCreationState = "submitted";
+      let creationTx: string;
+      try {
+        creationTx = await this.wallet.sendFullySignedGameTransaction(fullySigned, latestBlockhash);
+        finishPendingCreationSubmission(submissionLeaseId, "submitted");
+      } catch (error) {
+        // This is the only broadcast of this transaction here, so a definitive
+        // failure proves that the game was not created.
+        const nextState = isDefinitiveGameCreationFailure(error) ? "failed" : "unknown";
+        const durableTransitionCompleted = finishPendingCreationSubmission(
+          submissionLeaseId,
+          nextState,
+          error,
+        );
+        // If the post-send state write failed, the durable admission remains
+        // submitted (or its lease remains recoverable). Never report a
+        // failed state locally in a way that could invite a second creation.
+        pendingCreationState = durableTransitionCompleted ? nextState : "submitted";
+        throw error;
+      }
 
       debugLog(`📍 Game address: ${gamePda.toBase58()}`);
 
@@ -5046,8 +4954,8 @@ export class GameManager {
       } catch (error) {
         // After broadcast, even a processed failure can belong to a fork.
         // Recovery waits for finalized failure before releasing this intent.
+        // The outer catch writes this state.
         pendingCreationState = "unknown";
-        persistPendingCreation(pendingCreationState, error);
         throw error;
       }
 
@@ -5061,10 +4969,9 @@ export class GameManager {
           confirmedSignature: authoritativeCreation.transaction_signature,
         };
       }
-      creationConfirmed = true;
       pendingCreationState = "confirmed";
       confirmedCreation = {
-        gameAddress: confirmedCreation?.gameAddress ?? gamePda.toBase58(),
+        gameAddress: gamePda.toBase58(),
         confirmedSignature: confirmedCreationTx,
       };
       // Keep the durable intent until local hydration and Telegram delivery
@@ -5163,7 +5070,7 @@ export class GameManager {
       };
     } catch (error: any) {
       if (confirmedCreation && (pendingCreationState as string) !== "failed") {
-        persistPendingCreation(creationConfirmed ? "confirmed" : pendingCreationState, error);
+        persistPendingCreation(pendingCreationState, error);
         console.error("Failed to finish confirmed game creation", confirmedCreation, error);
         return {
           success: false,
@@ -5228,7 +5135,8 @@ export class GameManager {
     // - If expired and minimum tickets were NOT reached, close immediately (participants don't need refunds).
     // - If minimum tickets were reached, wait for oracle completion.
     if (gameType === "giveaway") {
-      const shouldCancel = ticketsCount === 0 || (minTickets > 0 && !hasEnoughTickets);
+      // Without a minimum every ticket count is enough, so only a real shortfall cancels.
+      const shouldCancel = ticketsCount === 0 || !hasEnoughTickets;
 
       if (shouldCancel) {
         try {
@@ -5304,6 +5212,7 @@ export class GameManager {
         }
       } catch (error: any) {
         // If account doesn't exist, the game was already successfully closed
+        // Stryker disable next-line BlockStatement: the block holds only a debug trace, which prints only with TIMBA_DEBUG=true.
         if (isMissingAccountError(error)) {
           debugLog("✅ Game account already closed successfully");
         } else {
@@ -5342,6 +5251,7 @@ export class GameManager {
           }
         }
       } catch (error: any) {
+        // Stryker disable next-line BlockStatement: the block holds only a debug trace, which prints only with TIMBA_DEBUG=true.
         if (isMissingAccountError(error)) {
           debugLog("✅ Game account already closed successfully after buffer cleanup");
         } else {
@@ -5395,7 +5305,8 @@ export class GameManager {
         };
       }
 
-      const normalizedTicker = gameData.token_ticker?.toUpperCase?.() ?? "";
+      // The check above leaves a ticker, and String() keeps one stored as a number from throwing.
+      const normalizedTicker = String(gameData.token_ticker).toUpperCase();
       const isSolBackedGame =
         gameData.token_mint === WSOL_MINT &&
         (normalizedTicker === "SOL" || normalizedTicker === "WSOL");
@@ -5412,7 +5323,7 @@ export class GameManager {
       let gameAccount: any;
       try {
         const accountApi = this.program.account.game as any;
-        const fetchNullable = accountApi?.fetchNullable?.bind(accountApi);
+        const fetchNullable = accountApi.fetchNullable?.bind(accountApi);
         gameAccount = fetchNullable
           ? await fetchNullable(gamePda)
           : await accountApi.fetch(gamePda);
@@ -5514,6 +5425,7 @@ export class GameManager {
       const lamportsBalance = solBalance;
       if (lamportsBalance < minSolBuffer) {
         if (swapAllowanceRaw <= 0) {
+          // Stryker disable CallExpression,ObjectLiteral,MethodExpression,ArithmeticOperator: this block is only a debug trace, which prints only with TIMBA_DEBUG=true.
           debugLog("Game join funding shortfall:", {
             currentSolLamports: solBalance,
             feeSafetyReserveLamports: minSolBuffer,
@@ -5521,6 +5433,7 @@ export class GameManager {
             stakeRaw: reservedTicketAmount,
             spareTokenRaw: swapAllowanceRaw,
           });
+          // Stryker restore CallExpression,ObjectLiteral,MethodExpression,ArithmeticOperator
 
           if (currentGameType === "coinflip") {
             const formattedStake = this.wallet.formatTokenBalance(gameAmount, metadata.decimals);
@@ -5559,48 +5472,45 @@ export class GameManager {
           };
         }
 
-        if (jitResult.swapped) {
-          tokenBalance = await this.wallet.getTokenBalance(telegramId, gameData.token_mint);
+        // The swap succeeded here, because a failed swap returned above.
+        tokenBalance = await this.wallet.getTokenBalance(telegramId, gameData.token_mint);
 
-          // Only check token balance after swap for coinflip (giveaway doesn't require tokens)
-          if (currentGameType === "coinflip" && tokenBalance < gameAmount) {
-            return {
-              success: false,
-              error: `Swap completed but only ${this.wallet.formatTokenBalance(
-                tokenBalance,
-                metadata.decimals,
-              )} ${gameData.token_ticker} remain, which is below the required ${this.wallet.formatTokenBalance(
-                gameAmount,
-                metadata.decimals,
-              )}. Please top up your tokens and try again.`,
-            };
-          }
+        // Only check token balance after swap for coinflip (giveaway doesn't require tokens)
+        if (currentGameType === "coinflip" && tokenBalance < gameAmount) {
+          return {
+            success: false,
+            error: `Swap completed but only ${this.wallet.formatTokenBalance(
+              tokenBalance,
+              metadata.decimals,
+            )} ${gameData.token_ticker} remain, which is below the required ${this.wallet.formatTokenBalance(
+              gameAmount,
+              metadata.decimals,
+            )}. Please top up your tokens and try again.`,
+          };
+        }
 
-          this.wallet.clearCachedWalletData?.(telegramId);
+        this.wallet.clearCachedWalletData(telegramId);
 
-          const refreshedLamports = await this.wallet.getBalance(telegramId, {
-            forceFresh: true,
-          });
-          if (refreshedLamports < minSolBuffer) {
-            return {
-              success: false,
-              error: this.buildGameSolShortfallMessage({
-                currentLamports: refreshedLamports,
-                requiredLamports: minSolBuffer,
-                action: "join this game",
-              }),
-            };
-          }
+        const refreshedLamports = await this.wallet.getBalance(telegramId, {
+          forceFresh: true,
+        });
+        if (refreshedLamports < minSolBuffer) {
+          return {
+            success: false,
+            error: this.buildGameSolShortfallMessage({
+              currentLamports: refreshedLamports,
+              requiredLamports: minSolBuffer,
+              action: "join this game",
+            }),
+          };
         }
       }
 
       // Execute join
 
       const telegramIdStr = telegramId.toString();
-      const normalizedDisplayName =
-        typeof displayName === "string" && displayName.trim().length > 0
-          ? displayName.trim()
-          : null;
+      // A blank name trims to "", which counts as no name below.
+      const normalizedDisplayName = typeof displayName === "string" ? displayName.trim() : "";
       if (normalizedDisplayName) {
         this.rememberTelegramUsername(telegramIdStr, normalizedDisplayName);
       }
@@ -5850,11 +5760,9 @@ export class GameManager {
     } = options;
 
     const address = gamePda.toBase58();
-    if (attemptLog) {
-      debugLog(attemptLog);
-    } else {
-      debugLog(`Closing ${gameType} game ${address} with cleanup`);
-    }
+    // Stryker disable next-line LogicalOperator,ConditionalExpression,StringLiteral: it only picks the debug trace text, which prints only with TIMBA_DEBUG=true.
+    const closingTrace = attemptLog || `Closing ${gameType} game ${address} with cleanup`;
+    debugLog(closingTrace);
 
     try {
       const creatorKp = await this.wallet.getKeyPair(BigInt(creatorTelegramId));
@@ -5889,6 +5797,7 @@ export class GameManager {
           ),
       );
 
+      // Stryker disable next-line LogicalOperator,StringLiteral: it only builds the debug trace text, which prints only with TIMBA_DEBUG=true.
       const successMessage = successPrefix ?? `✅ Successfully closed ${gameType} game`;
       debugLog(`${successMessage} ${address} with tx: ${tx}`);
 
@@ -5925,6 +5834,7 @@ export class GameManager {
         gameAccount,
         creatorTelegramId,
         gameType,
+        // Stryker disable next-line StringLiteral: this text only feeds a debug trace, which prints only with TIMBA_DEBUG=true.
         attemptLog: `Attempting to close ${gameType} game ${gameAddress} with cleanup`,
       });
     } catch (error: any) {
@@ -6003,10 +5913,11 @@ export class GameManager {
       }
     }
 
+    // A fetched game account always exists; a missing account throws above.
     const creatorPubkeyFromAccount =
-      typeof gameAccount?.creator === "string"
+      typeof gameAccount.creator === "string"
         ? new PublicKey(gameAccount.creator)
-        : (gameAccount?.creator ?? null);
+        : (gameAccount.creator ?? null);
 
     if (skipDbChecks) {
       const isPlayerAuthority = authorityKp.publicKey.equals(playerPubkey);
@@ -6111,7 +6022,7 @@ export class GameManager {
       const adminKp = authResult.operatorKeypair!;
       const loadGameAccount = async (): Promise<any | null> => {
         const accountApi = this.program.account.game as any;
-        const fetchNullable = accountApi?.fetchNullable?.bind(accountApi);
+        const fetchNullable = accountApi.fetchNullable?.bind(accountApi);
         const account = fetchNullable
           ? await fetchNullable(gamePda)
           : await accountApi.fetch(gamePda);
@@ -6324,7 +6235,11 @@ export class GameManager {
 
     const recentGamesData = await this.gameDb.getRecentGames(telegramIdStr, GAMES_HISTORY_LIMIT);
 
-    const entries: GameHistoryEntry[] = [];
+    const groups: Record<GameHistoryEntry["category"], GameHistoryEntry[]> = {
+      won: [],
+      lost: [],
+      cancelled: [],
+    };
     const tickerCounts = new Map<string, number>();
     const tickerDecimals = new Map<string, number>();
 
@@ -6340,8 +6255,7 @@ export class GameManager {
         if (category === "created") continue;
 
         const gameAddress = gameData.game_address as string;
-        const rawAmount = Number(gameData.amount);
-        const amount = Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : 0;
+        const amount = toNonNegativeAmount(gameData.amount);
         const tokenTicker = gameData.token_ticker || "TOKENS";
         const tokenMint = gameData.token_mint || "";
         const completedAt = gameData.completed_at || Date.now();
@@ -6351,6 +6265,7 @@ export class GameManager {
         try {
           if (tokenMint) {
             const meta = await this.wallet.getTokenMetadata(tokenMint);
+            // Stryker disable next-line OptionalChaining: missing metadata throws into the catch, which keeps the same default.
             if (meta?.decimals != null) {
               tokenDecimals = meta.decimals;
             }
@@ -6383,7 +6298,7 @@ export class GameManager {
         }
 
         // Get creator display
-        let creatorDisplay = "";
+        let creatorDisplay: string;
         try {
           const creatorUsername = await this.getUsernameFromTelegramId(
             ctx,
@@ -6413,7 +6328,7 @@ export class GameManager {
           ? NetworkDetector.buildSolscanAccountUrl(gameAddress)
           : null;
 
-        entries.push({
+        groups[category].push({
           gameAddress,
           amount,
           tokenTicker,
@@ -6444,10 +6359,7 @@ export class GameManager {
       }
     }
 
-    // Categorize entries for the game list display
-    const won = entries.filter((e) => e.category === "won");
-    const lost = entries.filter((e) => e.category === "lost");
-    const cancelled = entries.filter((e) => e.category === "cancelled");
+    const { won, lost, cancelled } = groups;
 
     // For display list, use the limited entries
     const wonTotal = won.reduce((sum, g) => sum + g.amount, 0);
@@ -6526,8 +6438,8 @@ export class GameManager {
   /**
    * Format a single game line for the compact /games output.
    * ✅ 151.1k TIMBA 🔎 • 2/2 • by @seebaacs • 19 Dec 00:02
-   * ❌ 154.0k TIMBA 🔎 • 7/10 • vs @ThrasherMagazinee • 19 Dec 00:00
-   * 🚫 14.0k TIMBA 🔎 • 0/2 • 19 Dec 00:44
+   * ❌ 154k TIMBA 🔎 • 7/10 • vs @ThrasherMagazinee • 19 Dec 00:00
+   * 🚫 14k TIMBA 🔎 • 0/2 • 19 Dec 00:44
    */
   public formatCompactGameLine(game: GameHistoryEntry): string {
     const emoji = game.category === "won" ? "✅" : game.category === "lost" ? "❌" : "🚫";
@@ -6544,8 +6456,8 @@ export class GameManager {
       if (game.creatorDisplay) {
         personPart = ` • by ${escapeHtml(game.creatorDisplay)}`;
       }
-    } else if (game.category === "lost") {
-      // Show opponent/winner ("vs @user")
+    } else {
+      // The only other category is a lost game: show the winner ("vs @user").
       if (game.opponentDisplay) {
         personPart = ` • vs ${escapeHtml(game.opponentDisplay)}`;
       }
@@ -6630,9 +6542,8 @@ export class GameManager {
         games = result.cancelled.games;
         sectionTitle = `🚫 Cancelled (${games.length})`;
         break;
-      case "all":
       default:
-        // Merge all and sort by date
+        // The "all" tab: merge every category and sort by date.
         games = [...result.won.games, ...result.lost.games, ...result.cancelled.games].sort(
           (a, b) => b.completedAt - a.completedAt,
         );
@@ -6871,9 +6782,10 @@ export class GameManager {
             undefined,
             { suppressMentions: true, gameAccount: onChainGame },
           );
+          // An empty game type gets the same "Game" label as an unknown one.
           const messageText =
             formatted.messageText ||
-            buildGameStateUnavailableMessage(gameData.game_address, gameData.game_type || "game");
+            buildGameStateUnavailableMessage(gameData.game_address, gameData.game_type);
           const keyboard = formatted.keyboard;
           const currentTickets = Number(onChainGame.ticketsCount ?? 0);
           const maxTickets = Number(onChainGame.maxTickets ?? 0);
@@ -6954,8 +6866,9 @@ export class GameManager {
   }
 
   private static isPublicEntryExpired(account: any): boolean {
-    const createdAt = Number(account?.createdAt ?? 0);
-    const timeout = Number(account?.timeout ?? 0);
+    // A listed game and a cached entry always hold the game account.
+    const createdAt = Number(account.createdAt ?? 0);
+    const timeout = Number(account.timeout ?? 0);
     const hasTiming =
       Number.isFinite(createdAt) && createdAt > 0 && Number.isFinite(timeout) && timeout > 0;
     return hasTiming && GameManager.isExpired(account);
@@ -6967,14 +6880,15 @@ export class GameManager {
 
     // Filter for public (non-private) games that are still joinable.
     const publicGames = allGames.filter((game) => {
+      // The program returns an account for every game it lists.
       const account = game.account as any;
-      if (account?.isPrivate) return false;
+      if (account.isPrivate) return false;
       return !GameManager.isPublicEntryExpired(account);
     });
 
     const getExpiryTimestamp = (account: any): number => {
-      const createdAt = Number(account?.createdAt ?? 0);
-      const timeout = Number(account?.timeout ?? 0);
+      const createdAt = Number(account.createdAt ?? 0);
+      const timeout = Number(account.timeout ?? 0);
       if (Number.isFinite(createdAt) && Number.isFinite(timeout) && timeout > 0) {
         return createdAt + timeout;
       }
@@ -6989,8 +6903,8 @@ export class GameManager {
         return leftExpiry - rightExpiry;
       }
 
-      const leftCreatedAt = Number(left.account?.createdAt ?? 0);
-      const rightCreatedAt = Number(right.account?.createdAt ?? 0);
+      const leftCreatedAt = Number(left.account.createdAt ?? 0);
+      const rightCreatedAt = Number(right.account.createdAt ?? 0);
       return leftCreatedAt - rightCreatedAt;
     });
 
@@ -7001,7 +6915,8 @@ export class GameManager {
       if (!pending) {
         pending = this.wallet
           .getTokenMetadata(tokenMint)
-          .then((metadata) => metadata?.symbol || DEFAULT_TOKEN_TICKER)
+          // The wallet returns metadata or throws, and the catch below returns the default ticker.
+          .then((metadata) => metadata.symbol || DEFAULT_TOKEN_TICKER)
           .catch(() => DEFAULT_TOKEN_TICKER);
         tickerByMint.set(tokenMint, pending);
       }
@@ -7038,9 +6953,12 @@ export class GameManager {
   ): boolean {
     if (!filter) return true;
     if (filter.gameType && entry.gameData.game_type !== filter.gameType) return false;
-    if (filter.ticker) {
-      const ticker = String(entry.gameData.token_ticker ?? "").toUpperCase();
-      if (ticker !== filter.ticker.toUpperCase()) return false;
+    // Every listed game has a ticker: the token symbol or the default ticker.
+    if (
+      filter.ticker &&
+      entry.gameData.token_ticker.toUpperCase() !== filter.ticker.toUpperCase()
+    ) {
+      return false;
     }
     return true;
   }
@@ -7113,14 +7031,12 @@ export class GameManager {
     if (!tokenMint) return null;
 
     let tokenTicker = DEFAULT_TOKEN_TICKER;
-    const getTokenMetadata = this.optionalWallet.getTokenMetadata;
-    if (typeof getTokenMetadata === "function") {
-      try {
-        const metadata = await getTokenMetadata.call(this.wallet, tokenMint);
-        if (metadata?.symbol) tokenTicker = metadata.symbol;
-      } catch {
-        // Ignore metadata errors; the mint remains the source of truth.
-      }
+    try {
+      // A wallet without the lookup, or a lookup without metadata, throws here.
+      const { symbol } = await this.wallet.getTokenMetadata(tokenMint);
+      if (symbol) tokenTicker = symbol;
+    } catch {
+      // Ignore metadata errors; the mint remains the source of truth.
     }
 
     const creatorPubkey =
@@ -7153,7 +7069,7 @@ export class GameManager {
     const hydrated: GameData = {
       game_address: gameAddress,
       creator_telegram_id: creatorTelegramId || "unknown",
-      amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+      amount: toNonNegativeAmount(amount),
       created_at: createdAtMs,
       status: "active",
       game_type: gameType,
@@ -7171,7 +7087,7 @@ export class GameManager {
         saveGame.call(
           this.gameDb,
           gameAddress,
-          creatorTelegramId || "unknown",
+          hydrated.creator_telegram_id,
           hydrated.amount,
           gameType,
           tokenMint,
@@ -7179,7 +7095,7 @@ export class GameManager {
           maxPlayers,
           minPlayers,
           undefined,
-          hasTiming ? timeoutSeconds : undefined,
+          hydrated.timeout_seconds,
           expiresAtMs,
           createdAtMs,
         );
@@ -7195,14 +7111,12 @@ export class GameManager {
       console.warn(`Failed to hydrate game ${gameAddress} into local DB:`, error);
     }
 
-    if (typeof getGame === "function") {
-      try {
-        return getGame.call(this.gameDb, gameAddress) ?? hydrated;
-      } catch {
-        return hydrated;
-      }
+    try {
+      // A database without getGame throws here, and the catch returns the same data.
+      return this.gameDb.getGame(gameAddress) ?? hydrated;
+    } catch {
+      return hydrated;
     }
-    return hydrated;
   }
 
   /**
@@ -7231,21 +7145,6 @@ export class GameManager {
     } as unknown as Context;
   }
 
-  private getPendingGameCreationMessages(gameAddress: string): Array<{
-    chatId?: number;
-    chat_id?: number;
-    messageId?: number;
-    message_id?: number;
-  }> {
-    const getGameMessages = (this.gameDb as any)?.getGameMessages;
-    if (typeof getGameMessages !== "function") {
-      return [];
-    }
-
-    const messages = getGameMessages.call(this.gameDb, gameAddress);
-    return Array.isArray(messages) ? messages : [];
-  }
-
   private async finishCreationPlaceholder(
     ctx: Context,
     pending: PendingGameCreationRecord,
@@ -7271,11 +7170,9 @@ export class GameManager {
     gameData: GameData,
   ): Promise<void> {
     const originContext = this.createChatBoundContext(ctx, pending.chat_id);
-    const hasOriginMessage = this.getPendingGameCreationMessages(pending.game_address).some(
-      (message) =>
-        Number(message.chatId ?? message.chat_id) === pending.chat_id &&
-        Number(message.messageId ?? message.message_id) > 0,
-    );
+    const hasOriginMessage = this.gameDb
+      .getGameMessages(pending.game_address)
+      .some((message) => message.chatId === pending.chat_id && message.messageId > 0);
     if (hasOriginMessage) {
       await this.finishCreationPlaceholder(ctx, pending);
       return;
@@ -7284,10 +7181,9 @@ export class GameManager {
     let creatorDisplayName = pending.creator_display_name || "Unknown";
     if (!pending.creator_display_name) {
       try {
-        const getCreatorInfo = (this.gameDb as any)?.getCreatorInfo;
         const creatorInfo =
-          typeof getCreatorInfo === "function"
-            ? getCreatorInfo.call(this.gameDb, pending.game_address)
+          typeof this.gameDb.getCreatorInfo === "function"
+            ? this.gameDb.getCreatorInfo(pending.game_address)
             : null;
         if (creatorInfo?.publicKey) {
           creatorDisplayName = await this.getPlayerUsername(originContext, creatorInfo.publicKey);
@@ -7300,7 +7196,8 @@ export class GameManager {
       }
     }
 
-    const status = String(gameData.status ?? "active").toLowerCase();
+    // A missing status reads as "undefined" or "null", which is not terminal, like "active".
+    const status = String(gameData.status).toLowerCase();
     const terminal = status === "completed" || status === "cancelled" || !!gameData.winner_address;
     const messageId = await this.createGameMessage(
       originContext,
@@ -7329,7 +7226,7 @@ export class GameManager {
     signature: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const pending = this.gameDb.getPendingGameCreation?.(gameAddress);
+    const pending = this.gameDb.getPendingGameCreation(gameAddress);
     if (
       pending &&
       pending.transaction_signature === signature &&
@@ -7349,19 +7246,9 @@ export class GameManager {
       return false;
     }
 
-    const getConnection = (this.wallet as any)?.getConnection;
-    if (typeof getConnection !== "function") {
-      return false;
-    }
-
-    const connection = getConnection.call(this.wallet) as unknown as {
-      getBlockHeight?: (commitment?: "finalized") => Promise<number | bigint>;
-    };
-    if (typeof connection.getBlockHeight !== "function") {
-      return false;
-    }
-
-    const currentBlockHeight = Number(await connection.getBlockHeight("finalized"));
+    const currentBlockHeight = Number(
+      await this.wallet.getConnection().getBlockHeight("finalized"),
+    );
     return Number.isFinite(currentBlockHeight) && currentBlockHeight > lastValidBlockHeight;
   }
 
@@ -7381,10 +7268,8 @@ export class GameManager {
       throw new Error("pending game creation has no reusable signed transaction lifetime");
     }
 
-    const connection = this.wallet.getConnection?.();
     if (
-      typeof connection?.getBlockHeight === "function" &&
-      Number(await connection.getBlockHeight("confirmed")) > lastValidBlockHeight
+      Number(await this.wallet.getConnection().getBlockHeight("confirmed")) > lastValidBlockHeight
     ) {
       throw new Error("Game transaction is no longer broadcastable; awaiting finalized expiry");
     }
@@ -7393,15 +7278,9 @@ export class GameManager {
     // Do not admit a new send once its confirmation owner has stopped.
     signal?.throwIfAborted();
 
-    const claimSubmission = (this.gameDb as any)?.claimPendingGameCreationSubmission;
-    if (typeof claimSubmission !== "function") {
-      throw new Error("Durable game submission admission is unavailable");
-    }
-
     const leaseId = randomUUID();
     const now = Date.now();
-    const claim = claimSubmission.call(
-      this.gameDb,
+    const claim = this.gameDb.claimPendingGameCreationSubmission(
       pending.game_address,
       leaseId,
       now + PENDING_GAME_CREATION_SUBMISSION_LEASE_MS,
@@ -7419,10 +7298,8 @@ export class GameManager {
     }
 
     const finishSubmission = (state: "submitted" | "unknown", error?: unknown): void => {
-      const finish = (this.gameDb as any)?.finishPendingGameCreationSubmission;
-      if (typeof finish !== "function") return;
       try {
-        finish.call(this.gameDb, pending.game_address, leaseId, state, {
+        this.gameDb.finishPendingGameCreationSubmission(pending.game_address, leaseId, state, {
           error: error instanceof Error ? error.message : error ? String(error) : null,
           now: Date.now(),
         });
@@ -7485,7 +7362,7 @@ export class GameManager {
     ctx: Context,
     pending: PendingGameCreationRecord,
   ): Promise<boolean> {
-    const latest = this.gameDb.getPendingGameCreation?.(pending.game_address) ?? pending;
+    const latest = this.gameDb.getPendingGameCreation(pending.game_address) ?? pending;
     if (latest.recovery_paused_at != null || (latest.recovery_retry_not_before ?? 0) > Date.now())
       return false;
     pending = latest;
@@ -7502,12 +7379,12 @@ export class GameManager {
     } catch (error) {
       // Resolve the chain outcome first. A definitive failure must retain its
       // placeholder for the durable failure edit, even on an old request.
-      const current = this.gameDb.getPendingGameCreation?.(pending.game_address);
+      const current = this.gameDb.getPendingGameCreation(pending.game_address);
       if (current) {
         const now = Date.now();
         const notBefore =
           error instanceof RpcRetryLaterError ? Math.max(now + 3_000, error.retryAt) : null;
-        this.gameDb.scheduleGameCreationRecovery?.(
+        this.gameDb.scheduleGameCreationRecovery(
           current.game_address,
           current.transaction_signature,
           error instanceof Error ? error.message : String(error),
@@ -7545,23 +7422,11 @@ export class GameManager {
     ctx: Context,
     pending: PendingGameCreationRecord,
   ): Promise<boolean> {
-    const getGame = (this.gameDb as any)?.getGame;
-    const clearPending = (this.gameDb as any)?.clearPendingGameCreation;
-    const clearPendingIfState = (this.gameDb as any)?.clearPendingGameCreationIfState;
-    const setPendingState = (this.gameDb as any)?.setPendingGameCreationState;
-    const setPendingStateIfCurrent = (this.gameDb as any)?.setPendingGameCreationStateIfCurrent;
-    const failPreparedIfCurrent = (this.gameDb as any)?.failPreparedGameCreationIfCurrent;
-    const getPending = (this.gameDb as any)?.getPendingGameCreation;
-    const currentPending =
-      typeof getPending === "function"
-        ? getPending.call(this.gameDb, pending.game_address)
-        : pending;
-    if (!currentPending && typeof getPending === "function") return true;
-    if (currentPending) {
-      // Recovery callers receive a retry snapshot. Replace it with the
-      // authoritative row before making any expiry or lifecycle decision.
-      pending = currentPending;
-    }
+    const currentPending = this.gameDb.getPendingGameCreation(pending.game_address);
+    if (!currentPending) return true;
+    // Recovery callers receive a retry snapshot. Replace it with the
+    // authoritative row before making any expiry or lifecycle decision.
+    pending = currentPending;
     if (pending.state === "failed") {
       await this.finishCreationPlaceholder(ctx, pending, true);
       if (pending.creation_message_id)
@@ -7569,48 +7434,46 @@ export class GameManager {
       return true;
     }
 
-    const setGameOriginChat = (this.gameDb as any)?.setGameOriginChat;
     const persistOriginChat = (): void => {
-      if (typeof setGameOriginChat === "function") {
-        setGameOriginChat.call(this.gameDb, pending.game_address, pending.chat_id);
-      }
+      this.gameDb.setGameOriginChat(pending.game_address, pending.chat_id);
+    };
+    /** Removes a failed record, unless its creation message still needs the failure notice. */
+    const clearFailed = (): void => {
+      // Keep terminal notification durable until Telegram accepts it.
+      if (pending.creation_message_id) return;
+      this.gameDb.clearPendingGameCreationIfState(pending.game_address, ["failed"]);
     };
     const clearAsFailed = (error: string): boolean => {
-      const now = Date.now();
-      let transitioned = false;
-      if (typeof setPendingStateIfCurrent === "function") {
-        transitioned =
-          setPendingStateIfCurrent.call(
-            this.gameDb,
-            pending.game_address,
-            ["prepared", "submitted", "unknown"],
-            "failed",
-            {
-              error,
-              now,
-              clearSubmissionLease: true,
-              expectedSignature: pending.transaction_signature,
-            },
-          ) === true;
-      } else if (typeof setPendingState === "function") {
-        // Compatibility for focused test doubles; production uses the
-        // compare-and-set method above.
-        setPendingState.call(this.gameDb, pending.game_address, "failed", { error, now });
-        transitioned = true;
-      }
-      if (!transitioned) return false;
-      // Keep terminal notification durable until Telegram accepts it.
-      if (pending.creation_message_id) return true;
-
-      if (typeof clearPendingIfState === "function") {
-        clearPendingIfState.call(this.gameDb, pending.game_address, ["failed"]);
-      } else if (typeof clearPending === "function") {
-        clearPending.call(this.gameDb, pending.game_address);
-      }
-      return true;
+      const transitioned = this.gameDb.setPendingGameCreationStateIfCurrent(
+        pending.game_address,
+        ["prepared", "submitted", "unknown"],
+        "failed",
+        {
+          error,
+          now: Date.now(),
+          clearSubmissionLease: true,
+          expectedSignature: pending.transaction_signature,
+        },
+      );
+      if (transitioned) clearFailed();
+      return transitioned;
     };
-    const localGame =
-      typeof getGame === "function" ? getGame.call(this.gameDb, pending.game_address) : null;
+    /**
+     * Marks the creation delivered if its state is still one of `expectedStates`, then removes
+     * the record. False means another worker changed the record first.
+     */
+    const markDelivered = (expectedStates: PendingGameCreationState[]): boolean => {
+      const delivered = this.gameDb.setPendingGameCreationStateIfCurrent(
+        pending.game_address,
+        expectedStates,
+        "delivered",
+        { now: Date.now(), clearSubmissionLease: true },
+      );
+      if (delivered)
+        this.gameDb.clearPendingGameCreationIfState(pending.game_address, ["delivered"]);
+      return delivered;
+    };
+    const localGame = this.gameDb.getGame(pending.game_address);
     const localTerminal =
       localGame &&
       (String(localGame.status).toLowerCase() === "completed" ||
@@ -7621,29 +7484,8 @@ export class GameManager {
       // A locally terminal game can still be missing its Telegram card. Finish
       // that delivery before deleting the durable creation intent.
       persistOriginChat();
-      await this.deliverPendingGameCreation(ctx, pending, localGame as GameData);
-      let markedDelivered = false;
-      if (typeof setPendingStateIfCurrent === "function") {
-        markedDelivered =
-          setPendingStateIfCurrent.call(
-            this.gameDb,
-            pending.game_address,
-            ["submitted", "unknown", "confirmed", "delivered"],
-            "delivered",
-            { now: Date.now(), clearSubmissionLease: true },
-          ) === true;
-      } else if (typeof setPendingState === "function") {
-        setPendingState.call(this.gameDb, pending.game_address, "delivered", {
-          now: Date.now(),
-        });
-        markedDelivered = true;
-      }
-      if (markedDelivered && typeof clearPendingIfState === "function") {
-        clearPendingIfState.call(this.gameDb, pending.game_address, ["delivered"]);
-      } else if (markedDelivered && typeof clearPending === "function") {
-        clearPending.call(this.gameDb, pending.game_address);
-      }
-      if (!markedDelivered) {
+      await this.deliverPendingGameCreation(ctx, pending, localGame);
+      if (!markDelivered(["submitted", "unknown", "confirmed", "delivered"])) {
         throw new Error(
           "Pending game creation state changed while finalizing local delivery; keeping the current record",
         );
@@ -7653,12 +7495,10 @@ export class GameManager {
 
     const gameAccount = await this.fetchGameAccountForRecovery(pending.game_address);
     if (!gameAccount) {
-      const getTransactionOutcome = (this.wallet as any)?.getTransactionOutcome;
       let transactionOutcome: "confirmed" | "failed" | "unknown" | undefined;
-      if (typeof getTransactionOutcome === "function" && pending.transaction_signature) {
+      if (pending.transaction_signature) {
         try {
-          transactionOutcome = await getTransactionOutcome.call(
-            this.wallet,
+          transactionOutcome = await this.wallet.getTransactionOutcome(
             pending.transaction_signature,
             { requireFinalizedFailure: true },
           );
@@ -7695,28 +7535,15 @@ export class GameManager {
         // resolve as never broadcast, but only if the authoritative row is
         // still prepared at the conditional database write.
         const error = "Prepared game creation transaction expired before broadcast";
-        if (typeof failPreparedIfCurrent === "function") {
-          const resolved =
-            failPreparedIfCurrent.call(this.gameDb, pending.game_address, error, Date.now()) ===
-            true;
-          if (resolved) {
-            if (pending.creation_message_id) return true;
-            if (typeof clearPendingIfState === "function") {
-              clearPendingIfState.call(this.gameDb, pending.game_address, ["failed"]);
-            } else if (typeof clearPending === "function") {
-              clearPending.call(this.gameDb, pending.game_address);
-            }
-            return true;
-          }
-
-          const latest =
-            typeof getPending === "function"
-              ? getPending.call(this.gameDb, pending.game_address)
-              : null;
-          if (latest) pending = latest;
-        } else if (clearAsFailed(error)) {
+        if (
+          this.gameDb.failPreparedGameCreationIfCurrent(pending.game_address, error, Date.now())
+        ) {
+          clearFailed();
           return true;
         }
+
+        const latest = this.gameDb.getPendingGameCreation(pending.game_address);
+        if (latest) pending = latest;
 
         // Another worker may have admitted the submission between the read
         // and the expiry check. Retain that authoritative state.
@@ -7746,7 +7573,6 @@ export class GameManager {
         if (
           pending.transaction_blockhash &&
           pending.signed_transaction_base64 &&
-          typeof this.wallet.proveGameCreationAbsent === "function" &&
           (await this.wallet.proveGameCreationAbsent(
             {
               signature: pending.transaction_signature,
@@ -7816,26 +7642,17 @@ export class GameManager {
       );
     }
 
-    const accountAddress = (value: unknown): string =>
-      typeof (value as { toBase58?: unknown })?.toBase58 === "function"
-        ? (value as { toBase58: () => string }).toBase58()
-        : String(value ?? "");
+    // A PublicKey prints as its base58 address, and an address string stays as it is.
+    const accountAddress = (value: unknown): string => String(value ?? "");
     const accountCreator = accountAddress(gameAccount.creator);
-    const getKeyPair = (this.wallet as any)?.getKeyPair;
-    if (typeof getKeyPair === "function" && pending.creator_telegram_id) {
-      const creatorKeypair = await getKeyPair.call(
-        this.wallet,
-        BigInt(pending.creator_telegram_id),
-      );
+    if (pending.creator_telegram_id) {
+      const creatorKeypair = await this.wallet.getKeyPair(BigInt(pending.creator_telegram_id));
       if (accountCreator && !creatorKeypair.publicKey.equals(new PublicKey(accountCreator))) {
         throw new Error("Pending game creator does not match the confirmed game account");
       }
     }
     if (accountCreator && pending.creator_telegram_id) {
-      const savePlayerMapping = (this.gameDb as any)?.savePlayerMapping;
-      if (typeof savePlayerMapping === "function") {
-        savePlayerMapping.call(this.gameDb, accountCreator, pending.creator_telegram_id);
-      }
+      this.gameDb.savePlayerMapping(accountCreator, pending.creator_telegram_id);
     }
 
     const accountTokenMint = accountAddress(gameAccount.tokenMint);
@@ -7899,46 +7716,29 @@ export class GameManager {
     // evidence-bearing transition. Persist it before local hydration or
     // Telegram work so either of those failures leaves a confirmed intent for
     // the next sweep.
-    let markedConfirmed = false;
-    if (typeof setPendingStateIfCurrent === "function") {
-      markedConfirmed =
-        setPendingStateIfCurrent.call(
-          this.gameDb,
-          pending.game_address,
-          ["prepared", "submitted", "unknown", "confirmed"],
-          "confirmed",
-          { now: Date.now(), clearSubmissionLease: true },
-        ) === true;
-    } else if (typeof setPendingState === "function") {
-      setPendingState.call(this.gameDb, pending.game_address, "confirmed", { now: Date.now() });
-      markedConfirmed = true;
-    }
+    const markedConfirmed = this.gameDb.setPendingGameCreationStateIfCurrent(
+      pending.game_address,
+      ["prepared", "submitted", "unknown", "confirmed"],
+      "confirmed",
+      { now: Date.now(), clearSubmissionLease: true },
+    );
     if (!markedConfirmed) {
       throw new Error(
         "Confirmed game could not be durably marked confirmed; retaining the pending creation",
       );
     }
 
-    const setPendingChainTiming = (this.gameDb as any)?.setPendingGameCreationChainTiming;
-    if (typeof setPendingChainTiming === "function") {
-      setPendingChainTiming.call(
-        this.gameDb,
-        pending.game_address,
-        authoritativeCreatedAtMs,
-        authoritativeExpiresAtMs,
-        Date.now(),
-      );
-    }
-
-    const setGameChainTiming = (this.gameDb as any)?.setGameChainTiming;
-    if (typeof setGameChainTiming === "function") {
-      setGameChainTiming.call(
-        this.gameDb,
-        pending.game_address,
-        authoritativeCreatedAtMs,
-        authoritativeExpiresAtMs,
-      );
-    }
+    this.gameDb.setPendingGameCreationChainTiming(
+      pending.game_address,
+      authoritativeCreatedAtMs,
+      authoritativeExpiresAtMs,
+      Date.now(),
+    );
+    this.gameDb.setGameChainTiming(
+      pending.game_address,
+      authoritativeCreatedAtMs,
+      authoritativeExpiresAtMs,
+    );
 
     const hydratedGameData = await this.hydrateGameDataFromChain(pending.game_address, {
       allowExpired: true,
@@ -7974,17 +7774,13 @@ export class GameManager {
         new PublicKey(pending.game_address),
         gameAccount,
       );
-      if (cancellation && typeof cancellation === "object" && cancellation.cancelled) {
-        const completeGame = (this.gameDb as any)?.completeGame;
-        if (typeof completeGame === "function") {
-          completeGame.call(
-            this.gameDb,
-            pending.game_address,
-            "cancelled",
-            Date.now(),
-            Number(cancellation.amount) || undefined,
-          );
-        }
+      if (cancellation && cancellation.cancelled) {
+        this.gameDb.completeGame(
+          pending.game_address,
+          "cancelled",
+          Date.now(),
+          Number(cancellation.amount) || undefined,
+        );
         persistOriginChat();
         const terminalGameData: GameData = {
           ...gameData,
@@ -7993,28 +7789,7 @@ export class GameManager {
           total_amount: Number(cancellation.amount) || gameData.total_amount,
         };
         await this.deliverPendingGameCreation(ctx, pending, terminalGameData);
-        let markedDelivered = false;
-        if (typeof setPendingStateIfCurrent === "function") {
-          markedDelivered =
-            setPendingStateIfCurrent.call(
-              this.gameDb,
-              pending.game_address,
-              ["prepared", "submitted", "unknown", "confirmed", "delivered"],
-              "delivered",
-              { now: Date.now(), clearSubmissionLease: true },
-            ) === true;
-        } else if (typeof setPendingState === "function") {
-          setPendingState.call(this.gameDb, pending.game_address, "delivered", {
-            now: Date.now(),
-          });
-          markedDelivered = true;
-        }
-        if (markedDelivered && typeof clearPendingIfState === "function") {
-          clearPendingIfState.call(this.gameDb, pending.game_address, ["delivered"]);
-        } else if (markedDelivered && typeof clearPending === "function") {
-          clearPending.call(this.gameDb, pending.game_address);
-        }
-        if (!markedDelivered) {
+        if (!markDelivered(["prepared", "submitted", "unknown", "confirmed", "delivered"])) {
           throw new Error(
             "Pending game creation state changed while finalizing expired-game delivery; keeping the current record",
           );
@@ -8032,26 +7807,7 @@ export class GameManager {
     persistOriginChat();
     await this.deliverPendingGameCreation(ctx, pending, gameData);
 
-    let markedDelivered = false;
-    if (typeof setPendingStateIfCurrent === "function") {
-      markedDelivered =
-        setPendingStateIfCurrent.call(
-          this.gameDb,
-          pending.game_address,
-          ["confirmed", "delivered"],
-          "delivered",
-          { now: Date.now(), clearSubmissionLease: true },
-        ) === true;
-    } else if (typeof setPendingState === "function") {
-      setPendingState.call(this.gameDb, pending.game_address, "delivered", { now: Date.now() });
-      markedDelivered = true;
-    }
-    if (markedDelivered && typeof clearPendingIfState === "function") {
-      clearPendingIfState.call(this.gameDb, pending.game_address, ["delivered"]);
-    } else if (markedDelivered && typeof clearPending === "function") {
-      clearPending.call(this.gameDb, pending.game_address);
-    }
-    if (!markedDelivered) {
+    if (!markDelivered(["confirmed", "delivered"])) {
       throw new Error(
         "Pending game creation state changed while finalizing delivery; keeping the current record",
       );
@@ -8139,9 +7895,8 @@ export class GameManager {
       lines.push("");
     }
 
-    if (lines[lines.length - 1] === "") {
-      lines.pop();
-    }
+    // Each game ends with a blank line, so drop the one after the last game.
+    lines.pop();
 
     if (games.length > limit) {
       const remaining = games.length - limit;
@@ -8317,8 +8072,9 @@ export class GameManager {
 
   private getDisplayAmountFromAccount(gameAccount: any, gameTypeOverride?: string): number {
     const gameType = gameTypeOverride ?? this.getGameType(gameAccount);
-    const ticketAmount = Number(gameAccount?.ticketAmount ?? 0);
-    const totalAmount = Number(gameAccount?.totalAmount ?? 0);
+    // Every caller passes a fetched game account.
+    const ticketAmount = Number(gameAccount.ticketAmount ?? 0);
+    const totalAmount = Number(gameAccount.totalAmount ?? 0);
 
     const safeTicketAmount = Number.isFinite(ticketAmount) ? ticketAmount : 0;
     const safeTotalAmount = Number.isFinite(totalAmount) ? totalAmount : 0;
@@ -8932,3 +8688,7 @@ export class GameManager {
 }
 
 export const __test_resolveGameMedia = resolveGameMedia;
+export const __test_coerceLamportValue = coerceLamportValue;
+export const __test_isDefinitiveGameCreationFailure = isDefinitiveGameCreationFailure;
+export const __test_categorizeGame = categorizeGame;
+export const __test_formatCompactDate = formatCompactDate;

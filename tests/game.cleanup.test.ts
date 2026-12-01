@@ -486,6 +486,23 @@ describe("unjoinPlayers edge paths", () => {
     expect(seen).toEqual([WSOL_MINT, "FromToBase58", "FromToString"]);
   });
 
+  test("a game without a token mint unjoins without a fee check", async () => {
+    const { gm, prepareCalls, unjoinCalls } = setup({});
+
+    expect(await gm.unjoinPlayers(pda, {}, [player("1", PLAYER)])).toBe(1);
+
+    expect(prepareCalls).toEqual([]);
+    expect(unjoinCalls).toHaveLength(1);
+  });
+
+  test("the fee check names the game", async () => {
+    const { gm, prepareCalls } = setup({});
+
+    await gm.unjoinPlayers(pda, { tokenMint: WSOL_MINT }, [player("1", PLAYER)]);
+
+    expect(prepareCalls[0].logContext).toBe(`unjoin ${GAME}`);
+  });
+
   test("keeps going when token metadata cannot be loaded", async () => {
     const { gm, unjoinCalls } = setup({
       wallet: {

@@ -450,7 +450,7 @@ describe("GameManager rent exemption lookup", () => {
     const gm = makeManager({
       connection: { getMinimumBalanceForRentExemption: async () => 0 },
     });
-    await expect(gm.getRentExemptionLamports(100, "game deposit")).rejects.toThrow(
+    await expect(gm.getGameCreationRentLamports(2)).rejects.toThrow(
       "Unable to calculate the game deposit. Please try again.",
     );
   });

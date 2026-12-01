@@ -3,6 +3,7 @@ import {
   backgroundRpc,
   foregroundRpc,
   noteRpcRateLimit,
+  rpcCoolingDown,
   RpcRetryLaterError,
 } from "./rpc-request-budget";
 import {
@@ -34,7 +35,6 @@ import {
   asBlockhash,
   TransactionMessage,
   LAMPORTS_PER_SOL,
-  SolanaJSONRPCError,
   SystemProgram,
   SendTransactionError,
   type SendOptions,
@@ -43,6 +43,7 @@ import {
 import {
   getAssociatedTokenAddress,
   createAssociatedTokenAccountInstruction,
+  createAssociatedTokenAccountIdempotentInstruction,
   createTransferCheckedInstruction,
   createSyncNativeInstruction,
   createCloseAccountInstruction,
@@ -72,6 +73,9 @@ import {
   SIGNATURE_HISTORY_SEARCH_DELAY_MS,
   BLOCK_HEIGHT_CHECK_INTERVAL_MS,
   BLOCK_HEIGHT_EXPIRATION_GRACE,
+  DROPPED_PROOF_READS,
+  DROPPED_PROOF_READ_SPACING_MS,
+  RECOVERY_FALLBACK_RETRY_MS,
   TRANSACTION_RESUBMIT_ATTEMPTS,
   SIGNATURE_POLL_INTERVAL_MS,
   REBROADCAST_INTERVAL_MS,
@@ -88,7 +92,8 @@ import {
 } from "./constants";
 import { formatAmount } from "./format-amount";
 import { isMissingAccountError } from "./account-errors";
-import { stringifyErrorDetail } from "./errors/parser";
+import { stringifyErrorDetail, transactionErrorText } from "./errors/parser";
+import { TransactionOutcomeUnknownError } from "./errors/transaction-outcome";
 import { WSOL_MINT } from "./token-registry";
 import { resolveTokenMetadata } from "./token-metadata";
 import { isMintDecimals } from "./token-decimals";
@@ -98,10 +103,13 @@ import { TokenDatabase } from "./token-database";
 import { TokenManager } from "./token-manager";
 import {
   DEFAULT_MAINNET_ENDPOINT,
+  MAINNET_GENESIS_HASH,
   RpcEndpointManager,
   isRetryableRpcError,
   parseRpcEndpointList,
+  rpcProvider,
   type ActiveEndpointChange,
+  type PinnedRpc,
 } from "./rpc-endpoints";
 import { createRebateAwareFetch } from "./helius-rebate-fetch";
 import { sanitizeTokenSymbol } from "./token-display";
@@ -135,16 +143,7 @@ export type KeypairCacheOptions = {
 
 export type PreparedTransactionCallback = (signature: string) => void;
 
-export class TransactionOutcomeUnknownError extends Error {
-  constructor(
-    public readonly signature: string,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = "TransactionOutcomeUnknownError";
-  }
-}
+export { TransactionOutcomeUnknownError };
 
 class KeypairCache {
   private readonly cache = new Map<string, KeypairCacheEntry>();
@@ -197,6 +196,8 @@ class KeypairCache {
 
 type WalletDeps = {
   connection?: Connection;
+  /** Used when `connection` is not given. Tests inject one with fake connections. */
+  rpcEndpointManager?: RpcEndpointManager;
   fetch?: HttpFetch;
   timeNow?: () => number;
   tokenMetadataResolver?: (
@@ -238,7 +239,7 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 
@@ -322,6 +323,28 @@ type MetadataLoader = {
 // UTILITY FUNCTIONS
 // ================================
 
+/** Resolves after `ms` milliseconds. */
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** True for a number that BigInt converts exactly. Number.isSafeInteger is false for other types. */
+const isSafeIntegerNumber = (value: unknown): value is number => Number.isSafeInteger(value);
+
+/** The slot in an RPC reply context, or undefined when the reply has no usable slot. */
+function contextSlot(context: { slot?: unknown } | null | undefined): bigint | undefined {
+  const slot = context?.slot;
+  if (typeof slot === "bigint") return slot;
+  return isSafeIntegerNumber(slot) ? BigInt(slot) : undefined;
+}
+
+/**
+ * The endpoints of another provider than `own`. Two URLs on one provider (for example two
+ * API keys, or two subdomains) share one backend and its history, so they are never
+ * independent witnesses.
+ */
+function independentWitnesses(endpoints: string[], own: string): string[] {
+  return endpoints.filter((endpoint) => rpcProvider(endpoint) !== rpcProvider(own));
+}
+
 function statusConfirmationCount(value: unknown): number | bigint | null {
   return typeof value === "bigint" || typeof value === "number" ? value : null;
 }
@@ -332,14 +355,13 @@ const retryWithBackoff = async <T>(
   baseDelay: number = 1000,
 ): Promise<T> => {
   let lastError: any;
-  for (let i = 0; i < maxRetries; i++) {
+  for (const i of Array(maxRetries).keys()) {
     try {
       return await operation();
     } catch (error) {
       lastError = error;
       if (i < maxRetries - 1) {
-        const delay = baseDelay * Math.pow(2, i);
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        await wait(baseDelay * Math.pow(2, i));
       }
     }
   }
@@ -355,6 +377,8 @@ export class WalletManager {
   private mnemonic: string;
   private connection: Connection;
   private rpcEndpointManager?: RpcEndpointManager;
+  /** Set when the connection is the endpoint manager's failover proxy. */
+  private pinOwnRpc?: () => PinnedRpc;
   private fetchFn: HttpFetch;
   private timeNow?: () => number;
   private tokenMetadataResolver?: (
@@ -422,14 +446,8 @@ export class WalletManager {
   private async probeTransactionAfterTimeout(
     signature: string,
   ): Promise<"found" | "failed" | "missing"> {
-    const tryDelay = async () => {
-      if (this.postTimeoutProbeRetryDelayMs > 0) {
-        await this.sleep(this.postTimeoutProbeRetryDelayMs);
-      }
-    };
-
     const isRetryableProbeError = (error: unknown): boolean => {
-      const message = error instanceof Error ? error.message : String(error ?? "");
+      const message = error instanceof Error ? error.message : String(error);
       const normalized = message.toLowerCase();
       return (
         normalized.includes("429") ||
@@ -438,8 +456,13 @@ export class WalletManager {
         normalized.includes("timeout")
       );
     };
+    // Attempt numbers 1..max. A bounded list keeps every loop finite.
+    const probeAttempts = Array.from(
+      { length: this.postTimeoutProbeMaxAttempts },
+      (_, index) => index + 1,
+    );
 
-    for (let attempt = 1; attempt <= this.postTimeoutProbeMaxAttempts; attempt++) {
+    for (const attempt of probeAttempts) {
       try {
         const tx = await this.connection.getTransaction(signature, {
           commitment: "confirmed",
@@ -470,11 +493,11 @@ export class WalletManager {
         console.warn(
           `⚠️ getTransaction probe for ${signature} failed (attempt ${attempt}): ${message}; retrying`,
         );
-        await tryDelay();
+        await this.sleep(this.postTimeoutProbeRetryDelayMs);
       }
     }
 
-    for (let attempt = 1; attempt <= this.postTimeoutProbeMaxAttempts; attempt++) {
+    for (const attempt of probeAttempts) {
       try {
         const status = await this.connection.getSignatureStatus(signature, {
           searchTransactionHistory: true,
@@ -511,11 +534,34 @@ export class WalletManager {
         console.warn(
           `⚠️ getSignatureStatus probe for ${signature} failed (attempt ${attempt}): ${message}; retrying`,
         );
-        await tryDelay();
+        await this.sleep(this.postTimeoutProbeRetryDelayMs);
       }
     }
 
     return "missing";
+  }
+
+  /** The RPCs from SOLANA_NETWORK, with failover between them. */
+  private static defaultRpcEndpointManager(): RpcEndpointManager {
+    const endpoints = parseRpcEndpointList(process.env.SOLANA_NETWORK, {
+      fallback: DEFAULT_MAINNET_ENDPOINT,
+    });
+    const rebateAwareFetch = createRebateAwareFetch(
+      globalThis.fetch as typeof fetch,
+      process.env.HELIUS_REBATE_ADDRESS,
+    );
+    return new RpcEndpointManager(endpoints, {
+      commitment: "confirmed",
+      connectionFactory: (endpoint, commitment) =>
+        new Connection(endpoint, {
+          commitment,
+          fetch: rebateAwareFetch,
+          ...(process.env["SOLANA_WS_ENDPOINT"]
+            ? { wsEndpoint: process.env["SOLANA_WS_ENDPOINT"] }
+            : {}),
+        }),
+      logger: console,
+    });
   }
 
   private constructor(mnemonic: string, deps?: WalletDeps) {
@@ -524,26 +570,10 @@ export class WalletManager {
     if (deps?.connection) {
       this.connection = deps.connection;
     } else {
-      const endpoints = parseRpcEndpointList(process.env.SOLANA_NETWORK, {
-        fallback: DEFAULT_MAINNET_ENDPOINT,
-      });
-      const rebateAwareFetch = createRebateAwareFetch(
-        globalThis.fetch as typeof fetch,
-        process.env.HELIUS_REBATE_ADDRESS,
-      );
-      this.rpcEndpointManager = new RpcEndpointManager(endpoints, {
-        commitment: "confirmed",
-        connectionFactory: (endpoint, commitment) =>
-          new Connection(endpoint, {
-            commitment,
-            fetch: rebateAwareFetch,
-            ...(process.env["SOLANA_WS_ENDPOINT"]
-              ? { wsEndpoint: process.env["SOLANA_WS_ENDPOINT"] }
-              : {}),
-          }),
-        logger: console,
-      });
-      this.connection = this.rpcEndpointManager.getConnection();
+      const manager = deps?.rpcEndpointManager ?? WalletManager.defaultRpcEndpointManager();
+      this.rpcEndpointManager = manager;
+      this.connection = manager.getConnection();
+      this.pinOwnRpc = () => manager.pinActiveEndpoint();
     }
     this.fetchFn = deps?.fetch ?? (globalThis.fetch as any);
     this.timeNow = deps?.timeNow;
@@ -600,6 +630,7 @@ export class WalletManager {
     const now = this.currentTimeMs();
     const lastCallTime = this.lastCallTimeByKey.get(key) ?? 0;
     const timeToWait = WALLET_RATE_LIMIT_MS - (now - lastCallTime);
+    // Without a wait, record the call before any await, so a concurrent call sees it.
     if (timeToWait > 0) {
       await this.sleep(timeToWait);
     }
@@ -616,14 +647,15 @@ export class WalletManager {
   }
 
   private walletThrottleKey(address: PublicKey | string): string {
-    return `wallet:${typeof address === "string" ? address : address.toBase58()}`;
+    // PublicKey.toString() returns the base58 address.
+    return `wallet:${address.toString()}`;
   }
 
   private async sleep(ms: number): Promise<void> {
     if (ms <= 0) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await wait(ms);
   }
 
   private resolveOperatorKeypairPath(): string {
@@ -647,7 +679,7 @@ export class WalletManager {
   }
 
   private getUserCacheKey(telegramId: bigint | number | string): string {
-    return typeof telegramId === "bigint" ? telegramId.toString() : String(telegramId);
+    return String(telegramId);
   }
 
   private cloneWalletTokenBalances(balances: WalletTokenBalance[]): WalletTokenBalance[] {
@@ -678,10 +710,7 @@ export class WalletManager {
     }
   }
 
-  private async resolveTokenProgram(
-    mint: PublicKey | string,
-  ): Promise<TokenProgramDetection | null> {
-    const mintKey = typeof mint === "string" ? new PublicKey(mint) : mint;
+  private async resolveTokenProgram(mintKey: PublicKey): Promise<TokenProgramDetection | null> {
     const cacheKey = mintKey.toBase58();
     const cached = this.mintProgramCache.get(cacheKey);
     if (cached) {
@@ -721,23 +750,12 @@ export class WalletManager {
       return true;
     }
 
-    if (error instanceof SolanaJSONRPCError) {
-      return typeof error.message === "string" && error.message.includes("could not find account");
-    }
-
     if (error && typeof error === "object" && "message" in error) {
       const message = (error as { message?: unknown }).message;
       return typeof message === "string" && message.includes("could not find account");
     }
 
     return false;
-  }
-
-  private isAtaAlreadyExistsError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-    const normalized = message.toLowerCase();
-    // SendTransactionError includes its program logs in the message.
-    return normalized.includes("already in use") || normalized.includes("account exists");
   }
 
   // ================================
@@ -987,16 +1005,15 @@ export class WalletManager {
       );
       discoveryResult.metadataPrefetchMints.forEach((mint) => metadataPrefetchMints.add(mint));
       parsedAccounts.push(...discoveryResult.accounts);
-      if (discoveryResult.ran) {
-        for (const account of discoveryResult.accounts) {
-          scannedMints.add(account.mint);
-        }
+      // Discovery returns no accounts when it did not run.
+      for (const account of discoveryResult.accounts) {
+        scannedMints.add(account.mint);
       }
 
       const heldMints: string[] = [];
       for (const account of parsedAccounts) {
-        const lamports = this.parseLamports(account.tokenAmount.amount, account.mint);
-        if (lamports != null && lamports > 0n) {
+        const lamports = this.parseLamports(account.tokenAmount.amount, account.mint) ?? 0n;
+        if (lamports > 0n) {
           heldMints.push(account.mint);
         }
       }
@@ -1091,10 +1108,11 @@ export class WalletManager {
     const balancesByMint = new Map<string, { mint: string; amount: bigint; decimals: number }>();
     for (const account of [...splAccounts.value, ...token2022Accounts.value]) {
       try {
-        const info = account.account.data.parsed?.info;
-        const mint = String(info?.mint ?? "");
-        const amountRaw = info?.tokenAmount?.amount;
-        const decimals = info?.tokenAmount?.decimals;
+        // A missing field throws here and the catch below skips the account.
+        const { mint: rawMint, tokenAmount } = account.account.data.parsed.info;
+        const mint = String(rawMint);
+        const amountRaw = tokenAmount.amount;
+        const decimals = tokenAmount.decimals;
         new PublicKey(mint);
         if (
           typeof amountRaw !== "string" ||
@@ -1209,10 +1227,9 @@ export class WalletManager {
                 programPersistError,
               );
             }
-            const mapEntry = knownTokensMap.get(token.token_mint);
-            if (mapEntry) {
-              mapEntry.token_program_id = programDetection.programId.toBase58();
-            }
+            // The map is built from knownTokens, so its entry is this token unless a mint repeats.
+            const mapEntry = knownTokensMap.get(token.token_mint) ?? token;
+            mapEntry.token_program_id = programDetection.programId.toBase58();
             token.token_program_id = programDetection.programId.toBase58();
           }
 
@@ -1376,7 +1393,7 @@ export class WalletManager {
         if (
           typeof mint !== "string" ||
           typeof tokenAmount?.amount !== "string" ||
-          !Number.isInteger(tokenAmount?.decimals) ||
+          !Number.isInteger(tokenAmount.decimals) ||
           tokenAmount.decimals < 0 ||
           tokenAmount.decimals > 255
         ) {
@@ -1425,8 +1442,8 @@ export class WalletManager {
             return metadata ?? null;
           })
           .catch((metadataError) => {
+            // Only a successful lookup writes the cache, so a failure leaves nothing to remove.
             console.error(`❌ Error fetching metadata for ${mint}:`, metadataError);
-            metadataCache.delete(mint);
             return null;
           })
           .finally(() => {
@@ -1502,8 +1519,8 @@ export class WalletManager {
     metadataLoader: MetadataLoader;
   }): Promise<WalletTokenBalance | null> {
     const { mint, tokenAmount } = account;
-    const lamports = this.parseLamports(tokenAmount.amount, mint);
-    if (lamports === null || lamports <= 0n) {
+    const lamports = this.parseLamports(tokenAmount.amount, mint) ?? 0n;
+    if (lamports <= 0n) {
       return null;
     }
 
@@ -1537,7 +1554,6 @@ export class WalletManager {
     const decimalBalance = Number.parseFloat(
       formatAmount(lamports, tokenAmount.decimals, {
         maxFractionDigits: Math.min(tokenAmount.decimals, 12),
-        trim: false,
       }),
     );
 
@@ -1649,15 +1665,9 @@ export class WalletManager {
   }
 
   private async loadFullTokenMetadata(tokenMint: string): Promise<FullTokenMetadata> {
-    let decimalsCache: number | null = null;
-    const getDecimals = async (): Promise<number | null> => {
-      if (decimalsCache !== null) {
-        return decimalsCache;
-      }
-      const basic = await this.getTokenMetadata(tokenMint);
-      decimalsCache = basic.decimals;
-      return decimalsCache;
-    };
+    // resolveTokenMetadata keeps the first result, and getTokenMetadata has its own cache.
+    const getDecimals = async (): Promise<number> =>
+      (await this.getTokenMetadata(tokenMint)).decimals;
 
     const fetchImpl = this.fetchFn
       ? async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -1827,36 +1837,25 @@ export class WalletManager {
       false,
       programId,
     );
-    const instructions: TransactionInstruction[] = [];
+    // Idempotent: another send can create the account between this read and the landing.
+    const create = () => [
+      createAssociatedTokenAccountIdempotentInstruction(
+        payer.publicKey,
+        associatedTokenAddress,
+        owner,
+        tokenMint,
+        programId,
+      ),
+    ];
 
     try {
       await this.throttle(this.walletThrottleKey(owner));
       const accountInfo = await this.connection.getAccountInfo(associatedTokenAddress);
-      if (!accountInfo) {
-        instructions.push(
-          createAssociatedTokenAccountInstruction(
-            payer.publicKey,
-            associatedTokenAddress,
-            owner,
-            tokenMint,
-            programId,
-          ),
-        );
-      }
+      return { address: associatedTokenAddress, instructions: accountInfo ? [] : create() };
     } catch (error) {
       console.error(`Error checking token account ${associatedTokenAddress.toBase58()}: ${error}`);
-      instructions.push(
-        createAssociatedTokenAccountInstruction(
-          payer.publicKey,
-          associatedTokenAddress,
-          owner,
-          tokenMint,
-          programId,
-        ),
-      );
+      return { address: associatedTokenAddress, instructions: create() };
     }
-
-    return { address: associatedTokenAddress, instructions };
   }
 
   public async ensureAssociatedTokenAccount(
@@ -1943,7 +1942,8 @@ export class WalletManager {
     const remainingLamports = availableLamports - unwrapLamports;
     const rentReserveLamports = Number(accountInfo.rentExemptReserve ?? 0n);
 
-    if (!Number.isSafeInteger(rentReserveLamports) || rentReserveLamports < 0) {
+    // getAccount decodes the reserve from an unsigned u64, so it is never negative.
+    if (!Number.isSafeInteger(rentReserveLamports)) {
       throw new Error("WSOL account rent reserve is invalid.");
     }
     const payerRentLamports = remainingLamports > 0 ? rentReserveLamports : 0;
@@ -2002,41 +2002,28 @@ export class WalletManager {
       throw new Error("Wrap amount must be a safe integer in lamports.");
     }
 
-    const wsolMint = new PublicKey(WSOL_MINT);
+    // The account is created with CreateIdempotent, so an account that another transaction
+    // created first does not fail the wrap.
+    const plan = await this.findOrCreateAssociatedTokenAccount(
+      owner,
+      new PublicKey(WSOL_MINT),
+      payer,
+      TOKEN_PROGRAM_ID,
+    );
 
-    const sendWrap = async (): Promise<string> => {
-      const plan = await this.findOrCreateAssociatedTokenAccount(
-        owner,
-        wsolMint,
-        payer,
-        TOKEN_PROGRAM_ID,
-      );
-
-      const transferInstructions = [
+    return await this.sendAndConfirmWithResubmits(
+      [
+        ...plan.instructions,
         SystemProgram.transfer({
           fromPubkey: payer.publicKey,
           toPubkey: plan.address,
           lamports: amountLamports,
         }),
         createSyncNativeInstruction(plan.address),
-      ];
-
-      return await this.sendAndConfirmWithResubmits(
-        [...plan.instructions, ...transferInstructions],
-        [payer],
-        { operationLabel: "Wrap SOL" },
-      );
-    };
-
-    try {
-      return await sendWrap();
-    } catch (error) {
-      if (this.isAtaAlreadyExistsError(error)) {
-        return await sendWrap();
-      }
-
-      throw error;
-    }
+      ],
+      [payer],
+      { operationLabel: "Wrap SOL" },
+    );
   }
 
   public async unwrapSolWithKeypair({
@@ -2059,12 +2046,12 @@ export class WalletManager {
     // A positive admin top-up requests a sponsored unwrap. The operator becomes
     // the actual fee payer and is reimbursed atomically after the WSOL account
     // is closed, so users with no native SOL can still complete the transaction.
-    const requestedSponsorshipLamports =
+    const isSponsored =
       typeof adminTopUpLamports === "bigint"
-        ? Number(adminTopUpLamports > 0n ? adminTopUpLamports : 0n)
-        : Math.max(0, Math.trunc(adminTopUpLamports ?? 0));
+        ? adminTopUpLamports > 0n
+        : Math.trunc(adminTopUpLamports) > 0;
 
-    if (requestedSponsorshipLamports > 0 && !operatorKeypair) {
+    if (isSponsored && !operatorKeypair) {
       throw new Error("Operator keypair required when sponsoring WSOL unwrap fees.");
     }
 
@@ -2072,7 +2059,6 @@ export class WalletManager {
       throw new Error("Unwrap owner signer must match the WSOL owner.");
     }
 
-    const isSponsored = requestedSponsorshipLamports > 0;
     const transactionPayer = isSponsored ? operatorKeypair! : payer;
 
     const {
@@ -2186,6 +2172,7 @@ export class WalletManager {
       fromKeypair.publicKey,
       amount,
       decimals,
+      // Stryker disable next-line ArrayDeclaration: createTransferCheckedInstruction ignores its multiSigners argument.
       [],
       programId,
     );
@@ -2253,7 +2240,6 @@ export class WalletManager {
     const payer = userKeypair.publicKey;
     const nativeLamports = await this.getBalance(telegramId, {
       forceFresh: true,
-      allowStaleOnError: true,
     });
     const debugPrefix = "[Withdraw SOL]";
 
@@ -2331,10 +2317,8 @@ export class WalletManager {
       await this.rebroadcastTransaction(wire);
     };
 
-    const boundGetSignatureStatuses = (this.connection as any)?.getSignatureStatuses?.bind(
-      this.connection,
-    );
-    const hasStatusesMethod = typeof boundGetSignatureStatuses === "function";
+    const hasStatusesMethod =
+      typeof Reflect.get(this.connection, "getSignatureStatuses") === "function";
 
     const isTransientStatusLookupError = (error: unknown): boolean => {
       const detail = (error as { message?: unknown } | null | undefined)?.message;
@@ -2345,49 +2329,126 @@ export class WalletManager {
       );
     };
 
-    const fetchStatus = async (useHistory: boolean) => {
+    type FoundStatus = NonNullable<Awaited<ReturnType<Connection["getSignatureStatus"]>>["value"]>;
+    /** A status read, and the slot of the node that answered (undefined if the reply has none). */
+    type StatusRead = { status: FoundStatus | null; slot: bigint | undefined };
+
+    /** The status from this bot's RPC, or from `connection` when it is given. */
+    const readOwnStatus = async (
+      useHistory: boolean,
+      connection: Connection = this.connection,
+    ): Promise<StatusRead> => {
       if (hasStatusesMethod) {
-        const response = await boundGetSignatureStatuses(
+        const response = await connection.getSignatureStatuses(
           [signature],
           useHistory ? { searchTransactionHistory: true } : undefined,
         );
-        const status = response?.value?.[0] ?? null;
-        if (!status && useHistory && trackedSignature?.gameCreation) {
-          const endpoints = await this.gameRecoveryEndpointsWithFallback();
-          try {
-            return await Promise.any(
-              endpoints
-                .filter((endpoint) => endpoint !== this.connection.rpcEndpoint)
-                .map(async (endpoint) => {
-                  const result = await this.recoveryRpc(endpoint, AbortSignal.timeout(1_500))(
-                    "getSignatureStatuses",
-                    [[signature], { searchTransactionHistory: true }],
-                  );
-                  const alternate = result?.value?.[0];
-                  if (
-                    !alternate ||
-                    (alternate.confirmationStatus !== "confirmed" &&
-                      alternate.confirmationStatus !== "finalized")
-                  )
-                    throw new Error("No confirmed fallback status");
-                  return alternate;
-                }),
-            );
-          } catch {
-            /* Unknown stays unknown; a failed read does not prove failure. */
-          }
-        }
-        return status;
+        return { status: response?.value?.[0] ?? null, slot: contextSlot(response?.context) };
       }
 
-      const response = await this.connection.getSignatureStatus(signature);
-      return response?.value ?? null;
+      const response = await connection.getSignatureStatus(signature);
+      return { status: response?.value ?? null, slot: contextSlot(response?.context) };
     };
 
-    const checkForExpiration = async (
-      now: number,
-      force: boolean = false,
-    ): Promise<string | null> => {
+    const readStatus = async (useHistory: boolean) => (await readOwnStatus(useHistory)).status;
+
+    /**
+     * The RPCs on other hosts, which can see a transaction that this bot's RPC missed.
+     * `complete` is false when the mainnet fallback check failed.
+     */
+    const otherWitnesses = async (own: string) => {
+      const { endpoints, complete } = await this.recoveryEndpoints();
+      // A host in a rate limit cooldown gets no request. It counts as no answer.
+      const witnesses = independentWitnesses(endpoints, own);
+      return {
+        witnesses,
+        ready: witnesses.filter((endpoint) => !rpcCoolingDown(endpoint)),
+        complete,
+      };
+    };
+
+    /** The status from the history of another RPC. */
+    const readOtherStatus = async (endpoint: string): Promise<StatusRead> => {
+      const result = await this.recoveryRpc(endpoint, AbortSignal.timeout(1_500))(
+        "getSignatureStatuses",
+        [[signature], { searchTransactionHistory: true }],
+      );
+      // A reply without a status list throws here, so it never counts as an empty answer.
+      return { status: result.value[0] ?? null, slot: contextSlot(result.context) };
+    };
+
+    const isLanded = (status: FoundStatus | null): status is FoundStatus =>
+      status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized";
+
+    const fetchStatus = async (useHistory: boolean) => {
+      const status = await readStatus(useHistory);
+      if (!status && useHistory && trackedSignature?.gameCreation) {
+        const { ready } = await otherWitnesses(this.connection.rpcEndpoint);
+        try {
+          return await Promise.any(
+            ready.map(async (endpoint) => {
+              const { status: alternate } = await readOtherStatus(endpoint);
+              // Stryker disable next-line StringLiteral: the catch below drops the Promise.any rejection and its message.
+              if (!isLanded(alternate)) throw new Error("No confirmed fallback status");
+              return alternate;
+            }),
+          );
+        } catch {
+          /* Unknown stays unknown; a failed read does not prove failure. */
+        }
+      }
+      return status;
+    };
+
+    /**
+     * Records a status the RPC returned. Throws when the transaction failed on chain.
+     * Returns true once it is confirmed or finalized.
+     */
+    const settleStatus = (status: FoundStatus, elapsedAfterFetch: number): boolean => {
+      // A seen status rules out the blockhash expiry, so a later empty read cannot
+      // lead to a resend of a transaction that landed.
+      firstStatusObservedAt ??= elapsedAfterFetch;
+      const currentStatus = status.confirmationStatus || "unknown";
+      const currentConfirmations = statusConfirmationCount(status.confirmations);
+
+      if (
+        currentStatus !== lastConfirmationStatus ||
+        currentConfirmations !== lastConfirmations ||
+        pollCount % 10 === 0
+      ) {
+        console.log(
+          `📊 Transaction ${signature} status update (poll ${pollCount}, ${elapsedAfterFetch}ms): ${currentStatus}${
+            currentConfirmations !== null ? ` (${currentConfirmations} confirmations)` : ""
+          }`,
+        );
+        lastConfirmationStatus = currentStatus;
+        lastConfirmations = currentConfirmations;
+      }
+
+      if (status.err) {
+        console.error(`❌ Transaction ${signature} failed:`, status.err);
+        throw new Error(`Transaction failed: ${transactionErrorText(status.err)}`);
+      }
+
+      if (currentStatus === "confirmed" || currentStatus === "finalized") {
+        console.log(
+          `✅ Transaction ${signature} confirmed in ${elapsedAfterFetch}ms (${pollCount} polls, history=${
+            historyEnabledAt !== null ? `enabled@${historyEnabledAt}ms` : "not-used"
+          }, firstStatus=${firstStatusObservedAt}ms, networkRetries=${networkRetryCount})`,
+        );
+        return true;
+      }
+
+      lastStatusLabel = null;
+      return false;
+    };
+
+    /** A passed blockhash deadline, and the slot at which an RPC node saw it pass. */
+    type Expiry = { message: string; slot: bigint };
+    let knownExpiry: Expiry | null = null;
+
+    /** The expiry once the blockhash deadline has passed, or null. */
+    const checkForExpiration = async (now: number, force: boolean): Promise<Expiry | null> => {
       // The blockhash deadline only rules out a transaction that has not landed.
       // A processed status can still confirm even when a later RPC read is empty.
       if (!trackedSignature || firstStatusObservedAt !== null) {
@@ -2400,15 +2461,21 @@ export class WalletManager {
 
       lastBlockHeightCheck = now;
 
+      // The block height only grows, so a passed deadline stays passed.
+      if (knownExpiry) return knownExpiry;
+
       try {
-        const currentBlockHeight = await this.connection.getBlockHeight();
+        // One reply gives the height and its slot, so both come from the same node and moment.
+        const { blockHeight, absoluteSlot } = await this.connection.getEpochInfo();
         const expiryThreshold =
           trackedSignature.lastValidBlockHeight + BLOCK_HEIGHT_EXPIRATION_GRACE;
 
-        if (currentBlockHeight > expiryThreshold) {
-          const message = `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${currentBlockHeight})`;
-          console.error(`⛔ ${message}`);
-          return message;
+        if (blockHeight > expiryThreshold) {
+          knownExpiry = {
+            message: `Transaction ${signature} expired before confirmation (last valid block height ${trackedSignature.lastValidBlockHeight}, current ${blockHeight})`,
+            slot: BigInt(absoluteSlot),
+          };
+          return knownExpiry;
         }
       } catch (blockHeightError: any) {
         const errorMessage =
@@ -2418,6 +2485,110 @@ export class WalletManager {
 
       return null;
     };
+
+    /**
+     * True when the node that answered had reached `slot`, so its empty answer counts.
+     * A reply without a slot counts as slot -1, before every real slot.
+     */
+    const answeredAfter = (read: StatusRead, slot: bigint) => (read.slot ?? -1n) >= slot;
+
+    /**
+     * One read for the proof that an expired transaction was dropped: the history of this
+     * bot's RPC and of every other RPC on another host. "empty" needs an empty answer from
+     * this bot's RPC and, when there are other RPCs, from at least one of them. Each empty
+     * answer must come from a node at or past `deadlineSlot`: a node that is behind has not
+     * seen the blocks where the transaction could have landed.
+     */
+    const readForDroppedProof = async (
+      deadlineSlot: bigint,
+    ): Promise<FoundStatus | "empty" | "inconclusive"> => {
+      try {
+        // The own read must come from the endpoint that the witnesses are checked against.
+        // A failover would let a witness's host, or the public fallback, answer for it.
+        const ownRpc = this.ownRpc();
+        const { witnesses, ready, complete } = await otherWitnesses(ownRpc.endpoint);
+        const others = Promise.allSettled(ready.map(readOtherStatus));
+        const own = await ownRpc.read((connection) => readOwnStatus(true, connection));
+        if (own.status) return own.status;
+        const answers = (await others).flatMap((read) =>
+          read.status === "fulfilled" ? [read.value] : [],
+        );
+        const landed = answers.map((answer) => answer.status).find(isLanded);
+        if (landed) return landed;
+        if (answers.some((answer) => answer.status !== null)) {
+          console.warn(`⚠️ Another RPC has ${signature}, but it is not confirmed yet`);
+          return "inconclusive";
+        }
+        if (!answeredAfter(own, deadlineSlot)) {
+          console.warn(
+            `⚠️ This bot's RPC answered for ${signature} at slot ${own.slot ?? "unknown"}, before the deadline slot ${deadlineSlot}`,
+          );
+          return "inconclusive";
+        }
+        if (!complete) {
+          console.warn(
+            `⚠️ The mainnet fallback check failed, so no other RPC searched for ${signature}`,
+          );
+          return "inconclusive";
+        }
+        if (witnesses.length > 0 && answers.length === 0) {
+          console.warn(`⚠️ No other RPC answered the history search for ${signature}`);
+          return "inconclusive";
+        }
+        if (
+          witnesses.length > 0 &&
+          !answers.some((answer) => answeredAfter(answer, deadlineSlot))
+        ) {
+          console.warn(
+            `⚠️ Every other RPC answered for ${signature} before the deadline slot ${deadlineSlot}`,
+          );
+          return "inconclusive";
+        }
+        return "empty";
+      } catch (error) {
+        // An unanswered search proves nothing. The next block height check searches again.
+        console.warn(
+          `⚠️ History search failed for ${signature}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return "inconclusive";
+      }
+    };
+
+    /**
+     * Past the blockhash deadline, a resend pays twice if the old transaction landed.
+     * "dropped" needs DROPPED_PROOF_READS empty reads in a row, DROPPED_PROOF_READ_SPACING_MS
+     * apart. A status that a read finds counts as seen, so the deadline stops applying.
+     * After an unproven drop, the next proof waits DROPPED_PROOF_READ_SPACING_MS, so the
+     * 1 s block height check does not read every RPC each second.
+     */
+    let nextProofAt = 0;
+    const proveDropped = async (expiry: Expiry): Promise<"dropped" | "confirmed" | undefined> => {
+      for (let read = 1; read <= DROPPED_PROOF_READS; read += 1) {
+        if (read > 1) await this.sleep(DROPPED_PROOF_READ_SPACING_MS);
+        const result = await readForDroppedProof(expiry.slot);
+        // Unproven: the caller checks again later, or reports an unknown outcome.
+        if (result === "inconclusive") {
+          nextProofAt = Date.now() + DROPPED_PROOF_READ_SPACING_MS;
+          return undefined;
+        }
+        if (result !== "empty") {
+          historySearchEnabled = true;
+          if (hasStatusesMethod) historyEnabledAt ??= Date.now() - startTime;
+          return settleStatus(result, Date.now() - startTime) ? "confirmed" : undefined;
+        }
+      }
+      return "dropped";
+    };
+
+    /** A status read that failed: the transaction was sent, so it may still land. */
+    const outcomeUnknown = (error: unknown) =>
+      new TransactionOutcomeUnknownError(
+        signature,
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
+      );
 
     console.log(
       `🔍 Confirming transaction ${signature} (timeout: ${timeout}ms, poll interval: ${pollInterval}ms)`,
@@ -2458,45 +2629,13 @@ export class WalletManager {
             `❌ Error checking transaction status for ${signature} (poll ${pollCount}, ${elapsed}ms):`,
             error instanceof Error ? error.message : error,
           );
-          throw error;
+          throw outcomeUnknown(error);
         }
         const now = Date.now();
         const elapsedAfterFetch = now - startTime;
 
         if (status) {
-          firstStatusObservedAt ??= elapsedAfterFetch;
-          const currentStatus = status.confirmationStatus || "unknown";
-          const currentConfirmations = statusConfirmationCount(status.confirmations);
-
-          if (
-            currentStatus !== lastConfirmationStatus ||
-            currentConfirmations !== lastConfirmations ||
-            pollCount % 10 === 0
-          ) {
-            console.log(
-              `📊 Transaction ${signature} status update (poll ${pollCount}, ${elapsedAfterFetch}ms): ${currentStatus}${
-                currentConfirmations !== null ? ` (${currentConfirmations} confirmations)` : ""
-              }`,
-            );
-            lastConfirmationStatus = currentStatus;
-            lastConfirmations = currentConfirmations;
-          }
-
-          if (status.err) {
-            console.error(`❌ Transaction ${signature} failed:`, status.err);
-            throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
-          }
-
-          if (currentStatus === "confirmed" || currentStatus === "finalized") {
-            console.log(
-              `✅ Transaction ${signature} confirmed in ${elapsedAfterFetch}ms (${pollCount} polls, history=${
-                historyEnabledAt !== null ? `enabled@${historyEnabledAt}ms` : "not-used"
-              }, firstStatus=${firstStatusObservedAt}ms, networkRetries=${networkRetryCount})`,
-            );
-            return;
-          }
-
-          lastStatusLabel = null;
+          if (settleStatus(status, elapsedAfterFetch)) return;
           await rebroadcastIfDue(now);
         } else {
           if (lastStatusLabel !== "no-result" && pollCount % 5 === 0) {
@@ -2506,9 +2645,17 @@ export class WalletManager {
             lastStatusLabel = "no-result";
           }
 
-          const expirationMessage = await checkForExpiration(now);
-          if (expirationMessage) {
-            throw new Error(expirationMessage);
+          const expired = await checkForExpiration(now, false);
+          if (expired && now >= nextProofAt) {
+            // A landed transaction leaves the recent status cache after about 150
+            // blocks, so only history can tell it apart from a dropped one. An
+            // unproven drop is checked again at a later block height check.
+            const proof = await proveDropped(expired);
+            if (proof === "confirmed") return;
+            if (proof === "dropped") {
+              console.error(`⛔ ${expired.message}`);
+              throw new Error(expired.message);
+            }
           }
           await rebroadcastIfDue(now);
         }
@@ -2520,7 +2667,7 @@ export class WalletManager {
       const { status: finalStatus, available: finalStatusAvailable } = await fetchStatus(true).then(
         (status) => ({ status, available: true }),
         (error: unknown) => {
-          if (!isTransientStatusLookupError(error)) throw error;
+          if (!isTransientStatusLookupError(error)) throw outcomeUnknown(error);
           networkRetryCount += 1;
           console.warn(
             `⚠️ Final status lookup unavailable for ${signature}, checking transaction history`,
@@ -2537,7 +2684,7 @@ export class WalletManager {
         }
         if (finalStatus.err) {
           console.error(`❌ Transaction ${signature} failed:`, finalStatus.err);
-          throw new Error(`Transaction failed: ${JSON.stringify(finalStatus.err)}`);
+          throw new Error(`Transaction failed: ${transactionErrorText(finalStatus.err)}`);
         }
 
         const finalStatusLabel = finalStatus.confirmationStatus || "unknown";
@@ -2563,9 +2710,14 @@ export class WalletManager {
 
       // A failed RPC request is not an empty status. Verify from history first.
       if (finalStatusAvailable) {
-        const finalExpirationMessage = await checkForExpiration(finalNow, true);
-        if (finalExpirationMessage) {
-          throw new Error(finalExpirationMessage);
+        const finalExpiry = await checkForExpiration(finalNow, true);
+        if (finalExpiry) {
+          const proof = await proveDropped(finalExpiry);
+          if (proof === "confirmed") return;
+          if (proof === "dropped") {
+            console.error(`⛔ ${finalExpiry.message}`);
+            throw new Error(finalExpiry.message);
+          }
         }
       }
     } finally {
@@ -2622,18 +2774,17 @@ export class WalletManager {
     } = {},
   ): Promise<string> {
     const feePayer = signers[0];
-    await this.throttle(feePayer ? this.walletThrottleKey(feePayer.publicKey) : "system");
-
-    if (signers.length === 0) {
+    if (!feePayer) {
       throw new Error("No signers provided");
     }
+    await this.throttle(this.walletThrottleKey(feePayer.publicKey));
 
     const [latestBlockhash, computeBudget] = await Promise.all([
       this.getLatestBlockhash(),
-      options.priorityFee ? this.buildComputeBudget(instructions, signers[0]!.publicKey) : [],
+      options.priorityFee ? this.buildComputeBudget(instructions, feePayer.publicKey) : [],
     ]);
     const message = new TransactionMessage({
-      payerKey: signers[0]!.publicKey,
+      payerKey: feePayer.publicKey,
       recentBlockhash: asBlockhash(latestBlockhash.blockhash),
       instructions: [...computeBudget, ...instructions],
     }).compileToV0Message();
@@ -2645,6 +2796,7 @@ export class WalletManager {
 
     let signature: string;
     try {
+      // Stryker disable next-line ObjectLiteral: these are the callee's defaults; the options stay explicit for review.
       signature = await this.sendVersionedTransactionWithRetry(tx, {
         skipPreflight: false,
         preflightCommitment: "confirmed",
@@ -2664,7 +2816,7 @@ export class WalletManager {
 
           if (typeof error.getLogs === "function") {
             logs = await error.getLogs(this.connection);
-          } else if (error.logs) {
+          } else {
             logs = error.logs;
           }
 
@@ -2775,7 +2927,9 @@ export class WalletManager {
         this.connection.rpcEndpoint,
         AbortSignal.timeout(PRIORITY_FEE_ESTIMATE_TIMEOUT_MS),
       )("getPriorityFeeEstimate", [{ accountKeys, options: { priorityLevel: "High" } }]);
+      // Stryker disable next-line OptionalChaining: a TypeError reaches the same catch, which returns the minimum fee.
       const estimate = Number(result?.priorityFeeEstimate);
+      // Stryker disable next-line StringLiteral: the catch below drops this message and returns the minimum fee.
       if (!Number.isFinite(estimate)) throw new Error("No priority fee estimate");
       return Math.min(
         Math.max(Math.ceil(estimate), PRIORITY_FEE_MIN_MICRO_LAMPORTS),
@@ -2850,6 +3004,7 @@ export class WalletManager {
             maxRetries: 3,
           },
         ]);
+        // Stryker disable next-line StringLiteral: Promise.any drops this message; the caller reports an unknown outcome.
         if (result !== preparedSignature) throw new Error("Unexpected rebroadcast signature");
         return result;
       };
@@ -2888,39 +3043,67 @@ export class WalletManager {
   }
 
   private gameRecoveryEndpoints(): string[] {
-    const configured = this.rpcEndpointManager?.getAllEndpoints() ?? [this.connection.rpcEndpoint];
+    const configured = this.rpcEndpointManager?.getAllEndpoints() ?? [];
     return [...new Set([this.connection.rpcEndpoint, ...configured].filter(Boolean))];
   }
 
-  private recoveryFallback?: { expiresAt: number; endpoint: Promise<string | null> };
+  /** The last mainnet fallback check: the endpoint, null for another cluster, undefined if it failed. */
+  private recoveryFallback?: { expiresAt: number; endpoint: Promise<string | null | undefined> };
+
+  /** This bot's RPC, with a read that only that endpoint answers. */
+  private ownRpc(): PinnedRpc {
+    if (this.pinOwnRpc) return this.pinOwnRpc();
+    return { endpoint: this.connection.rpcEndpoint, read: (request) => request(this.connection) };
+  }
 
   private async gameRecoveryEndpointsWithFallback(): Promise<string[]> {
+    return (await this.recoveryEndpoints()).endpoints;
+  }
+
+  /**
+   * The RPCs that can search for a transaction. `complete` is false when the check for the
+   * public mainnet fallback failed: that RPC may be the only outside witness, so the other
+   * RPCs alone cannot prove that a transaction is absent.
+   */
+  private async recoveryEndpoints(): Promise<{ endpoints: string[]; complete: boolean }> {
     const endpoints = this.gameRecoveryEndpoints();
     const primary = endpoints[0];
     if (
       !primary ||
-      endpoints.some((endpoint) => new URL(endpoint).hostname !== new URL(primary).hostname)
-    )
-      return endpoints;
-    // The public mainnet endpoint is a fallback only after verifying the
-    // cluster identity. Never broadcast a devnet/local transaction to mainnet.
-    if (new URL(primary).hostname === new URL(DEFAULT_MAINNET_ENDPOINT).hostname) return endpoints;
-    if (!this.recoveryFallback || this.recoveryFallback.expiresAt <= Date.now()) {
-      const endpoint = (async () => {
-        try {
-          const hashes = await Promise.all([
-            this.recoveryRpc(primary)("getGenesisHash", []),
-            this.recoveryRpc(DEFAULT_MAINNET_ENDPOINT)("getGenesisHash", []),
-          ]);
-          return hashes[0] && hashes[0] === hashes[1] ? DEFAULT_MAINNET_ENDPOINT : null;
-        } catch {
-          return null;
-        }
-      })();
-      this.recoveryFallback = { expiresAt: Date.now() + 60_000, endpoint };
+      independentWitnesses(endpoints, primary).length > 0 ||
+      independentWitnesses([DEFAULT_MAINNET_ENDPOINT], primary).length === 0
+    ) {
+      return { endpoints, complete: true };
     }
-    const fallback = await this.recoveryFallback.endpoint;
-    return fallback ? [...endpoints, fallback] : endpoints;
+    let check = this.recoveryFallback;
+    if (!check || check.expiresAt <= Date.now()) {
+      check = { expiresAt: Date.now() + 60_000, endpoint: this.checkMainnetFallback(primary) };
+      this.recoveryFallback = check;
+    }
+    const fallback = await check.endpoint;
+    if (fallback === undefined) {
+      // A failed check says nothing about the cluster, so it does not stay for 60 s. A later
+      // caller that gets the same failure does not move the retry back.
+      check.expiresAt = Math.min(check.expiresAt, Date.now() + RECOVERY_FALLBACK_RETRY_MS);
+      return { endpoints, complete: false };
+    }
+    return { endpoints: fallback ? [...endpoints, fallback] : endpoints, complete: true };
+  }
+
+  /**
+   * DEFAULT_MAINNET_ENDPOINT when `primary` serves mainnet, null when it serves another
+   * cluster (a devnet or a local validator), and undefined when the check failed. The public
+   * endpoint is a fallback only after this check: a devnet transaction never goes to mainnet.
+   * The mainnet genesis hash never changes, so only `primary` is asked.
+   */
+  private async checkMainnetFallback(primary: string): Promise<string | null | undefined> {
+    // A host that asked callers to wait gets no request. The check runs again later.
+    if (rpcCoolingDown(primary)) return undefined;
+    const genesisHash: unknown = await this.recoveryRpc(primary)("getGenesisHash", []).catch(
+      () => undefined,
+    );
+    if (typeof genesisHash !== "string") return undefined;
+    return genesisHash === MAINNET_GENESIS_HASH ? DEFAULT_MAINNET_ENDPOINT : null;
   }
 
   private recoveryRpc(endpoint: string, signal?: AbortSignal, background = false): RecoveryRpc {
@@ -2968,10 +3151,7 @@ export class WalletManager {
     const endpoints = await this.gameRecoveryEndpointsWithFallback();
     const primary = endpoints[0];
     if (!primary) return false;
-    // Never assume two URLs on one provider are independent witnesses.
-    const witness = endpoints.find(
-      (endpoint) => new URL(endpoint).hostname !== new URL(primary).hostname,
-    );
+    const [witness] = independentWitnesses(endpoints, primary);
     if (!witness) return false;
     const deadline = AbortSignal.timeout(45_000);
     try {
@@ -3262,6 +3442,7 @@ export class WalletManager {
       }
     }
 
+    // Stryker disable next-line StringLiteral: any key that no other throttle call uses paces blockhash reads the same way.
     await this.throttle("blockhash");
     const result = await this.connection.getLatestBlockhash("confirmed");
     const normalized = {
@@ -3273,12 +3454,12 @@ export class WalletManager {
   }
 
   public formatSolBalance(lamports: number | bigint | string): string {
-    return formatAmount(lamports, 9, { trim: true });
+    return formatAmount(lamports, 9);
   }
 
   public formatTokenBalance(amount: number | bigint | string, decimals: number): string {
-    // Use shared formatter for consistent rounding and trimming
-    return formatAmount(amount, decimals, { trim: true });
+    // The shared formatter trims trailing zeros by default.
+    return formatAmount(amount, decimals);
   }
 
   public async wrapSol(telegramId: bigint, amountLamports: number): Promise<string> {

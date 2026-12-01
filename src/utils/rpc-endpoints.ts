@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { stringifyErrorDetail } from "./errors/parser";
 import { boundedRpc, foregroundRpc } from "./rpc-request-budget";
 import { Connection, type Commitment } from "#solana";
@@ -26,6 +27,31 @@ export interface ActiveEndpointChange {
 type ActiveEndpointChangeListener = (change: ActiveEndpointChange) => void | Promise<void>;
 
 export const DEFAULT_MAINNET_ENDPOINT = "https://api.mainnet-beta.solana.com";
+/** The genesis hash of mainnet-beta. A cluster keeps its genesis hash for its whole life. */
+export const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+
+/** One endpoint, and a read that goes only to it. */
+export type PinnedRpc = {
+  endpoint: string;
+  read: <T>(request: (connection: Connection) => Promise<T>) => Promise<T>;
+};
+
+/** Second-level labels under a country code, as in `example.co.uk`. */
+const SECOND_LEVEL_LABELS = new Set(["ac", "co", "com", "edu", "gov", "net", "org"]);
+
+/**
+ * The provider that serves an endpoint: its registrable domain, without a trailing dot.
+ * `mainnet.helius-rpc.com` and `atlas-mainnet.helius-rpc.com` are one provider. An IP
+ * address is compared as it is, because this check cannot tell who runs it. An IPv6 host
+ * keeps its brackets and has no dots, so it also stays whole.
+ */
+export function rpcProvider(endpoint: string): string {
+  const host = new URL(endpoint).hostname.replace(/\.$/, "");
+  if (isIP(host) !== 0) return host;
+  const labels = host.split(".");
+  const registrableLabels = SECOND_LEVEL_LABELS.has(String(labels.at(-2))) ? 3 : 2;
+  return labels.slice(-registrableLabels).join(".");
+}
 const DEFAULT_COMMITMENT: Commitment = "confirmed";
 const TRANSIENT_ERROR_TOKENS = [
   "429",
@@ -131,6 +157,19 @@ export class RpcEndpointManager {
 
   public getActiveEndpoint(): string {
     return this.endpoints[this.activeIndex] ?? this.endpoints[0]!;
+  }
+
+  /**
+   * The active endpoint, and a read that goes only to it, with no failover. A proof that
+   * must know which host answered uses it.
+   */
+  public pinActiveEndpoint(): PinnedRpc {
+    const connection = this.ensureConnection(this.activeIndex);
+    return {
+      endpoint: this.getActiveEndpoint(),
+      read: (request) =>
+        foregroundRpc(() => boundedRpc(() => request(connection), this.readTimeoutMs)),
+    };
   }
 
   public getAllEndpoints(): readonly string[] {
