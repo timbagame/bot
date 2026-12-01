@@ -52,6 +52,21 @@ describe("GameDatabase schema upgrades and failure handling", () => {
       .map((column) => column.name);
   }
 
+  test("the telegram id columns that the leaderboard filters keep TEXT affinity", () => {
+    // The chat net amount query compares these columns with a unary + against the TEXT ids from
+    // json_each. The + drops column affinity, so an INTEGER or NUMERIC column would store 1001 as
+    // an integer and no id would match. Every player would then show a net amount of 0.
+    const db = open();
+    const typeOf = (table: string, column: string) =>
+      (db as unknown as RawDb).db
+        .query<{ name: string; type: string }, []>(`PRAGMA table_info(${table})`)
+        .all()
+        .find((info) => info.name === column)?.type;
+    expect(typeOf("games", "creator_telegram_id")).toBe("TEXT");
+    expect(typeOf("game_participants", "telegram_id")).toBe("TEXT");
+    expect(typeOf("player_mappings", "telegram_id")).toBe("TEXT");
+  });
+
   test("adds every missing column when opening a database from before those columns existed", () => {
     seedLegacy(`
       CREATE TABLE games (

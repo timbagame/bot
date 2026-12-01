@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   botModule,
+  callsTo,
   lastCall,
   lastText,
   overrideApiMethod,
@@ -19,6 +20,13 @@ import {
   buildEmptyLeaderboardMessage,
 } from "../src/utils/leaderboard-ui";
 import { WSOL_MINT } from "../src/utils/constants";
+import { GameManager } from "../src/utils/game";
+import {
+  makeDbStub,
+  makeProgramStub,
+  makeWalletStub,
+  resetGameManager,
+} from "./helpers/game-manager";
 
 useBotHarness();
 
@@ -109,8 +117,9 @@ describe("/leaderboard", () => {
 
     fakeDb.getLeaderboardStats.mockImplementation(() => [row("1", { totalGames: 0 })]);
     expectBoardReply(await lb(), buildEmptyLeaderboardMessage());
-    // Without players, no membership is read.
-    expect(fakeDb.getCachedMemberships).not.toHaveBeenCalled();
+    // Without players, Telegram gets no membership check and nothing is cached.
+    expect(callsTo("getChatMember")).toEqual([]);
+    expect(fakeDb.saveMembershipCacheBatch).not.toHaveBeenCalled();
   });
 
   test("shows only the top 5 members", async () => {
@@ -171,6 +180,37 @@ describe("/leaderboard", () => {
       ["4", false],
       ["999", true],
     ]);
+  });
+
+  test("admins and creators are members, and a failed check is logged and leaves the player off", async () => {
+    fakeDb.getLeaderboardStats.mockImplementation(() => [
+      row("1", { netAmountByToken: { SOL: 3_000_000_000 } }),
+      row("2", { netAmountByToken: { SOL: 2_000_000_000 } }),
+      row("3", { netAmountByToken: { SOL: 1_000_000_000 } }),
+      row("4"),
+    ]);
+    overrideApiMethod("getChatMember", (payload) => {
+      if (payload.user_id === 3) throw null;
+      if (payload.user_id === 4) return { status: "restricted", is_member: false, user: { id: 4 } };
+      return {
+        status: payload.user_id === 1 ? "administrator" : "creator",
+        user: { id: payload.user_id },
+      };
+    });
+
+    await lb();
+
+    const text = plain();
+    expect(text).toContain("1. 🥇 <b>@user1</b>");
+    expect(text).toContain("2. 🥈 <b>@user2</b>");
+    expect(text).not.toContain("@user3");
+    expect(text).not.toContain("@user4");
+    expect(
+      warnSpy.mock.calls.some((call: unknown[]) => call[0] === "Could not check membership for 3:"),
+    ).toBe(true);
+    // Only answers are cached: the restricted non-member is, the thrown null is not.
+    const cached = (fakeDb.saveMembershipCacheBatch.mock.calls[0] as any[])[1];
+    expect(cached.map((entry: any) => entry.telegramId).sort()).toEqual(["1", "2", "4"]);
   });
 
   test("an empty board when nobody is still a member", async () => {
@@ -309,5 +349,195 @@ describe("/globalboard", () => {
     await gb();
 
     expect(errorSpy.mock.calls[0]?.[0]).toBe("Error generating global leaderboard:");
+  });
+});
+
+describe("leaderboard lookups", () => {
+  /**
+   * 40 players in SQLite order 101..140. Net USD falls with the id, but 140 has the most.
+   * 125 has the best win rate and 130 has played the most games. The message names
+   * 140, 101, 102, 103 and 104 in the rows, and 125 and 130 in the highlights.
+   */
+  const manyPlayers = () =>
+    Array.from({ length: 40 }, (_, index) => {
+      const id = 101 + index;
+      if (id === 140) {
+        return row("140", {
+          netAmountByToken: { SOL: 100_000_000_000 },
+          totalGames: 4,
+          gamesWon: 2,
+          winRate: 50,
+        });
+      }
+      const netAmountByToken = { SOL: (40 - index) * 10_000_000 };
+      if (id === 125)
+        return row("125", { netAmountByToken, totalGames: 10, gamesWon: 9, winRate: 90 });
+      if (id === 130)
+        return row("130", { netAmountByToken, totalGames: 50, gamesWon: 25, winRate: 50 });
+      return row(String(id), { netAmountByToken, totalGames: 4, gamesWon: 2, winRate: 50 });
+    });
+  const NAMED = ["101", "102", "103", "104", "125", "130", "140"];
+
+  // The real name lookup, which asks Telegram with getChatMember.
+  const useRealNameLookup = () => {
+    resetGameManager();
+    botModule.__test_setGameManager(
+      GameManager.getInstance(makeProgramStub(), makeWalletStub(), makeDbStub()),
+    );
+  };
+
+  const askedIds = () =>
+    callsTo("getChatMember")
+      .map((call) => String(call.payload.user_id))
+      .sort();
+
+  const expectBoard = (text: string, ids: string[]) => {
+    const rows = ids.map(
+      (id, index) => `${index + 1}. ${["🥇 ", "🥈 ", "🥉 "][index] ?? ""}<b>@u${id}</b>`,
+    );
+    let position = -1;
+    for (const rowStart of rows) {
+      const next = text.indexOf(rowStart);
+      expect(next).toBeGreaterThan(position);
+      position = next;
+    }
+    expect(text).toContain(`${rows[0]}\n+$10.0k • 2 wins • 2 losses • 50% WR`);
+    expect(text).toContain("• Best win rate: <b>@u125</b> (90%)");
+    expect(text).toContain("• Most games played: <b>@u130</b> (50)");
+  };
+
+  beforeEach(() => {
+    useRealNameLookup();
+    overrideApiMethod("getChatMember", (payload) => ({
+      status: payload.user_id <= 110 && payload.user_id >= 105 ? "left" : "member",
+      user: { id: payload.user_id, username: `u${payload.user_id}` },
+    }));
+  });
+
+  afterEach(() => {
+    resetGameManager();
+  });
+
+  test("/globalboard looks up names only for the players that the message shows", async () => {
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(manyPlayers);
+
+    await gb();
+
+    expectBoard(plain(), ["140", "101", "102", "103", "104"]);
+    expect(askedIds()).toEqual(NAMED);
+  });
+
+  test("/leaderboard looks up names only for the players that the message shows", async () => {
+    fakeDb.getLeaderboardStats.mockImplementation(manyPlayers);
+    fakeDb.getCachedMemberships.mockImplementation(
+      (_chatId: number, ids: string[]) => new Map(ids.map((id) => [id, true])),
+    );
+
+    await lb();
+
+    expectBoard(plain(), ["140", "101", "102", "103", "104"]);
+    expect(askedIds()).toEqual(NAMED);
+    expect(fakeDb.saveMembershipCacheBatch).not.toHaveBeenCalled();
+  });
+
+  test("/leaderboard checks membership only until the shown members and highlights are found", async () => {
+    fakeDb.getLeaderboardStats.mockImplementation(manyPlayers);
+    // 101..104 are members, 105..110 left the chat, so the rows go on to 111..114.
+    const shown = ["140", "101", "102", "103", "104"];
+
+    await lb();
+
+    expectBoard(plain(), shown);
+    const membershipChecks = [
+      // The first batch of 8 in rank order: 140, then 101..107.
+      "140",
+      "101",
+      "102",
+      "103",
+      "104",
+      "105",
+      "106",
+      "107",
+      // One for each highlight: the only players above the champion's win rate and games.
+      "125",
+      "130",
+    ];
+    expect(askedIds()).toEqual([...membershipChecks, ...NAMED].sort());
+    const cached = fakeDb.saveMembershipCacheBatch.mock.calls.flatMap((call: any[]) => call[1]);
+    expect(cached).toHaveLength(membershipChecks.length);
+    expect(logSpy.mock.calls.map((call: unknown[]) => String(call[0])).at(-1)).toBe(
+      `✅ Leaderboard generated for chat ${CHAT} with 5 players (7 named, 0 cached memberships, 10 API checks, 40 candidates)`,
+    );
+  });
+
+  test("/leaderboard skips players who left and still finds the top player at the end", async () => {
+    // In SQLite order the top player is last, and 101..110 left the chat.
+    fakeDb.getLeaderboardStats.mockImplementation(manyPlayers);
+    overrideApiMethod("getChatMember", (payload) => ({
+      status: payload.user_id <= 110 ? "left" : "member",
+      user: { id: payload.user_id, username: `u${payload.user_id}` },
+    }));
+
+    await lb();
+
+    expectBoard(plain(), ["140", "111", "112", "113", "114"]);
+  });
+});
+
+describe("leaderboard text", () => {
+  const smallBoard = () => [
+    row("1", { netAmountByToken: { SOL: 1_000_000_000 } }),
+    row("2", { netAmountByToken: { [TOKEN]: 10_000 }, totalGames: 2, gamesWon: 2, winRate: 100 }),
+    row("3", {
+      netAmountByToken: { SOL: -500_000_000 },
+      totalGames: 9,
+      gamesWon: 3,
+      winRate: 100 / 3,
+    }),
+    row("999", { netAmountByToken: { SOL: 0 }, totalGames: 1, gamesWon: 0, winRate: 0 }),
+  ];
+  // 5 ties 2 on win rate, and 7 ties 6 on games. Both highlights name the player ranked first.
+  const tiedBoard = () => [
+    ...smallBoard(),
+    row("4", { netAmountByToken: { SOL: -600_000_000 } }),
+    row("5", { netAmountByToken: { SOL: -700_000_000 }, totalGames: 3, gamesWon: 3, winRate: 100 }),
+    row("6", {
+      netAmountByToken: { SOL: -800_000_000 },
+      totalGames: 12,
+      gamesWon: 1,
+      winRate: 100 / 12,
+    }),
+    row("7", {
+      netAmountByToken: { SOL: -900_000_000 },
+      totalGames: 12,
+      gamesWon: 2,
+      winRate: 100 / 6,
+    }),
+  ];
+  // The text that origin/main sends for the same boards.
+  const rows =
+    "1. 🥇 <b>@user1</b>\n+$100.00 • 3 wins • 1 loss • 75% WR\n\n" +
+    "2. 🥈 <b>@user2</b>\n+$50.00 • 2 wins • 0 losses • 100% WR\n\n" +
+    "3. 🥉 <b>Player 999</b>\n$0 • 0 wins • 1 loss • 0% WR\n\n" +
+    "4. <b>@user3</b>\n-$50.00 • 3 wins • 6 losses • 33.3% WR";
+  const smallText =
+    `${rows}\n\n<b>Highlights</b>\n` +
+    "• Best win rate: <b>@user2</b> (100%)\n• Most games played: <b>@user3</b> (9)";
+  const tiedText =
+    `${rows}\n\n5. <b>@user4</b>\n-$60.00 • 3 wins • 1 loss • 75% WR\n\n<b>Highlights</b>\n` +
+    "• Best win rate: <b>@user2</b> (100%)\n• Most games played: <b>@user6</b> (12)";
+
+  test.each([
+    ["a small board", smallBoard, smallText],
+    ["a board with highlight ties below the shown rows", tiedBoard, tiedText],
+  ])("is the same as before for %s", async (_name, board, text) => {
+    fakeDb.getLeaderboardStats.mockImplementation(board);
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(board);
+
+    await lb();
+    expect(plain()).toBe(`🏆 <b>Test Group</b> [30D]\n\n${text}`);
+
+    await gb();
+    expect(plain()).toBe(`🌐 <b>Global Leaderboard</b> [30D]\n\n${text}`);
   });
 });

@@ -7,6 +7,7 @@ import {
   buildGlobalLeaderboardMessage,
   formatNetUsd,
   sanitizeLeaderboardDisplayName,
+  selectNamedLeaderboardPlayers,
   type LeaderboardPlayerDisplay,
 } from "../src/utils/leaderboard-ui";
 import { escapeHtml } from "../src/utils/format-amount";
@@ -17,8 +18,6 @@ type LeaderboardPlayerSeed = {
   wins: number;
   losses: number;
   totalGames: number;
-  gamesCreated: number;
-  gamesJoined: number;
 };
 
 const contender = (
@@ -33,9 +32,6 @@ const contender = (
   wins,
   losses,
   winRate: (wins / (wins + losses)) * 100,
-  gamesCreated: 0,
-  gamesJoined: wins + losses,
-  totalVolume: 0,
   netWonUsd: 0,
 });
 
@@ -56,9 +52,6 @@ describe("leaderboard UI rendering", () => {
         wins: 30,
         losses: 20,
         winRate: 60,
-        gamesCreated: 10,
-        gamesJoined: 40,
-        totalVolume: 0,
         netWonUsd: 150.5,
       },
       {
@@ -68,9 +61,6 @@ describe("leaderboard UI rendering", () => {
         wins: 50,
         losses: 30,
         winRate: 62.5,
-        gamesCreated: 5,
-        gamesJoined: 75,
-        totalVolume: 0,
         netWonUsd: 75.25,
       },
       {
@@ -80,9 +70,6 @@ describe("leaderboard UI rendering", () => {
         wins: 45,
         losses: 45,
         winRate: 50,
-        gamesCreated: 60,
-        gamesJoined: 30,
-        totalVolume: 0,
         netWonUsd: -25.0,
       },
     ];
@@ -145,9 +132,6 @@ describe("leaderboard UI rendering", () => {
         wins: -5,
         losses: -10,
         winRate: -100,
-        gamesCreated: 0,
-        gamesJoined: 0,
-        totalVolume: 0,
         netWonUsd: 0,
       },
       {
@@ -157,9 +141,6 @@ describe("leaderboard UI rendering", () => {
         wins: 0,
         losses: 10,
         winRate: 0,
-        gamesCreated: 0,
-        gamesJoined: 10,
-        totalVolume: 0,
         netWonUsd: -50,
       },
     ];
@@ -188,9 +169,6 @@ describe("leaderboard UI rendering", () => {
           wins: 1,
           losses: 0,
           winRate: 100,
-          gamesCreated: 0,
-          gamesJoined: 1,
-          totalVolume: 0,
           netWonUsd: 10,
         },
       ],
@@ -208,8 +186,6 @@ describe("leaderboard UI rendering", () => {
             wins: fc.integer({ min: 0, max: 100 }),
             losses: fc.integer({ min: 0, max: 100 }),
             totalGames: fc.integer({ min: 0, max: 200 }),
-            gamesCreated: fc.integer({ min: 0, max: 200 }),
-            gamesJoined: fc.integer({ min: 0, max: 200 }),
           }),
           { minLength: 1, maxLength: 5 },
         ),
@@ -222,9 +198,6 @@ describe("leaderboard UI rendering", () => {
               wins: entry.wins,
               losses: entry.losses,
               winRate: entry.winRate,
-              gamesCreated: entry.gamesCreated,
-              gamesJoined: entry.gamesJoined,
-              totalVolume: 0,
               netWonUsd: 0,
             }),
           );
@@ -294,9 +267,6 @@ describe("global leaderboard UI rendering", () => {
         wins: 60,
         losses: 40,
         winRate: 60,
-        gamesCreated: 30,
-        gamesJoined: 70,
-        totalVolume: 0,
         netWonUsd: 500.0,
       },
     ];
@@ -318,9 +288,6 @@ describe("global leaderboard UI rendering", () => {
         wins: 8,
         losses: 2,
         winRate: 80,
-        gamesCreated: 5,
-        gamesJoined: 5,
-        totalVolume: 0,
         netWonUsd: 1000.0,
       },
     ];
@@ -334,9 +301,6 @@ describe("global leaderboard UI rendering", () => {
         wins: 100,
         losses: 100,
         winRate: 50,
-        gamesCreated: 50,
-        gamesJoined: 150,
-        totalVolume: 0,
         netWonUsd: 0,
       },
     ];
@@ -350,5 +314,129 @@ describe("global leaderboard UI rendering", () => {
     expect(output).toContain("Highlights");
     expect(output).toContain("Most games played");
     expect(output).toContain("MostGamesPlayer");
+  });
+});
+
+describe("selectNamedLeaderboardPlayers", () => {
+  const player = (id: number, winRate: number, totalGames: number): LeaderboardPlayerDisplay => ({
+    telegramId: String(id),
+    displayName: `Name ${id}`,
+    totalGames,
+    wins: 0,
+    losses: totalGames,
+    winRate,
+    netWonUsd: -id,
+  });
+
+  /** Records every filter call and keeps the players whose id is in `members`. */
+  const recorder = (members: ReadonlySet<string>) => {
+    const asked: string[][] = [];
+    const filter = async (players: LeaderboardPlayerDisplay[]) => {
+      asked.push(players.map((entry) => entry.telegramId));
+      return players.filter((entry) => members.has(entry.telegramId));
+    };
+    return { asked, filter };
+  };
+
+  const ids = (players: LeaderboardPlayerDisplay[]) => players.map((entry) => entry.telegramId);
+
+  test("returns no players when nobody is included or nobody is ranked", async () => {
+    const ranked = [player(1, 50, 4), player(2, 90, 9)];
+    const { asked, filter } = recorder(new Set());
+
+    expect(await selectNamedLeaderboardPlayers(ranked, 5, 8, filter)).toEqual([]);
+    expect(asked).toEqual([["1", "2"]]);
+    expect(await selectNamedLeaderboardPlayers([], 5, 8, filter)).toEqual([]);
+    expect(asked).toEqual([["1", "2"]]);
+  });
+
+  test("asks one batch when the champion leads every highlight", async () => {
+    const ranked = Array.from({ length: 40 }, (_, index) => player(index + 1, index ? 10 : 90, 4));
+    const { asked, filter } = recorder(new Set(ids(ranked)));
+
+    const named = await selectNamedLeaderboardPlayers(ranked, 5, 8, filter);
+
+    expect(ids(named)).toEqual(["1", "2", "3", "4", "5"]);
+    expect(asked).toEqual([["1", "2", "3", "4", "5", "6", "7", "8"]]);
+  });
+
+  test("walks past excluded players and names the first included highlight winners", async () => {
+    // Rank order 1..12. 1, 4, 9, 10 and 12 are included.
+    const ranked = [
+      player(1, 50, 4),
+      player(2, 99, 99), // best everything, but excluded
+      player(3, 10, 4),
+      player(4, 10, 4),
+      player(5, 10, 4),
+      player(6, 10, 4),
+      player(7, 10, 4),
+      player(8, 10, 4),
+      player(9, 70, 5), // ties 12 on win rate, ranked first
+      player(10, 10, 30), // most games among the included players
+      player(11, 80, 40), // excluded
+      player(12, 70, 30), // ties 10 on games, ranked after it
+    ];
+    const { asked, filter } = recorder(new Set(["1", "4", "9", "10", "12"]));
+
+    const named = await selectNamedLeaderboardPlayers(ranked, 2, 3, filter);
+
+    expect(ids(named)).toEqual(["1", "4", "9", "10"]);
+    expect(asked).toEqual([
+      ["1", "2", "3"],
+      ["4", "5", "6"],
+      // Win rate above 50, highest first: 2, 11, 9 | 12. 2 is known, 9 is included.
+      ["11", "9"],
+      // Games above 4, highest first: 2, 11, 10 | 12, 9. Only 10 is new, and it is included.
+      ["10"],
+    ]);
+  });
+
+  test("the message from the named players is the message from every included player", async () => {
+    // Few values, so ties are common. NaN never wins a comparison, 0.1 + 0.2 is just above
+    // 0.3, and 100 / 3 repeats as an equal float.
+    const board = fc.array(
+      fc.record({
+        winRate: fc.constantFrom(Number.NaN, 0, 0.3, 0.1 + 0.2, 25, 100 / 3, 50, 100),
+        totalGames: fc.constantFrom(Number.NaN, 1, 2, 2.5, 4),
+      }),
+      { maxLength: 30 },
+    );
+    await fc.assert(
+      fc.asyncProperty(
+        board,
+        fc.array(fc.boolean(), { minLength: 30, maxLength: 30 }),
+        fc.integer({ min: 1, max: 7 }),
+        fc.integer({ min: 1, max: 9 }),
+        async (stats, include, limit, batchSize) => {
+          const ranked = stats.map((entry, index) =>
+            player(index + 1, entry.winRate, entry.totalGames),
+          );
+          const members = ranked.filter((_, index) => include[index]);
+          const { asked, filter } = recorder(new Set(ids(members)));
+
+          const named = await selectNamedLeaderboardPlayers(ranked, limit, batchSize, filter);
+
+          const shown = members.slice(0, limit);
+          const fromAll = { chatTitle: "Chat", players: shown, allPlayers: members };
+          const fromNamed = {
+            chatTitle: "Chat",
+            players: named.slice(0, limit),
+            allPlayers: named,
+          };
+          expect(buildLeaderboardMessage(fromNamed)).toBe(buildLeaderboardMessage(fromAll));
+          expect(buildGlobalLeaderboardMessage(fromNamed)).toBe(
+            buildGlobalLeaderboardMessage(fromAll),
+          );
+          // Only shown players and at most one player for each highlight get a name.
+          expect(named.length).toBeLessThanOrEqual(shown.length + 2);
+          expect(named.every((entry) => members.includes(entry))).toBe(true);
+          // Each player is asked about at most once, in batches of at most batchSize.
+          const flat = asked.flat();
+          expect(new Set(flat).size).toBe(flat.length);
+          expect(asked.every((batch) => batch.length <= batchSize)).toBe(true);
+        },
+      ),
+      { numRuns: 500 },
+    );
   });
 });

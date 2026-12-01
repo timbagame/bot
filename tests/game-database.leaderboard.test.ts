@@ -36,7 +36,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.completeGame(game3, playerPk);
 
     // Get leaderboard stats
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -97,7 +97,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.saveGameParticipant("GAME3_WINRATE", "555", "PK555");
     gameDb.completeGame("GAME3_WINRATE", "PK555"); // Player loses
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats?.gamesWon).toBe(1);
@@ -127,7 +127,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.saveGameParticipant("GAME1_NOVICTORY", "444", "PK444");
     gameDb.completeGame("GAME1_NOVICTORY", "PK444"); // Other player wins
 
-    const stats: LeaderboardStatsRecord[] = gameDb.getLeaderboardStats(chatId, 10);
+    const stats: LeaderboardStatsRecord[] = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -157,7 +157,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.saveGameParticipant("CANCEL_TEST", "555", "PK555");
     gameDb.completeGame("CANCEL_TEST", "cancelled");
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeUndefined();
@@ -200,7 +200,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.saveGameParticipant("WIN_VOL", "777", "PK777");
     gameDb.completeGame("WIN_VOL", playerPk);
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -249,7 +249,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.savePlayerMapping("PKOTHER2", "OTHER2");
     gameDb.completeGame("NET_LOSE1", "PKOTHER2");
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -317,7 +317,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.savePlayerMapping("PKOTH3", "OTH3");
     gameDb.completeGame("MULTI_LOSE_TIMBA", "PKOTH3");
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -369,7 +369,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.saveGameParticipant("COINFLIP1", "CF_OTHER", "PKCF_OTHER", { status: "confirmed" });
     gameDb.completeGame("COINFLIP1", playerPk);
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -402,17 +402,17 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.saveGameParticipant("GIVEAWAY_ONLY1", "PART1", "PKPART1");
     gameDb.completeGame("GIVEAWAY_ONLY1", giveawayOnlyPk);
 
-    const stats = gameDb.getLeaderboardStats(chatId, 10);
+    const stats = gameDb.getLeaderboardStats(chatId);
     const playerStats = stats.find((s) => s.telegramId === giveawayOnlyPlayer);
 
     // Player should NOT appear since they only have giveaway games
     expect(playerStats).toBeUndefined();
   });
 
-  test("respects limit parameter and returns at most N*3 players (for USD re-sorting)", () => {
+  test("returns every player in the chat, because the caller ranks them by USD value", () => {
     const chatId = 88805;
 
-    // Create 20 players with games (more than any reasonable limit*3)
+    // Create 20 games: 20 creators who win and 20 players who lose
     for (let i = 1; i <= 20; i++) {
       const playerId = `LIMIT_PLAYER_${i}`;
       const playerPk = `PK_LIMIT_${i}`;
@@ -434,13 +434,11 @@ describe("GameDatabase Leaderboard", () => {
       gameDb.completeGame(gameAddr, playerPk); // Each player wins their game
     }
 
-    // Request only 5 players: DB should return 5 * 3 = 15 players (for re-sorting by USD)
-    const stats = gameDb.getLeaderboardStats(chatId, 5);
-    expect(stats.length).toBe(15);
-
-    // Request only 3 players: DB should return 3 * 3 = 9 players
-    const statsSmall = gameDb.getLeaderboardStats(chatId, 3);
-    expect(statsSmall.length).toBe(9);
+    const stats = gameDb.getLeaderboardStats(chatId);
+    expect(stats.length).toBe(40);
+    expect(stats.find((s) => s.telegramId === "OTH_20")?.netAmountByToken).toEqual({
+      TIMBA_MINT: -20_000_000,
+    });
 
     // All players should have their netAmountByToken populated
     for (const stat of stats) {
@@ -589,7 +587,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.completeGame("GLOBAL_GAME_C1", player3Pk);
 
     // Global leaderboard should include all players from all chats
-    const globalStats = gameDb.getGlobalLeaderboardStats(100);
+    const globalStats = gameDb.getGlobalLeaderboardStats();
 
     // Should include our 3 winners (losers may also appear)
     expect(globalStats.length).toBeGreaterThanOrEqual(3);
@@ -607,7 +605,7 @@ describe("GameDatabase Leaderboard", () => {
     expect(p3Stats?.totalGames).toBe(1);
   });
 
-  test("getGlobalLeaderboardStats respects limit parameter", () => {
+  test("getGlobalLeaderboardStats returns every player, because the caller ranks them by USD value", () => {
     const chatId = -100999888;
 
     // Create many players
@@ -630,9 +628,11 @@ describe("GameDatabase Leaderboard", () => {
       gameDb.completeGame(`GB_LIMIT_GAME_${i}`, playerPk);
     }
 
-    // Request limit of 3 (should return 3*3=9 for re-sorting by USD)
-    const stats = gameDb.getGlobalLeaderboardStats(3);
-    expect(stats.length).toBe(9);
+    const stats = gameDb.getGlobalLeaderboardStats();
+    expect(stats.length).toBe(20);
+    expect(stats.find((s) => s.telegramId === "GB_OTH_10")?.netAmountByToken).toEqual({
+      TIMBA_MINT: -1_000_000,
+    });
   });
 
   test("getGlobalLeaderboardStats excludes giveaways like regular leaderboard", () => {
@@ -676,7 +676,7 @@ describe("GameDatabase Leaderboard", () => {
     });
     gameDb.completeGame("GB_COINFLIP1", playerPk);
 
-    const globalStats = gameDb.getGlobalLeaderboardStats(100);
+    const globalStats = gameDb.getGlobalLeaderboardStats();
     const playerStats = globalStats.find((s) => s.telegramId === playerId);
 
     expect(playerStats).toBeDefined();
@@ -685,7 +685,7 @@ describe("GameDatabase Leaderboard", () => {
   });
 
   test("getGlobalLeaderboardStats returns empty array when no games exist", () => {
-    const stats = gameDb.getGlobalLeaderboardStats(10);
+    const stats = gameDb.getGlobalLeaderboardStats();
     expect(stats).toEqual([]);
   });
 
@@ -735,7 +735,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.completeGame("CROSS_GAME_B1", player1Pk);
 
     // Get leaderboard for Chat A - should include player1's global stats (from both chats)
-    const statsA = gameDb.getLeaderboardStats(chatA, 10);
+    const statsA = gameDb.getLeaderboardStats(chatA);
     const player1StatsInA = statsA.find((s) => s.telegramId === player1);
 
     expect(player1StatsInA).toBeDefined();
@@ -787,7 +787,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.completeGame("CHATONLY_GAME_B", player2Pk);
 
     // Get leaderboard for Chat A - should NOT include player2
-    const statsA = gameDb.getLeaderboardStats(chatA, 10);
+    const statsA = gameDb.getLeaderboardStats(chatA);
     const player1InA = statsA.find((s) => s.telegramId === player1);
     const player2InA = statsA.find((s) => s.telegramId === player2);
 
@@ -795,7 +795,7 @@ describe("GameDatabase Leaderboard", () => {
     expect(player2InA).toBeUndefined(); // Player 2 never played in Chat A
 
     // Get leaderboard for Chat B - should NOT include player1
-    const statsB = gameDb.getLeaderboardStats(chatB, 10);
+    const statsB = gameDb.getLeaderboardStats(chatB);
     const player1InB = statsB.find((s) => s.telegramId === player1);
     const player2InB = statsB.find((s) => s.telegramId === player2);
 
@@ -854,7 +854,7 @@ describe("GameDatabase Leaderboard", () => {
 
     // Chat A leaderboard should include joiner (they joined a game there)
     // and show their GLOBAL stats (2 wins total)
-    const statsA = gameDb.getLeaderboardStats(chatA, 10);
+    const statsA = gameDb.getLeaderboardStats(chatA);
     const joinerStats = statsA.find((s) => s.telegramId === joinerPlayer);
 
     expect(joinerStats).toBeDefined();
@@ -907,7 +907,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.completeGame("NET_GLOBAL_WIN_B", playerPk);
 
     // Get Chat A leaderboard - net amount should include BOTH wins
-    const statsA = gameDb.getLeaderboardStats(chatA, 10);
+    const statsA = gameDb.getLeaderboardStats(chatA);
     const playerStats = statsA.find((s) => s.telegramId === player);
 
     expect(playerStats).toBeDefined();
@@ -918,7 +918,7 @@ describe("GameDatabase Leaderboard", () => {
 
   test("getLeaderboardStats returns empty when no one has played in the chat", () => {
     const emptyChat = -1009999999999;
-    const stats = gameDb.getLeaderboardStats(emptyChat, 10);
+    const stats = gameDb.getLeaderboardStats(emptyChat);
     expect(stats).toEqual([]);
   });
 
@@ -983,7 +983,7 @@ describe("GameDatabase Leaderboard", () => {
     gameDb.completeGame("GLOBAL_MULTI_A", playerPk); // No total_amount
 
     // Get global stats - should use 3 participants
-    const globalStats = gameDb.getGlobalLeaderboardStats(10);
+    const globalStats = gameDb.getGlobalLeaderboardStats();
     const playerStats = globalStats.find((s) => s.telegramId === player);
 
     expect(playerStats).toBeDefined();

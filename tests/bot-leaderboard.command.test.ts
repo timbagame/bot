@@ -50,7 +50,7 @@ describe("Leaderboard command membership filtering", () => {
     );
 
     // Verify both appear in raw stats (database level)
-    const rawStats = gameDb.getLeaderboardStats(chatId, 10);
+    const rawStats = gameDb.getLeaderboardStats(chatId);
     expect(rawStats.length).toBeGreaterThanOrEqual(2);
     expect(rawStats.some((s) => s.telegramId === "MEMBER_PLAYER")).toBe(true);
     expect(rawStats.some((s) => s.telegramId === "NONMEMBER_PLAYER")).toBe(true);
@@ -105,7 +105,7 @@ describe("Leaderboard command membership filtering", () => {
     createPlayerWithGame("ONLY_PLAYER", "PK_ONLY", "ONLY_GAME", chatId);
 
     // Raw stats has the player
-    const rawStats = gameDb.getLeaderboardStats(chatId, 10);
+    const rawStats = gameDb.getLeaderboardStats(chatId);
     expect(rawStats.length).toBeGreaterThanOrEqual(1);
 
     // If membership filtering removes ALL players, result should be empty array

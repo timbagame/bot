@@ -392,20 +392,20 @@ describe("GameDatabase query edge cases", () => {
     test("a chat whose only players have blank ids has no leaderboard", () => {
       completedGame("G_BLANK", "   ", 500);
 
-      expect(db.getLeaderboardStats(500, 10)).toEqual([]);
+      expect(db.getLeaderboardStats(500)).toEqual([]);
     });
 
     test("the global leaderboard has no entries when every player id is blank", () => {
       completedGame("G_BLANK", "   ", 500);
 
-      expect(db.getGlobalLeaderboardStats(10)).toEqual([]);
+      expect(db.getGlobalLeaderboardStats()).toEqual([]);
     });
 
     test("the global leaderboard skips blank ids but keeps real players", () => {
       completedGame("G_BLANK", "   ", 500);
       completedGame("G_REAL", "10", 500);
 
-      const stats = db.getGlobalLeaderboardStats(10);
+      const stats = db.getGlobalLeaderboardStats();
 
       expect(stats.map((row) => row.telegramId)).toEqual(["10"]);
       expect(stats[0]).toMatchObject({ totalGames: 1, gamesCreated: 1, totalVolume: 10 });
@@ -415,8 +415,8 @@ describe("GameDatabase query edge cases", () => {
       completedGame("G_REAL", "10", 500);
       raw.exec("DROP TABLE game_participants");
 
-      expect(() => db.getLeaderboardStats(500, 10)).toThrow();
-      expect(() => db.getGlobalLeaderboardStats(10)).toThrow();
+      expect(() => db.getLeaderboardStats(500)).toThrow();
+      expect(() => db.getGlobalLeaderboardStats()).toThrow();
       const messages = errorSpy.mock.calls.map((call) => String(call[0]));
       expect(messages.some((message) => message.includes("getting leaderboard stats"))).toBe(true);
       expect(messages.some((message) => message.includes("getting global leaderboard stats"))).toBe(
