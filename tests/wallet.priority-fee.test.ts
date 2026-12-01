@@ -8,6 +8,7 @@ import {
   SIGNATURE_POLL_INTERVAL_MS,
 } from "../src/utils/constants";
 import { stubInstantTimers } from "./helpers/timers";
+import { epochAt, FRESH_SLOT } from "./helpers/chain";
 
 const MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -188,7 +189,10 @@ describe("priority fees on game transactions", () => {
     let polls = 0;
     conn.getSignatureStatuses = async () => {
       polls += 1;
-      return { value: [polls === 1 ? { err: null, confirmationStatus: "processed" } : null] };
+      return {
+        context: { slot: FRESH_SLOT },
+        value: [polls === 1 ? { err: null, confirmationStatus: "processed" } : null],
+      };
     };
     const wallet = walletFor(conn);
     let confirms = 0;
@@ -214,7 +218,7 @@ describe("rebroadcasting pending transactions", () => {
   const pendingWallet = (statuses: (string | null)[]) => {
     const { conn, sent } = connection();
     const raw: { bytes: Buffer; options: any }[] = [];
-    conn.getBlockHeight = async () => 1;
+    conn.getEpochInfo = async () => epochAt(1);
     conn.sendRawTransaction = async (bytes: Uint8Array, options: any) => {
       raw.push({ bytes: Buffer.from(bytes), options });
       return "SENT_SIG";
@@ -222,7 +226,10 @@ describe("rebroadcasting pending transactions", () => {
     let poll = 0;
     conn.getSignatureStatuses = async () => {
       const status = statuses[Math.min(poll++, statuses.length - 1)];
-      return { value: [status ? { err: null, confirmationStatus: status } : null] };
+      return {
+        context: { slot: FRESH_SLOT },
+        value: [status ? { err: null, confirmationStatus: status } : null],
+      };
     };
     const wallet = walletFor(conn);
     (wallet as any).rebroadcastIntervalMs = 0;

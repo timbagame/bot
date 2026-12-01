@@ -33,6 +33,7 @@ export type {
   AccountInfo,
   Commitment,
   ConnectionConfig,
+  EpochInfo,
   SendOptions,
   TokenBalance,
   VersionedTransactionResponse,

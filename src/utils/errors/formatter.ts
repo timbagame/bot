@@ -15,6 +15,7 @@ import {
   extractSignature,
   stringifyUnknownError,
 } from "./parser";
+import { TransactionOutcomeUnknownError } from "./transaction-outcome";
 
 const RENT_INSUFFICIENT_FUNDS_PATTERNS = ["insufficient funds for rent", "rent-exempt"];
 
@@ -74,9 +75,7 @@ const formatInsufficientFundsError = (
   return `💰 Not enough SOL\nThis needs about ${amount} SOL more. Top up with /deposit and try again.`;
 };
 
-const handleTransactionTimeoutError = (errorMessage: string): string => {
-  const signature = extractSignature(errorMessage);
-
+const handleTransactionTimeoutError = (signature: string | null): string => {
   return (
     `⏳ Still confirming\n` +
     `The network is slow, so this may still go through.\n` +
@@ -254,9 +253,14 @@ export const parseTransactionError = async (
       : stringifyUnknownError(error);
   const lowerMessage = errorMessage.toLowerCase();
 
+  // A send or confirmation whose result is unknown may still land.
+  if (error instanceof TransactionOutcomeUnknownError) {
+    return handleTransactionTimeoutError(error.signature);
+  }
+
   // Handle transaction timeout errors
   if (isTransactionTimeoutError(lowerMessage)) {
-    return handleTransactionTimeoutError(errorMessage);
+    return handleTransactionTimeoutError(extractSignature(errorMessage));
   }
 
   // Handle transaction expired errors

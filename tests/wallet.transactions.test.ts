@@ -29,6 +29,7 @@ import {
 } from "../src/utils/constants";
 import { stubInstantTimers } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
+import { epochAt, FRESH_SLOT, stubLocalClusterFetch } from "./helpers/chain";
 
 const MNEMONIC = process.env.MNEMONIC!;
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -480,6 +481,12 @@ describe("transfers and withdrawals", () => {
 });
 
 describe("confirmTransaction polling", () => {
+  let restoreFetch = () => {};
+  beforeEach(() => {
+    restoreFetch = stubLocalClusterFetch();
+  });
+  afterEach(() => restoreFetch());
+
   const fastProbe = (wallet: WalletManager) => {
     (wallet as any).postTimeoutProbeRetryDelayMs = 0;
     (wallet as any).postTimeoutProbeMaxAttempts = 1;
@@ -516,6 +523,7 @@ describe("confirmTransaction polling", () => {
       ) => {
         history.push(options?.searchTransactionHistory === true);
         return {
+          context: { slot: FRESH_SLOT },
           value: [
             elapsed() > SIGNATURE_HISTORY_SEARCH_DELAY_MS + 1_000
               ? { confirmationStatus: "confirmed" }
@@ -545,6 +553,7 @@ describe("confirmTransaction polling", () => {
       getSignatureStatuses: async () => {
         polls += 1;
         return {
+          context: { slot: FRESH_SLOT },
           value: [
             polls < 12
               ? { confirmationStatus: "processed", confirmations: 1 }
@@ -571,7 +580,7 @@ describe("confirmTransaction polling", () => {
     [new Error("boom"), "boom"],
     ["plain failure", "plain failure"],
   ] as const)(
-    "logs and rethrows a non-network status error %p without polling again",
+    "logs a non-network status error %p and ends as an unknown outcome without polling again",
     async (thrown, message) => {
       const calls: string[][] = [];
       const wallet = walletWith({
@@ -579,12 +588,15 @@ describe("confirmTransaction polling", () => {
           calls.push(signatures);
           if (calls.length === 1) throw thrown;
           // If a mutation retries a permanent error, resolve immediately so the assertion fails.
-          return { value: [{ confirmationStatus: "confirmed" }] };
+          return { context: { slot: FRESH_SLOT }, value: [{ confirmationStatus: "confirmed" }] };
         },
       });
       const clock = useWalletConfirmationClock(wallet);
       try {
-        await expect(wallet.confirmTransaction("SIG_ERR")).rejects.toBe(thrown);
+        const failure = await wallet.confirmTransaction("SIG_ERR").catch((e: unknown) => e);
+        // The transaction was sent, so a failed status read does not prove that it failed.
+        expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+        expect(failure).toMatchObject({ message, cause: thrown, signature: "SIG_ERR" });
         expect(calls).toEqual([["SIG_ERR"]]);
         expect(clock.delays).toEqual([]);
         const logged = messages(errorSpy).filter((line) =>
@@ -606,7 +618,7 @@ describe("confirmTransaction polling", () => {
         getSignatureStatuses: async (signatures: string[]) => {
           calls.push(signatures);
           if (calls.length === 1) throw new Error(message);
-          return { value: [{ confirmationStatus: "confirmed" }] };
+          return { context: { slot: FRESH_SLOT }, value: [{ confirmationStatus: "confirmed" }] };
         },
       });
       const clock = useWalletConfirmationClock(wallet);
@@ -624,10 +636,10 @@ describe("confirmTransaction polling", () => {
     const heights: number[] = [];
     let elapsed = () => 0;
     const wallet = walletWith({
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => {
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => {
         heights.push(elapsed());
-        return heights.length === 1 ? 102 : 103;
+        return epochAt(heights.length === 1 ? 102 : 103);
       },
     });
     const signature = "SIG_GRACE";
@@ -651,12 +663,12 @@ describe("confirmTransaction polling", () => {
 
   test("block height read failures never decide the outcome", async () => {
     const wallet = walletWith({
-      getSignatureStatuses: async () => ({ value: [null] }),
-      getBlockHeight: async () => {
+      getSignatureStatuses: async () => ({ context: { slot: FRESH_SLOT }, value: [null] }),
+      getEpochInfo: async () => {
         throw new Error("height unavailable");
       },
       getTransaction: async () => null,
-      getSignatureStatus: async () => ({ value: null }),
+      getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
     });
     fastProbe(wallet);
     (wallet as any).postTimeoutProbeBackoffMs = 5;
@@ -688,11 +700,12 @@ describe("confirmTransaction polling", () => {
       let elapsed = () => 0;
       const wallet = walletWith({
         getSignatureStatuses: async () => ({
+          context: { slot: FRESH_SLOT },
           value: [elapsed() >= CONFIRMATION_TIMEOUT_MS ? finalStatus : null],
         }),
-        getBlockHeight: async () => 50,
+        getEpochInfo: async () => epochAt(50),
         getTransaction: async () => null,
-        getSignatureStatus: async () => ({ value: null }),
+        getSignatureStatus: async () => ({ context: { slot: FRESH_SLOT }, value: null }),
         ...extra,
       });
       fastProbe(wallet);
@@ -707,6 +720,21 @@ describe("confirmTransaction polling", () => {
       try {
         await expect(wallet.confirmTransaction("SIG_LATE_ERR")).rejects.toThrow(
           'Transaction failed: {"Custom":3}',
+        );
+      } finally {
+        clock.restore();
+      }
+    });
+
+    // The Kit-backed RPC client returns instruction indexes as BigInt.
+    test("a final-check failure with a BigInt instruction index keeps its error text", async () => {
+      const { wallet, clock } = lateStatus({
+        err: { InstructionError: [0n, "IllegalOwner"] },
+        confirmationStatus: "confirmed",
+      });
+      try {
+        await expect(wallet.confirmTransaction("SIG_LATE_BIGINT")).rejects.toThrow(
+          'Transaction failed: {"InstructionError":[0,"IllegalOwner"]}',
         );
       } finally {
         clock.restore();
@@ -739,6 +767,7 @@ describe("confirmTransaction polling", () => {
         let elapsed = () => 0;
         const { wallet, clock } = lateStatus(null, {
           getSignatureStatuses: async () => ({
+            context: { slot: FRESH_SLOT },
             value: [
               (observedAt === "first poll" && elapsed() === 0) ||
               (observedAt === "final check" && elapsed() >= CONFIRMATION_TIMEOUT_MS)
@@ -746,8 +775,8 @@ describe("confirmTransaction polling", () => {
                 : null,
             ],
           }),
-          getBlockHeight: async () =>
-            observedAt === "first poll" || elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50,
+          getEpochInfo: async () =>
+            epochAt(observedAt === "first poll" || elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
           getTransaction: readConfirmed,
         });
         elapsed = clock.elapsed;
@@ -771,7 +800,7 @@ describe("confirmTransaction polling", () => {
     test("a blockhash that expired during the window is reported", async () => {
       let elapsed = () => 0;
       const { wallet, clock } = lateStatus(null, {
-        getBlockHeight: async () => (elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
+        getEpochInfo: async () => epochAt(elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
       });
       elapsed = clock.elapsed;
       wallet["pendingSignatures"].set("SIG_LATE_EXPIRED", {
@@ -800,9 +829,9 @@ describe("confirmTransaction polling", () => {
         const { wallet, clock } = lateStatus(null, {
           getSignatureStatuses: async () => {
             if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw new Error("RPC request timed out");
-            return { value: [null] };
+            return { context: { slot: FRESH_SLOT }, value: [null] };
           },
-          getBlockHeight: async () => (elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
+          getEpochInfo: async () => epochAt(elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
           getTransaction: history,
         });
         elapsed = clock.elapsed;
@@ -833,18 +862,22 @@ describe("confirmTransaction polling", () => {
       },
     );
 
-    test("preserves a non-transient error from the final provider read", async () => {
+    test("a non-transient error from the final provider read ends as an unknown outcome", async () => {
       const error = new TypeError("invalid provider result");
       let elapsed = () => 0;
       const { wallet, clock } = lateStatus(null, {
         getSignatureStatuses: async () => {
           if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw error;
-          return { value: [null] };
+          return { context: { slot: FRESH_SLOT }, value: [null] };
         },
       });
       elapsed = clock.elapsed;
       try {
-        await expect(wallet.confirmTransaction("SIG_INVALID_PROVIDER")).rejects.toBe(error);
+        const failure = await wallet
+          .confirmTransaction("SIG_INVALID_PROVIDER")
+          .catch((thrown: unknown) => thrown);
+        expect(failure).toBeInstanceOf(TransactionOutcomeUnknownError);
+        expect(failure).toMatchObject({ message: error.message, cause: error });
       } finally {
         clock.restore();
       }
@@ -862,7 +895,7 @@ describe("confirmTransaction polling", () => {
       const { wallet, clock } = lateStatus(null, {
         getSignatureStatuses: async () => {
           if (elapsed() >= CONFIRMATION_TIMEOUT_MS) throw new Error("RPC rate limit: 429");
-          return { value: [null] };
+          return { context: { slot: FRESH_SLOT }, value: [null] };
         },
       });
       elapsed = clock.elapsed;
@@ -1169,25 +1202,25 @@ describe("game transaction submission", () => {
 
 describe("game recovery endpoints", () => {
   test("endpoints from different providers are used as they are", async () => {
-    const wallet = walletWith({ rpcEndpoint: "https://a.rpc.test" });
+    const wallet = walletWith({ rpcEndpoint: "https://a-rpc.test" });
     (wallet as any).rpcEndpointManager = {
-      getAllEndpoints: () => ["https://a.rpc.test", "https://b.rpc.test"],
+      getAllEndpoints: () => ["https://a-rpc.test", "https://b-rpc.test"],
     };
 
     expect(await (wallet as any).gameRecoveryEndpointsWithFallback()).toEqual([
-      "https://a.rpc.test",
-      "https://b.rpc.test",
+      "https://a-rpc.test",
+      "https://b-rpc.test",
     ]);
   });
 
   test("a failed cluster check leaves the mainnet fallback out", async () => {
-    const wallet = walletWith({ rpcEndpoint: "https://devnet.rpc.test" });
+    const wallet = walletWith({ rpcEndpoint: "https://devnet-rpc.test" });
     (wallet as any).recoveryRpc = () => async () => {
       throw new Error("genesis hash unavailable");
     };
 
     expect(await (wallet as any).gameRecoveryEndpointsWithFallback()).toEqual([
-      "https://devnet.rpc.test",
+      "https://devnet-rpc.test",
     ]);
   });
 
@@ -1202,7 +1235,7 @@ describe("game recovery endpoints", () => {
       const wallet = walletWith({});
 
       const result = await (wallet as any).recoveryRpc(
-        "https://background.rpc.test",
+        "https://background-rpc.test",
         undefined,
         true,
       )("getVersion", []);

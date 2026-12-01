@@ -681,7 +681,8 @@ describe("confirmTransactionWithRecovery", () => {
       confirm: async () => {
         throw timeout();
       },
-      statuses: () => ({ err: { InstructionError: [0, "Custom"] } }),
+      // The Kit-backed RPC client returns the instruction index as a BigInt.
+      statuses: () => ({ err: { InstructionError: [0n, "Custom"] } }),
     });
 
     await expect(
@@ -695,7 +696,7 @@ describe("confirmTransactionWithRecovery", () => {
     expect(errorSpy).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalledWith(
       "❌ Failed to verify transaction status during Op retry 1/2",
-      expect.objectContaining({ cause: { InstructionError: [0, "Custom"] } }),
+      expect.objectContaining({ cause: { InstructionError: [0n, "Custom"] } }),
     );
   });
 

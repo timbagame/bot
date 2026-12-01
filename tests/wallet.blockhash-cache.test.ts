@@ -15,6 +15,7 @@ class FakeConnection implements Partial<Connection> {
 }
 
 test.each([
+  ["in the same millisecond", 0, false, 1],
   ["before expiry", 9_999, false, 1],
   ["at expiry", 10_000, false, 2],
   ["after a clock rollback", -1, false, 2],
