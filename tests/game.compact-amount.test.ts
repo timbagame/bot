@@ -48,17 +48,34 @@ describe("compact amounts in a games history line", () => {
     expect(amountOf(10_000_000)).toBe("10M");
   });
 
-  test("a stake that one decimal place shows as 0.0 keeps two significant digits", () => {
-    // A lost 0.01 WSOL coinflip showed as "0.0 WSOL" in /games.
+  test("a stake below 1 keeps two significant digits", () => {
+    // A lost 0.01 WSOL coinflip showed as "0.0 WSOL" in /games, and a 0.05 WSOL coinflip as "0.1".
     expect(amountOf(10_000_000, 9)).toBe("0.01");
+    expect(amountOf(50_000_000, 9)).toBe("0.05");
+    expect(amountOf(60_000, 6)).toBe("0.06");
+    expect(amountOf(99_900, 6)).toBe("0.1");
+    expect(amountOf(250_000, 6)).toBe("0.25");
+    expect(amountOf(123_000, 6)).toBe("0.12");
     expect(amountOf(9_900_000, 9)).toBe("0.0099");
     expect(amountOf(49_999, 6)).toBe("0.05");
     expect(amountOf(9_999_900, 9)).toBe("0.01");
     expect(amountOf(1, 9)).toBe("0.000000001");
-    // A stake that one decimal place does not hide keeps one decimal place.
-    expect(amountOf(60_000, 6)).toBe("0.1");
-    expect(amountOf(250_000, 6)).toBe("0.3");
+    expect(amountOf(995, 3)).toBe("0.99");
     expect(amountOf(0)).toBe("0.0");
+  });
+
+  test("a stake that two significant digits round up to 1 shows as 1.0", () => {
+    expect(amountOf(996, 3)).toBe("1.0");
+    expect(amountOf(9_999, 4)).toBe("1.0");
+    expect(amountOf(1, 0)).toBe("1.0");
+  });
+
+  test("a stake below 10^-99 uses exponent notation", () => {
+    // toFixed takes at most 100 digits. A mint can have up to 255 decimals.
+    expect(amountOf(1, 99)).toBe(`0.${"0".repeat(98)}1`);
+    expect(amountOf(1, 100)).toBe("1e-100");
+    expect(amountOf(15, 121)).toBe("1.5e-120");
+    expect(amountOf(1, 255)).toBe("1e-255");
   });
 
   test("only positive token decimals scale the raw amount", () => {

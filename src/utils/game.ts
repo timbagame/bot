@@ -527,16 +527,17 @@ const formatCompactDate = (timestamp: number): string => {
     .replace(",", "");
 };
 
-/**
- * Format an amount with k/M suffix for compact display.
- * e.g., 151100 -> "151.1k", 14000 -> "14.0k"
- */
 /** A stored game amount as a number. A negative amount or one that is not finite counts as zero. */
 const toNonNegativeAmount = (value: unknown): number => {
   const amount = Number(value);
   return Number.isFinite(amount) ? Math.max(amount, 0) : 0;
 };
 
+/**
+ * Format an amount with a k or M suffix for compact display, for example 151100 -> "151.1k" and
+ * 14000 -> "14k". A value below 1 keeps two significant digits, so 0.05 -> "0.05" and
+ * 0.25 -> "0.25".
+ */
 const formatCompactAmount = (amount: number, decimals: number = 0): string => {
   const value = decimals > 0 ? amount / Math.pow(10, decimals) : amount;
 
@@ -549,14 +550,18 @@ const formatCompactAmount = (amount: number, decimals: number = 0): string => {
     return k >= 10 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
   }
   if (value >= 10) return `${Math.round(value)}`;
-  const oneDecimal = value.toFixed(1);
-  // One decimal place shows a stake below 0.05 as "0.0". Such a stake keeps two significant
-  // digits instead, so 0.01 SOL shows as "0.01".
-  if (value > 0 && oneDecimal === "0.0") {
-    const digits = Math.min(1 - Math.floor(Math.log10(value)), 100);
-    return value.toFixed(digits).replace(/0+$/, "");
+  // One decimal place shows 0.05 SOL as "0.1" and 0.01 SOL as "0.0", so a value below 1 keeps
+  // two significant digits instead.
+  if (value > 0 && value < 1) {
+    const digits = 1 - Math.floor(Math.log10(value));
+    // toFixed takes at most 100 digits. A smaller value (a token with more than 100 decimals)
+    // uses exponent notation, for example "1.5e-120".
+    if (digits > 100) return `${Number(value.toPrecision(2))}`;
+    const twoSignificant = value.toFixed(digits);
+    // A value that rounds up to 1 (0.996 -> "1.00") uses the format of 1 below.
+    if (Number(twoSignificant) < 1) return twoSignificant.replace(/0+$/, "");
   }
-  return oneDecimal;
+  return value.toFixed(1);
 };
 
 // ================================
