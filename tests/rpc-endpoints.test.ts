@@ -323,6 +323,60 @@ describe("Foreground read recovery", () => {
   });
 });
 
+// Review 5, item 1: the drop proof must know which host answered its own read.
+describe("pinActiveEndpoint", () => {
+  const connections = (calls: string[], failing: string) => (endpoint: string) =>
+    ({
+      getSlot: async () => {
+        calls.push(endpoint);
+        if (endpoint === failing) throw new Error("429 Too Many Requests");
+        return 42n;
+      },
+    }) as unknown as Connection;
+
+  test("reads only the active endpoint, with no failover and no promotion", async () => {
+    const calls: string[] = [];
+    const manager = new RpcEndpointManager(["https://one.test", "https://two.test"], {
+      connectionFactory: connections(calls, "https://one.test"),
+    });
+    const pinned = manager.pinActiveEndpoint();
+
+    expect(pinned.endpoint).toBe("https://one.test");
+    await expect(pinned.read((connection) => connection.getSlot())).rejects.toThrow("429");
+    expect(calls).toEqual(["https://one.test"]);
+    expect(manager.getActiveEndpoint()).toBe("https://one.test");
+  });
+
+  test("follows the endpoint that is active when it is pinned", async () => {
+    const calls: string[] = [];
+    const manager = new RpcEndpointManager(["https://one.test", "https://two.test"], {
+      connectionFactory: connections(calls, "https://one.test"),
+    });
+    // A read through the proxy fails over to the second endpoint and promotes it.
+    expect(await manager.getConnection().getSlot()).toBe(42n);
+    calls.length = 0;
+
+    const pinned = manager.pinActiveEndpoint();
+
+    expect(pinned.endpoint).toBe("https://two.test");
+    expect(await pinned.read((connection) => connection.getSlot())).toBe(42n);
+    expect(calls).toEqual(["https://two.test"]);
+  });
+
+  test("a hung pinned read ends after the read timeout", async () => {
+    const manager = new RpcEndpointManager(["https://one.test"], {
+      readTimeoutMs: 25,
+      connectionFactory: () => ({ getSlot: () => new Promise(() => {}) }) as unknown as Connection,
+    });
+    const started = Date.now();
+
+    await expect(
+      manager.pinActiveEndpoint().read((connection) => connection.getSlot()),
+    ).rejects.toThrow("timed out");
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
 // getGenesisHash on api.mainnet-beta.solana.com. A wrong value would hide the public fallback
 // witness from every mainnet bot.
 test("the mainnet genesis hash is the hash that mainnet-beta reports", () => {

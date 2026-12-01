@@ -107,6 +107,7 @@ import {
   isRetryableRpcError,
   parseRpcEndpointList,
   type ActiveEndpointChange,
+  type PinnedRpc,
 } from "./rpc-endpoints";
 import { createRebateAwareFetch } from "./helius-rebate-fetch";
 import { sanitizeTokenSymbol } from "./token-display";
@@ -193,6 +194,8 @@ class KeypairCache {
 
 type WalletDeps = {
   connection?: Connection;
+  /** Used when `connection` is not given. Tests inject one with fake connections. */
+  rpcEndpointManager?: RpcEndpointManager;
   fetch?: HttpFetch;
   timeNow?: () => number;
   tokenMetadataResolver?: (
@@ -377,6 +380,8 @@ export class WalletManager {
   private mnemonic: string;
   private connection: Connection;
   private rpcEndpointManager?: RpcEndpointManager;
+  /** Set when the connection is the endpoint manager's failover proxy. */
+  private pinOwnRpc?: () => PinnedRpc;
   private fetchFn: HttpFetch;
   private timeNow?: () => number;
   private tokenMetadataResolver?: (
@@ -539,32 +544,39 @@ export class WalletManager {
     return "missing";
   }
 
+  /** The RPCs from SOLANA_NETWORK, with failover between them. */
+  private static defaultRpcEndpointManager(): RpcEndpointManager {
+    const endpoints = parseRpcEndpointList(process.env.SOLANA_NETWORK, {
+      fallback: DEFAULT_MAINNET_ENDPOINT,
+    });
+    const rebateAwareFetch = createRebateAwareFetch(
+      globalThis.fetch as typeof fetch,
+      process.env.HELIUS_REBATE_ADDRESS,
+    );
+    return new RpcEndpointManager(endpoints, {
+      commitment: "confirmed",
+      connectionFactory: (endpoint, commitment) =>
+        new Connection(endpoint, {
+          commitment,
+          fetch: rebateAwareFetch,
+          ...(process.env["SOLANA_WS_ENDPOINT"]
+            ? { wsEndpoint: process.env["SOLANA_WS_ENDPOINT"] }
+            : {}),
+        }),
+      logger: console,
+    });
+  }
+
   private constructor(mnemonic: string, deps?: WalletDeps) {
     this.mnemonic = mnemonic;
 
     if (deps?.connection) {
       this.connection = deps.connection;
     } else {
-      const endpoints = parseRpcEndpointList(process.env.SOLANA_NETWORK, {
-        fallback: DEFAULT_MAINNET_ENDPOINT,
-      });
-      const rebateAwareFetch = createRebateAwareFetch(
-        globalThis.fetch as typeof fetch,
-        process.env.HELIUS_REBATE_ADDRESS,
-      );
-      this.rpcEndpointManager = new RpcEndpointManager(endpoints, {
-        commitment: "confirmed",
-        connectionFactory: (endpoint, commitment) =>
-          new Connection(endpoint, {
-            commitment,
-            fetch: rebateAwareFetch,
-            ...(process.env["SOLANA_WS_ENDPOINT"]
-              ? { wsEndpoint: process.env["SOLANA_WS_ENDPOINT"] }
-              : {}),
-          }),
-        logger: console,
-      });
-      this.connection = this.rpcEndpointManager.getConnection();
+      const manager = deps?.rpcEndpointManager ?? WalletManager.defaultRpcEndpointManager();
+      this.rpcEndpointManager = manager;
+      this.connection = manager.getConnection();
+      this.pinOwnRpc = () => manager.pinActiveEndpoint();
     }
     this.fetchFn = deps?.fetch ?? (globalThis.fetch as any);
     this.timeNow = deps?.timeNow;
@@ -2308,10 +2320,8 @@ export class WalletManager {
       await this.rebroadcastTransaction(wire);
     };
 
-    const boundGetSignatureStatuses = (this.connection as any).getSignatureStatuses?.bind(
-      this.connection,
-    );
-    const hasStatusesMethod = typeof boundGetSignatureStatuses === "function";
+    const hasStatusesMethod =
+      typeof Reflect.get(this.connection, "getSignatureStatuses") === "function";
 
     const isTransientStatusLookupError = (error: unknown): boolean => {
       const detail = (error as { message?: unknown } | null | undefined)?.message;
@@ -2326,17 +2336,20 @@ export class WalletManager {
     /** A status read, and the slot of the node that answered (undefined if the reply has none). */
     type StatusRead = { status: FoundStatus | null; slot: bigint | undefined };
 
-    /** The status from this bot's RPC. */
-    const readOwnStatus = async (useHistory: boolean): Promise<StatusRead> => {
+    /** The status from this bot's RPC, or from `connection` when it is given. */
+    const readOwnStatus = async (
+      useHistory: boolean,
+      connection: Connection = this.connection,
+    ): Promise<StatusRead> => {
       if (hasStatusesMethod) {
-        const response = await boundGetSignatureStatuses(
+        const response = await connection.getSignatureStatuses(
           [signature],
           useHistory ? { searchTransactionHistory: true } : undefined,
         );
         return { status: response?.value?.[0] ?? null, slot: contextSlot(response?.context) };
       }
 
-      const response = await this.connection.getSignatureStatus(signature);
+      const response = await connection.getSignatureStatus(signature);
       return { status: response?.value ?? null, slot: contextSlot(response?.context) };
     };
 
@@ -2346,10 +2359,10 @@ export class WalletManager {
      * The RPCs on other hosts, which can see a transaction that this bot's RPC missed.
      * `complete` is false when the mainnet fallback check failed.
      */
-    const otherWitnesses = async () => {
+    const otherWitnesses = async (own: string) => {
       const { endpoints, complete } = await this.recoveryEndpoints();
       // A host in a rate limit cooldown gets no request. It counts as no answer.
-      const witnesses = independentWitnesses(endpoints, this.connection.rpcEndpoint);
+      const witnesses = independentWitnesses(endpoints, own);
       return {
         witnesses,
         ready: witnesses.filter((endpoint) => !rpcCoolingDown(endpoint)),
@@ -2373,7 +2386,7 @@ export class WalletManager {
     const fetchStatus = async (useHistory: boolean) => {
       const status = await readStatus(useHistory);
       if (!status && useHistory && trackedSignature?.gameCreation) {
-        const { ready } = await otherWitnesses();
+        const { ready } = await otherWitnesses(this.connection.rpcEndpoint);
         try {
           return await Promise.any(
             ready.map(async (endpoint) => {
@@ -2493,9 +2506,12 @@ export class WalletManager {
       deadlineSlot: bigint,
     ): Promise<FoundStatus | "empty" | "inconclusive"> => {
       try {
-        const { witnesses, ready, complete } = await otherWitnesses();
+        // The own read must come from the endpoint that the witnesses are checked against.
+        // A failover would let a witness's host, or the public fallback, answer for it.
+        const ownRpc = this.ownRpc();
+        const { witnesses, ready, complete } = await otherWitnesses(ownRpc.endpoint);
         const others = Promise.allSettled(ready.map(readOtherStatus));
-        const own = await readOwnStatus(true);
+        const own = await ownRpc.read((connection) => readOwnStatus(true, connection));
         if (own.status) return own.status;
         const answers = (await others).flatMap((read) =>
           read.status === "fulfilled" ? [read.value] : [],
@@ -3036,6 +3052,12 @@ export class WalletManager {
 
   /** The last mainnet fallback check: the endpoint, null for another cluster, undefined if it failed. */
   private recoveryFallback?: { expiresAt: number; endpoint: Promise<string | null | undefined> };
+
+  /** This bot's RPC, with a read that only that endpoint answers. */
+  private ownRpc(): PinnedRpc {
+    if (this.pinOwnRpc) return this.pinOwnRpc();
+    return { endpoint: this.connection.rpcEndpoint, read: (request) => request(this.connection) };
+  }
 
   private async gameRecoveryEndpointsWithFallback(): Promise<string[]> {
     return (await this.recoveryEndpoints()).endpoints;

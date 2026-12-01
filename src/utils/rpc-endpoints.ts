@@ -28,6 +28,12 @@ type ActiveEndpointChangeListener = (change: ActiveEndpointChange) => void | Pro
 export const DEFAULT_MAINNET_ENDPOINT = "https://api.mainnet-beta.solana.com";
 /** The genesis hash of mainnet-beta. A cluster keeps its genesis hash for its whole life. */
 export const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+
+/** One endpoint, and a read that goes only to it. */
+export type PinnedRpc = {
+  endpoint: string;
+  read: <T>(request: (connection: Connection) => Promise<T>) => Promise<T>;
+};
 const DEFAULT_COMMITMENT: Commitment = "confirmed";
 const TRANSIENT_ERROR_TOKENS = [
   "429",
@@ -133,6 +139,19 @@ export class RpcEndpointManager {
 
   public getActiveEndpoint(): string {
     return this.endpoints[this.activeIndex] ?? this.endpoints[0]!;
+  }
+
+  /**
+   * The active endpoint, and a read that goes only to it, with no failover. A proof that
+   * must know which host answered uses it.
+   */
+  public pinActiveEndpoint(): PinnedRpc {
+    const connection = this.ensureConnection(this.activeIndex);
+    return {
+      endpoint: this.getActiveEndpoint(),
+      read: (request) =>
+        foregroundRpc(() => boundedRpc(() => request(connection), this.readTimeoutMs)),
+    };
   }
 
   public getAllEndpoints(): readonly string[] {
