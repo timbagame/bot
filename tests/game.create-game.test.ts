@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import { getBase64EncodedWireTransaction, partiallySignTransactionWithSigners } from "@solana/kit";
-import { GameManager } from "../src/utils/game";
+import { __test_formatRateLimitWindow, GameManager } from "../src/utils/game";
 import { Keypair, PublicKey, TransactionInstruction } from "#solana";
 import { TOKEN_PROGRAM_ID } from "#token";
 import { PDAManager } from "../src/utils/pda";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import { getCachedPriceLookup } from "../src/utils/price-service";
-import { WSOL_MINT } from "../src/utils/constants";
+import {
+  GAME_CREATION_RATE_LIMIT_WINDOW_MS,
+  MAX_ACTIVE_GAMES_PER_CREATOR,
+  MAX_GAMES_PER_CREATOR_WINDOW,
+  WSOL_MINT,
+} from "../src/utils/constants";
+import { contractCapabilities } from "../src/utils/contract-idl";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import { useInstantRecoveryBackoff } from "./helpers/timers";
 
 useInstantRecoveryBackoff();
@@ -118,6 +125,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreContractVersion();
   (PDAManager as any).getGamePDA = originalGetGamePda;
   errorSpy.mockRestore();
   warnSpy.mockRestore();
@@ -196,6 +204,7 @@ function create(
     options?: Record<string, unknown>;
     chatId?: number | undefined;
     timeout?: number;
+    requestTimestampMs?: number;
   } = {},
 ) {
   return gm.createGame(
@@ -213,6 +222,7 @@ function create(
     1n,
     { isPrivate: false, ...overrides.options },
     "chatId" in overrides ? overrides.chatId : 8300,
+    overrides.requestTimestampMs,
   );
 }
 
@@ -402,6 +412,8 @@ describe("createGame submission admission", () => {
     const result = await create(gm);
     expect(result.success).toBe(true);
     expect(sendFullySigned).toHaveBeenCalledTimes(1);
+    // Later state writes skip the missing writer instead of failing on it.
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -506,6 +518,26 @@ describe("createGame funding checks", () => {
       "Swap completed but only 0.995 TIMBA remain, which is below the required 1. Please top up your tokens and try again.",
     );
     expect(sendFullySigned).not.toHaveBeenCalled();
+  });
+
+  test("creates the game when the swap leaves exactly the stake", async () => {
+    let tokenCalls = 0;
+    const { gm, sendFullySigned } = await setup({
+      wallet: {
+        getTokenBalance: async () => {
+          tokenCalls += 1;
+          return tokenCalls === 1 ? AMOUNT + 5_000 : AMOUNT;
+        },
+        getBalance: async (_id: bigint, opts?: { forceFresh?: boolean }) =>
+          opts?.forceFresh ? 3_000_000 : 100_000,
+      },
+      gm: {
+        swapManager: { performJustInTimeSolSwap: async () => ({ swapped: true }) },
+      },
+    });
+    const result = await create(gm);
+    expect(result.success).toBe(true);
+    expect(sendFullySigned).toHaveBeenCalledTimes(1);
   });
 
   test("reports when the swap still leaves too little SOL", async () => {
@@ -755,5 +787,565 @@ describe("createGame creator join", () => {
       expect.objectContaining({ status: "confirmed", joinSignature: "CONFIRMED_SIG" }),
     );
     expect(result.autoJoinResult).toEqual({ success: true });
+  });
+});
+
+const DEFINITIVE_FAILURE = "Transaction simulation failed: custom program error";
+const failingSend = (message: string) =>
+  vi.fn(async () => {
+    throw new Error(message);
+  });
+/** A database double whose pending writer and lease helpers are gone after the prepared write. */
+const writerLosingDb = (extra: Record<string, unknown> = {}): any => {
+  const db: any = durableDb({ claimPendingGameCreationSubmission: undefined, ...extra });
+  db.savePendingGameCreation = vi.fn(() => {
+    delete db.savePendingGameCreation;
+  });
+  return db;
+};
+const confirmedShape = { success: false, gameAddress: FIXED_PDA.toBase58() };
+
+describe("createGame request checks", () => {
+  test("the native SOL error explains both lines", async () => {
+    const { gm } = await setup();
+    const result = await create(gm, { parsed: { isSol: true, requestedNativeSol: false } });
+    expect(result).toEqual({
+      success: false,
+      error:
+        "❌ Native SOL games must be routed through WSOL.\n" +
+        "Please retry using SOL (auto-wrapped) or another SPL token.",
+    });
+  });
+
+  test("a game without a visibility choice is private", async () => {
+    const db = durableDb();
+    const { gm } = await setup({ db });
+    const result = await create(gm, { gameType: "giveaway", options: { isPrivate: undefined } });
+    expect(result.success).toBe(true);
+    expect(gm.program.__captures.config.isPrivate).toBe(true);
+    expect(db.savePendingGameCreation.mock.calls[0][0].isPrivate).toBe(true);
+  });
+
+  test("a reply without a chat has no request key", async () => {
+    const { gm } = await setup();
+    gm.activeCreationRequestKeys.add("1:undefined:55");
+    const result = await create(gm, { chatId: undefined, options: { replyToMessageId: 55 } });
+    expect(result.success).toBe(true);
+  });
+
+  test("the request key and the game address are held only while the creation runs", async () => {
+    let held: unknown[] = [];
+    const { gm } = await setup({
+      wallet: {
+        sendFullySignedGameTransaction: vi.fn(async () => {
+          held = [
+            gm.activeCreationRequestKeys.has("1:8300:55"),
+            gm.foregroundCreationGames.has(FIXED_PDA.toBase58()),
+          ];
+          return "SIG";
+        }),
+      },
+    });
+    const result = await create(gm, { options: { replyToMessageId: 55 } });
+    expect(result.success).toBe(true);
+    expect(held).toEqual([true, true]);
+    expect([...gm.activeCreationRequestKeys]).toEqual([]);
+    expect([...gm.foregroundCreationGames]).toEqual([]);
+  });
+
+  test("a creation without a reply holds no request key", async () => {
+    const { gm } = await setup();
+    await create(gm);
+    expect(gm.activeCreationRequestKeys.size).toBe(0);
+  });
+
+  test("a request that the database already holds is refused", async () => {
+    const { gm, sendFullySigned } = await setup({ gm: { hasGameCreationRequest: () => true } });
+    const result = await create(gm, { options: { replyToMessageId: 55 } });
+    expect(result).toEqual({
+      success: false,
+      error: "This game request has already been submitted.",
+    });
+    expect(sendFullySigned).not.toHaveBeenCalled();
+  });
+
+  test("the active game limit counts the games in flight", async () => {
+    const { gm } = await setup({
+      db: { countActiveGamesByCreator: () => MAX_ACTIVE_GAMES_PER_CREATOR - 1 },
+      gm: { getInFlightCreations: () => 2 },
+    });
+    const result = await create(gm);
+    expect(result.error).toBe(
+      `Active game limit reached. You currently have ${MAX_ACTIVE_GAMES_PER_CREATOR + 1} active games (maximum ${MAX_ACTIVE_GAMES_PER_CREATOR}). Finish or cancel an existing game before creating a new one.`,
+    );
+  });
+
+  const rateLimitText = (total: number) =>
+    `Game creation rate limit reached. You have ${total} game creations in the last ${__test_formatRateLimitWindow(
+      GAME_CREATION_RATE_LIMIT_WINDOW_MS,
+    )} (maximum ${MAX_GAMES_PER_CREATOR_WINDOW}). Please wait before creating a new game.`;
+
+  test.each([
+    ["no pending requests", 0, ""],
+    ["a pending request", 1, " Some requests are still processing."],
+  ])("the rate limit message with %s", async (_label, pending, suffix) => {
+    const { gm } = await setup({
+      db: { countRecentGamesByCreator: () => MAX_GAMES_PER_CREATOR_WINDOW },
+      gm: { prunePendingCreationRequests: () => pending },
+    });
+    const result = await create(gm);
+    expect(result).toEqual({
+      success: false,
+      error: rateLimitText(MAX_GAMES_PER_CREATOR_WINDOW + pending) + suffix,
+    });
+  });
+});
+
+describe("createGame prepared record", () => {
+  test("the prepared record holds the whole request", async () => {
+    const db = durableDb();
+    const { gm } = await setup({ db });
+    const requestTimestampMs = Date.now() - 5_000;
+    const result = await create(gm, {
+      options: { replyToMessageId: 55 },
+      requestTimestampMs,
+    });
+    expect(result.success).toBe(true);
+    expect(db.savePendingGameCreation.mock.calls[0][0]).toEqual({
+      gameAddress: FIXED_PDA.toBase58(),
+      creatorTelegramId: "1",
+      creatorDisplayName: null,
+      amount: AMOUNT,
+      gameType: "coinflip",
+      tokenMint: PublicKey.default.toBase58(),
+      tokenTicker: "TIMBA",
+      maxPlayers: 2,
+      minPlayers: 2,
+      chatId: 8300,
+      timeoutSeconds: 60,
+      expiresAt: requestTimestampMs + 60_000,
+      transactionSignature: expect.any(String),
+      state: "prepared",
+      isPrivate: false,
+      transactionBlockhash: PublicKey.default.toBase58(),
+      lastValidBlockHeight: 1,
+      signedTransactionBase64: expect.any(String),
+      replyToMessageId: 55,
+    });
+  });
+
+  test("a request time before 1970 counts from zero", async () => {
+    const db = durableDb();
+    const { gm } = await setup({ db });
+    await create(gm, { requestTimestampMs: -5_000 });
+    expect(db.savePendingGameCreation.mock.calls[0][0]).toMatchObject({
+      expiresAt: 60_000,
+      replyToMessageId: null,
+    });
+  });
+
+  test("a creation without a creation message records no message", async () => {
+    const setPendingCreationMessage = vi.fn();
+    const { gm } = await setup({ db: durableDb({ setPendingCreationMessage }) });
+    expect((await create(gm)).success).toBe(true);
+    expect(setPendingCreationMessage).not.toHaveBeenCalled();
+  });
+
+  test("a database without a creation message writer still creates the game", async () => {
+    const { gm } = await setup({ db: durableDb() });
+    const result = await create(gm, { options: { creationMessageId: 4242 } });
+    expect(result.success).toBe(true);
+  });
+
+  test("a game in chat 0 is never prepared and so never sent", async () => {
+    const db = durableDb();
+    const { gm, sendFullySigned } = await setup({ db });
+    const result = await create(gm, { chatId: 0 });
+    expect(result).toEqual({ ...confirmedShape, confirmedSignature: expect.any(String) });
+    expect(db.savePendingGameCreation).not.toHaveBeenCalled();
+    expect(sendFullySigned).not.toHaveBeenCalled();
+  });
+
+  test("a denied admission keeps the prepared record as it is", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const db = durableDb({
+      claimPendingGameCreationSubmission: vi.fn(() => ({ acquired: false, reason: "lease_held" })),
+      setPendingGameCreationStateIfCurrent,
+    });
+    const { gm } = await setup({ db });
+    await create(gm);
+    expect(db.savePendingGameCreation).toHaveBeenCalledTimes(1);
+    expect(setPendingGameCreationStateIfCurrent).not.toHaveBeenCalled();
+  });
+
+  test("a database without pending records logs no state write", async () => {
+    const { gm } = await setup();
+    expect((await create(gm)).success).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("createGame submission lease", () => {
+  test("the lease runs for two minutes and is finished as submitted", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const db = durableDb({ setPendingGameCreationStateIfCurrent });
+    const { gm } = await setup({ db });
+    expect((await create(gm)).success).toBe(true);
+    const [address, leaseId, expiresAt, now] = db.claimPendingGameCreationSubmission.mock.calls[0];
+    expect(address).toBe(FIXED_PDA.toBase58());
+    expect(typeof leaseId).toBe("string");
+    expect(expiresAt - now).toBeGreaterThan(119_000);
+    expect(expiresAt - now).toBeLessThanOrEqual(120_000);
+    expect(db.finishPendingGameCreationSubmission).toHaveBeenCalledWith(
+      FIXED_PDA.toBase58(),
+      leaseId,
+      "submitted",
+      { error: null, now: expect.any(Number) },
+    );
+    // A finished lease is not sent again with the confirmed state.
+    expect(setPendingGameCreationStateIfCurrent).toHaveBeenCalledWith(
+      FIXED_PDA.toBase58(),
+      expect.anything(),
+      "confirmed",
+      expect.objectContaining({ submissionLeaseId: null }),
+    );
+  });
+
+  test("a lease that is not finished stays with the confirmed state", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const db = durableDb({
+      setPendingGameCreationStateIfCurrent,
+      finishPendingGameCreationSubmission: vi.fn(() => false),
+    });
+    const { gm } = await setup({ db });
+    expect((await create(gm)).success).toBe(true);
+    const leaseId = db.claimPendingGameCreationSubmission.mock.calls[0][1];
+    expect(setPendingGameCreationStateIfCurrent).toHaveBeenCalledWith(
+      FIXED_PDA.toBase58(),
+      expect.anything(),
+      "confirmed",
+      expect.objectContaining({ submissionLeaseId: leaseId }),
+    );
+  });
+
+  test("a failed send finishes the lease as unknown with the error", async () => {
+    const db = durableDb();
+    const { gm } = await setup({
+      db,
+      wallet: { sendFullySignedGameTransaction: failingSend("rpc down") },
+    });
+    const result = await create(gm);
+    expect(result).toEqual({ ...confirmedShape, confirmedSignature: expect.any(String) });
+    expect(db.finishPendingGameCreationSubmission).toHaveBeenCalledWith(
+      FIXED_PDA.toBase58(),
+      expect.any(String),
+      "unknown",
+      { error: "rpc down", now: expect.any(Number) },
+    );
+  });
+
+  test("a send that fails for sure on a database without pending records returns the error", async () => {
+    const { gm } = await setup({
+      wallet: { sendFullySignedGameTransaction: failingSend(DEFINITIVE_FAILURE) },
+    });
+    const result = await create(gm);
+    expect(Object.keys(result).sort()).toEqual(["error", "success"]);
+    expect(result.success).toBe(false);
+  });
+
+  test("a send that may have landed on a database without pending records keeps the game", async () => {
+    const { gm } = await setup({
+      wallet: { sendFullySignedGameTransaction: failingSend("rpc down") },
+    });
+    const result = await create(gm);
+    expect(result).toEqual({ ...confirmedShape, confirmedSignature: expect.any(String) });
+  });
+
+  test.each([
+    ["has no lease finish", { finishPendingGameCreationSubmission: undefined }],
+    [
+      "fails to finish the lease",
+      {
+        finishPendingGameCreationSubmission: vi.fn(() => {
+          throw new Error("synthetic finish failure");
+        }),
+      },
+    ],
+  ])("a send that fails for sure on a database that %s stays submitted", async (_label, extra) => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const db = durableDb({ setPendingGameCreationStateIfCurrent, ...extra });
+    const { gm } = await setup({
+      db,
+      wallet: { sendFullySignedGameTransaction: failingSend(DEFINITIVE_FAILURE) },
+    });
+    const result = await create(gm);
+    expect(result).toEqual({ ...confirmedShape, confirmedSignature: expect.any(String) });
+    expect(setPendingGameCreationStateIfCurrent.mock.calls.map((call) => call[2])).toEqual([
+      "submitted",
+    ]);
+  });
+
+  test("a database without a lease finish logs no finish error", async () => {
+    const { gm } = await setup({
+      db: durableDb({ finishPendingGameCreationSubmission: undefined }),
+    });
+    expect((await create(gm)).success).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("a writer-losing double without a lease writes each state itself", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const { gm } = await setup({ db: writerLosingDb({ setPendingGameCreationStateIfCurrent }) });
+    expect((await create(gm)).success).toBe(true);
+    expect(setPendingGameCreationStateIfCurrent.mock.calls.map((call) => call[2])).toEqual([
+      "submitted",
+      "confirmed",
+    ]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("a writer-losing double that fails for sure clears the lease and returns the error", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const { gm } = await setup({
+      db: writerLosingDb({ setPendingGameCreationStateIfCurrent }),
+      wallet: { sendFullySignedGameTransaction: failingSend(DEFINITIVE_FAILURE) },
+    });
+    const result = await create(gm);
+    expect(Object.keys(result).sort()).toEqual(["error", "success"]);
+    expect(setPendingGameCreationStateIfCurrent).toHaveBeenCalledTimes(1);
+    expect(setPendingGameCreationStateIfCurrent.mock.calls[0]).toEqual([
+      FIXED_PDA.toBase58(),
+      ["submitted", "unknown"],
+      "failed",
+      {
+        error: DEFINITIVE_FAILURE,
+        now: expect.any(Number),
+        clearSubmissionLease: true,
+        submissionLeaseId: null,
+        expectedSignature: expect.any(String),
+      },
+    ]);
+  });
+});
+
+describe("createGame confirmation", () => {
+  test("the confirmation waits once for the creation", async () => {
+    const confirm = vi.fn(async () => "CONFIRMED_SIG");
+    const { gm } = await setup({ confirm });
+    expect((await create(gm)).success).toBe(true);
+    expect(confirm).toHaveBeenCalledWith("SIG", FIXED_PDA, "Game creation", undefined, undefined, {
+      retryDelays: [],
+    });
+  });
+
+  test("a failed confirmation writes the unknown state once", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const db = durableDb({ setPendingGameCreationStateIfCurrent });
+    const { gm } = await setup({
+      db,
+      confirm: async () => {
+        throw new Error("synthetic confirmation failure");
+      },
+    });
+    await create(gm);
+    expect(setPendingGameCreationStateIfCurrent.mock.calls).toEqual([
+      [
+        FIXED_PDA.toBase58(),
+        ["submitted", "unknown"],
+        "unknown",
+        {
+          error: "synthetic confirmation failure",
+          now: expect.any(Number),
+          clearSubmissionLease: false,
+          submissionLeaseId: null,
+          expectedSignature: expect.any(String),
+        },
+      ],
+    ]);
+  });
+
+  test("a failure after the send and before the confirmed state keeps it submitted", async () => {
+    const setPendingGameCreationStateIfCurrent = vi.fn();
+    const db = durableDb({
+      setPendingGameCreationStateIfCurrent,
+      getPendingGameCreation: () => {
+        throw new Error("synthetic read failure");
+      },
+    });
+    const { gm } = await setup({ db });
+    const result = await create(gm);
+    expect(result).toEqual({ ...confirmedShape, confirmedSignature: expect.any(String) });
+    expect(setPendingGameCreationStateIfCurrent.mock.calls.map((call) => call[2])).toEqual([
+      "submitted",
+    ]);
+  });
+
+  test("a pending record with the same signature is this creation", async () => {
+    const db = durableDb({ getPendingGameCreation: () => ({ transaction_signature: "SIG" }) });
+    const { gm } = await setup({ db });
+    const result = await create(gm);
+    expect(result.success).toBe(true);
+    expect(db.saveGame).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createGame funding inputs", () => {
+  const checksTokenPolicy = async () => {
+    const requireTokenPolicy = vi.fn(async (_mint: string, _amount: bigint) => ({}));
+    const { gm } = await setup();
+    gm.oracleClient.requireTokenPolicy = requireTokenPolicy;
+    expect((await create(gm)).success).toBe(true);
+    expect(requireTokenPolicy.mock.calls).toEqual(
+      contractCapabilities.oracleTokenPolicy
+        ? [[PublicKey.default.toBase58(), BigInt(AMOUNT)]]
+        : [],
+    );
+  };
+
+  test("the oracle token policy is checked only when the contract has it", checksTokenPolicy);
+
+  test("the token policy check follows the other contract version too", () =>
+    withOtherContractVersion(checksTokenPolicy));
+
+  test("a native SOL request wraps SOL for the creation", async () => {
+    const ensureWrappedSolBalance = vi.fn(async () => ({
+      success: false,
+      error: "synthetic wrap failure",
+    }));
+    const { gm } = await setup({ gm: { ensureWrappedSolBalance } });
+    const result = await create(gm, { parsed: { requestedNativeSol: true } });
+    expect(result).toEqual({ success: false, error: "synthetic wrap failure" });
+    expect(ensureWrappedSolBalance).toHaveBeenCalledWith(
+      1n,
+      AMOUNT,
+      2_000_000,
+      3_000_000,
+      "create",
+      expect.any(Number),
+    );
+  });
+
+  test("the funding plan uses the balances after the wrap", async () => {
+    const { gm } = await setup({
+      gm: {
+        ensureWrappedSolBalance: async () => ({
+          success: true,
+          tokenBalance: AMOUNT,
+          solBalance: 100_000,
+        }),
+      },
+    });
+    const result = await create(gm, {
+      parsed: { tokenMint: WSOL_MINT, tokenTicker: "WSOL", isSol: true, requestedNativeSol: true },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Your 1 WSOL balance only covers the stake");
+  });
+
+  test("a token stake that is short does not mention SOL deposits", async () => {
+    const { gm } = await setup({ tokenBalance: AMOUNT / 2 });
+    const result = await create(gm);
+    expect(result).toEqual({
+      success: false,
+      error:
+        "❌ Not enough TIMBA. You have 0.5 but need 1. Add more TIMBA or lower the amount and try again.",
+    });
+  });
+
+  test("a token balance equal to the stake is enough", async () => {
+    const { gm } = await setup({ tokenBalance: AMOUNT });
+    expect((await create(gm)).success).toBe(true);
+  });
+
+  test("the swap names the game it funds", async () => {
+    const performJustInTimeSolSwap = vi.fn(async (_request: { logContext: string }) => ({
+      swapped: false,
+    }));
+    const { gm } = await setup({
+      solBalance: 100_000,
+      gm: { swapManager: { performJustInTimeSolSwap } },
+    });
+    const result = await create(gm, { gameType: "giveaway" });
+    expect(result.error).toBe(
+      "Unable to top up SOL balance automatically. Add SOL manually and try again.",
+    );
+    expect(performJustInTimeSolSwap).toHaveBeenCalledWith(
+      expect.objectContaining({ logContext: "create giveaway game" }),
+    );
+  });
+
+  test("a fresh SOL balance equal to the need is enough after a swap", async () => {
+    const { gm: planner } = await setup();
+    const required = planner.buildGameFundingPlan({
+      currentSolLamports: 100_000,
+      gameDepositLamports: 0,
+      feeSafetyReserveLamports: 800_000,
+      retainedWalletReserveLamports: 0,
+      stakeRaw: AMOUNT,
+      tokenBalanceRaw: AMOUNT + 500_000,
+    }).requiredSolLamports;
+    GameManager.resetForTest();
+    const { gm } = await setup({
+      tokenBalance: AMOUNT + 500_000,
+      wallet: {
+        getBalance: async (_id: bigint, opts?: { forceFresh?: boolean }) =>
+          opts?.forceFresh ? required : 100_000,
+      },
+      gm: { swapManager: { performJustInTimeSolSwap: async () => ({ swapped: true }) } },
+    });
+    expect((await create(gm)).success).toBe(true);
+  });
+
+  test("the creator wallet is mapped to the player", async () => {
+    const savePlayerMapping = vi.fn();
+    const { gm } = await setup({ db: { savePlayerMapping } });
+    expect((await create(gm)).success).toBe(true);
+    expect(savePlayerMapping).toHaveBeenCalledWith(expect.any(String), "1");
+  });
+});
+
+describe("createGame creator join signer", () => {
+  /** A join instruction whose third key is the player, so the public placeholder shows. */
+  const captureJoin = (gm: any) => {
+    const captured: { instruction?: TransactionInstruction } = {};
+    gm.program.methods.joinGame = () => ({
+      accounts: (accs: any) => ({
+        instruction: async () => {
+          captured.instruction = new TransactionInstruction({
+            programId: gm.program.programId,
+            keys: [
+              { pubkey: accs.game, isSigner: false, isWritable: true },
+              { pubkey: accs.player, isSigner: true, isWritable: true },
+              { pubkey: accs.oracleOperator ?? accs.player, isSigner: true, isWritable: false },
+            ],
+            data: Buffer.alloc(0),
+          });
+          return captured.instruction;
+        },
+      }),
+    });
+    return captured;
+  };
+
+  test("a public coinflip puts the program placeholder in the oracle signer slot", async () => {
+    const { gm } = await setup();
+    const captured = captureJoin(gm);
+    expect((await create(gm)).success).toBe(true);
+    expect(captured.instruction?.keys[2]).toEqual({
+      pubkey: gm.program.programId,
+      isSigner: false,
+      isWritable: false,
+    });
+  });
+
+  test("a private coinflip keeps the oracle signer", async () => {
+    const { gm } = await setup();
+    const captured = captureJoin(gm);
+    expect((await create(gm, { options: { isPrivate: true } })).success).toBe(true);
+    expect(captured.instruction?.keys[2]).toEqual({
+      pubkey: TEST_ORACLE.publicKey,
+      isSigner: true,
+      isWritable: false,
+    });
   });
 });

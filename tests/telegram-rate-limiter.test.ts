@@ -15,6 +15,15 @@ import {
   getGameOperationQueue,
 } from "../src/utils/telegram-rate-limiter";
 
+/**
+ * Waits until `done` is true, for at most 5 s. The queue answers on its own timers, so a fixed
+ * sleep fails when a busy machine runs those timers late.
+ */
+const until = async (done: () => boolean): Promise<void> => {
+  const deadline = Date.now() + 5_000;
+  while (!done() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+};
+
 describe("TelegramRateLimiter", () => {
   let limiter: TelegramRateLimiter;
 
@@ -189,7 +198,7 @@ describe("CallbackAnswerQueue", () => {
 
   test("processes enqueued callbacks", async () => {
     queue.enqueue("cb1", "Hello");
-    await new Promise((r) => setTimeout(r, 50));
+    await until(() => answerCalls.length >= 1);
     expect(answerCalls).toHaveLength(1);
     expect(answerCalls[0]).toEqual({ id: "cb1", text: "Hello", showAlert: undefined });
   });
@@ -198,7 +207,7 @@ describe("CallbackAnswerQueue", () => {
     queue.enqueue("cb1", "First");
     queue.enqueue("cb2", "Second");
     queue.enqueue("cb3", "Third");
-    await new Promise((r) => setTimeout(r, 100));
+    await until(() => answerCalls.length >= 3);
     expect(answerCalls).toHaveLength(3);
   });
 
@@ -228,7 +237,7 @@ describe("CallbackAnswerQueue", () => {
     });
 
     errorQueue.enqueue("cb1", "test");
-    await new Promise((r) => setTimeout(r, 50));
+    await until(() => callCount >= 1);
     expect(callCount).toBe(1);
     // Should not throw, just log warning
   });
@@ -244,7 +253,7 @@ describe("CallbackAnswerQueue", () => {
     });
 
     errorQueue.enqueue("cb1", "test");
-    await new Promise((r) => setTimeout(r, 50));
+    await until(() => callCount >= 1);
     expect(callCount).toBe(1);
   });
 });

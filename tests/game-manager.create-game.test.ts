@@ -1,5 +1,5 @@
 import { useInstantRecoveryBackoff, withinTestDeadline } from "./helpers/timers";
-import { describe, test, expect, vi } from "bun:test";
+import { afterEach, describe, test, expect, vi } from "bun:test";
 import {
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
@@ -16,10 +16,12 @@ import {
   MAX_GAMES_PER_CREATOR_WINDOW,
   WSOL_MINT,
 } from "../src/utils/constants";
-import { contractCapabilities } from "../src/utils/contract-idl";
+import { contractCapabilities, contractVersion } from "../src/utils/contract-idl";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import { decodeGameTransaction } from "../src/utils/game-transaction";
 import type { ChallengedPlayer } from "../src/utils/game-database";
 
+afterEach(restoreContractVersion);
 useInstantRecoveryBackoff();
 
 const TEST_ORACLE = await Keypair.generate();
@@ -57,6 +59,8 @@ function createConnectionStub(owner: PublicKey = TOKEN_PROGRAM_ID) {
     // Individual rent tests provide a size-aware implementation. Other unit tests
     // use a nominal positive value so rent does not dominate their fixture balances.
     getMinimumBalanceForRentExemption: async (size: number) => (size === 0 ? 890_880 : 1),
+    // The test blockhash is valid through height 1, so a signed creation can still be sent.
+    getBlockHeight: async () => 0,
   } as any;
 }
 
@@ -828,7 +832,7 @@ describe("GameManager.createGame", () => {
     expect(wsolBalance).toBeGreaterThanOrEqual(800_000);
   });
 
-  test("happy path saves game and auto-joins creator", async () => {
+  const runHappyPath = async () => {
     resetGM();
     let signingCalls = 0;
     let sendCalls = 0;
@@ -989,6 +993,18 @@ describe("GameManager.createGame", () => {
 
     // restore
     (PDAManager as any).getGamePDA = original;
+  };
+
+  test("happy path saves game and auto-joins creator", runHappyPath);
+
+  test("happy path on the other contract version", async () => {
+    const ownVersion = contractVersion;
+    await withOtherContractVersion(async () => {
+      expect(contractVersion).not.toBe(ownVersion);
+      expect(contractCapabilities.gameTokenAccount).toBe(ownVersion === "0.3.0");
+      await runHappyPath();
+    });
+    expect(contractVersion).toBe(ownVersion);
   });
 
   test.each(["RPC timeout", "Account does not exist", "unavailable", "mismatch"])(
@@ -1253,7 +1269,10 @@ describe("GameManager.createGame", () => {
     });
     const gm = Object.create(GameManager.prototype) as any;
     gm.gameDb = { claimPendingGameCreationSubmission };
-    gm.wallet = { sendFullySignedGameTransaction };
+    gm.wallet = {
+      getConnection: () => ({ getBlockHeight: async () => 0 }),
+      sendFullySignedGameTransaction,
+    };
 
     const pending = {
       game_address: "11111111111111111111111111111111",
@@ -1290,12 +1309,17 @@ describe("GameManager.createGame", () => {
     const setPendingGameCreationState = vi.fn();
     const claimPendingGameCreationSubmission = vi.fn(() => ({ acquired: true }));
     const finishPendingGameCreationSubmission = vi.fn(() => true);
+    let pendingRow: unknown = null;
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       savePlayerMapping: () => {},
       savePendingGameCreation,
       setPendingGameCreationState,
       claimPendingGameCreationSubmission,
       finishPendingGameCreationSubmission,
+      getGame: () => null,
+      getPendingGameCreation: () => pendingRow,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
     } as any;
@@ -1391,6 +1415,7 @@ describe("GameManager.createGame", () => {
         created_at: Date.now(),
         updated_at: Date.now(),
       };
+      pendingRow = pending;
       await expect(
         gm.recoverPendingGameCreation({ chat: { id: 8200 } } as any, pending),
       ).rejects.toThrow("not available yet");
@@ -1429,17 +1454,21 @@ describe("GameManager.createGame", () => {
     });
     const program = makeProgram(wallet.connection);
     program.account.game.fetch = vi.fn(async () => gameAccount);
-    const clearPendingGameCreation = vi.fn();
+    const clearPendingGameCreationIfState = vi.fn(() => true);
     const completeGame = vi.fn();
-    const setPendingGameCreationState = vi.fn();
+    let pendingRow: unknown = null;
     const db = {
       getGame: () => null,
+      getPendingGameCreation: () => pendingRow,
       saveGame: vi.fn(),
       savePlayerMapping: vi.fn(),
       getPlayerTelegramId: () => null,
       getGameMessages: () => [],
-      clearPendingGameCreation,
-      setPendingGameCreationState,
+      clearPendingGameCreationIfState,
+      setPendingGameCreationStateIfCurrent: () => true,
+      setPendingGameCreationChainTiming: vi.fn(),
+      setGameChainTiming: vi.fn(),
+      setGameOriginChat: vi.fn(),
       completeGame,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
@@ -1478,6 +1507,7 @@ describe("GameManager.createGame", () => {
       created_at: Date.now(),
       updated_at: Date.now(),
     };
+    pendingRow = pending;
 
     try {
       await expect(
@@ -1485,7 +1515,7 @@ describe("GameManager.createGame", () => {
       ).resolves.toBe(true);
       expect(handleExpiredGame).toHaveBeenCalledWith(expect.any(PublicKey), gameAccount);
       expect(completeGame).toHaveBeenCalledWith(gameAddress, "cancelled", expect.any(Number), 100);
-      expect(clearPendingGameCreation).toHaveBeenCalledWith(gameAddress);
+      expect(clearPendingGameCreationIfState).toHaveBeenCalledWith(gameAddress, ["delivered"]);
     } finally {
       resetGM();
     }
@@ -1501,7 +1531,10 @@ describe("GameManager.createGame", () => {
     program.account.game.fetch = vi.fn(async () => null);
     const clearPendingGameCreation = vi.fn();
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       clearPendingGameCreation,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
@@ -1554,7 +1587,10 @@ describe("GameManager.createGame", () => {
     const program = makeProgram(wallet.connection);
     program.account.game.fetch = vi.fn(async () => null);
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       clearPendingGameCreation,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
@@ -1620,21 +1656,28 @@ describe("GameManager.createGame", () => {
     const program = makeProgram(wallet.connection);
     program.account.game.fetch = vi.fn(async () => gameAccount);
     let state = "submitted";
-    const setPendingGameCreationState = vi.fn((_address: string, nextState: string) => {
-      state = nextState;
-    });
+    const setPendingGameCreationStateIfCurrent = vi.fn(
+      (_address: string, _from: string[], nextState: string) => {
+        state = nextState;
+        return true;
+      },
+    );
     const recordPendingGameCreationAttempt = vi.fn();
     const db = {
+      // The real database schedules the next recovery try after a failed attempt.
+      scheduleGameCreationRecovery: () => {},
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       getGameMessages: () => [],
       saveGame: vi.fn(),
       savePlayerMapping: vi.fn(),
       getPlayerTelegramId: () => null,
       setPendingGameCreationChainTiming: vi.fn(),
       setGameChainTiming: vi.fn(),
-      setPendingGameCreationState,
+      setGameOriginChat: vi.fn(),
+      setPendingGameCreationStateIfCurrent,
       recordPendingGameCreationAttempt,
-      clearPendingGameCreation: vi.fn(),
+      clearPendingGameCreationIfState: vi.fn(),
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
     } as any;
@@ -1708,10 +1751,10 @@ describe("GameManager.createGame", () => {
     const setPendingGameCreationChainTiming = vi.fn();
     const setGameChainTiming = vi.fn();
     const setGameOriginChat = vi.fn();
-    const setPendingGameCreationState = vi.fn();
-    const clearPendingGameCreation = vi.fn();
+    const clearPendingGameCreationIfState = vi.fn(() => true);
     const db = {
       getGame: () => null,
+      getPendingGameCreation: (): unknown => pending,
       getGameMessages: () => [],
       saveGame: vi.fn(),
       savePlayerMapping: vi.fn(),
@@ -1719,8 +1762,8 @@ describe("GameManager.createGame", () => {
       setPendingGameCreationChainTiming,
       setGameChainTiming,
       setGameOriginChat,
-      setPendingGameCreationState,
-      clearPendingGameCreation,
+      setPendingGameCreationStateIfCurrent: () => true,
+      clearPendingGameCreationIfState,
       countActiveGamesByCreator: () => 0,
       countRecentGamesByCreator: () => 0,
     } as any;
@@ -1784,7 +1827,7 @@ describe("GameManager.createGame", () => {
       77,
       { reserveDelivery: true, winnerAddress: undefined, totalPot: undefined },
     );
-    expect(clearPendingGameCreation).toHaveBeenCalledWith(gameAddress);
+    expect(clearPendingGameCreationIfState).toHaveBeenCalledWith(gameAddress, ["delivered"]);
   });
 
   test("creates game after SOL swap refreshes cached balance", async () => {

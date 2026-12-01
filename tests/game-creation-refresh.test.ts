@@ -1,6 +1,6 @@
 import { RpcRetryLaterError } from "../src/utils/rpc-request-budget";
 import { getCreationRecoveryDelay } from "../src/utils/game-creation-recovery";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Keypair, PublicKey, TransactionInstruction } from "#solana";
 import {
   getBase64EncodedWireTransaction,
@@ -15,6 +15,8 @@ import {
 } from "../src/utils/game-transaction";
 import { GameManager } from "../src/utils/game";
 import { GameDatabase } from "../src/utils/game-database";
+import type { Context } from "grammy";
+import { fake } from "./helpers/fakes";
 
 async function fixture() {
   const creator = await Keypair.generate();
@@ -129,6 +131,44 @@ test("inconclusive history never creates or broadcasts a fresh transaction", asy
   expect(f.db.getPendingGameCreation(f.game)!.transaction_signature).toBe(
     getSignatureFromTransaction(f.original),
   );
+});
+
+test("a refresh that another worker already replaced is not broadcast", async () => {
+  const f = await fixture();
+  const replace = spyOn(f.db, "replaceExpiredGameCreation").mockImplementation(() => false);
+  try {
+    const pending = f.db.getPendingGameCreation(f.game);
+    expect(pending).not.toBeNull();
+    if (!pending) return;
+    await expect(f.manager.recoverPendingGameCreation(fake<Context>(), pending)).rejects.toThrow(
+      "manual reconciliation",
+    );
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(f.sends()).toBe(0);
+  } finally {
+    replace.mockRestore();
+  }
+});
+
+test("a refreshed record that is gone before the broadcast is not sent", async () => {
+  const f = await fixture();
+  const realReplace = f.db.replaceExpiredGameCreation.bind(f.db);
+  const replace = spyOn(f.db, "replaceExpiredGameCreation").mockImplementation((...args) => {
+    const replaced = realReplace(...args);
+    f.db.clearPendingGameCreation(f.game);
+    return replaced;
+  });
+  try {
+    const pending = f.db.getPendingGameCreation(f.game);
+    expect(pending).not.toBeNull();
+    if (!pending) return;
+    await expect(f.manager.recoverPendingGameCreation(fake<Context>(), pending)).rejects.toThrow(
+      "safely refreshed",
+    );
+    expect(f.sends()).toBe(0);
+  } finally {
+    replace.mockRestore();
+  }
 });
 
 test("definitive failure placeholder is retried after Telegram failure", async () => {

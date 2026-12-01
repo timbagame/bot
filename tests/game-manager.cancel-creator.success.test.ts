@@ -1,11 +1,13 @@
-import { test, expect } from "bun:test";
+import { afterEach, test, expect } from "bun:test";
 import { GameManager } from "../src/utils/game";
 import { PublicKey, Keypair } from "#solana";
 import { WalletManager } from "../src/utils/wallet";
 import { TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "#token";
 import { contractCapabilities } from "../src/utils/contract-idl";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import { useInstantRecoveryBackoff } from "./helpers/timers";
 
+afterEach(restoreContractVersion);
 useInstantRecoveryBackoff();
 
 function resetGM() {
@@ -15,7 +17,7 @@ function resetGM() {
 const MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-test("cancelGameWithCreator returns true on successful close", async () => {
+const closesWithCreator = async () => {
   resetGM();
   const creator = await Keypair.generate();
   const connection = {
@@ -94,7 +96,12 @@ test("cancelGameWithCreator returns true on successful close", async () => {
   expect(accounts.tokenProgram).toBeUndefined();
   expect(accounts.gameVault).toBeUndefined();
   expect(accounts.gameVaultTokenAccount).toBeUndefined();
-});
+};
+
+test("cancelGameWithCreator returns true on successful close", closesWithCreator);
+
+test("cancelGameWithCreator closes on the other contract version", () =>
+  withOtherContractVersion(closesWithCreator));
 
 test("closeGameWithCreatorAuthority succeeds when wallet confirmation relies on probe recovery", async () => {
   resetGM();

@@ -110,8 +110,24 @@ describe("GameManager.handleExpiredGame edge paths", () => {
     });
   });
 
+  test("a filled giveaway past the buffer is not reported cancelled when the close is declined", async () => {
+    const gm = makeManager();
+    gm.cancelGameWithPlayerKeys = vi.fn(async () => ({ success: false, error: "nope" }));
+    const filled = expiredAccount({ gameType: { giveaway: {} }, ticketsCount: 2, minTickets: 1 });
+    expect(await gm.handleExpiredGame(GAME_PDA, filled)).toBe(false);
+    expect(gm.cancelGameWithPlayerKeys).toHaveBeenCalledWith(GAME_PDA, "giveaway");
+  });
+
   describe("coinflip below the minimum after participant cleanup", () => {
     const underMinimum = () => expiredAccount({ ticketsCount: 1, minTickets: 2 });
+
+    test("reports false when the close after cleanup is declined", async () => {
+      const gm = makeManager(async () => expiredAccount({ ticketsCount: 0 }));
+      gm.handleExpiredCoinflip = vi.fn(async () => true);
+      gm.cancelGameWithPlayerKeys = vi.fn(async () => ({ success: false, error: "nope" }));
+      expect(await gm.handleExpiredGame(GAME_PDA, underMinimum())).toBe(false);
+      expect(gm.cancelGameWithPlayerKeys).toHaveBeenCalledWith(GAME_PDA, "coinflip");
+    });
 
     test("treats an already closed account as a successful close", async () => {
       const gm = makeManager(async () => {
@@ -148,6 +164,14 @@ describe("GameManager.handleExpiredGame edge paths", () => {
         creator: CREATOR.toBase58(),
         tx: "TX_BUFFER",
       });
+    });
+
+    test("reports false when the close after cleanup is declined", async () => {
+      const gm = makeManager(async () => expiredAccount({ ticketsCount: 0 }));
+      gm.handleExpiredCoinflip = vi.fn(async () => true);
+      gm.cancelGameWithPlayerKeys = vi.fn(async () => ({ success: false, error: "nope" }));
+      expect(await gm.handleExpiredGame(GAME_PDA, enoughTickets())).toBe(false);
+      expect(gm.cancelGameWithPlayerKeys).toHaveBeenCalledWith(GAME_PDA, "coinflip");
     });
 
     test("reports false when tickets remain after cleanup", async () => {

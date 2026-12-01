@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
+import type { GameData } from "../src/types";
 import { GameManager } from "../src/utils/game";
+import { fake, itemAt } from "./helpers/fakes";
 
 const GAME = "BPFLoader1111111111111111111111111111111111";
 const MINT = "So11111111111111111111111111111111111111112";
@@ -83,6 +85,7 @@ function makeDb(
       log.push(["mapping", account, telegramId]);
     },
     getGame: () => null,
+    completeGame: () => {},
     ...overrides,
   };
 }
@@ -169,22 +172,6 @@ describe("locally terminal games", () => {
     });
   }
 
-  test("uses the compatibility state setter and plain clear for focused doubles", async () => {
-    const calls: Log = [];
-    const t = await makeAttempt({
-      db: {
-        getGame: () => ({ status: "completed" }),
-        setPendingGameCreationStateIfCurrent: undefined,
-        clearPendingGameCreationIfState: undefined,
-        setPendingGameCreationState: (_a: string, state: string) => calls.push(["set", state]),
-        clearPendingGameCreation: () => calls.push(["clear"]),
-      },
-    });
-
-    expect(await t.run()).toBe(true);
-    expect(calls).toEqual([["set", "delivered"], ["clear"]]);
-  });
-
   test("keeps the record when the delivered transition is lost to another worker", async () => {
     const t = await makeAttempt({
       db: {
@@ -197,16 +184,6 @@ describe("locally terminal games", () => {
       "Pending game creation state changed while finalizing local delivery; keeping the current record",
     );
     expect(t.log.some(([name]) => name === "clearIfState")).toBe(false);
-  });
-
-  test("keeps the record when no state setter exists at all", async () => {
-    const t = await makeAttempt({
-      db: {
-        getGame: () => ({ status: "completed" }),
-        setPendingGameCreationStateIfCurrent: undefined,
-      },
-    });
-    await expect(t.run()).rejects.toThrow(/state changed while finalizing local delivery/);
   });
 });
 
@@ -228,9 +205,9 @@ describe("game account not yet visible", () => {
     expect(error.cause).toBe(cause);
   });
 
-  test("resolves a failed transaction through the compatibility setters", async () => {
-    const calls: Log = [];
+  test("resolves a failed transaction and clears it", async () => {
     const outcomeArgs: unknown[][] = [];
+    const failures: unknown[][] = [];
     const t = await makeAttempt({
       account: null,
       wallet: {
@@ -240,20 +217,29 @@ describe("game account not yet visible", () => {
         },
       },
       db: {
-        setPendingGameCreationStateIfCurrent: undefined,
-        clearPendingGameCreationIfState: undefined,
-        setPendingGameCreationState: (_a: string, state: string, meta: any) =>
-          calls.push(["set", state, meta.error]),
-        clearPendingGameCreation: () => calls.push(["clear"]),
+        setPendingGameCreationStateIfCurrent: (...args: unknown[]) => {
+          failures.push(args);
+          return true;
+        },
       },
     });
 
     expect(await t.run()).toBe(true);
     expect(outcomeArgs).toEqual([["SIG", { requireFinalizedFailure: true }]]);
-    expect(calls).toEqual([
-      ["set", "failed", "Game creation transaction failed before the game account was created"],
-      ["clear"],
+    expect(failures).toEqual([
+      [
+        GAME,
+        ["prepared", "submitted", "unknown"],
+        "failed",
+        {
+          error: "Game creation transaction failed before the game account was created",
+          now: expect.any(Number),
+          clearSubmissionLease: true,
+          expectedSignature: "SIG",
+        },
+      ],
     ]);
+    expect(t.log).toEqual([["clearIfState", ["failed"]]]);
   });
 
   test("keeps the failure notice durable when a placeholder message exists", async () => {
@@ -277,6 +263,8 @@ describe("game account not yet visible", () => {
     await expect(t.run()).rejects.toThrow(
       "Pending game creation state changed while resolving the failed transaction; keeping the current record",
     );
+    // Another worker owns the record now, so this attempt clears nothing.
+    expect(t.log).toEqual([]);
   });
 
   test("stays pending when the outcome is unknown and nothing can be rebroadcast", async () => {
@@ -337,23 +325,6 @@ describe("game account not yet visible", () => {
       expect(t.log).toEqual([["clearIfState", ["failed"]]]);
     });
 
-    test("falls back to a plain clear when only the compatibility clear exists", async () => {
-      const calls: Log = [];
-      const t = await makeAttempt({
-        account: null,
-        wallet: expiredWallet,
-        pending: prepared(),
-        db: {
-          failPreparedGameCreationIfCurrent: () => true,
-          clearPendingGameCreationIfState: undefined,
-          clearPendingGameCreation: () => calls.push(["clear"]),
-        },
-      });
-
-      expect(await t.run()).toBe(true);
-      expect(calls).toEqual([["clear"]]);
-    });
-
     test("retains a submission that another worker admitted during expiry", async () => {
       const t = await makeAttempt({
         account: null,
@@ -368,16 +339,14 @@ describe("game account not yet visible", () => {
       );
     });
 
-    test("keeps the prepared row when the database cannot re-read it", async () => {
+    test("keeps the prepared row when the re-read finds nothing", async () => {
       const t = await makeAttempt({
         account: null,
         wallet: expiredWallet,
         pending: prepared(),
         db: { failPreparedGameCreationIfCurrent: () => false },
-        dbOptions: { pendingQueue: [prepared()] },
+        dbOptions: { pendingQueue: [prepared(), null] },
       });
-      // Remove the re-read helper only after the first (initial) read is not needed.
-      (t.manager as any).gameDb.getPendingGameCreation = undefined;
 
       await expect(t.run()).rejects.toThrow(/could not be resolved atomically/);
     });
@@ -394,31 +363,6 @@ describe("game account not yet visible", () => {
       await expect(t.run()).rejects.toThrow(
         "Prepared game creation expiry could not be resolved atomically; keeping the pending creation reserved",
       );
-    });
-
-    test("without the atomic helper it fails the intent through the generic setter", async () => {
-      const t = await makeAttempt({
-        account: null,
-        wallet: expiredWallet,
-        pending: prepared(),
-      });
-
-      expect(await t.run()).toBe(true);
-      expect(t.log).toEqual([
-        ["setIfCurrent", "failed", ["prepared", "submitted", "unknown"]],
-        ["clearIfState", ["failed"]],
-      ]);
-    });
-
-    test("without the atomic helper a lost generic transition keeps the intent reserved", async () => {
-      const t = await makeAttempt({
-        account: null,
-        wallet: expiredWallet,
-        pending: prepared(),
-        db: { setPendingGameCreationStateIfCurrent: () => false },
-      });
-
-      await expect(t.run()).rejects.toThrow(/could not be resolved atomically/);
     });
   });
 });
@@ -596,23 +540,6 @@ describe("confirmed account delivery", () => {
     expect(t.delivered).toEqual([]);
   });
 
-  test("uses the compatibility setters for confirmation and delivery", async () => {
-    const calls: Log = [];
-    const t = await makeAttempt({
-      db: {
-        setPendingGameCreationStateIfCurrent: undefined,
-        clearPendingGameCreationIfState: undefined,
-        setPendingGameCreationState: (_a: string, state: string) => calls.push(["set", state]),
-        clearPendingGameCreation: () => calls.push(["clear"]),
-        setPendingGameCreationChainTiming: undefined,
-        setGameChainTiming: undefined,
-      },
-    });
-
-    expect(await t.run()).toBe(true);
-    expect(calls).toEqual([["set", "confirmed"], ["set", "delivered"], ["clear"]]);
-  });
-
   test("keeps the record when the delivered transition is lost", async () => {
     const t = await makeAttempt({
       db: {
@@ -625,27 +552,6 @@ describe("confirmed account delivery", () => {
       "Pending game creation state changed while finalizing delivery; keeping the current record",
     );
     expect(t.delivered).toHaveLength(1);
-  });
-
-  test("keeps the record when delivery cannot be recorded at all", async () => {
-    const calls: Log = [];
-    const t = await makeAttempt({
-      db: {
-        setPendingGameCreationStateIfCurrent: undefined,
-        setPendingGameCreationState: (_a: string, state: string) => {
-          calls.push(["set", state]);
-        },
-        clearPendingGameCreationIfState: undefined,
-        clearPendingGameCreation: undefined,
-      },
-    });
-
-    // Compatibility setter marks it delivered, but with no clear helper nothing is deleted.
-    expect(await t.run()).toBe(true);
-    expect(calls).toEqual([
-      ["set", "confirmed"],
-      ["set", "delivered"],
-    ]);
   });
 });
 
@@ -709,17 +615,14 @@ describe("confirmed but already expired accounts", () => {
     expect(t.log[5]![2]).toEqual(["prepared", "submitted", "unknown", "confirmed", "delivered"]);
   });
 
-  test("finishes a cancelled card through the compatibility setters", async () => {
-    const calls: Log = [];
+  test("a cancellation without an amount keeps the card total empty", async () => {
+    const completions: unknown[][] = [];
     const t = await expiredAttempt(async () => ({ cancelled: true }), {
-      setPendingGameCreationStateIfCurrent: undefined,
-      clearPendingGameCreationIfState: undefined,
-      setPendingGameCreationState: (_a: string, state: string) => calls.push(["set", state]),
-      clearPendingGameCreation: () => calls.push(["clear"]),
+      completeGame: (...args: unknown[]) => completions.push(args),
     });
 
     expect(await t.run()).toBe(true);
-    expect(calls).toEqual([["set", "confirmed"], ["set", "delivered"], ["clear"]]);
+    expect(completions[0]?.[3]).toBeUndefined();
     expect(t.delivered[0]![2].total_amount).toBeUndefined();
   });
 
@@ -742,4 +645,381 @@ describe("confirmed but already expired accounts", () => {
       expect(t.delivered).toEqual([]);
     });
   }
+});
+
+/** A setIfCurrent double that records every call and allows each transition. */
+const recordTransitions = () => {
+  const calls: unknown[][] = [];
+  return {
+    calls,
+    setPendingGameCreationStateIfCurrent: (...args: unknown[]) => {
+      calls.push(args);
+      return true;
+    },
+  };
+};
+
+describe("failed records", () => {
+  for (const [label, messageId, cleared] of [
+    ["without a placeholder", null, false],
+    ["with a placeholder", 9, true],
+  ] as const) {
+    test(`a failed record ${label} finishes the placeholder`, async () => {
+      const t = await makeAttempt({
+        pending: makePending({ state: "failed", creation_message_id: messageId }),
+      });
+      const finished: unknown[][] = [];
+      t.manager["finishCreationPlaceholder"] = async (...args: unknown[]) => {
+        finished.push(args);
+      };
+
+      expect(await t.run()).toBe(true);
+      expect(finished).toHaveLength(1);
+      expect(finished[0]?.[2]).toBe(true);
+      expect(t.log).toEqual(cleared ? [["clearIfState", ["failed"]]] : []);
+    });
+  }
+});
+
+describe("transition options", () => {
+  test("a local game that is still active is checked on chain", async () => {
+    const transitions = recordTransitions();
+    const t = await makeAttempt({
+      db: { getGame: () => ({ status: "active" }), ...transitions },
+    });
+
+    expect(await t.run()).toBe(true);
+    expect(transitions.calls.map((call) => call[2])).toEqual(["confirmed", "delivered"]);
+    expect(t.hydrateCalls).toHaveLength(1);
+  });
+
+  test("confirmation and delivery clear the submission lease", async () => {
+    const transitions = recordTransitions();
+    const t = await makeAttempt({ db: transitions });
+
+    expect(await t.run()).toBe(true);
+    const options = { now: expect.any(Number), clearSubmissionLease: true };
+    expect(transitions.calls).toEqual([
+      [GAME, ["prepared", "submitted", "unknown", "confirmed"], "confirmed", options],
+      [GAME, ["confirmed", "delivered"], "delivered", options],
+    ]);
+  });
+
+  test("a local terminal game clears the submission lease on delivery", async () => {
+    const transitions = recordTransitions();
+    const t = await makeAttempt({
+      db: { getGame: () => ({ status: "completed" }), ...transitions },
+    });
+
+    expect(await t.run()).toBe(true);
+    expect(transitions.calls).toEqual([
+      [
+        GAME,
+        ["submitted", "unknown", "confirmed", "delivered"],
+        "delivered",
+        { now: expect.any(Number), clearSubmissionLease: true },
+      ],
+    ]);
+  });
+});
+
+describe("game account not yet visible, other outcomes", () => {
+  test("a confirmed transaction keeps the record until the account shows", async () => {
+    const t = await makeAttempt({
+      account: null,
+      wallet: { getTransactionOutcome: async () => "confirmed" },
+    });
+
+    await expect(t.run()).rejects.toThrow(
+      "Game creation transaction is confirmed, but the game account is not available yet; keeping the pending creation for recovery",
+    );
+  });
+
+  test("a record without a signature does not look up an outcome", async () => {
+    const lookups: unknown[] = [];
+    const t = await makeAttempt({
+      account: null,
+      pending: makePending({ transaction_signature: "" }),
+      wallet: {
+        getTransactionOutcome: async (...args: unknown[]) => {
+          lookups.push(args);
+          return "failed";
+        },
+      },
+    });
+
+    await expect(t.run()).rejects.toThrow("the transaction outcome is unknown");
+    expect(lookups).toEqual([]);
+  });
+
+  /** A live record whose lifetime check and rebroadcast are stubbed. */
+  const liveAttempt = async (pending: Record<string, unknown>, expired: boolean) => {
+    const t = await makeAttempt({
+      account: null,
+      pending: makePending(pending),
+      wallet: { getTransactionOutcome: async () => "unknown" },
+    });
+    const rebroadcasts: unknown[] = [];
+    t.manager["isPendingGameCreationLifetimeExpired"] = async () => expired;
+    t.manager["rebroadcastPendingGameCreation"] = async (record: unknown) => {
+      rebroadcasts.push(record);
+    };
+    return { ...t, rebroadcasts };
+  };
+  const sendable = {
+    signed_transaction_base64: "wire",
+    transaction_blockhash: "hash",
+    last_valid_block_height: 10,
+  };
+
+  test("a live record with its whole transaction is sent again", async () => {
+    const t = await liveAttempt(sendable, false);
+
+    await expect(t.run()).rejects.toThrow(
+      "Pending game transaction was rebroadcast; the game account is not available yet",
+    );
+    expect(t.rebroadcasts).toHaveLength(1);
+  });
+
+  test("a live record without a block height is not sent again", async () => {
+    const t = await liveAttempt({ ...sendable, last_valid_block_height: null }, false);
+
+    await expect(t.run()).rejects.toThrow("the transaction outcome is unknown");
+    expect(t.rebroadcasts).toEqual([]);
+  });
+
+  for (const [label, missing] of [
+    ["blockhash", { transaction_blockhash: null }],
+    ["signed transaction", { signed_transaction_base64: null }],
+  ] as const) {
+    test(`an expired record without its ${label} is not checked for absence`, async () => {
+      const t = await liveAttempt({ ...sendable, ...missing }, true);
+      const proofs: unknown[] = [];
+      t.manager["wallet"].proveGameCreationAbsent = async (...args: unknown[]) => {
+        proofs.push(args);
+        return true;
+      };
+
+      await expect(t.run()).rejects.toThrow(
+        "keeping the pending creation for manual reconciliation",
+      );
+      expect(proofs).toEqual([]);
+    });
+  }
+
+  test("an expired record that is not proven absent is kept for manual reconciliation", async () => {
+    const t = await liveAttempt(sendable, true);
+    const proofs: unknown[][] = [];
+    t.manager["wallet"].proveGameCreationAbsent = async (...args: unknown[]) => {
+      proofs.push(args);
+      return false;
+    };
+
+    await expect(t.run()).rejects.toThrow("keeping the pending creation for manual reconciliation");
+    expect(proofs[0]?.[0]).toEqual({
+      signature: "SIG",
+      blockhash: "hash",
+      lastValidBlockHeight: 10,
+      gameAddress: GAME,
+    });
+  });
+
+  test("a replaced record that is proven absent fails with its reason", async () => {
+    const transitions = recordTransitions();
+    const t = await makeAttempt({
+      account: null,
+      pending: makePending({ ...sendable, replacement_count: 1 }),
+      wallet: {
+        getTransactionOutcome: async () => "unknown",
+        proveGameCreationAbsent: async () => true,
+      },
+      db: transitions,
+    });
+    t.manager["isPendingGameCreationLifetimeExpired"] = async () => true;
+    t.manager["finishCreationPlaceholder"] = async () => {};
+
+    expect(await t.run()).toBe(true);
+    expect(transitions.calls[0]?.[3]).toMatchObject({
+      error: "Game creation expired without landing",
+    });
+    // The failed record is cleared, and the clear after the placeholder finds nothing left.
+    expect(t.log).toEqual([
+      ["clearIfState", ["failed"]],
+      ["clearIfState", ["failed"]],
+    ]);
+  });
+
+  describe("an unreplaced record that is proven absent", () => {
+    const now = 1_800_000_000_000;
+    afterEach(() => {
+      setSystemTime();
+    });
+
+    const refreshAttempt = async (blockhash: {
+      blockhash: string;
+      lastValidBlockHeight: number;
+    }) => {
+      setSystemTime(now);
+      const t = await makeAttempt({
+        account: null,
+        pending: makePending({ ...sendable, replacement_count: 0, expires_at: now }),
+        wallet: {
+          getTransactionOutcome: async () => "unknown",
+          proveGameCreationAbsent: async () => true,
+          getLatestBlockhash: async () => blockhash,
+        },
+      });
+      t.manager["isPendingGameCreationLifetimeExpired"] = async () => true;
+      return t;
+    };
+
+    test("waits for a new blockhash at its request expiry", async () => {
+      const t = await refreshAttempt({ blockhash: "hash", lastValidBlockHeight: 20 });
+
+      await expect(t.run()).rejects.toThrow(
+        "RPC has not supplied a fresh game transaction lifetime yet",
+      );
+      expect(t.log).toEqual([]);
+    });
+
+    test("waits for a later block height", async () => {
+      const t = await refreshAttempt({ blockhash: "other", lastValidBlockHeight: 10 });
+
+      await expect(t.run()).rejects.toThrow(
+        "RPC has not supplied a fresh game transaction lifetime yet",
+      );
+    });
+  });
+});
+
+describe("confirmed account inputs", () => {
+  const accountFor = (
+    creator: { publicKey: unknown },
+    overrides: Record<string, unknown> = {},
+  ) => ({
+    creator: creator.publicKey,
+    tokenMint: MINT,
+    gameType: { coinflip: {} },
+    ticketAmount: 100,
+    maxTickets: 2,
+    minTickets: 2,
+    timeout: 3600,
+    createdAt: Math.floor(Date.now() / 1000),
+    isPrivate: false,
+    ...overrides,
+  });
+  const attemptWith = async (
+    accountOverrides: Record<string, unknown>,
+    pendingOverrides: Record<string, unknown> = {},
+  ) => {
+    const creator = await Keypair.generate();
+    return makeAttempt({
+      creator,
+      pending: makePending(pendingOverrides),
+      account: accountFor(creator, accountOverrides),
+    });
+  };
+  const deliveredGame = async (t: Awaited<ReturnType<typeof makeAttempt>>) => {
+    expect(await t.run()).toBe(true);
+    return itemAt(t.delivered, 0)[2];
+  };
+
+  test("an account without a creator or a mint keeps the requested mint", async () => {
+    const t = await attemptWith({ creator: null, tokenMint: undefined });
+
+    expect((await deliveredGame(t)).token_mint).toBe(MINT);
+    expect(t.log.some(([name]) => name === "mapping")).toBe(false);
+  });
+
+  test("a record without a creator id skips the creator check and mapping", async () => {
+    const keyRequests: unknown[] = [];
+    const t = await attemptWith({}, { creator_telegram_id: "" });
+    t.manager["wallet"].getKeyPair = async (...args: unknown[]) => {
+      keyRequests.push(args);
+      return Keypair.generate();
+    };
+
+    await deliveredGame(t);
+    expect(keyRequests).toEqual([]);
+    expect(t.log.some(([name]) => name === "mapping")).toBe(false);
+  });
+
+  test("a record without a mint or a type takes them from the account", async () => {
+    const t = await attemptWith({}, { token_mint: "", game_type: "" });
+
+    expect(await deliveredGame(t)).toMatchObject({ token_mint: MINT, game_type: "coinflip" });
+  });
+
+  test("a record without an amount takes the account amount", async () => {
+    const t = await attemptWith({}, { amount: 0 });
+
+    expect((await deliveredGame(t)).amount).toBe(100);
+  });
+
+  test("a record amount that is not a number is not compared", async () => {
+    const t = await attemptWith({}, { amount: Number.NaN });
+
+    expect((await deliveredGame(t)).amount).toBe(100);
+  });
+
+  test("an account without an amount keeps the record amount", async () => {
+    const t = await attemptWith({ ticketAmount: 0 }, { amount: -5 });
+
+    expect((await deliveredGame(t)).amount).toBe(-5);
+  });
+
+  test("player limits below one fall back to the record", async () => {
+    const t = await attemptWith(
+      { maxTickets: -1, minTickets: -1 },
+      { max_players: 0, min_players: 0 },
+    );
+
+    expect(await deliveredGame(t)).toMatchObject({ max_players: 0, min_players: 0 });
+  });
+
+  test("a record without a timeout is not compared", async () => {
+    const t = await attemptWith({}, { timeout_seconds: 0 });
+
+    expect((await deliveredGame(t)).timeout_seconds).toBe(3600);
+  });
+
+  test("an account without a timeout has no chain timing", async () => {
+    const t = await attemptWith({ timeout: null });
+
+    await expect(t.run()).rejects.toThrow(
+      "Confirmed game account is missing authoritative creation timing",
+    );
+  });
+
+  test("an account with a zero timeout has no chain timing", async () => {
+    const t = await attemptWith({ timeout: 0 }, { timeout_seconds: 0 });
+
+    await expect(t.run()).rejects.toThrow(
+      "Confirmed game account is missing authoritative creation timing",
+    );
+  });
+
+  test.each([
+    ["a record", { isPrivate: true }, { is_private: null }],
+    ["an account", { isPrivate: undefined }, { is_private: 1 }],
+  ])("%s without a visibility is not compared", async (_label, account, pending) => {
+    const t = await attemptWith(account, pending);
+
+    await deliveredGame(t);
+  });
+
+  test("a game that the chain read cannot hydrate is active with the record ticker", async () => {
+    const t = await attemptWith({});
+    t.manager["hydrateGameDataFromChain"] = async () => null;
+
+    expect(await deliveredGame(t)).toMatchObject({ status: "active", token_ticker: "TOK" });
+  });
+
+  test("the hydrated game fields reach the card", async () => {
+    const t = await attemptWith({});
+    t.manager["hydrateGameDataFromChain"] = async () =>
+      fake<GameData>({ status: "active", total_amount: 42 });
+
+    expect((await deliveredGame(t)).total_amount).toBe(42);
+  });
 });

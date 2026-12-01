@@ -269,6 +269,14 @@ describe("joinGame participant bookkeeping", () => {
     expect(db.savePlayerMapping).toHaveBeenCalledWith(playerKp.publicKey.toBase58(), "12");
   });
 
+  test.each([undefined, null])("remembers no name when the display name is %p", async (name) => {
+    const { gm, db, playerKp } = await setupJoin();
+    const result = await gm.joinGame(GAME_ADDRESS, 12n, 99, name);
+    expect(result.success).toBe(true);
+    expect(gm.usernameHints.has("12")).toBe(false);
+    expect(db.savePlayerMapping).toHaveBeenCalledWith(playerKp.publicKey.toBase58(), "12");
+  });
+
   test("records a private join as pending with the signature returned by the join helper", async () => {
     const joinPrivateGame = vi.fn(async () => ({ success: true, tx: "PRIVATE_SIG" }));
     const { gm, db, wallet, playerKp } = await setupJoin({
@@ -377,6 +385,150 @@ describe("joinGame retry after a confirmation timeout", () => {
   });
 });
 
+describe("joinGame game lookup", () => {
+  const storedGame = { status: "active", token_mint: "FakeMint", token_ticker: "TOK" };
+
+  test("a game missing from the database is read from the chain before the join", async () => {
+    const ensureGameDataFromChain = vi.fn(async () => storedGame);
+    const { gm, wallet } = await setupJoin({
+      db: { getGame: () => null },
+      gm: { ensureGameDataFromChain },
+    });
+    const result = await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(result.success).toBe(true);
+    expect(ensureGameDataFromChain).toHaveBeenCalledWith(GAME_ADDRESS);
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test("a stored game is not read from the chain again", async () => {
+    const ensureGameDataFromChain = vi.fn(async () => null);
+    const { gm } = await setupJoin({ gm: { ensureGameDataFromChain } });
+    const result = await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(result.success).toBe(true);
+    expect(ensureGameDataFromChain).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["no ticker", { token_ticker: null }],
+    ["no mint", { token_mint: null }],
+  ])("a stored game with %s asks the player to contact support", async (_name, gameRow) => {
+    const { gm, wallet } = await setupJoin({ gameRow });
+    expect(await gm.joinGame(GAME_ADDRESS, 1n)).toEqual({
+      success: false,
+      error: "Game data incomplete - please contact support",
+    });
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  test("a SOL ticker on another mint is not a SOL-backed game", async () => {
+    const ensureWrappedSolBalance = vi.fn(async () => ({ success: false, error: "wrap" }));
+    const { gm } = await setupJoin({
+      gameRow: { token_ticker: "SOL" },
+      gm: { ensureWrappedSolBalance },
+    });
+    const result = await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(result.success).toBe(true);
+    expect(ensureWrappedSolBalance).not.toHaveBeenCalled();
+  });
+
+  test("a failed SOL wrap returns its error", async () => {
+    const ensureWrappedSolBalance = vi.fn(async () => ({
+      success: false,
+      error: "No SOL to wrap",
+    }));
+    const { gm, wallet } = await setupJoin({
+      gameRow: { token_mint: WSOL_MINT, token_ticker: "sol" },
+      gm: { ensureWrappedSolBalance },
+    });
+    expect(await gm.joinGame(GAME_ADDRESS, 1n)).toEqual({
+      success: false,
+      error: "No SOL to wrap",
+    });
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("joinGame fee reserve", () => {
+  test("a SOL balance equal to the reserve joins without a swap", async () => {
+    const { gm, wallet } = await setupJoin({ solBalance: SOL_BUFFER });
+    const result = await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(result.success).toBe(true);
+    expect(gm.swapManager.performJustInTimeSolSwap).not.toHaveBeenCalled();
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test("a giveaway without spare tokens names no stake in the SOL shortfall", async () => {
+    const { gm, wallet } = await setupJoin({
+      account: { gameType: { giveaway: {} }, ticketAmount: 0 },
+      solBalance: 100,
+      tokenBalances: [0],
+    });
+    expect(await gm.joinGame(GAME_ADDRESS, 1n)).toEqual({
+      success: false,
+      error: gm.buildGameJoinShortfallMessage(100, SOL_BUFFER),
+    });
+    expect(wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  test("a giveaway can swap its whole token balance for the fee reserve", async () => {
+    const performJustInTimeSolSwap = vi.fn(async () => ({ swapped: false }));
+    const { gm } = await setupJoin({
+      account: { gameType: { giveaway: {} }, ticketAmount: STAKE },
+      solBalance: 100,
+      tokenBalances: [2_000_000],
+      gm: { swapManager: { performJustInTimeSolSwap } },
+    });
+    const result = await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(result).toEqual({
+      success: false,
+      error: "Unable to top up SOL balance automatically. Add SOL manually and try again.",
+    });
+    expect(performJustInTimeSolSwap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        availableTokenAmountRaw: 2_000_000,
+        logContext: `join ${GAME_ADDRESS}`,
+      }),
+    );
+  });
+
+  test("a swap that leaves exactly the stake and the reserve joins", async () => {
+    const getBalance = vi.fn(async (_id: bigint, opts?: { forceFresh?: boolean }) =>
+      opts?.forceFresh ? SOL_BUFFER : 100,
+    );
+    const { gm, wallet } = await setupJoin({
+      solBalance: 100,
+      wallet: { getBalance },
+      tokenBalances: [2_000_000, STAKE],
+      gm: { swapManager: { performJustInTimeSolSwap: vi.fn(async () => ({ swapped: true })) } },
+    });
+    const result = await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(result.success).toBe(true);
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("joinGame errors", () => {
+  test("a failed private join without a reason gets the default reason", async () => {
+    const joinPrivateGame = vi.fn(async () => ({ success: false }));
+    const { gm } = await setupJoin({ account: { isPrivate: true }, gm: { joinPrivateGame } });
+    expect(await gm.joinGame(GAME_ADDRESS, 1n)).toEqual({
+      success: false,
+      error: "Failed to join private game",
+    });
+  });
+
+  test("an unexpected failure is logged with the join operation", async () => {
+    const error = new Error("rpc exploded");
+    const { gm } = await setupJoin({
+      fetch: async () => {
+        throw error;
+      },
+    });
+    await gm.joinGame(GAME_ADDRESS, 1n);
+    expect(errorSpy).toHaveBeenCalledWith(`Error in joining game ${GAME_ADDRESS}:`, error);
+  });
+});
+
 describe("unjoinGame", () => {
   async function setupUnjoin(options: { game?: unknown; inGame?: boolean } = {}) {
     const playerKp = await Keypair.generate();
@@ -421,6 +573,10 @@ describe("unjoinGame", () => {
     expect(result.error).toContain("Something went wrong");
     expect(errorSpy).toHaveBeenCalledWith(
       `Error unjoining game ${GAME_ADDRESS}:`,
+      expect.objectContaining({ message: "unjoin transaction failed" }),
+    );
+    expect(errorSpy).toHaveBeenCalledWith(
+      `Error in unjoining game ${GAME_ADDRESS}:`,
       expect.objectContaining({ message: "unjoin transaction failed" }),
     );
   });
