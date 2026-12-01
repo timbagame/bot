@@ -26,6 +26,8 @@ export interface ActiveEndpointChange {
 type ActiveEndpointChangeListener = (change: ActiveEndpointChange) => void | Promise<void>;
 
 export const DEFAULT_MAINNET_ENDPOINT = "https://api.mainnet-beta.solana.com";
+/** The genesis hash of mainnet-beta. A cluster keeps its genesis hash for its whole life. */
+export const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const DEFAULT_COMMITMENT: Commitment = "confirmed";
 const TRANSIENT_ERROR_TOKENS = [
   "429",
