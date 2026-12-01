@@ -440,7 +440,7 @@ The `base4` output from review 4 was deleted, so `base4` ran again on `798972e`.
 
 ### Review 4 run (final6 against base4)
 
-`base4` ran on `798972e`. `final6` ran the same steps on the final head `17a6b3f`. Compared with `python3 realchain/compare.py`, after masking signatures, blockhashes and times:
+`base4` ran on `798972e`. `final6` ran the same steps on `17a6b3f`, the head after review 4. Compared with `python3 realchain/compare.py`, after masking signatures, blockhashes and times:
 
 1. Every reply, balance and landed status after every step is equal. The end balances are alice 5,003,777,360 and outside 2,199,995,000, the same as `final3`.
 2. Step 33 (`hold`): 1 send in both runs (held 309.3 s in `final6` and 310.5 s in `base4`). The first read of the proof finds the landed transaction: "confirmed in 1217ms" in `final6`, against 1219 ms in `base4`. Alice pays 50,005,000 lamports once.
