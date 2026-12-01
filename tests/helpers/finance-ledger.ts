@@ -1,7 +1,15 @@
 // Fakes for FinanceLedgerService tests: program event logs, a backfill history store and a service.
-import { PublicKey } from "#solana";
+import { PublicKey, type Connection, type VersionedTransactionResponse } from "#solana";
 import { EVENT_DISCRIMINATORS } from "@timbagame/protocol/contracts/events";
 import { FinanceLedgerService } from "../../src/services/finance-ledger";
+import type { ReferralProvider } from "../../src/utils/referral-client";
+import type { TimbaProgram } from "../../src/utils/timba-program";
+import type {
+  FinanceBackfillSource,
+  FinanceEventRecord,
+  TransactionHistory,
+} from "../../src/utils/transaction-history";
+import { fake, type FakeMembers } from "./fakes";
 
 export const PROGRAM = new PublicKey("32Jr4JnXWvqq9GqPQynkooHsszaucUUvZfNLh2hdX2L5");
 export const PAYER = new PublicKey("11111111111111111111111111111112");
@@ -53,8 +61,8 @@ export const programTransaction = (
     tokenMints?: string[];
     err?: unknown;
   } = {},
-) =>
-  ({
+): VersionedTransactionResponse =>
+  fake<VersionedTransactionResponse>({
     blockTime: options.blockTime === undefined ? 200 : options.blockTime,
     transaction: { message: { staticAccountKeys: [options.payer ?? PAYER, PROGRAM] } },
     meta: {
@@ -72,18 +80,9 @@ export const programTransaction = (
         `Program ${PROGRAM.toBase58()} success`,
       ],
     },
-  }) as any;
+  });
 
-export type Source = {
-  sourceKey: string;
-  sourceType: "discovery" | "program" | "jupiter";
-  address: string;
-  beforeSignature: string | null;
-  startTimeMs: number;
-  completed: boolean;
-  processedTransactions: number;
-  lastError: string | null;
-};
+export type Source = FinanceBackfillSource;
 
 export const programSource: Source = {
   sourceKey: `program:${PROGRAM.toBase58()}`,
@@ -96,47 +95,65 @@ export const programSource: Source = {
   lastError: null,
 };
 
+type EnsuredSource = Pick<
+  FinanceBackfillSource,
+  "sourceKey" | "sourceType" | "address" | "startTimeMs"
+>;
+
 export const createHistory = (source: Source | null, progress = { total: 2, completed: 1 }) => {
-  const events: any[] = [];
-  const ensured: any[] = [];
+  const events: FinanceEventRecord[] = [];
+  const ensured: EnsuredSource[] = [];
   const advances: Array<[string, string | null, boolean, number]> = [];
   const errors: string[] = [];
-  return {
-    events,
-    ensured,
-    advances,
-    errors,
-    store: {
-      recordFinanceEvent: (value: any) => events.push(value),
-      ensureFinanceBackfillSource: (value: any) => ensured.push(value),
-      getNextFinanceBackfillSource: () => source,
-      advanceFinanceBackfillSource: (
-        key: string,
-        signature: string | null,
-        completed: boolean,
-        processed: number,
-      ) => advances.push([key, signature, completed, processed]),
-      recordFinanceBackfillError: (_key: string, error: string) => errors.push(error),
-      getFinanceBackfillProgress: () => ({
-        totalSources: progress.total,
-        completedSources: progress.completed,
-        processedTransactions: 0,
-        lastError: null,
-      }),
+  const store: Pick<
+    TransactionHistory,
+    | "recordFinanceEvent"
+    | "ensureFinanceBackfillSource"
+    | "getNextFinanceBackfillSource"
+    | "advanceFinanceBackfillSource"
+    | "recordFinanceBackfillError"
+    | "getFinanceBackfillProgress"
+  > = {
+    recordFinanceEvent: (value: FinanceEventRecord) => {
+      events.push(value);
     },
+    ensureFinanceBackfillSource: (value: EnsuredSource) => {
+      ensured.push(value);
+    },
+    getNextFinanceBackfillSource: () => source,
+    advanceFinanceBackfillSource: (
+      key: string,
+      signature: string | null,
+      completed: boolean,
+      processed: number,
+    ) => {
+      advances.push([key, signature, completed, processed]);
+    },
+    recordFinanceBackfillError: (_key: string, error: string) => {
+      errors.push(error);
+    },
+    getFinanceBackfillProgress: () => ({
+      totalSources: progress.total,
+      completedSources: progress.completed,
+      processedTransactions: 0,
+      lastError: null,
+    }),
   };
+  return { events, ensured, advances, errors, store };
 };
 
-export const noReferrals = {
+type ReferralReader = Pick<ReferralProvider, "getReferralTokenAccountsV2">;
+
+export const noReferrals: ReferralReader = {
   getReferralTokenAccountsV2: async () => ({ tokenAccounts: [], token2022Accounts: [] }),
-} as any;
+};
 
 export const serviceFor = (
   history: ReturnType<typeof createHistory>,
-  connection: Record<string, unknown>,
+  connection: FakeMembers<Connection>,
   options: {
     payer?: PublicKey;
-    referralReader?: any;
+    referralReader?: FakeMembers<ReferralReader>;
     resolveGameMint?: (game: string) => string | null;
     batchSize?: number;
     sleep?: (milliseconds: number) => Promise<void>;
@@ -144,8 +161,8 @@ export const serviceFor = (
   } = {},
 ) =>
   new FinanceLedgerService(
-    connection as any,
-    {
+    fake<Connection>(connection),
+    fake<TimbaProgram>({
       programId: PROGRAM,
       account: {
         gameToken: {
@@ -155,10 +172,10 @@ export const serviceFor = (
               : async () => options.gameTokens ?? [],
         },
       },
-    } as any,
-    history.store as any,
+    }),
+    history.store,
     options.payer,
-    options.referralReader ?? noReferrals,
+    options.referralReader ? fake<ReferralReader>(options.referralReader) : noReferrals,
     {
       batchSize: options.batchSize ?? 5,
       requestDelayMs: 0,

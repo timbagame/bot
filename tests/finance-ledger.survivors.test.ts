@@ -5,6 +5,7 @@ import { referralDeltaFromTransaction } from "../src/services/finance-ledger";
 import { contractCapabilities } from "../src/utils/contract-idl";
 import * as eventParser from "../src/utils/program-event-parser";
 import { __test_resetReferralConfig, __test_setReferralConfig } from "../src/utils/token-registry";
+import type { FinanceEventRecord } from "../src/utils/transaction-history";
 import {
   GAME,
   MINT,
@@ -99,7 +100,7 @@ describe("program events from decoded data", () => {
     }
   };
 
-  const expected = [
+  const expected: FinanceEventRecord[] = [
     {
       eventId: "program:sig-1:game:game-b58",
       source: "program",
