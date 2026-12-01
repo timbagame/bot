@@ -4556,7 +4556,6 @@ registerCaseInsensitiveCommand(
             // If we can't check membership (e.g., user never interacted with bot), exclude them
             console.warn(`Could not check membership for ${player.telegramId}:`, error);
             // Only cache definitive answers; rate limits and server errors are transient.
-            // Stryker disable next-line OptionalChaining: grammY throws a GrammyError or an HttpError, never null
             const errorCode = (error as { error_code?: unknown } | null)?.error_code;
             return { player, isMember: false, cacheable: errorCode === 400 };
           }
