@@ -499,14 +499,18 @@ describe("createGameViaCommand outcomes", () => {
 
   test("ignores a second command from the same creator while one is running", async () => {
     let release: () => void = () => {};
+    const created = { success: true, gameAddress: "GAME" };
+    let calls = 0;
     const { module, gameManager } = setup({
       gameManager: {
-        createGame: mock(
-          () =>
-            new Promise((resolve) => {
-              release = () => resolve({ success: true, gameAddress: "GAME" });
-            }),
-        ),
+        createGame: mock(async () => {
+          calls += 1;
+          // A mutation that lets the second call through must fail the assertions, not hang.
+          if (calls > 1) return created;
+          return new Promise<typeof created>((resolve) => {
+            release = () => resolve(created);
+          });
+        }),
       },
     });
     const first = makeCtx();

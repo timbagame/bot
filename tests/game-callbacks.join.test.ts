@@ -431,6 +431,27 @@ describe("the join button", () => {
     expect(first.answerCallbackQuery.mock.calls).toEqual([["This game is no longer active!"]]);
     expect(second.answerCallbackQuery.mock.calls).toEqual([["This game is no longer active!"]]);
   });
+
+  test("prunes a different player's answer at seven seconds, but not before", async () => {
+    const h = withGame(game({ status: "expired" }));
+    let now = 1_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const deleteEntry = spyOn(Map.prototype, "delete");
+    const from = nextSender();
+    const key = `${GAME}:${from.id}`;
+    try {
+      await h.generic(`join_${GAME}`, { from });
+      now += 6_999;
+      await h.generic(`join_${GAME}`, { from: nextSender() });
+      expect(deleteEntry).not.toHaveBeenCalledWith(key);
+      now += 1;
+      await h.generic(`join_${GAME}`, { from: nextSender() });
+      expect(deleteEntry).toHaveBeenCalledWith(key);
+    } finally {
+      deleteEntry.mockRestore();
+      clock.mockRestore();
+    }
+  });
 });
 
 describe("a join from a chat without the game card", () => {

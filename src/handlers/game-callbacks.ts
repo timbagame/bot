@@ -295,9 +295,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     amountNumber: number,
     tokenPriceUSD: number | null,
   ): string | null => {
-    const price = tokenPriceUSD ?? 0;
-    if (!(amountNumber > 0) || !(price > 0)) return null;
-    const usdValue = amountNumber * price;
+    // Clamp each input so two negative numbers cannot produce a positive estimate.
+    const usdValue = Math.max(amountNumber, 0) * Math.max(tokenPriceUSD ?? 0, 0);
     if (!Number.isFinite(usdValue) || usdValue <= 0) return null;
     return `$${formatUsdValue(usdValue)}`;
   };
@@ -339,7 +338,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     session?: Pick<GameSetupSessionState, "maxPlayersLimit">,
   ) => {
     const min = getMinPlayersFloor(gameType);
-    return { min, max: Math.max(min, session?.maxPlayersLimit ?? deps.getOracleMaxPlayers()) };
+    return { min, max: Math.max(min, maxPlayersLimitFor(session)) };
   };
 
   /**

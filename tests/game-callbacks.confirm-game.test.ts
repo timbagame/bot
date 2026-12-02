@@ -508,6 +508,7 @@ describe("after the game is created", () => {
     });
     const { answerCallbackQuery } = await h.invoke(confirm());
     expect(answerCallbackQuery.mock.calls).toEqual([[], []]);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -690,6 +691,10 @@ describe("a failed creation", () => {
       },
     });
     expect(api.deleteMessage).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalledWith(
+      "Confirmed game delivery will be retried in the background:",
+      expect.anything(),
+    );
   });
 
   test.each([[{ confirmedSignature: "SIG" }], [{ gameAddress: "GAME" }]])(

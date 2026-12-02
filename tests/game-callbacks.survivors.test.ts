@@ -3,12 +3,14 @@ import type { Context } from "grammy";
 import { PublicKey } from "#solana";
 import { GAME_SETUP_COPY } from "../src/handlers/game-setup";
 import {
+  decodeGameConfirmPayload,
   encodeGameConfirmPayload,
   encodeMinPlayersChangePayload,
   encodePlayersSelectionPayload,
   encodeTimeoutChangePayload,
   encodeVisibilityPayload,
 } from "../src/utils/callback-data";
+import { INPUT_TIMEOUT_MS } from "../src/utils/constants";
 import { getGameOperationQueue } from "../src/utils/telegram-rate-limiter";
 import {
   clearAllGameSetupSessions,
@@ -30,6 +32,16 @@ const GAME_ADDR = GAME_PDA.toBase58();
 const requirePayload = (value: string | null): string => {
   expect(value).not.toBeNull();
   return value ?? "";
+};
+
+const getConfirmAmount = (options: unknown) => {
+  const markup = options as {
+    reply_markup: { inline_keyboard: readonly (readonly { callback_data?: string }[])[] };
+  };
+  const confirm = markup.reply_markup.inline_keyboard
+    .flat()
+    .find((button) => button.callback_data?.startsWith("cg|"));
+  return decodeGameConfirmPayload(confirm?.callback_data)?.amount;
 };
 
 let logSpy: ReturnType<typeof spyOn>;
@@ -177,6 +189,23 @@ describe("game-callbacks survivors", () => {
         "Bob",
         false,
       );
+
+      // Normalization strips only leading at-signs, even for a noncanonical update.
+      await h.module.__test_handleJoinGame(
+        fake<Context>({
+          from: { id: 10, username: "alice@bob" },
+          answerCallbackQuery: mock(async () => true),
+        }),
+        pda,
+        10n,
+        game,
+      );
+      expect(h.manager.primeUsernameCache).toHaveBeenCalledWith(
+        expect.anything(),
+        "10",
+        "@alice@bob",
+        true,
+      );
     } finally {
       lockSpy.mockRestore();
     }
@@ -229,6 +258,7 @@ describe("game-callbacks survivors", () => {
       '🔍 Custom players input: "4" -> 4 (gameType: coinflip, min: 2, max: 6)',
     );
     expect(String(playersCall.api.editMessageText.mock.calls[0]?.[2])).toContain("0 TKN");
+    expect(getConfirmAmount(playersCall.api.editMessageText.mock.calls[0]?.[3])).toBe("0");
   });
 
   test("amount_input validates anchored USD formats, decimals, huge numbers, and non-finite prices", async () => {
@@ -392,7 +422,33 @@ describe("game-callbacks survivors", () => {
       }),
     );
     await noSess.invoke(gp, { message: null });
-    await noSess.invoke(`players_coinflip_2_4_${HARNESS_CREATOR}`, { message: null });
+    const withoutCard = await noSess.invoke(`players_coinflip_2_4_${HARNESS_CREATOR}`, {
+      message: null,
+    });
+    expect(withoutCard.answerCallbackQuery.mock.calls).toEqual([[]]);
+    expect(getGameSetupSession(`${HARNESS_CHAT}_0`)?.players).toBe(4);
+
+    // A slow edit can cross the state expiry. The refreshed card keeps the
+    // player limit that was loaded with the prior setup.
+    const key = `${HARNESS_CHAT}_${HARNESS_MESSAGE}`;
+    let now = 1_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      for (const c of cases.slice(2)) {
+        seedHarnessSession({ maxPlayersLimit: 5 });
+        await noSess.invoke(c.data, {
+          editError,
+          reply: async () => {
+            now += INPUT_TIMEOUT_MS + 1;
+            expect(getGameSetupSession(key)).toBeUndefined();
+            return { chat: { id: HARNESS_CHAT }, message_id: HARNESS_MESSAGE };
+          },
+        });
+        expect(getGameSetupSession(key)?.maxPlayersLimit).toBe(5);
+      }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("confirm_game covers 0-decimal amounts, missing chat/from/hooks, edit/delete warnings, and missing address logLabel", async () => {
@@ -451,6 +507,7 @@ describe("game-callbacks survivors", () => {
       undefined,
       { reserveDelivery: true },
     );
+    expect(bare.manager.recoverPendingGameCreationByAddress).not.toHaveBeenCalled();
 
     // 3. Warnings when clearing markup, setting progress text, and deleting confirmation message fail.
     const warnHarness = makeGameCallbacksHarness();
@@ -560,7 +617,9 @@ describe("game-callbacks survivors", () => {
       deps: { gameSetupCopy: fake({}) },
     });
     seedHarnessSession();
-    await missingCopy.invoke(`back_to_amounts_coinflip_${HARNESS_CREATOR}`);
+    const withoutCopy = await missingCopy.invoke(`back_to_amounts_coinflip_${HARNESS_CREATOR}`);
+    expect(withoutCopy.answerCallbackQuery.mock.calls).toEqual([[]]);
+    expect(withoutCopy.editMessageText).toHaveBeenCalledTimes(1);
 
     // back_to_amounts with missing ctx.from logs error with "amount selection" context.
     errorSpy.mockClear();
