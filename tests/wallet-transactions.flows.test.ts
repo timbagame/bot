@@ -23,6 +23,7 @@ import {
 } from "./helpers/bot-harness";
 import * as amountModule from "../src/utils/amount";
 import { INPUT_TIMEOUT_HINT, MIN_SOL_FOR_TX, WSOL_MINT } from "../src/utils/constants";
+import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
 import { TransactionOutcomeUnknownError } from "../src/utils/wallet";
 import {
   __test_listInputSessions,
@@ -300,7 +301,7 @@ describe("send flow", () => {
 
   test("MAX SOL withdraws the whole balance", async () => {
     await press("send_amount_SOL_MAX", { userId: USER });
-    expect(lastText()).toContain("Send MAX (~");
+    expect(lastText()).toContain("Send MAX (~4.99996 SOL)");
     await replyToPrompt(recipient);
     await press(confirmButton("confirm_send_"), { userId: USER });
     expect(transfers[0]!.kind).toBe("withdrawAll");
@@ -375,6 +376,7 @@ describe("send flow", () => {
 
   test("MAX token sends use the full balance", async () => {
     await press(`send_amount_${TOKEN_MINT}_MAX`, { userId: USER });
+    expect(lastText()).toContain("Send MAX (~2.5 USDT)");
     await replyToPrompt(recipient);
     await press(confirmButton("confirm_send_"), { userId: USER });
     expect(transfers.find((entry) => entry.kind === "token")!.args[2]).toBe(2_500_000);
@@ -485,11 +487,39 @@ describe("send flow", () => {
     expect(answers()).toContain("❌ Unauthorized transaction");
   });
 
-  test("unknown tokens and malformed selections are reported", async () => {
-    await press("send_amount_UNKNOWN_50%", { userId: USER });
-    expect(answers()).toContain("❌ Error processing amount");
-    await press("send_amount_SOL", { userId: USER });
-    expect(answers().at(-1)).toBe("❌ Error processing amount");
+  test.each([
+    ["UNKNOWN_50%", "Token UNKNOWN not found in wallet"],
+    ["SOL", "Invalid amount selection"],
+    ["_50%", "Invalid amount selection"],
+    ["SOL_0._5", "Invalid amount format"],
+  ])("rejects send selection %s without opening a prompt", async (data, reason) => {
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(`send_amount_${data}`, { userId: USER });
+      expect(answers()).toEqual(["❌ Error processing amount"]);
+      expect(messageCalls()).toEqual([]);
+      expect(__test_listInputSessions()).toEqual([]);
+      expect(errors.mock.calls).toContainEqual([
+        "Error in send amount selection:",
+        expect.objectContaining({ message: reason }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("an old ticker button still selects the token's mint", async () => {
+    await press("send_select_USDT", { userId: USER });
+    expect(lastText()).toContain("<b>Balance:</b> 2.5 USDT");
+    const max = buttons(lastMessage()).find(({ text }) => text === "MAX");
+    expect(max?.data).toBe("send_amount_USDT_MAX");
+    await press(max?.data ?? "", { userId: USER });
+    await replyToPrompt(recipient);
+    await press(confirmButton("confirm_send_"), { userId: USER });
+    expect(transfers.find(({ kind }) => kind === "token")?.args.slice(2)).toEqual([
+      2_500_000,
+      TOKEN_MINT,
+    ]);
   });
 });
 
@@ -692,7 +722,10 @@ describe("wrap and unwrap flows", () => {
       throw new Error("rpc down");
     });
     await press(`confirm_wrap_${LAMPORTS}`, { userId: USER });
-    expect(texts().at(-1)).not.toContain("rpc down");
+    expect(lastText()).toBe(
+      "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+    );
+    expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
     // Seen on a real chain: the error message came with a "submitted" toast.
     expect(answers().at(-1)).toBe("❌ Wrap failed");
 
@@ -770,6 +803,11 @@ describe("wrap and unwrap flows", () => {
     });
     await press("unwrap_confirm", { userId: USER });
     expect(answers().at(-1)).toBe("❌ Unwrap failed");
+    expect(lastText()).toBe(
+      "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+    );
+    expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
+    expect(transfers).toEqual([{ kind: "confirm", args: ["unwrap-sig"] }]);
   });
 
   // Review of PR #465: a confirmation timeout said "❌ Wrap failed", and a send whose result was
@@ -960,26 +998,56 @@ describe("send confirmation edge cases", () => {
   });
 });
 
-describe("wallet transaction callbacks without a Telegram identity", () => {
-  test.each(["cmd_unwrap", "wrap_amount_50%", "unwrap_confirm", `confirm_wrap_${LAMPORTS}`])(
-    "%s asks the user to open a direct chat",
+describe("wallet transaction callback routing", () => {
+  test.each(["other_confirm_wrap_1000", "other_confirm_send_test"])(
+    "%s does not enter a wallet confirmation handler",
     async (data) => {
-      const wraps: unknown[] = [];
-      stub(wallet, "wrapSol", async (...args: unknown[]) => {
-        wraps.push(args);
-        return "sig";
-      });
-      stub(wallet, "unwrapSol", async (...args: unknown[]) => {
-        wraps.push(args);
-        return { signature: "sig", amountLamports: 1 };
-      });
-
-      await press(data, { userId: 0, chatId: 5, chatType: "private" });
-
-      expect(answers()).toContain("❌ Unable to resolve Telegram identity");
-      expect(wraps).toEqual([]);
+      await press(data, { userId: USER });
+      expect(messageCalls()).toEqual([]);
+      expect(answers()).toEqual(["Game not found or has expired."]);
+      expect(transfers).toEqual([]);
     },
   );
+});
+
+describe("wallet transaction callbacks without a Telegram identity", () => {
+  test.each(["wrap_custom", "send_amount_SOL_CUSTOM"])(
+    "%s does not open a prompt with no sender",
+    async (data) => {
+      await press(data, { userId: 0, chatId: 5, chatType: "private" });
+      expect(messageCalls()).toEqual([]);
+      expect(answers()).toEqual([]);
+      expect(__test_listInputSessions()).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["cmd_unwrap", "unwrap menu"],
+    ["wrap_amount_50%", "wrap amount selection"],
+    ["unwrap_confirm", "unwrap confirmation"],
+    [`confirm_wrap_${LAMPORTS}`, "wrap confirmation"],
+  ])("%s reports a missing sender and names the operation in the log", async (data, operation) => {
+    const wraps: unknown[] = [];
+    stub(wallet, "wrapSol", async (...args: unknown[]) => {
+      wraps.push(args);
+      return "sig";
+    });
+    stub(wallet, "unwrapSol", async (...args: unknown[]) => {
+      wraps.push(args);
+      return { signature: "sig", amountLamports: 1 };
+    });
+
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await press(data, { userId: 0, chatId: 5, chatType: "private" });
+      expect(answers()).toEqual(["❌ Unable to resolve Telegram identity"]);
+      expect(texts()).toEqual([MISSING_TELEGRAM_ID_MESSAGE]);
+      expect(wraps).toEqual([]);
+      expect(warnings.mock.calls).toContainEqual([`Missing Telegram ID for ${operation}`]);
+    } finally {
+      warnings.mockRestore();
+    }
+  });
 });
 
 describe("custom wrap input edge cases", () => {

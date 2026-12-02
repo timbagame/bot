@@ -1,6 +1,32 @@
 import { describe, expect, test } from "bun:test";
 
-import { __test_renderSendSuccessMessage } from "../src/handlers/wallet-transactions";
+import {
+  __test_renderSendSuccessMessage,
+  createWalletTransactionsModule,
+  type WalletTransactionsModuleOptions,
+} from "../src/handlers/wallet-transactions";
+import { fake } from "./helpers/fakes";
+
+describe("wallet success card layout", () => {
+  const { buildSolscanSuccessMessage } =
+    createWalletTransactionsModule(fake<WalletTransactionsModuleOptions>());
+
+  test("drops whitespace-only body lines and keeps the other detail lines", () => {
+    expect(
+      buildSolscanSuccessMessage({
+        title: "Completed",
+        bodyLines: ["", " 	", "From account", "To account"],
+      }),
+    ).toEqual({ text: "Completed\n\nFrom account\nTo account", disablePreview: false });
+  });
+
+  test("does not leave an empty section when the card has no details or signature", () => {
+    expect(buildSolscanSuccessMessage({ title: "Completed", bodyLines: [" "] })).toEqual({
+      text: "Completed",
+      disablePreview: false,
+    });
+  });
+});
 
 describe("renderSendSuccessMessage", () => {
   test("uses the mainnet explorer link when the configured RPC is local", () => {
@@ -59,6 +85,20 @@ describe("renderSendSuccessMessage", () => {
       }),
     ).toEqual({
       text: "✅ <b>Transaction Completed</b>\n\nSent 1 SOL\nTo: <code>fake-recipient</code>",
+      disablePreview: false,
+    });
+  });
+
+  test("does not render unavailable success details as undefined", () => {
+    expect(
+      __test_renderSendSuccessMessage({
+        formattedAmount: undefined,
+        token: undefined,
+        address: undefined,
+        signature: "",
+      }),
+    ).toEqual({
+      text: "✅ <b>Transaction Completed</b>\n\nSent  \nTo: <code></code>",
       disablePreview: false,
     });
   });

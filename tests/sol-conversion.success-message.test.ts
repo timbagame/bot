@@ -16,6 +16,15 @@ describe("renderSolConversionSuccess", () => {
     expect(disablePreview).toBe(true);
   });
 
+  test("reports zero if no amount is available for a successful conversion", () => {
+    const { text } = __test_renderSolConversionSuccess({
+      kind: "unwrap",
+      formattedAmount: undefined,
+      signature: "",
+    });
+    expect(text).toBe("✅ <b>Unwrap Completed</b>\n\nUnwrapped 0 WSOL to SOL");
+  });
+
   test("produces unwrap success view with shared renderer", () => {
     const { text, disablePreview } = __test_renderSolConversionSuccess({
       kind: "unwrap",

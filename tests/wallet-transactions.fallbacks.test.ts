@@ -3,7 +3,9 @@ import { Keypair } from "#solana";
 import {
   answers,
   botModule,
+  buttons,
   callsTo,
+  messageText,
   overrideApiMethod,
   press,
   resetCalls,
@@ -91,6 +93,10 @@ describe("unwrap confirmation outer error handling", () => {
     const delivered = [...callsTo("editMessageText"), ...callsTo("sendMessage")].filter(
       (call) => call.result?.message_id === 4242,
     );
-    expect(delivered.length).toBeGreaterThan(0);
+    expect(delivered).toHaveLength(1);
+    expect(messageText(delivered[0])).toBe(
+      "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+    );
+    expect(buttons(delivered[0])).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
   });
 });
