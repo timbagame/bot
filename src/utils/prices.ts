@@ -4,12 +4,29 @@ import { z } from "zod";
 import { createExpiringCache, type ExpiringCache } from "./expiring-cache";
 import type { FetchLike } from "../types";
 
-type PriceCacheEntry = {
-  value?: number;
-  inflight?: Promise<number>;
-};
+type PriceQuote = { value: number; requestOrder: number };
+
+// A pending request has its own TTL. It keeps the expired quote only for
+// recovery and request ordering. Readers can use only a published quote.
+type PriceCacheEntry =
+  | { quote: PriceQuote; inflight?: never; recoveryQuote?: never }
+  | { inflight: Promise<number>; recoveryQuote?: PriceQuote; quote?: never };
 
 const priceCache: ExpiringCache<PriceCacheEntry> = createExpiringCache(PRICES_CACHE_TTL_MS);
+let requestOrder = 0;
+
+// Single and batch requests publish to the same cache. A late response must
+// not replace a quote from a request that started later.
+function publishQuote(mint: string, value: number, order: number): number {
+  const entry = priceCache.peek(mint);
+  const previous = entry?.quote ?? entry?.recoveryQuote;
+  if (previous && previous.requestOrder > order) {
+    return priceCache.get(mint)?.quote?.value ?? value;
+  }
+  priceCache.setWithTTL(mint, { quote: { value, requestOrder: order } });
+  return value;
+}
+
 const JUPITER_PRICE_BATCH_SIZE = 50;
 
 const PRICES_ENV_KEY = "PRICES_ENABLED";
@@ -45,7 +62,6 @@ function normalizeKey(id: string): string {
 }
 
 function isValidMintAddress(value: string): boolean {
-  if (!value) return false;
   try {
     return new PublicKey(value).toBase58() === value;
   } catch {
@@ -141,16 +157,17 @@ export async function getPriceUSD(
   if (!key || !isValidMintAddress(key)) return 0;
 
   const liveEntry = priceCache.get(key);
-  if (liveEntry?.value !== undefined) {
-    return liveEntry.value;
-  }
-
-  const cachedOrPending = priceCache.peek(key);
+  const cachedOrPending = liveEntry ?? priceCache.peek(key);
+  // A refresh keeps the old value for recovery, not as a fresh quote.
   if (cachedOrPending?.inflight) {
     return cachedOrPending.inflight;
   }
 
-  const staleValue = cachedOrPending?.value;
+  if (liveEntry?.quote) {
+    return liveEntry.quote.value;
+  }
+
+  const order = ++requestOrder;
 
   const inflightRef: { current?: Promise<number> } = {};
 
@@ -161,8 +178,7 @@ export async function getPriceUSD(
       const entry = entries?.[key];
       const fromJup = entry ? pickUsdPrice(entry, key) : null;
       if (fromJup && fromJup > 0) {
-        priceCache.setWithTTL(key, { value: fromJup });
-        return fromJup;
+        return publishQuote(key, fromJup, order);
       }
 
       // 2) Give up
@@ -171,8 +187,8 @@ export async function getPriceUSD(
       // A successful fetch already replaced the in-flight entry above.
       const latest = priceCache.peek(key);
       if (latest?.inflight === inflightRef.current) {
-        if (latest?.value !== undefined) {
-          priceCache.setWithTTL(key, { value: latest.value });
+        if (latest?.recoveryQuote) {
+          priceCache.setWithTTL(key, { quote: latest.recoveryQuote });
         } else {
           priceCache.delete(key);
         }
@@ -182,7 +198,7 @@ export async function getPriceUSD(
 
   inflightRef.current = pendingPromise;
 
-  priceCache.setWithTTL(key, { value: staleValue, inflight: pendingPromise });
+  priceCache.setWithTTL(key, { recoveryQuote: cachedOrPending?.quote, inflight: pendingPromise });
   return pendingPromise;
 }
 
@@ -202,22 +218,35 @@ export async function getPricesUSD(
     }
   }
 
+  const batchQuotes = new Map<string, number>();
   const requests = Array.from(batchTargets);
   for (const offset of requests.keys()) {
     if (offset % JUPITER_PRICE_BATCH_SIZE !== 0) continue;
     const batch = requests.slice(offset, offset + JUPITER_PRICE_BATCH_SIZE);
+    const order = ++requestOrder;
     const fetched = await fetchBatchFromJupiter(batch, fetchImpl, PRICES_TIMEOUT_MS);
 
     for (const mint of batch) {
       const price = fetched[mint];
       // pickUsdPrice returns null or a positive finite price.
       if (!price) continue;
-      priceCache.setWithTTL(mint, { value: price });
+      publishQuote(mint, price, order);
+      batchQuotes.set(mint, price);
     }
   }
 
   const entries = await Promise.all(
-    ids.map(async (id) => [id, await getPriceUSD(id, fetchImpl)] as const),
+    ids.map(async (id) => {
+      const mint = normalizeKey(id);
+      const batchQuote = batchQuotes.get(mint);
+      // A successful batch answers this lookup even if a later request's
+      // cached quote expired while another part of the batch was in flight.
+      const price =
+        batchQuote === undefined
+          ? await getPriceUSD(id, fetchImpl)
+          : (priceCache.get(mint)?.quote?.value ?? batchQuote);
+      return [id, price] as const;
+    }),
   );
   return Object.fromEntries(entries);
 }
