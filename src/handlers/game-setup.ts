@@ -260,16 +260,10 @@ export const createGameSetupModule = (deps: GameSetupModuleDeps): GameSetupModul
         });
         message += `• ${amountDisplay} ${tokenInfo.tokenTicker}`;
         if (usdTarget !== undefined) {
-          const usdFormatted = formatUsdValue(usdTarget, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2,
-          });
+          const usdFormatted = formatUsdValue(usdTarget);
           message += ` ($${usdFormatted})`;
         } else if (tokenPriceUSD) {
-          const usdFormatted = formatUsdValue(amount * tokenPriceUSD, {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2,
-          });
+          const usdFormatted = formatUsdValue(amount * tokenPriceUSD);
           message += ` ($${usdFormatted})`;
         }
         message += "\n";
