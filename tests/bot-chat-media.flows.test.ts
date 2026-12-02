@@ -632,7 +632,7 @@ describe("typed replies to chat default prompts", () => {
     );
   });
 
-  test.each(["response lost", "server error"])(
+  test.each(["response lost", "server error", "server error with retry hint"])(
     "ambiguous delivery (%s) publishes one preview and preserves the setting",
     async (failure) => {
       prompt("video_giveaway");
@@ -652,6 +652,9 @@ describe("typed replies to chat default prompts", () => {
             return Response.json({
               ok: false,
               error_code: 502,
+              ...(failure === "server error with retry hint"
+                ? { parameters: { retry_after: 0 } }
+                : {}),
               description: "Bad Gateway: message to be replied not found",
             });
           }
@@ -826,6 +829,63 @@ describe("typed replies to chat default prompts", () => {
     expect(getInputSession(key(CHAT, PROMPT + 4))?.["setting"]).toBe("video_giveaway");
     expect(lastMessage()?.payload.reply_markup.inline_keyboard.length).toBeGreaterThan(0);
   });
+
+  test.each([
+    ["receipt", 1, 429],
+    ["menu", 2, 429],
+    ["receipt", 1, 400],
+    ["menu", 2, 400],
+  ] as const)(
+    "a reset suppresses the %s retry after error %i/%i",
+    async (_stage, blockedAttempt, code) => {
+      prompt("video_giveaway");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const cleanup = new AbortController();
+      let attempts = 0;
+      useFakeApiTransport(
+        ["sendMessage"],
+        async () => {
+          if (++attempts === blockedAttempt) {
+            started.resolve();
+            await release.promise;
+            return Response.json(
+              code === 429
+                ? {
+                    ok: false,
+                    error_code: 429,
+                    description: "Too Many Requests",
+                    parameters: { retry_after: 0 },
+                  }
+                : {
+                    ok: false,
+                    error_code: 400,
+                    description: "Bad Request: message to be replied not found",
+                  },
+            );
+          }
+          return Response.json({ ok: true, result: { message_id: 502, chat: { id: CHAT } } });
+        },
+        cleanup.signal,
+      );
+      const pending = sendMedia(video, { replyTo: PROMPT });
+      try {
+        await started.promise;
+        await press("chat_defaults_clear_video_giveaway", {
+          ...otherAdminMenu(),
+          messageId: PROMPT + 1,
+        });
+      } finally {
+        release.resolve();
+        await pending;
+        cleanup.abort();
+      }
+      expect(attempts).toBe(blockedAttempt);
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+        "",
+      );
+    },
+  );
 
   test("a replacement prompt while confirmation is in flight suppresses the old menu", async () => {
     prompt("video_giveaway");

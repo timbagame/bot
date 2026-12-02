@@ -26,7 +26,7 @@ import {
 } from "../utils/chat-settings";
 import { escapeHtml } from "../utils/format-amount";
 import type { AbortSignal } from "abort-controller";
-import { previewDelivery } from "../utils/telegram-retry";
+import { mediaSettingDelivery } from "../utils/telegram-retry";
 import { withTelegramDeadline } from "../utils/telegram-deadline";
 import { respondWithMenu, replyWithMenu } from "../utils/menu-response";
 import {
@@ -613,7 +613,7 @@ const previewVideoId = async (
   // Preview with the same method used to deliver the saved video. The deadline
   // includes waits inside grammY's retry transformer, not just one request.
   const preview = await withTelegramDeadline(5_000, (signal) =>
-    previewDelivery.run(
+    mediaSettingDelivery.run(
       () => !lock || ownsInputSession(lock),
       () =>
         ctx.replyWithVideo(
@@ -1320,10 +1320,14 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       );
       if (!confirmation) return true;
       try {
-        await withTelegramDeadline(2_000, async (signal) => {
-          await deps.replyToMessage(ctx, confirmation, signal);
-          if (!lock || ownsInputSession(lock)) await renderMenu(ctx, signal);
-        });
+        await mediaSettingDelivery.run(
+          () => !lock || ownsInputSession(lock),
+          () =>
+            withTelegramDeadline(2_000, async (signal) => {
+              await deps.replyToMessage(ctx, confirmation, signal);
+              if (!lock || ownsInputSession(lock)) await renderMenu(ctx, signal);
+            }),
+        );
       } catch (error) {
         console.warn("Could not send media setting confirmation to Telegram:", error);
       }
