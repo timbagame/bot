@@ -887,6 +887,44 @@ describe("typed replies to chat default prompts", () => {
     },
   );
 
+  test("a refused receipt preserves Telegram's error and chat migration details", async () => {
+    prompt("video_giveaway");
+    const cleanup = new AbortController();
+    const migration = -1001234567890;
+    const description = "Bad Request: group chat was upgraded to a supergroup chat";
+    let attempts = 0;
+    useFakeApiTransport(
+      ["sendMessage"],
+      async () => {
+        attempts++;
+        return Response.json({
+          ok: false,
+          error_code: 400,
+          description,
+          parameters: { migrate_to_chat_id: migration, retry_after: 0 },
+        });
+      },
+      cleanup.signal,
+    );
+    try {
+      await sendMedia(video, { replyTo: PROMPT });
+      expect(attempts).toBe(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "Could not send media setting confirmation to Telegram:",
+        expect.objectContaining({
+          error_code: 400,
+          description,
+          parameters: { migrate_to_chat_id: migration },
+        }),
+      );
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+        video.video.file_id,
+      );
+    } finally {
+      cleanup.abort();
+    }
+  });
+
   test("a replacement prompt while confirmation is in flight suppresses the old menu", async () => {
     prompt("video_giveaway");
     const started = Promise.withResolvers<void>();
