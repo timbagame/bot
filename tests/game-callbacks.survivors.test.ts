@@ -422,6 +422,7 @@ describe("game-callbacks survivors", () => {
       }),
     );
     await noSess.invoke(gp, { message: null });
+    clearAllGameSetupSessions();
     const withoutCard = await noSess.invoke(`players_coinflip_2_4_${HARNESS_CREATOR}`, {
       message: null,
     });
