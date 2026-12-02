@@ -42,11 +42,7 @@ export interface FaucetModuleDeps {
   transfer: (
     creatorId: bigint,
     recipient: PublicKey,
-    parsed: {
-      amount: number;
-      isSol: boolean;
-      tokenMint: string;
-    },
+    parsed: Pick<ParsedAmount, "amount" | "isSol" | "tokenMint" | "decimals">,
     onPrepared: (signature: string) => void,
   ) => Promise<string>;
   getTransactionOutcome: (signature: string) => Promise<"confirmed" | "failed" | "unknown">;
@@ -528,6 +524,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
             amount: claimAmount,
             isSol: faucet.is_sol === 1,
             tokenMint: faucet.token_mint,
+            decimals: faucet.decimals,
           },
           (prepared) => deps.database.recordClaimSignature(faucetId, claimantId, prepared, now()),
         );

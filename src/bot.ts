@@ -124,7 +124,10 @@ import {
   type UnwrapFlowResult,
   type WrapFlowResult,
 } from "./bot/flows/sol-conversion";
-import { confirmedWalletTransactionAlert } from "./bot/flows/confirmed-wallet-transaction";
+import {
+  confirmedWalletTransactionAlert,
+  deliverConfirmedWalletTransaction,
+} from "./bot/flows/confirmed-wallet-transaction";
 import { onBalance, type BalanceDeps } from "./handlers/wallet";
 import { inferMaxPlayers } from "./utils/arg-parsing";
 import type {
@@ -3242,48 +3245,60 @@ const validateAndProcessTransaction = async (
   // Process transaction with loading state. The reply patch makes it answer the command.
   const processingMsg = await ctx.reply(`⏳ ${description}…`);
 
+  let result: Awaited<ReturnType<typeof transactionFn>>;
   try {
-    const txResult = await transactionFn(playerData);
-    const { signature, message: overrideMessage } =
-      typeof txResult === "string" ? { signature: txResult, message: undefined } : txResult;
-    const txString = signature.trim();
-
-    const baseMessage = `✅ ${description} sent`;
-    let successMessage = overrideMessage ?? baseMessage;
-
-    let disablePreview = false;
-    // Add a Solscan link if requested. An empty signature gives no link.
-    if (showSolscanLink) {
-      const { message: linkMessage, solscanUrl } = buildTransactionLinkMessage({
-        signature: txString,
-        networkOverride: process.env["RPC_URL"],
-        linkText: "🔗 View transaction",
-        format: "html",
-      });
-
-      // The link and its URL are always given together.
-      if (linkMessage) {
-        console.log(`🔗 Generated Solscan URL: ${solscanUrl}`);
-        successMessage += `\n\n${linkMessage}`;
-        disablePreview = true;
-      }
-    }
-
-    await ctx.api.editMessageText(ctx.chat!.id, processingMsg.message_id, successMessage, {
-      parse_mode: "HTML",
-      link_preview_options: { is_disabled: disablePreview },
-    });
-
-    if (onSuccess) {
-      try {
-        await onSuccess(txString);
-      } catch (error) {
-        console.warn("Post-transaction action failed:", error);
-      }
-    }
-  } catch (error: any) {
+    result = await transactionFn(playerData);
+  } catch (error) {
     await handleTransactionError(ctx, error, processingMsg.message_id, wallet);
     throw error;
+  }
+
+  const { signature, message: overrideMessage } =
+    typeof result === "string" ? { signature: result, message: undefined } : result;
+  const txString = signature.trim();
+  const delivered = await deliverConfirmedWalletTransaction(
+    txString,
+    () => {},
+    async () => {
+      const baseMessage = `✅ ${description} sent`;
+      let successMessage = overrideMessage ?? baseMessage;
+      let disablePreview = false;
+      if (showSolscanLink) {
+        const { message: linkMessage, solscanUrl } = buildTransactionLinkMessage({
+          signature: txString,
+          networkOverride: process.env["RPC_URL"],
+          linkText: "🔗 View transaction",
+          format: "html",
+        });
+
+        // The link and its URL are always given together.
+        if (linkMessage) {
+          console.log(`🔗 Generated Solscan URL: ${solscanUrl}`);
+          successMessage += `\n\n${linkMessage}`;
+          disablePreview = true;
+        }
+      }
+
+      const chatId = ctx.chat?.id;
+      if (chatId === undefined) throw new Error("Missing chat for confirmation delivery");
+      await ctx.api.editMessageText(chatId, processingMsg.message_id, successMessage, {
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: disablePreview },
+      });
+    },
+  );
+  if (!delivered) {
+    try {
+      await ctx.reply(confirmedWalletTransactionAlert(txString));
+    } catch (error) {
+      console.error("Could not reply with confirmed transaction signature:", txString, error);
+    }
+  }
+
+  try {
+    await onSuccess?.(txString);
+  } catch (error) {
+    console.warn("Post-transaction action failed:", error);
   }
 };
 
@@ -3683,7 +3698,9 @@ const faucetModule = createFaucetModule({
   transfer: (creatorId, recipient, parsed, onPrepared) =>
     parsed.isSol
       ? wallet.transferSol(creatorId, recipient, parsed.amount, onPrepared)
-      : wallet.transferToken(creatorId, recipient, parsed.amount, parsed.tokenMint, onPrepared),
+      : wallet.transferToken(creatorId, recipient, parsed.amount, parsed.tokenMint, onPrepared, {
+          expectedDecimals: parsed.decimals,
+        }),
   getTransactionOutcome: (signature) => wallet.getTransactionOutcome(signature),
   isTransactionOutcomeUnknown: (error) => error instanceof TransactionOutcomeUnknownError,
   formatAmountError: (result) =>
@@ -3814,6 +3831,8 @@ registerCaseInsensitiveCommand(
             toAddress,
             parsedAmount.amount,
             parsedAmount.tokenMint,
+            undefined,
+            { expectedDecimals: parsedAmount.decimals },
           );
         }
       },
@@ -3974,6 +3993,8 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
             recipientPubKey,
             parsedAmount.amount,
             parsedAmount.tokenMint,
+            undefined,
+            { expectedDecimals: parsedAmount.decimals },
           );
         }
       },

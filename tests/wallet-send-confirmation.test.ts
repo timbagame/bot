@@ -7,6 +7,14 @@ import {
 import { INPUT_TIMEOUT_MS } from "../src/utils/constants";
 import { fake } from "./helpers/fakes";
 
+test("an inline send callback with no delivered card cannot authorize a transfer", () => {
+  const ctx = fake<Context>({
+    from: { id: 240_003 },
+    callbackQuery: { data: "confirm_send_test" },
+  });
+  expect(takeWalletSendApproval(ctx, "test")).toEqual({ status: "expired" });
+});
+
 test("a send approval that expires during consumption cannot authorize the transfer", () => {
   const chatId = 240_001;
   const messageId = 240_002;

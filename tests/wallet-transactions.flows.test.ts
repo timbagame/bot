@@ -1033,6 +1033,11 @@ describe("send confirmation edge cases", () => {
     ["no recipient", { token: "SOL", amount: "0.1", address: "" }, "Invalid recipient address"],
     ["no token", { token: "", amount: "1" }, "Token not specified in transaction"],
     [
+      "no reviewed raw amount",
+      { token: TOKEN_MINT, amount: "1" },
+      "The token transfer amount was not reviewed.",
+    ],
+    [
       "a token missing from the wallet",
       { token: "NOPE", amount: "1" },
       "Token NOPE not found in wallet",

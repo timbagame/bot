@@ -136,7 +136,12 @@ describe("/faucet in the bot", () => {
       TOKEN_MINT,
       { createIfMissing: false, throwOnError: true },
     ]);
-    expect((transferToken.mock.calls[0] as any[]).slice(2, 4)).toEqual([50_000, TOKEN_MINT]);
+    expect(transferToken.mock.calls[0]?.slice(2)).toEqual([
+      50_000,
+      TOKEN_MINT,
+      expect.any(Function),
+      { expectedDecimals: 5 },
+    ]);
   });
 
   test("invalid amounts show the faucet usage", async () => {

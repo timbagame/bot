@@ -302,24 +302,29 @@ test.each(["send", "wrap", "unwrap"] as const)(
   },
 );
 
-test("Send Cancel revokes the approval when Telegram cannot edit the review card", async () => {
-  const sent: unknown[][] = [];
-  stub(wallet, "transferSol", async (...args: unknown[]) => {
-    sent.push(args);
-    return "send-fixture";
-  });
-  const approval = await openNativeSend("25%");
-  const cancel = button(/Cancel/);
-  overrideApiMethod("editMessageText", () => ({
-    ok: false,
-    error_code: 400,
-    description: "Bad Request: message can't be edited",
-  }));
-  await tap(cancel);
-  await tap(approval);
-  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
-  expect(sent).toEqual([]);
-});
+test.each([false, true])(
+  "Send Cancel revokes when the review card cannot be edited (reply also fails: %s)",
+  async (failReply) => {
+    const sent: unknown[][] = [];
+    stub(wallet, "transferSol", async (...args: unknown[]) => {
+      sent.push(args);
+      return "send-fixture";
+    });
+    const approval = await openNativeSend("25%");
+    const cancel = button(/Cancel/);
+    const refused = () => ({
+      ok: false,
+      error_code: 400,
+      description: "Bad Request: message can't be edited",
+    });
+    overrideApiMethod("editMessageText", refused);
+    if (failReply) overrideApiMethod("sendMessage", refused);
+    await tap(cancel);
+    await tap(approval);
+    expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+    expect(sent).toEqual([]);
+  },
+);
 
 test("only the delivered fallback send card can authorize the transfer", async () => {
   const sent: number[] = [];

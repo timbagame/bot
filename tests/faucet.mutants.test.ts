@@ -416,7 +416,7 @@ describe("faucet claims", () => {
       },
     });
     expect(h.transfers).toEqual([
-      { creatorId: 10n, parsed: { amount: 100, isSol: false, tokenMint: "mint" } },
+      { creatorId: 10n, parsed: { amount: 100, isSol: false, tokenMint: "mint", decimals: 2 } },
     ]);
     expect(h.callsTo("editMessageText")).toEqual([
       {
@@ -477,6 +477,7 @@ describe("faucet claims", () => {
           amount: 100_000_000,
           isSol: true,
           tokenMint: "So11111111111111111111111111111111111111112",
+          decimals: 9,
         },
       },
     ]);

@@ -17,7 +17,7 @@ const mintFromSeed = (seed: number) => {
 };
 
 /** A plain mint account with no Token-2022 extensions. */
-const mintAccount = (owner: PublicKey, decimals = 6) => ({
+const mintAccount = (owner: PublicKey, decimals = 6, isInitialized = true) => ({
   owner,
   lamports: 1,
   executable: false,
@@ -26,7 +26,7 @@ const mintAccount = (owner: PublicKey, decimals = 6) => ({
       mintAuthority: null,
       supply: 0n,
       decimals,
-      isInitialized: true,
+      isInitialized,
       freezeAuthority: null,
     }),
   ),
@@ -77,6 +77,41 @@ describe("getTokenTransferSafety", () => {
 
     expect(await wallet.getTokenTransferSafety(mint.toBase58())).toEqual({ warnings: [] });
     expect(reads).toEqual([[mint], [mint, "confirmed"]]);
+  });
+});
+
+describe("reviewTokenTransfer", () => {
+  test.each([TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID])(
+    "reads decimals from the confirmed mint owned by %s",
+    async (owner) => {
+      const mint = mintFromSeed(8);
+      const reads: unknown[][] = [];
+      const wallet = walletWith({
+        getAccountInfo: async (...args: unknown[]) => {
+          reads.push(args);
+          return mintAccount(owner, 22);
+        },
+      });
+      expect(await wallet.reviewTokenTransfer(mint.toBase58())).toEqual({
+        decimals: 22,
+        warnings: [],
+      });
+      expect(reads).toEqual([[mint, "confirmed"]]);
+    },
+  );
+
+  test("does not review a missing or uninitialized mint", async () => {
+    const mint = mintFromSeed(9).toBase58();
+    const missing = walletWith({ getAccountInfo: async () => null });
+    await expect(missing.reviewTokenTransfer(mint)).rejects.toThrow(
+      `Token mint ${mint} was not found`,
+    );
+    const uninitialized = walletWith({
+      getAccountInfo: async () => mintAccount(TOKEN_PROGRAM_ID, 6, false),
+    });
+    await expect(uninitialized.reviewTokenTransfer(mint)).rejects.toThrow(
+      "Invalid token mint account",
+    );
   });
 });
 

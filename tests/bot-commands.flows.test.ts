@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Bot } from "grammy";
-import { Keypair } from "#solana";
+import { Keypair, PublicKey } from "#solana";
 import {
   bot,
   botModule,
@@ -15,6 +15,7 @@ import {
   messageCalls,
   messageIdOf,
   messageText,
+  overrideApiMethod,
   resetCalls,
   restoreStubs,
   sendText,
@@ -211,6 +212,39 @@ describe("/withdraw", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  test.each([false, true])(
+    "a confirmed command withdrawal keeps its signature when Telegram cannot edit the result (reply also fails: %s)",
+    async (failReply) => {
+      const transfer = mock(async () => "command-confirmed-signature");
+      stub(wallet, "transferSol", transfer);
+      overrideApiMethod("editMessageText", ({ text, message_id, chat_id }) =>
+        typeof text === "string" && text.includes("Withdrawal of 2 SOL sent")
+          ? { ok: false, error_code: 400, description: "Bad Request: message can't be edited" }
+          : { message_id, chat: { id: chat_id }, date: 1, text },
+      );
+      if (failReply) {
+        overrideApiMethod("sendMessage", ({ text, chat_id }) =>
+          typeof text === "string" && text.startsWith("Transaction confirmed.")
+            ? { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }
+            : { message_id: 500_025, chat: { id: chat_id }, date: 1, text },
+        );
+      }
+      await withdraw(`${recipient} 2 SOL`);
+      expect(transfer).toHaveBeenCalledTimes(1);
+      expect(lastText()).toBe(
+        "Transaction confirmed. Do not retry.\nSignature: command-confirmed-signature",
+      );
+      expect(texts().some((text) => /didn.t go through|Try again/.test(text))).toBe(false);
+      if (failReply) {
+        expect(errorSpy.mock.calls).toContainEqual([
+          "Could not reply with confirmed transaction signature:",
+          "command-confirmed-signature",
+          expect.objectContaining({ error_code: 403 }),
+        ]);
+      }
+    },
+  );
+
   test("a full withdrawal on mainnet shows its own message and the link", async () => {
     stub(wallet, "withdrawAllSol", async () => ({
       signature: " all-sig ",
@@ -236,6 +270,7 @@ describe("/withdraw", () => {
         formattedAmount: "50 BONK",
         tokenMint: "BonkMint",
         tokenTicker: "BONK",
+        decimals: 5,
         tokenWasSpecified: true,
       },
     };
@@ -243,7 +278,16 @@ describe("/withdraw", () => {
     stub(wallet, "transferToken", transferToken);
 
     await withdraw(`${recipient} 50 BONK`);
-    expect((transferToken.mock.calls[0] as any[]).slice(2)).toEqual([5_000_000, "BonkMint"]);
+    expect(transferToken.mock.calls).toEqual([
+      [
+        BigInt(USER),
+        new PublicKey(recipient),
+        5_000_000,
+        "BonkMint",
+        undefined,
+        { expectedDecimals: 5 },
+      ],
+    ]);
 
     stub(wallet, "getTokenBalance", async () => 1);
     await withdraw(`${recipient} 50 BONK`);
