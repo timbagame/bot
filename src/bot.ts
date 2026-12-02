@@ -11,6 +11,7 @@ import {
 } from "./utils/user-mention";
 import "./utils/logging";
 import { Bot, Context, InlineKeyboard } from "grammy";
+import type { AbortSignal } from "abort-controller";
 import type { NextFunction } from "grammy";
 import type { InlineKeyboardButton, Update, User } from "grammy/types";
 import { run, sequentialize, type RunnerHandle, type RunOptions } from "@grammyjs/runner";
@@ -19,7 +20,7 @@ import {
   CompletedGameNotificationResponseSchema,
   CompletedGameNotificationSchema,
 } from "@timbagame/protocol/bot";
-import { autoRetry } from "@grammyjs/auto-retry";
+import { telegramRetry } from "./utils/telegram-retry";
 import { CommandGroup } from "@grammyjs/commands";
 import { TransactionOutcomeUnknownError, WalletManager } from "./utils/wallet";
 import { loadWalletMnemonic } from "./utils/secrets";
@@ -81,6 +82,8 @@ import {
   getInputSession,
   findInputSession,
   markInputSessionReplyOnly,
+  ownsInputSession,
+  type InputSessionLock,
   isInputSessionReplyOnly,
   clearInputSession,
   markInputSessionProcessing,
@@ -231,15 +234,7 @@ export const bot = new Bot(process.env.TELEGRAM_TOKEN!, {
 // RPC diagnostics through any Telegram API method that carries text/captions.
 bot.api.config.use(outboundErrorGuard);
 
-// Configure auto-retry for handling Telegram rate limits (429 errors)
-// This will automatically retry failed requests with exponential backoff
-bot.api.config.use(
-  autoRetry({
-    maxRetryAttempts: 3,
-    maxDelaySeconds: 60,
-    rethrowInternalServerErrors: false,
-  }),
-);
+bot.api.config.use(telegramRetry);
 
 // Global error boundary for unhandled middleware errors
 bot.catch((err) => {
@@ -3105,10 +3100,9 @@ const replyToMessage = async (
   ctx: Context,
   text: string,
   parseMode: "HTML" | "MarkdownV2" = "HTML",
+  signal?: AbortSignal,
 ): Promise<void> => {
-  await ctx.reply(text, {
-    parse_mode: parseMode,
-  });
+  await ctx.reply(text, { parse_mode: parseMode }, signal);
 };
 
 export const __test_getBuyAlertBotUsername = (
@@ -3170,7 +3164,7 @@ const chatDefaultsModule = createChatDefaultsModule({
   wrapCallbackHandler,
   getOracleMaxPlayers,
   isUserGroupAdmin,
-  replyToMessage,
+  replyToMessage: (ctx, text, signal) => replyToMessage(ctx, text, "HTML", signal),
   replyErrorToMessage,
   buyAlerts: buyAlertService,
   network: (chatId) => evmRuntime?.network(chatId),
@@ -5978,10 +5972,11 @@ registerCallbackPrefixHandler(
 const answerRefusedPromptReply = async (
   ctx: Context,
   error: unknown,
-  sessionKey: string,
+  lock: InputSessionLock,
 ): Promise<boolean> => {
+  if (!ownsInputSession(lock)) return true;
   if (!(error instanceof PromptInputError)) return false;
-  markInputSessionReplyOnly(sessionKey);
+  markInputSessionReplyOnly(lock.key);
   try {
     // A Telegram outage can also prevent delivery of the refusal itself.
     await withTelegramDeadline(2_000, (signal) => replyErrorToMessage(ctx, error.message, signal));
@@ -6050,12 +6045,15 @@ bot.on("message:text", async (ctx, next) => {
     } else if (inputSession.type === "swap_custom_amount") {
       await handleSwapCustomAmountInput(ctx, inputSession, userMessage);
     } else if (inputSession.type === "chat_defaults") {
-      await chatDefaultsModule.handleSettingsInput(ctx, inputSession, userMessage);
+      await chatDefaultsModule.handleSettingsInput(ctx, inputSession, userMessage, {
+        key: sessionKey,
+        lockerId,
+      });
     }
 
     clearInputSession(sessionKey, lockerId);
   } catch (error) {
-    if (await answerRefusedPromptReply(ctx, error, sessionKey)) return;
+    if (await answerRefusedPromptReply(ctx, error, { key: sessionKey, lockerId })) return;
     // Clear session even on error to prevent stuck states
     clearInputSession(sessionKey, lockerId);
     console.error("Error handling user input:", error);
@@ -6141,7 +6139,8 @@ const handleMediaForChatDefaults = async (
   try {
     // Each handler is registered for its own media type, so the media is present.
     if (mediaType === "document") {
-      // Reject all documents - only accept direct photos, videos, and animations
+      // The prompt stays open for a direct reply. Mark it before awaiting Telegram.
+      markInputSessionReplyOnly(sessionKey);
       await replyEphemeralToSender(
         ctx,
         "❌ <b>Please send media directly</b>\n\n" +
@@ -6150,16 +6149,17 @@ const handleMediaForChatDefaults = async (
           "Reply to the prompt to try again.",
         { parse_mode: "HTML" },
       );
-      // The prompt stays open for a direct reply with media sent the right way.
-      markInputSessionReplyOnly(sessionKey);
       return;
     }
 
-    await chatDefaultsModule.handleSettingsInput(ctx, inputSession, "");
+    await chatDefaultsModule.handleSettingsInput(ctx, inputSession, "", {
+      key: sessionKey,
+      lockerId,
+    });
 
     clearInputSession(sessionKey, lockerId);
   } catch (error) {
-    if (await answerRefusedPromptReply(ctx, error, sessionKey)) return;
+    if (await answerRefusedPromptReply(ctx, error, { key: sessionKey, lockerId })) return;
     clearInputSession(sessionKey, lockerId);
     console.error("Error handling media input for chat defaults:", error);
     await replyEphemeralToSender(ctx, "❌ <b>Error processing media</b>\n\nPlease try again.", {

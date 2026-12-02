@@ -2,6 +2,20 @@ import { AbortController, type AbortSignal } from "abort-controller";
 import { test, expect } from "bun:test";
 import { patchReplyBehavior } from "../src/utils/reply-patch";
 
+import { GrammyError } from "grammy";
+
+const missingReply = (method: string) =>
+  new GrammyError(
+    "missing reply",
+    {
+      ok: false,
+      error_code: 400,
+      description: "Bad Request: message to be replied not found",
+    },
+    method,
+    {},
+  );
+
 function makeCtx(messageId?: number) {
   const calls: any[] = [];
   const ctx: any = {
@@ -27,8 +41,7 @@ test("patchReplyBehavior sets reply_to_message_id and retries on not found", asy
     if (opts && opts.reply_to_message_id) {
       // record the attempt that includes reply_to_message_id, then throw
       await orig(text, opts, signal);
-      const err: any = new Error("message to be replied not found");
-      err.description = "message to be replied not found";
+      const err = missingReply("sendMessage");
       throw err;
     }
     return await orig(text, opts, signal);
@@ -51,8 +64,7 @@ test("patchReplyBehavior also patches replyWithVideo similarly", async () => {
     if (opts && opts.reply_to_message_id) {
       // record the attempt with reply_to_message_id, then throw
       await orig(vid, opts, signal);
-      const err: any = new Error("message to be replied not found");
-      err.description = "message to be replied not found";
+      const err = missingReply("sendVideo");
       throw err;
     }
     return await orig(vid, opts, signal);
@@ -69,8 +81,7 @@ test("patchReplyBehavior also patches replyWithVideo similarly", async () => {
 
 test("retry removes reply_to_message_id before delegating", async () => {
   const attempts: any[] = [];
-  const err: any = new Error("message to be replied not found");
-  err.description = "message to be replied not found";
+  const err = missingReply("sendMessage");
   const ctx: any = {
     message: { message_id: 55 },
     reply: async (_text: string, opts?: any) => {

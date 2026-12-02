@@ -1,5 +1,5 @@
 import type { AbortSignal } from "abort-controller";
-import type { Context } from "grammy";
+import { GrammyError, type Context } from "grammy";
 
 type ReplyMethod = "reply" | "replyWithVideo";
 
@@ -21,9 +21,12 @@ const wrapReplyMethod = (
 
     try {
       return await original(payload, base, signal);
-    } catch (err: any) {
-      const desc: string = err?.description || err?.message || "";
-      if (desc.includes("message to be replied not found")) {
+    } catch (err) {
+      if (
+        err instanceof GrammyError &&
+        err.error_code === 400 &&
+        err.description.includes("message to be replied not found")
+      ) {
         const retry = { ...base };
         delete retry.reply_to_message_id;
         return await original(payload, retry, signal);

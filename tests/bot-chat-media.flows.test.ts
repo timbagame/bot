@@ -516,6 +516,377 @@ describe("typed replies to chat default prompts", () => {
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
   });
 
+  const otherAdminMenu = () => ({ chatId: CHAT, userId: ADMIN + 1, messageId: PROMPT });
+
+  test.each([
+    ["chat_defaults_clear_video_giveaway", PROMPT, ""],
+    ["chat_defaults_clear_video_giveaway", PROMPT + 1, ""],
+    ["chat_defaults_disable_video_giveaway", PROMPT + 1, "__DISABLED__"],
+    ["chat_defaults_cancel", PROMPT, "previous"],
+  ] as const)(
+    "a pending paste cannot undo %s on message %i",
+    async (action, messageId, expected) => {
+      const db = botModule.__test_getChatDatabase();
+      db.upsertChatGameSettings(CHAT, {
+        giveaway_video_id: "previous",
+        giveaway_media_type: "video",
+      });
+      prompt("video_giveaway");
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      overrideApiMethod("sendVideo", async () => {
+        started.resolve();
+        await finish.promise;
+        return videoPreview(PASTED_VIDEO_ID);
+      });
+      const pending = sendReply(PASTED_VIDEO_ID);
+      await started.promise;
+      try {
+        await press(action, { ...otherAdminMenu(), messageId });
+        expect(db.getChatGameSettings(CHAT)?.giveaway_video_id).toBe(expected);
+      } finally {
+        finish.resolve();
+        await pending;
+      }
+      expect(db.getChatGameSettings(CHAT)?.giveaway_video_id).toBe(expected);
+      expect(texts()).not.toContain(
+        "✅ Default giveaway video set. New games will use this video.",
+      );
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+    },
+  );
+
+  test("a late preview refusal leaves the replacement admin's prompt usable without a reply", async () => {
+    prompt("video_giveaway");
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    overrideApiMethod("sendVideo", async () => {
+      started.resolve();
+      await finish.promise;
+      return { ok: false, error_code: 400, description: INVALID_FILE_ID };
+    });
+    const pending = sendReply(PASTED_VIDEO_ID);
+    await started.promise;
+    try {
+      await press("chat_defaults_set_video_giveaway", otherAdminMenu());
+    } finally {
+      finish.resolve();
+      await pending;
+    }
+    expect(getInputSession(`${CHAT}_${PROMPT}`)?.initiatorId).toBe(String(ADMIN + 1));
+    expect(getInputSession(`${CHAT}_${PROMPT}`)?.["replyOnly"]).toBeUndefined();
+    expect(texts()).not.toContain(PREVIEW_FAILURE + RETRY_HINT);
+    await sendMedia(photo, { from: ADMIN + 1 });
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+      "large-photo",
+    );
+  });
+
+  test.each(["response lost", "server error"])(
+    "ambiguous delivery (%s) publishes one preview and preserves the setting",
+    async (failure) => {
+      prompt("video_giveaway");
+      const db = botModule.__test_getChatDatabase();
+      db.upsertChatGameSettings(CHAT, {
+        giveaway_video_id: "previous",
+        giveaway_media_type: "video",
+      });
+      let published = 0;
+      const cleanup = new AbortController();
+      useFakeApiTransport(
+        ["sendVideo"],
+        async () => {
+          if (++published === 1) {
+            if (failure === "response lost")
+              throw new Error("reply lost after Telegram accepted sendVideo");
+            return Response.json({
+              ok: false,
+              error_code: 502,
+              description: "Bad Gateway: message to be replied not found",
+            });
+          }
+          return Response.json({ ok: true, result: videoPreview(PASTED_VIDEO_ID) });
+        },
+        cleanup.signal,
+      );
+      try {
+        await sendReply(PASTED_VIDEO_ID);
+        expect(published).toBe(1);
+        expect(db.getChatGameSettings(CHAT)?.giveaway_video_id).toBe("previous");
+        expectRefusalOnlyToSender(PREVIEW_FAILURE + RETRY_HINT);
+        await sendMedia(video, { replyTo: PROMPT });
+        expect(db.getChatGameSettings(CHAT)?.giveaway_video_id).toBe("video-file");
+      } finally {
+        cleanup.abort();
+      }
+    },
+    8_000,
+  );
+
+  test("a missing reply target retries the same quiet preview without the reply target", async () => {
+    prompt("video_giveaway");
+    const requests: Record<string, unknown>[] = [];
+    const cleanup = new AbortController();
+    useFakeApiTransport(
+      ["sendVideo"],
+      async (_url, { body }) => {
+        requests.push(JSON.parse(body));
+        if (requests.length === 1)
+          return Response.json({
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: message to be replied not found",
+          });
+        return Response.json({ ok: true, result: videoPreview(PASTED_VIDEO_ID) });
+      },
+      cleanup.signal,
+    );
+    await sendReply(PASTED_VIDEO_ID);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.["reply_to_message_id"]).toBe(updateId);
+    expect(requests[1]?.["reply_to_message_id"]).toBeUndefined();
+    for (const request of requests)
+      expect(request).toMatchObject({
+        caption: "Video preview for this setting.",
+        disable_notification: true,
+        video: PASTED_VIDEO_ID,
+      });
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+      PASTED_VIDEO_ID,
+    );
+  });
+
+  test.each(["confirmation", "menu"])(
+    "a stalled success %s releases the sender's queue",
+    async (stage) => {
+      prompt("video_giveaway");
+      overrideApiMethod("sendVideo", () => videoPreview(PASTED_VIDEO_ID));
+      const cleanup = new AbortController();
+      const started = Promise.withResolvers<void>();
+      let sends = 0;
+      let aborted = false;
+      useFakeApiTransport(
+        ["sendMessage"],
+        async (_url, { signal }) => {
+          if (++sends === (stage === "confirmation" ? 1 : 2)) {
+            started.resolve();
+            await new Promise<never>((_, reject) =>
+              signal.addEventListener(
+                "abort",
+                () => {
+                  aborted = true;
+                  reject(new Error("stalled success response"));
+                },
+                { once: true },
+              ),
+            );
+          }
+          return Response.json({ ok: true, result: { message_id: 212, chat: { id: CHAT } } });
+        },
+        cleanup.signal,
+      );
+      const guard = setTimeout(() => cleanup.abort(), 3500);
+      try {
+        const pending = sendReply(PASTED_VIDEO_ID);
+        await started.promise;
+        await Promise.all([pending, sendText("/help", { chatId: CHAT, userId: ADMIN })]);
+        expect(cleanup.signal.aborted).toBe(false);
+        expect(aborted).toBe(true);
+        expect(warnSpy).toHaveBeenCalledWith(
+          "Could not send media setting confirmation to Telegram:",
+          expect.any(HttpError),
+        );
+        expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+        expect(
+          botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id,
+        ).toBe(PASTED_VIDEO_ID);
+        expect(texts().some((text) => text.includes("Error processing input"))).toBe(false);
+      } finally {
+        clearTimeout(guard);
+        cleanup.abort();
+      }
+    },
+    6_000,
+  );
+
+  test("a replacement during the membership check cancels an attachment", async () => {
+    prompt("video_giveaway");
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    overrideApiMethod("getChatMember", async ({ user_id }) => {
+      if (user_id === ADMIN) {
+        started.resolve();
+        await finish.promise;
+      }
+      return { status: "administrator", user: { id: user_id } };
+    });
+    const pending = sendMedia(photo, { replyTo: PROMPT });
+    await started.promise;
+    try {
+      await press("chat_defaults_set_video_giveaway", otherAdminMenu());
+    } finally {
+      finish.resolve();
+      await pending;
+    }
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toBeNull();
+    expect(getInputSession(`${CHAT}_${PROMPT}`)?.initiatorId).toBe(String(ADMIN + 1));
+  });
+
+  test("a document refusal in flight leaves a replacement prompt open to media", async () => {
+    prompt("video_giveaway");
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    overrideApiMethod("sendMessage", async ({ text }) => {
+      if (text.includes("Please send media directly")) {
+        started.resolve();
+        await finish.promise;
+      }
+      return { message_id: 501, chat: { id: CHAT } };
+    });
+    const pending = sendMedia(documentMessage, { replyTo: PROMPT });
+    await started.promise;
+    try {
+      await press("chat_defaults_set_video_giveaway", otherAdminMenu());
+    } finally {
+      finish.resolve();
+      await pending;
+    }
+    await sendMedia(gif, { from: ADMIN + 1 });
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+      "gif-file",
+    );
+  });
+
+  test("only a pending write to the same setting in this chat is superseded", async () => {
+    const key = (chat: number, id: number) => `${chat}_${id}`;
+    for (const [chatId, id, setting, busy] of [
+      [CHAT, PROMPT + 1, "video_giveaway", true],
+      [CHAT, PROMPT + 2, "video_coinflip", true],
+      [CHAT - 1, PROMPT + 3, "video_giveaway", true],
+      [CHAT, PROMPT + 4, "video_giveaway", false],
+    ] as const) {
+      setInputSession(key(chatId, id), { type: "chat_defaults", chatId, messageId: id, setting });
+      if (busy) markInputSessionProcessing(key(chatId, id), "other");
+    }
+    prompt("video_giveaway");
+    await sendMedia(video, { replyTo: PROMPT });
+    expect(getInputSession(key(CHAT, PROMPT + 1))).toBeUndefined();
+    expect(getInputSession(key(CHAT, PROMPT + 2))?.processingBy).toBe("other");
+    expect(getInputSession(key(CHAT - 1, PROMPT + 3))?.processingBy).toBe("other");
+    expect(getInputSession(key(CHAT, PROMPT + 4))?.["setting"]).toBe("video_giveaway");
+    expect(lastMessage()?.payload.reply_markup.inline_keyboard.length).toBeGreaterThan(0);
+  });
+
+  test("a replacement prompt while confirmation is in flight suppresses the old menu", async () => {
+    prompt("video_giveaway");
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    overrideApiMethod("sendMessage", async ({ text }) => {
+      if (text.includes("giveaway video set")) {
+        started.resolve();
+        await finish.promise;
+      }
+      return { message_id: 502, chat: { id: CHAT } };
+    });
+    const pending = sendMedia(video, { replyTo: PROMPT });
+    await started.promise;
+    try {
+      await press("chat_defaults_set_video_giveaway", otherAdminMenu());
+    } finally {
+      finish.resolve();
+      await pending;
+    }
+    expect(callsTo("sendMessage")).toHaveLength(1);
+    expect(getInputSession(`${CHAT}_${PROMPT}`)?.initiatorId).toBe(String(ADMIN + 1));
+  });
+
+  test("a cancelled token lookup cannot save its result", async () => {
+    prompt("token");
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const manager = botModule.__test_getTokenManager();
+    let saves = 0;
+    stub(manager, "setChatDefaultToken", () => {
+      saves++;
+    });
+    stub(manager, "getKnownTokenByTicker", () => null);
+    stub(manager, "resolveSwapToken", async () => {
+      started.resolve();
+      await finish.promise;
+      return { token_mint: WSOL, token_ticker: "SOL", decimals: 9, added_at: 1 };
+    });
+    const pending = sendReply("SOL");
+    await started.promise;
+    try {
+      await press("chat_defaults_cancel", otherAdminMenu());
+    } finally {
+      finish.resolve();
+      await pending;
+    }
+    expect(saves).toBe(0);
+  });
+
+  test("ordinary membership requests can retry a lost response before the preview", async () => {
+    prompt("video_giveaway");
+    const cleanup = new AbortController();
+    let attempts = 0;
+    useFakeApiTransport(
+      ["getChatMember"],
+      async () => {
+        if (++attempts === 1) throw new Error("lost membership response");
+        return Response.json({
+          ok: true,
+          result: { status: "administrator", user: { id: ADMIN } },
+        });
+      },
+      cleanup.signal,
+    );
+    overrideApiMethod("sendVideo", () => videoPreview(PASTED_VIDEO_ID));
+    try {
+      await sendReply(PASTED_VIDEO_ID);
+      expect(attempts).toBe(2);
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+        PASTED_VIDEO_ID,
+      );
+      expect(callsTo("sendMessage")[0]?.payload).toMatchObject({
+        parse_mode: "HTML",
+        text: "✅ Default giveaway video set. New games will use this video.",
+      });
+    } finally {
+      cleanup.abort();
+    }
+  }, 8_000);
+
+  test("a long rate limit is cancelled within the preview deadline", async () => {
+    prompt("video_giveaway");
+    const cleanup = new AbortController();
+    let attempts = 0;
+    useFakeApiTransport(
+      ["sendVideo"],
+      async () => {
+        attempts++;
+        return Response.json({
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests",
+          parameters: { retry_after: 30 },
+        });
+      },
+      cleanup.signal,
+    );
+    const guard = setTimeout(() => cleanup.abort(), 6500);
+    try {
+      await sendReply(PASTED_VIDEO_ID);
+      expect(cleanup.signal.aborted).toBe(false);
+      expect(attempts).toBe(1);
+      expectRefusalOnlyToSender(PREVIEW_FAILURE + RETRY_HINT);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)?.processing).toBeUndefined();
+    } finally {
+      clearTimeout(guard);
+      cleanup.abort();
+    }
+  }, 9_000);
+
   test("persistent Telegram transport errors release the lock and the same user's queue", async () => {
     const chatDb = botModule.__test_getChatDatabase();
     chatDb.upsertChatGameSettings(CHAT, {
@@ -549,7 +920,7 @@ describe("typed replies to chat default prompts", () => {
       await following;
 
       expect(cleanup.signal.aborted).toBe(false);
-      expect(attempts).toEqual(["sendVideo", "sendVideo"]);
+      expect(attempts).toEqual(["sendVideo"]);
       expect(chatDb.getChatGameSettings(CHAT)).toMatchObject({
         giveaway_video_id: "gif-file",
         giveaway_media_type: "animation",
@@ -561,14 +932,20 @@ describe("typed replies to chat default prompts", () => {
     }
   }, 10_000);
 
-  test("a real Telegram retry can recover and save the previewed video", async () => {
+  test("a definite Telegram rate limit can recover and save the previewed video", async () => {
     promptFor({ setting: "video_giveaway" });
     const cleanup = new AbortController();
     let attempts = 0;
     useFakeApiTransport(
       ["sendVideo"],
       async (_url, { body }) => {
-        if (++attempts === 1) throw new Error("simulated connection reset");
+        if (++attempts === 1)
+          return Response.json({
+            ok: false,
+            error_code: 429,
+            description: "Too Many Requests",
+            parameters: { retry_after: 0 },
+          });
         return Response.json({ ok: true, result: videoPreview(JSON.parse(body).video) });
       },
       cleanup.signal,
