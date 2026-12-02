@@ -3,6 +3,7 @@ import { Keypair } from "#solana";
 import {
   bot,
   botModule,
+  callsTo,
   answers,
   buttons,
   failApiMethod,
@@ -254,6 +255,12 @@ describe("send flow", () => {
     },
   );
 
+  test("the address prompt keeps the percent label when a quick amount has surrounding spaces", async () => {
+    await press("send_amount_SOL_ 50% ", { userId: USER });
+    expect(lastText()?.split("\n")[0]).toBe("📤 <b>Send 50% (~2.49998 SOL)</b>");
+    expect(transfers).toEqual([]);
+  });
+
   test("a stale token button shows a zero balance rather than the native SOL balance", async () => {
     await press("send_select_GONE", { userId: USER });
     expect(lastText()).toContain("<b>Balance:</b> 0 GONE");
@@ -313,6 +320,8 @@ describe("send flow", () => {
     await press("send_amount_SOL_MAX", { userId: USER });
     await replyToPrompt(recipient);
     await press(confirmButton("confirm_send_"), { userId: USER });
+    expect(lastText()).toContain("💰 Not enough SOL for fees");
+    expect(transfers).toEqual([]);
     expect(answers()).toContain("❌ Send failed");
   });
 
@@ -646,6 +655,17 @@ describe("wrap and unwrap flows", () => {
     expect(transfers).toEqual([]);
   });
 
+  test("wrap amount selection handles whitespace without opening an invalid prompt", async () => {
+    await press("wrap_amount_  ", { userId: USER });
+    expect(answers()).toEqual(["❌ Amount cannot be empty"]);
+    expect(messageCalls()).toEqual([]);
+
+    await press("wrap_amount_ 25% ", { userId: USER });
+    expect(lastText()).toContain("<b>Selection:</b> 25% of available SOL");
+    expect(confirmButton("confirm_wrap_")).toBe("confirm_wrap_1249990000");
+    expect(transfers).toEqual([]);
+  });
+
   test("quick wrap amounts ask for confirmation and then wrap", async () => {
     await press("wrap_amount_50%", { userId: USER });
     expect(lastText()).toContain("Wrap Confirmation");
@@ -952,14 +972,26 @@ describe("send confirmation edge cases", () => {
   });
 
   test.each([
-    ["no recipient", { token: "SOL", amount: "0.1", address: "" }],
-    ["no token", { token: "", amount: "1" }],
-    ["a token missing from the wallet", { token: "NOPE", amount: "1" }],
-  ])("fails a send with %s without moving funds", async (_label, fields) => {
-    await press(pending(fields), { userId: USER });
-
-    expect(answers().at(-1)).toBe("❌ Send failed");
-    expect(transfers.filter((entry) => entry.kind !== "confirm")).toEqual([]);
+    ["no recipient", { token: "SOL", amount: "0.1", address: "" }, "Invalid recipient address"],
+    ["no token", { token: "", amount: "1" }, "Token not specified in transaction"],
+    [
+      "a token missing from the wallet",
+      { token: "NOPE", amount: "1" },
+      "Token NOPE not found in wallet",
+    ],
+  ])("fails a send with %s without moving funds", async (_label, fields, reason) => {
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(pending(fields), { userId: USER });
+      expect(answers().at(-1)).toBe("❌ Send failed");
+      expect(transfers).toEqual([]);
+      expect(errors.mock.calls).toContainEqual([
+        "Transaction failed:",
+        expect.objectContaining({ message: reason }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test("fails a MAX token send when the balance is empty", async () => {
@@ -1038,13 +1070,16 @@ describe("wallet transaction callbacks without a Telegram identity", () => {
     });
 
     const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
       await press(data, { userId: 0, chatId: 5, chatType: "private" });
       expect(answers()).toEqual(["❌ Unable to resolve Telegram identity"]);
       expect(texts()).toEqual([MISSING_TELEGRAM_ID_MESSAGE]);
       expect(wraps).toEqual([]);
       expect(warnings.mock.calls).toContainEqual([`Missing Telegram ID for ${operation}`]);
+      expect(errors).not.toHaveBeenCalled();
     } finally {
+      errors.mockRestore();
       warnings.mockRestore();
     }
   });
@@ -1090,8 +1125,16 @@ describe("custom wrap input edge cases", () => {
       throw new Error("rpc down");
     });
 
-    await replyToPrompt("0.25");
-
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await replyToPrompt("0.25");
+      expect(warnings.mock.calls).toContainEqual([
+        "Failed to load wallet balances for wrap confirmation:",
+        expect.any(Error),
+      ]);
+    } finally {
+      warnings.mockRestore();
+    }
     expect(lastText()).toContain(
       "<b>Amount:</b> 0.25 SOL → WSOL\n<b>Available SOL:</b> 0\n<b>Current WSOL:</b> 0",
     );
@@ -1148,6 +1191,37 @@ describe("input handlers guard their sessions", () => {
       ),
     ).rejects.toThrow("Token GONE not found in wallet");
   });
+
+  test.each([
+    ["max", "MAX SOL", false],
+    ["0.125", "0.125 SOL", true],
+  ] as const)(
+    "a legacy %s send confirmation edits the message saved in the prompt",
+    async (amount, amountLabel, hasSavedChatId) => {
+      const storedChatId = USER;
+      await botModule.__test_handleAddressInput(
+        ctxFor(USER),
+        {
+          initiatorId: "",
+          token: "SOL",
+          amount,
+          chatId: hasSavedChatId ? storedChatId : undefined,
+          messageId: 42,
+        },
+        recipient,
+      );
+      const edits = callsTo("editMessageCaption");
+      expect(edits).toHaveLength(1);
+      expect(edits[0]?.payload).toMatchObject({
+        chat_id: storedChatId,
+        message_id: 42,
+        parse_mode: "HTML",
+      });
+      expect(lastText()).toContain(`<b>Amount:</b> ${amountLabel}`);
+      expect(callsTo("sendMessage")).toEqual([]);
+      expect(transfers).toEqual([]);
+    },
+  );
 
   test("the confirmation targets the current chat when the session has no chat id", async () => {
     const sent: Array<{ chatId: unknown; text: string }> = [];

@@ -1163,9 +1163,7 @@ export const createWalletTransactionsModule = (
               withdrawAllResult = await wallet.withdrawAllSol(telegramId, toPublicKey);
 
               if (withdrawAllResult.totalLamportsSent <= 0) {
-                throw new Error(
-                  "Unable to withdraw SOL. Ensure you have enough balance to cover fees.",
-                );
+                throw new Error("Insufficient SOL balance to withdraw after fees");
               }
 
               txSignature = withdrawAllResult.signature;
