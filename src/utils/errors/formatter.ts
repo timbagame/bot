@@ -113,6 +113,10 @@ const NOT_ENOUGH_TOKENS_TEXT =
 
 const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: ErrorHandler }> = [
   {
+    matcher: (ctx) => ctx.lowerMessage === "wsol balance changed since confirmation.",
+    handler: () => "⚠️ WSOL balance changed\nOpen Unwrap again to review the new balance.",
+  },
+  {
     matcher: (ctx) => ctx.lowerMessage.includes("swaps under"),
     handler: () => `⚠️ Amount too small\n` + `Increase the swap amount and try again.`,
   },
@@ -132,7 +136,10 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
     handler: () => NOT_ENOUGH_TOKENS_TEXT,
   },
   {
-    matcher: (ctx) => ctx.lowerMessage.includes("insufficient"),
+    matcher: (ctx) =>
+      ctx.lowerMessage.includes("insufficient") ||
+      ctx.lowerMessage.startsWith("not enough sol to cover the transaction fee.") ||
+      ctx.lowerMessage === "no sol available to withdraw.",
     handler: (ctx) => {
       const minimum = ctx.minimumSolForFees ?? "enough";
       return (

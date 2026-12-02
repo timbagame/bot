@@ -1896,10 +1896,12 @@ export class WalletManager {
     owner,
     payer,
     amountLamports,
+    expectedFullBalanceLamports,
   }: {
     owner: PublicKey;
     payer: Keypair;
     amountLamports?: number;
+    expectedFullBalanceLamports?: number;
   }): Promise<{
     instructions: TransactionInstruction[];
     unwrapLamports: number;
@@ -1924,6 +1926,13 @@ export class WalletManager {
     }
     if (!Number.isSafeInteger(availableLamports)) {
       throw new Error("WSOL balance is too large to unwrap in a single transaction.");
+    }
+
+    if (
+      expectedFullBalanceLamports !== undefined &&
+      expectedFullBalanceLamports !== availableLamports
+    ) {
+      throw new Error("WSOL balance changed since confirmation.");
     }
 
     const unwrapLamports = amountLamports !== undefined ? amountLamports : availableLamports;
@@ -2030,12 +2039,14 @@ export class WalletManager {
     owner,
     payer,
     amountLamports,
+    expectedFullBalanceLamports,
     adminTopUpLamports = 0,
     operatorKeypair,
   }: {
     owner: PublicKey;
     payer: Keypair;
     amountLamports?: number;
+    expectedFullBalanceLamports?: number;
     adminTopUpLamports?: number | bigint;
     operatorKeypair?: Keypair;
   }): Promise<{
@@ -2067,7 +2078,12 @@ export class WalletManager {
       remainingLamports,
       payerRentLamports,
       releasedRentLamports = 0,
-    } = await this.buildUnwrapWsolPlan({ owner, payer: transactionPayer, amountLamports });
+    } = await this.buildUnwrapWsolPlan({
+      owner,
+      payer: transactionPayer,
+      amountLamports,
+      expectedFullBalanceLamports,
+    });
 
     const instructions: TransactionInstruction[] = [...unwrapInstructions];
     const signers: Keypair[] = isSponsored ? [transactionPayer, payer] : [payer];
@@ -3475,6 +3491,7 @@ export class WalletManager {
   public async getUnwrapFeeShortfall(
     userKeypair: Keypair,
     amountLamports?: number,
+    expectedFullBalanceLamports?: number,
   ): Promise<number> {
     // Telegram swap and direct-unwrap confirmations both enter here. Check
     // native SOL before the WSOL close; its future refund cannot pay the fee.
@@ -3486,6 +3503,7 @@ export class WalletManager {
       owner: userKeypair.publicKey,
       payer: userKeypair,
       amountLamports,
+      expectedFullBalanceLamports,
     });
     const userPaidFee = await this.estimateFee(userKeypair.publicKey, userPaidPlan.instructions, {
       allowFallback: false,
@@ -3499,15 +3517,21 @@ export class WalletManager {
   public async unwrapSol(
     telegramId: bigint,
     amountLamports?: number,
+    { expectedFullBalanceLamports }: { expectedFullBalanceLamports?: number } = {},
   ): Promise<{ signature: string; amountLamports: number }> {
     const userKeypair = await this.getKeyPair(telegramId);
-    const adminTopUpLamports = await this.getUnwrapFeeShortfall(userKeypair, amountLamports);
+    const adminTopUpLamports = await this.getUnwrapFeeShortfall(
+      userKeypair,
+      amountLamports,
+      expectedFullBalanceLamports,
+    );
     const operatorKeypair = adminTopUpLamports > 0 ? await this.getOperatorKeypair() : undefined;
 
     const result = await this.unwrapSolWithKeypair({
       owner: userKeypair.publicKey,
       payer: userKeypair,
       amountLamports,
+      expectedFullBalanceLamports,
       adminTopUpLamports,
       operatorKeypair,
     });

@@ -46,10 +46,13 @@ import {
   type WrapCallbackHandler,
 } from "../utils/callback-registry";
 import { RateLimitExceededError, SlidingWindowRateLimiter } from "../utils/rate-limiter";
+import { cancelWalletConversion } from "../bot/flows/wallet-conversion-confirmation";
+import type { MenuResponseResult } from "../utils/menu-response";
 
 export type WalletActionMenuResolution = {
   menuOptions: Omit<BuildWalletActionMenuForUserOptions, "ctx">;
   successAck?: string;
+  onShown?: (target: MenuResponseResult) => void;
 };
 
 export type WalletActionMenuHandlerConfig = {
@@ -555,6 +558,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     });
 
     bot.callbackQuery("wallet_settings", async (ctx) => {
+      cancelWalletConversion(ctx);
       await onWalletSettings(ctx as any, walletHandlerDeps);
     });
 
@@ -625,7 +629,8 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
             ...resolution.menuOptions,
           });
 
-          await respondWithMenu(ctx, menu);
+          const shown = await respondWithMenu(ctx, menu);
+          resolution.onShown?.(shown);
 
           if (resolution.successAck) {
             await safeAnswerCallbackQuery(ctx, resolution.successAck);

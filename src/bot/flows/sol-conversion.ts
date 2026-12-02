@@ -62,6 +62,7 @@ export type UnwrapFlowResult = {
 export type UnwrapFlowHandlers = {
   expectedAmountLamports?: number;
   unwrapLamports?: number;
+  expectedFullBalanceLamports?: number;
   onProcessing: (formattedAmount?: string) => Promise<void>;
   onNoBalance: () => Promise<void>;
   onSuccess: (details: {
@@ -112,6 +113,8 @@ export type PendingSendTransaction = {
   amount: string;
   address: string;
   amountDisplay?: string;
+  rawAmount?: number;
+  tokenDecimals?: number;
 };
 
 export type PendingSwapTransaction = {
@@ -195,7 +198,7 @@ export const createSolConversionUtilities = ({
       const formattedAmount = formatAmount(normalizedAmount);
       formattedAmountForError = formattedAmount;
 
-      await wallet.confirmTransaction(signature);
+      // Wallet conversion methods resolve only after their own confirmation.
       await clearWalletCache(telegramId);
 
       const { solscanUrl } = buildTransactionLinkMessage({
@@ -295,7 +298,12 @@ export const createSolConversionUtilities = ({
 
         return { status: "ok" } as const;
       },
-      perform: async () => wallet.unwrapSol(telegramId, targetLamports),
+      perform: async () =>
+        handlers.expectedFullBalanceLamports === undefined
+          ? wallet.unwrapSol(telegramId, targetLamports)
+          : wallet.unwrapSol(telegramId, undefined, {
+              expectedFullBalanceLamports: handlers.expectedFullBalanceLamports,
+            }),
       onProcessing: handlers.onProcessing,
       onSuccess: handlers.onSuccess,
       onEmpty: handlers.onNoBalance,

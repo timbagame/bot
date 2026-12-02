@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
+import { WSOL_MINT } from "../src/utils/constants";
 import {
   answers,
   botModule,
   buttons,
   callsTo,
+  lastMessage,
+  messageIdOf,
   messageText,
   overrideApiMethod,
   press,
@@ -73,6 +76,15 @@ describe("unwrap confirmation outer error handling", () => {
       return { signature: "sig", amountLamports: 1_000_000_000 };
     });
 
+    botModule.__test_setWalletCache(BigInt(USER), {
+      solBalance: 1_000_000_000,
+      tokenBalances: [{ mint: WSOL_MINT, ticker: "WSOL", balance: 1_000_000_000, decimals: 9 }],
+    });
+    await press("cmd_unwrap", { userId: USER });
+    const card = lastMessage();
+    const callback = buttons(card).find(({ text }) => text.includes("Unwrap All WSOL"))?.data;
+    if (!callback) throw new Error("No unwrap approval");
+
     // The progress menu fails to render (edit, then the send fallback), which makes
     // executeUnwrapFlow throw before the conversion starts. The outer catch then renders fine.
     let failuresLeft = 2;
@@ -86,7 +98,16 @@ describe("unwrap confirmation outer error handling", () => {
     overrideApiMethod("editMessageText", failWhileBudgetLasts);
     overrideApiMethod("sendMessage", failWhileBudgetLasts);
 
-    await press("unwrap_confirm", { userId: USER });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await press(callback, { userId: USER, messageId: messageIdOf(card) });
+      expect(errors.mock.calls).toContainEqual([
+        "Error in unwrap confirmation:",
+        expect.objectContaining({ error_code: 400 }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
 
     expect(unwraps).toEqual([]);
     expect(answers().at(-1)).toBe("❌ Unwrap failed");

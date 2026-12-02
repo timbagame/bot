@@ -126,6 +126,8 @@ export const formatSolFeeBufferHint = (
 export interface EvaluateTradeAmountParams {
   amount: string;
   assetTicker: string;
+  /** Supply the asset identity when a ticker can name either native SOL or a token. */
+  isNativeSol?: boolean;
   decimals: number;
   solBalance: number;
   tokenBalance?: TradeTokenBalanceSnapshot;
@@ -150,6 +152,7 @@ export interface EvaluateTradeAmountResult {
 export const evaluateTradeAmount = ({
   amount,
   assetTicker,
+  isNativeSol = assetTicker === "SOL",
   decimals,
   solBalance,
   tokenBalance,
@@ -166,7 +169,7 @@ export const evaluateTradeAmount = ({
   insufficientSolMaxBufferMessage,
 }: EvaluateTradeAmountParams): EvaluateTradeAmountResult => {
   const parsed = parseTradeAmountInput(amount);
-  const isSolAsset = assetTicker === "SOL";
+  const isSolAsset = isNativeSol;
 
   const getTokenSnapshot = (): TradeTokenBalanceSnapshot => {
     if (!tokenBalance || tokenBalance.balance <= 0) {

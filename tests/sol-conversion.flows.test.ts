@@ -77,7 +77,7 @@ describe("executeWrapFlow", () => {
     expect(events).toEqual([]);
   });
 
-  test("wraps, confirms, clears the cache and reports the explorer link", async () => {
+  test("reports a wallet-confirmed wrap and clears the cache without polling again", async () => {
     const previousRpc = process.env["RPC_URL"];
     process.env["RPC_URL"] = "devnet";
     try {
@@ -86,7 +86,6 @@ describe("executeWrapFlow", () => {
       expect(result).toEqual({ status: "success", signature: "wrap-signature" });
       expect(events).toEqual([
         ["processing", "0.5 SOL"],
-        ["confirm", "wrap-signature"],
         ["clearCache", 7n],
         [
           "success",
@@ -123,7 +122,7 @@ describe("executeWrapFlow", () => {
 
   test("rethrows wrap failures without an error handler", async () => {
     const { utilities, events } = createUtilities({
-      confirmTransaction: async () => {
+      wrapSol: async () => {
         throw new Error("not confirmed");
       },
     });
@@ -166,7 +165,7 @@ describe("an unknown outcome", () => {
 
   test("a wrap whose confirmation timed out reports unknown, not error", async () => {
     const { utilities, events } = createUtilities({
-      confirmTransaction: async () => {
+      wrapSol: async () => {
         throw slow();
       },
     });
@@ -202,6 +201,7 @@ describe("executeUnwrapFlow", () => {
     });
     expect(events[0]).toEqual(["processing", undefined]);
     expect(events).toContainEqual(["clearCache", 3n]);
+    expect(events.some(([kind]) => kind === "confirm")).toBe(false);
   });
 
   test("uses the expected amount for the processing message and partial unwraps", async () => {

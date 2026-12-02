@@ -111,19 +111,19 @@ export const createWalletSettingsKeyboard = (): InlineKeyboard => {
   );
 };
 
-export const createConfirmWrapKeyboard = (lamports: number): InlineKeyboard => {
+export const createConfirmWrapKeyboard = (callback: string): InlineKeyboard => {
   return new InlineKeyboard()
-    .text("✅ Confirm Wrap", `confirm_wrap_${String(lamports)}`)
+    .text("✅ Confirm Wrap", callback)
     .row()
     .text("❌ Cancel", "cmd_wrap")
     .row();
 };
 
-export const createConfirmUnwrapKeyboard = (hasBalance: boolean): InlineKeyboard => {
+export const createConfirmUnwrapKeyboard = (callback?: string): InlineKeyboard => {
   const keyboard = new InlineKeyboard();
 
-  if (hasBalance) {
-    keyboard.text("✅ Unwrap All WSOL", "unwrap_confirm").row();
+  if (callback) {
+    keyboard.text("✅ Unwrap All WSOL", callback).row();
   } else {
     keyboard.text("❌ No WSOL to unwrap", "noop").row();
   }
