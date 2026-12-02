@@ -878,6 +878,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
             .text("← Back", "chat_defaults_cancel"),
         });
       } else if (action === "buy_alerts") {
+        // The Back button on the custom minimum prompt returns here.
+        clearInputSession(`${ctx.chat.id}_${ctx.callbackQuery?.message?.message_id}`);
         await respondWithMenu(ctx, buildBuyAlertsMenu(ctx, deps));
       } else {
         await promptForSetting(ctx, deps, action);

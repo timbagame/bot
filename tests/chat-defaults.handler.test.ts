@@ -1455,6 +1455,26 @@ describe("chat defaults menus and inputs", () => {
     };
   };
 
+  test("Back closes the custom buy minimum prompt without changing the minimum", async () => {
+    const h = setup();
+    const prompt = "chat_defaults_set_buy_alerts_min_custom";
+    const ctx = h.ctxFor(prompt);
+    ctx.editMessageText = (text: string, options: unknown) =>
+      ctx.api.editMessageText(99, 11, text, options);
+    chatDb.upsertChatBuyAlerts(99, { min_sol_lamports: 500_000_000 });
+
+    await h.mockBot.dispatch(prompt, ctx);
+    expect(getInputSession("99_11")).toMatchObject({ target: "buy_alerts_min_custom" });
+    expect(h.lastCallbacks()).toEqual(["chat_defaults_buy_alerts"]);
+
+    await h.mockBot.dispatch("chat_defaults_buy_alerts", ctx);
+
+    expect(h.lastMenu().text).toContain("Min buy: 0.5 SOL");
+    expect(getInputSession("99_11")).toBeUndefined();
+    expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(500_000_000);
+    expect(h.refreshes()).toBe(0);
+  });
+
   test("game submenus summarise players, privacy and media", async () => {
     const h = setup();
     chatDb.upsertChatGameSettings(99, {
