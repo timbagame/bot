@@ -620,6 +620,10 @@ describe("typed replies to chat default prompts", () => {
       await sendReply("not-a-video");
       expect(cleanup.signal.aborted).toBe(false);
       expect(refusalAborted).toBe(true);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "Could not send prompt refusal to Telegram:",
+        expect.any(HttpError),
+      );
       expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ replyOnly: true });
 
       await sendMedia(gif, { replyTo: PROMPT });
