@@ -394,3 +394,22 @@ test("a reviewed token does not submit if its decimals no longer match the check
   expect(answers().at(-1)).toBe("❌ Send failed");
   expect(movements).toEqual([]);
 });
+
+test("a token send does not show a confirmation if its pinned amount exceeds the current balance", async () => {
+  seed([holding(MINT, "COIN", 2_500_000, 6)]);
+  await press(`send_amount_${MINT}_50%`, { userId });
+  expect(lastText()).toContain("1.25 COIN");
+  seed([holding(MINT, "COIN", 1_249_999, 6)]);
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await reply(RECIPIENT);
+    expect(lastText()).toContain("Error processing input");
+    expect(lastText()).not.toContain("Send Confirmation");
+    expect(errors.mock.calls).toContainEqual([
+      "Error handling user input:",
+      expect.objectContaining({ message: "Insufficient token balance for this transfer" }),
+    ]);
+  } finally {
+    errors.mockRestore();
+  }
+});
