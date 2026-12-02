@@ -27,6 +27,7 @@ import {
 import { buyAlertStartPayload } from "../src/services/buy-alerts/keyboard";
 import { WSOL_MINT } from "../src/utils/constants";
 import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
+import type { WalletManager } from "../src/utils/wallet";
 
 useBotHarness();
 
@@ -274,7 +275,9 @@ describe("/withdraw", () => {
         tokenWasSpecified: true,
       },
     };
-    const transferToken = mock(async () => "token-sig");
+    const transferToken = mock(
+      async (..._args: Parameters<WalletManager["transferToken"]>) => "token-sig",
+    );
     stub(wallet, "transferToken", transferToken);
 
     await withdraw(`${recipient} 50 BONK`);
