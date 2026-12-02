@@ -45,7 +45,6 @@ function normalizeKey(id: string): string {
 }
 
 function isValidMintAddress(value: string): boolean {
-  if (!value) return false;
   try {
     return new PublicKey(value).toBase58() === value;
   } catch {
@@ -141,13 +140,14 @@ export async function getPriceUSD(
   if (!key || !isValidMintAddress(key)) return 0;
 
   const liveEntry = priceCache.get(key);
-  if (liveEntry?.value !== undefined) {
-    return liveEntry.value;
-  }
-
-  const cachedOrPending = priceCache.peek(key);
+  const cachedOrPending = liveEntry ?? priceCache.peek(key);
+  // A refresh keeps the old value for recovery, not as a fresh quote.
   if (cachedOrPending?.inflight) {
     return cachedOrPending.inflight;
+  }
+
+  if (liveEntry?.value !== undefined) {
+    return liveEntry.value;
   }
 
   const staleValue = cachedOrPending?.value;
