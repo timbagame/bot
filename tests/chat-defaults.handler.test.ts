@@ -152,6 +152,7 @@ describe("chat defaults module", () => {
       callback_data?: string;
     }>;
     const callbacks = buttons.map((button) => button.callback_data);
+    expect(callbacks[0]).toBe("chat_defaults_token");
     expect(buttons.map((button) => button.text)).toContain("🚨 Buy alerts");
     expect(callbacks).toContain("chat_defaults_game_coinflip");
     expect(callbacks).toContain("chat_defaults_game_giveaway");
@@ -549,7 +550,7 @@ describe("chat defaults module", () => {
       initiatorId: "111",
     } as any;
 
-    await module.handleSettingsInput(ctx as any, session, "AAA");
+    expect(await module.handleSettingsInput(ctx, session, "AAA")).toBe(true);
 
     expect(tokenManager.getChatDefaultToken()).toBeNull();
     expect(senderOnly).toEqual([
@@ -587,7 +588,7 @@ describe("chat defaults module", () => {
       initiatorId: String(ctx.from.id),
     } as any;
 
-    await module.handleSettingsInput(ctx as any, session, "AAA");
+    expect(await module.handleSettingsInput(ctx, session, "AAA")).toBe(true);
 
     expect(tokenManager.getChatDefaultToken()).toBeNull();
     expect(replies.some((text) => text.includes("Only group administrators"))).toBe(true);
@@ -1417,6 +1418,9 @@ describe("chat defaults menus and inputs", () => {
         chat: { id: 99, type: "supergroup" },
         from: { id: 123 },
         message: { message_id: 11, ...message },
+        get msgId() {
+          return ctx.callbackQuery?.message?.message_id ?? ctx.message?.message_id;
+        },
         answerCallbackQuery: async (text?: string) => {
           answers.push(text);
         },
@@ -1822,6 +1826,7 @@ describe("chat defaults menus and inputs", () => {
     const h = setup();
     chatDb.upsertChatGameSettings(99, {
       coinflip_max_players: 6,
+      coinflip_default_privacy: "private",
       giveaway_default_privacy: "public",
       giveaway_video_id: "__DISABLED__",
     });
@@ -1829,7 +1834,7 @@ describe("chat defaults menus and inputs", () => {
     await h.press("chat_defaults_game_coinflip");
     expect(h.lastMenu().text).toContain("<b>Coinflip defaults</b>");
     expect(h.lastMenu().text).toContain("👥 Players: 6");
-    expect(h.lastMenu().text).toContain("Public 🌍");
+    expect(h.lastMenu().text).toContain("Private 🔒");
 
     await h.press("chat_defaults_game_giveaway");
     expect(h.lastMenu().text).toContain("<b>Giveaway defaults</b>");
@@ -1987,7 +1992,12 @@ describe("chat defaults menus and inputs", () => {
     await h.press("chat_defaults_game_giveaway");
     expect(h.lastMenu().text).toContain("👁️ Privacy: Private 🔒");
 
+    chatDb.upsertChatGameSettings(99, { set_by_telegram_id: "456" });
     await h.press("chat_defaults_set_privacy_coinflip_private");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_default_privacy: "private",
+      set_by_telegram_id: "123",
+    });
     await h.press("chat_defaults_set_privacy_giveaway_public");
     await h.press("chat_defaults_set_privacy_coinflip_clear");
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
@@ -2083,11 +2093,11 @@ describe("chat defaults menus and inputs", () => {
       }
       expect(h.menus).toEqual([]);
       expect(h.replies).toEqual([]);
-      expect(h.answers).toEqual(
-        rejected === "missing chat"
-          ? []
-          : actions.map(() => "Only admins can change chat defaults"),
-      );
+      if (rejected === "missing chat") {
+        expect(h.answers).toHaveLength(0);
+      } else {
+        expect(h.answers).toEqual(actions.map(() => "Only admins can change chat defaults"));
+      }
       expect(promptSession()).toBeUndefined();
       expect(chatDb.getChatGameSettings(99)).toBeNull();
       expect(chatDb.getChatBuyAlerts(99)).toBeNull();
@@ -2098,6 +2108,7 @@ describe("chat defaults menus and inputs", () => {
   test.each([
     "chat_defaults_game_coinflip",
     "chat_defaults_clear_timeout",
+    "chat_defaults_privacy_coinflip",
     "chat_defaults_set_public_game_feed_on",
     "chat_defaults_set_buy_alerts_on",
     "chat_defaults_set_buy_alerts_min_05",
@@ -2203,6 +2214,7 @@ describe("chat defaults menus and inputs", () => {
 
     await h.press("chat_defaults_set_public_game_feed_off");
     expect(h.answers.at(-1)).toBe("Global public game feed disabled");
+    expect(h.lastMenu().text).toContain("🌐 Public game feed: Off");
   });
 
   test("buy alerts can be enabled and given a minimum", async () => {
@@ -2214,18 +2226,21 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatBuyAlerts(99)?.enabled).toBe(true);
     expect(h.answers.at(-1)).toBe("Buy alerts enabled");
 
-    for (const [key, lamports] of [
-      ["01", 100_000_000],
-      ["05", 500_000_000],
-      ["1", 1_000_000_000],
-      ["off", null],
+    for (const [key, lamports, label] of [
+      ["01", 100_000_000, "0.1 SOL"],
+      ["05", 500_000_000, "0.5 SOL"],
+      ["1", 1_000_000_000, "1 SOL"],
+      ["off", null, "Off"],
     ] as const) {
       await h.press(`chat_defaults_set_buy_alerts_min_${key}`);
       expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(lamports);
+      expect(h.answers.at(-1)).toBe(`Min buy set to ${label}`);
+      expect(h.lastMenu().text).toContain(`Min buy: ${label}`);
     }
 
     await h.press("chat_defaults_set_buy_alerts_off");
     expect(chatDb.getChatBuyAlerts(99)?.enabled).toBe(false);
+    expect(h.answers.at(-1)).toBe("Buy alerts disabled");
     expect(h.refreshes()).toBe(6);
   });
 
@@ -2284,6 +2299,7 @@ describe("chat defaults menus and inputs", () => {
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
 
     await h.press("chat_defaults_clear_join_notifications");
+    expect(h.answers.at(-1)).toBe("Join notifications reset to defaults");
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       join_notifications_external: null,
       join_notifications_per_minute: null,
@@ -2352,8 +2368,7 @@ describe("chat defaults menus and inputs", () => {
       return;
     }
 
-    expect(h.lastMenu().text).toBe("Enter a custom rate limit (0-30 per minute):");
-    expect(h.lastCallbacks()).toEqual(["chat_defaults_cancel"]);
+    h.expectMenu(["Enter a custom rate limit (0-30 per minute):"], [[mainBack]]);
     const input = getInputSession(`99_${id}`);
     expect(input).toMatchObject({
       type: "chat_defaults",
@@ -2493,7 +2508,16 @@ describe("chat defaults menus and inputs", () => {
     ).toBe(`❌ Invalid number. Please enter a value between 1-50.${RETRY_HINT}`);
     await h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "15");
     expect(h.replies.at(-1)).toBe("✅ Default giveaway players set to 15.");
+    await h.module.handleSettingsInput(h.ctxFor(), session("coinflip"), "5");
+    expect(h.replies.at(-1)).toBe("✅ Default coinflip players set to 5.");
+    chatDb.upsertChatGameSettings(99, { set_by_telegram_id: "456" });
     await h.module.handleSettingsInput(h.ctxFor(), session("coinflip"), "clear");
+    expect(h.replies.at(-1)).toBe("✅ Reset to bot default.");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_max_players: null,
+      giveaway_max_players: 15,
+      set_by_telegram_id: "123",
+    });
     await h.module.handleSettingsInput(h.ctxFor(), session("giveaway"), "clear");
     expect(chatDb.getChatGameSettings(99)?.giveaway_max_players).toBeNull();
 
@@ -2556,7 +2580,7 @@ describe("chat defaults menus and inputs", () => {
   test("persists exactly 30 join notices per minute but rejects negative and higher rates", async () => {
     const h = setup();
     const input = { ...session(""), target: "join_rate_custom" };
-    await h.module.handleSettingsInput(h.ctxFor(), input, "30");
+    expect(await h.module.handleSettingsInput(h.ctxFor(), input, "30")).toBe(true);
     expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(30);
     for (const rejected of ["-1", "31"]) {
       expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), input, rejected))).toContain(

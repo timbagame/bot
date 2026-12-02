@@ -7,7 +7,6 @@ import {
   DEFAULT_COINFLIP_MAX_PLAYERS,
   DEFAULT_GAME_TIMEOUT,
   DEFAULT_GIVEAWAY_MAX_PLAYERS,
-  DEFAULT_TOKEN_TICKER,
   INPUT_TIMEOUT_HINT,
   LAMPORTS_PER_SOL,
   MAX_GAME_TIMEOUT,
@@ -141,7 +140,7 @@ const buildSettingsSummary = async (
   const defaultToken = tokenManager.getDefaultToken();
   const chatSettings = deps.chatDb.getChatGameSettings(chatId);
 
-  let tokenLine = `🪙 Token: ${escapeHtml(DEFAULT_TOKEN_TICKER)}`;
+  let tokenLine: string;
 
   if (chatToken) {
     // Look up display name from game database (username mappings)
@@ -152,7 +151,7 @@ const buildSettingsSummary = async (
         : `@${escapeHtml(setByDisplayName)}`
       : `User ${chatToken.set_by_telegram_id}`;
     tokenLine = `🪙 Token: ${escapeHtml(chatToken.token_ticker)} (set by ${setByDisplay})\n🏷️ Mint: <code>${escapeHtml(chatToken.token_mint)}</code>`;
-  } else if (defaultToken) {
+  } else {
     tokenLine = `🪙 Token: ${escapeHtml(defaultToken.tokenTicker)}\n🏷️ Mint: <code>${escapeHtml(defaultToken.tokenMint)}</code>`;
   }
 
@@ -688,7 +687,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     });
   };
 
-  const handleDefaultCommand = async (ctx: Context, args: string[] = []): Promise<void> => {
+  const handleDefaultCommand = async (ctx: Context, args?: string[]): Promise<void> => {
     const chat = ctx.chat;
     if (!chat) return;
     if (chat.type === "private") {
@@ -707,16 +706,6 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     const tokenInput = args[1];
     if (!tokenInput) {
       await deps.replyErrorToMessage(ctx, "Please provide a token ticker.");
-      return;
-    }
-
-    if (tokenInput.toUpperCase() === "CLEAR" || tokenInput.toUpperCase() === "REMOVE") {
-      deps.getTokenManager().removeChatDefaultToken(chat.id);
-      notifyBuyAlertsChanged(deps);
-      await deps.replyToMessage(
-        ctx,
-        "✅ Default token cleared for this chat. Using bot default token now.",
-      );
       return;
     }
 
@@ -794,7 +783,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
         notifyBuyAlertsChanged(deps);
       }
 
-      clearInputSession(`${ctx.chat.id}_${ctx.callbackQuery?.message?.message_id}`);
+      clearInputSession(`${ctx.chat.id}_${ctx.msgId}`);
 
       if (target === "video_buy_alerts") {
         await respondWithMenu(ctx, buildBuyAlertsMenu(ctx, deps));
@@ -879,7 +868,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
         });
       } else if (action === "buy_alerts") {
         // The Back button on the custom minimum prompt returns here.
-        clearInputSession(`${ctx.chat.id}_${ctx.callbackQuery?.message?.message_id}`);
+        clearInputSession(`${ctx.chat.id}_${ctx.msgId}`);
         await respondWithMenu(ctx, buildBuyAlertsMenu(ctx, deps));
       } else {
         await promptForSetting(ctx, deps, action);
@@ -1073,11 +1062,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       const target = ctx.match![1] as "coinflip" | "giveaway";
       const value = ctx.match![2];
       const telegramId = getTelegramId(ctx);
-      let newPrivacy: "public" | "private" | undefined | null = null;
-
-      if (value === "public") newPrivacy = "public";
-      else if (value === "private") newPrivacy = "private";
-      else if (value === "clear") newPrivacy = null;
+      const newPrivacy = value === "public" || value === "private" ? value : null;
 
       const updateData: any = {
         set_by_telegram_id: telegramId.toString(),
@@ -1085,7 +1070,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       if (target === "coinflip") {
         updateData.coinflip_default_privacy = newPrivacy;
-      } else if (target === "giveaway") {
+      } else {
         updateData.giveaway_default_privacy = newPrivacy;
       }
 
@@ -1201,7 +1186,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
-      clearInputSession(`${ctx.chat?.id || 0}_${ctx.callbackQuery?.message?.message_id}`);
+      clearInputSession(`${ctx.chat.id}_${ctx.msgId}`);
       await renderMenu(ctx);
       await safeAnswerCallbackQuery(ctx);
     }),
