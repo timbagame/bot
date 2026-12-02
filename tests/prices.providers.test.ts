@@ -265,3 +265,43 @@ test("an answered wallet batch keeps its price when a newer cached quote has exp
     clock.mockRestore();
   }
 });
+
+for (const olderRequest of ["wallet batch", "single lookup"]) {
+  for (const refreshSucceeds of [true, false]) {
+    test(`${olderRequest} can use its own price while a newer refresh is pending (success: ${refreshSucceeds})`, async () => {
+      let now = Date.now();
+      const clock = spyOn(Date, "now").mockImplementation(() => now);
+      const older = Promise.withResolvers<Response>();
+      const refresh = Promise.withResolvers<Response>();
+      const pair = `${USDC},${BONK}`;
+      const batchFirst = olderRequest === "wallet batch";
+      const quote = (usdPrice: number) =>
+        Response.json({ [USDC]: { usdPrice }, [BONK]: { usdPrice: 0.000018 } });
+      let singles = 0;
+      const { fetchImpl, calls } = jupiterFixture({
+        [USDC]: () =>
+          ++singles === 1 ? (batchFirst ? quote(1.02) : older.promise) : refresh.promise,
+        [pair]: () => (batchFirst ? older.promise : quote(1.02)),
+      });
+      const batch = async () => (await getPricesUSD([USDC, BONK], fetchImpl))[USDC];
+      const single = () => getPriceUSD(USDC, fetchImpl);
+      try {
+        const first = batchFirst ? batch() : single();
+        expect(await (batchFirst ? single() : batch())).toBe(1.02);
+        now += PRICES_CACHE_TTL_MS + 1;
+        const pending = single();
+        older.resolve(quote(1.05));
+        expect(await first).toBe(1.05);
+        const joined = single();
+        refresh.resolve(refreshSucceeds ? quote(1.23) : Response.error());
+        const expected = refreshSucceeds ? 1.23 : 0;
+        expect(await Promise.all([pending, joined])).toEqual([expected, expected]);
+        expect(calls).toEqual(batchFirst ? [pair, USDC, USDC] : [USDC, pair, USDC]);
+      } finally {
+        refresh.resolve(Response.error());
+        older.resolve(Response.error());
+        clock.mockRestore();
+      }
+    });
+  }
+}

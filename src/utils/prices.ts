@@ -4,10 +4,13 @@ import { z } from "zod";
 import { createExpiringCache, type ExpiringCache } from "./expiring-cache";
 import type { FetchLike } from "../types";
 
-type PriceCacheEntry = {
-  quote?: { value: number; requestOrder: number };
-  inflight?: Promise<number>;
-};
+type PriceQuote = { value: number; requestOrder: number };
+
+// A pending request has its own TTL. It keeps the expired quote only for
+// recovery and request ordering. Readers can use only a published quote.
+type PriceCacheEntry =
+  | { quote: PriceQuote; inflight?: never; recoveryQuote?: never }
+  | { inflight: Promise<number>; recoveryQuote?: PriceQuote; quote?: never };
 
 const priceCache: ExpiringCache<PriceCacheEntry> = createExpiringCache(PRICES_CACHE_TTL_MS);
 let requestOrder = 0;
@@ -15,9 +18,10 @@ let requestOrder = 0;
 // Single and batch requests publish to the same cache. A late response must
 // not replace a quote from a request that started later.
 function publishQuote(mint: string, value: number, order: number): number {
-  const previous = priceCache.peek(mint)?.quote;
+  const entry = priceCache.peek(mint);
+  const previous = entry?.quote ?? entry?.recoveryQuote;
   if (previous && previous.requestOrder > order) {
-    return priceCache.get(mint) ? previous.value : value;
+    return priceCache.get(mint)?.quote?.value ?? value;
   }
   priceCache.setWithTTL(mint, { quote: { value, requestOrder: order } });
   return value;
@@ -183,8 +187,8 @@ export async function getPriceUSD(
       // A successful fetch already replaced the in-flight entry above.
       const latest = priceCache.peek(key);
       if (latest?.inflight === inflightRef.current) {
-        if (latest?.quote) {
-          priceCache.setWithTTL(key, { quote: latest.quote });
+        if (latest?.recoveryQuote) {
+          priceCache.setWithTTL(key, { quote: latest.recoveryQuote });
         } else {
           priceCache.delete(key);
         }
@@ -194,7 +198,7 @@ export async function getPriceUSD(
 
   inflightRef.current = pendingPromise;
 
-  priceCache.setWithTTL(key, { quote: cachedOrPending?.quote, inflight: pendingPromise });
+  priceCache.setWithTTL(key, { recoveryQuote: cachedOrPending?.quote, inflight: pendingPromise });
   return pendingPromise;
 }
 
