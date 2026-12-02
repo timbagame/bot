@@ -413,3 +413,53 @@ test("a token send does not show a confirmation if its pinned amount exceeds the
     errors.mockRestore();
   }
 });
+
+test.each(["wallet_settings", "wrap_custom"] as const)(
+  "leaving the open conversion via %s invalidates its old confirmation",
+  async (data) => {
+    const approval = await openConversion("wrap");
+    const sent: unknown[][] = [];
+    stub(wallet, "wrapSol", async (...args: unknown[]) => {
+      sent.push(args);
+      return "wrap-fixture";
+    });
+    await tap({ data, messageId: approval.messageId });
+    await tap(approval);
+    expect(sent).toEqual([]);
+    expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  },
+);
+
+test("a custom amount prompt refuses a mint whose reported decimals changed", async () => {
+  seed([holding(MINT, "COIN", 2_500_000, 6)]);
+  await press(`send_amount_${MINT}_CUSTOM`, { userId });
+  seed([holding(MINT, "COIN", 2_500_000, 5)]);
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await reply("1");
+    expect(lastText()).toContain("Error processing input");
+    expect(lastText()).not.toContain("Enter destination address");
+    expect(errors.mock.calls).toContainEqual([
+      "Error handling user input:",
+      expect.objectContaining({ message: "Token decimals changed. Select the asset again." }),
+    ]);
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+test("a different mint cannot replace the reviewed mint by reusing its identity as a ticker", async () => {
+  seed([holding(MINT, "COIN", 2_500_000, 6)]);
+  await press(`send_amount_${MINT}_50%`, { userId });
+  await reply(RECIPIENT);
+  const approval = button(/Confirm Send/);
+  const sent: unknown[][] = [];
+  stub(wallet, "transferToken", async (...args: unknown[]) => {
+    sent.push(args);
+    return "token-fixture";
+  });
+  seed([holding(OTHER_MINT, MINT, 2_500_000, 6)]);
+  await tap(approval);
+  expect(sent).toEqual([]);
+  expect(answers().at(-1)).toBe("❌ Send failed");
+});
