@@ -15,6 +15,31 @@ test("an inline send callback with no delivered card cannot authorize a transfer
   expect(takeWalletSendApproval(ctx, "test")).toEqual({ status: "expired" });
 });
 
+test("a foreign sender gets an unauthorized result and does not consume the owner's approval", () => {
+  const chatId = 240_004;
+  const messageId = 240_005;
+  const userId = 240_006;
+  const pending = {
+    userId: String(userId),
+    token: "native-sol",
+    address: "fixture",
+    amount: "1",
+    rawAmount: 1_000_000_000,
+  };
+  const tap = (from: number) =>
+    fake<Context>({
+      chat: { id: chatId },
+      callbackQuery: { message: { message_id: messageId } },
+      from: { id: from },
+    });
+  bindWalletSendApproval(chatId, messageId, "send-owner", pending);
+  expect(takeWalletSendApproval(tap(userId + 1), "send-owner")).toEqual({ status: "unauthorized" });
+  expect(takeWalletSendApproval(tap(userId), "send-owner")).toEqual({
+    status: "success",
+    transaction: pending,
+  });
+});
+
 test("a send approval that expires during consumption cannot authorize the transfer", () => {
   const chatId = 240_001;
   const messageId = 240_002;

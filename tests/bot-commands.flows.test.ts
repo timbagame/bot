@@ -196,6 +196,9 @@ describe("/withdraw", () => {
         true,
       ),
     );
+    expect(logSpy).toHaveBeenCalledWith(
+      "🔗 Generated Solscan URL: https://solscan.io/tx/mainnet-sig",
+    );
   });
 
   test("a withdrawal on a network Solscan cannot show is confirmed without a link", async () => {

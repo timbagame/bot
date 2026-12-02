@@ -113,6 +113,24 @@ describe("reviewTokenTransfer", () => {
       "Invalid token mint account",
     );
   });
+
+  test("reviews different mints without waiting on the same mint's throttle", async () => {
+    const timers = stubInstantTimers((delayMs) => delayMs > 0 && delayMs <= 500);
+    try {
+      const wallet = walletWith(
+        { getAccountInfo: async () => mintAccount(TOKEN_PROGRAM_ID) },
+        () => 1_000_000,
+      );
+      const first = mintFromSeed(10).toBase58();
+      await wallet.reviewTokenTransfer(first);
+      await wallet.reviewTokenTransfer(mintFromSeed(11).toBase58());
+      expect(timers.delays).toEqual([]);
+      await wallet.reviewTokenTransfer(first);
+      expect(timers.delays).toEqual([500]);
+    } finally {
+      timers.restore();
+    }
+  });
 });
 
 describe("getTokenMetadata", () => {
