@@ -93,6 +93,7 @@ const localWallet = (
   options: {
     wsol?: bigint | (() => { amount: bigint; effective: bigint });
     mintDecimals?: () => number;
+    metadataDecimals?: number;
     onSubmit?: (tx: VersionedTransaction) => void;
     failure?: "submit" | "confirm";
   } = {},
@@ -100,7 +101,10 @@ const localWallet = (
   const submitted: string[] = [];
   const statusReads: string[] = [];
   const fees: number[] = [];
+  const { metadataDecimals } = options;
   const manager: WalletManager = WalletManager.createForTest(MNEMONIC, {
+    tokenMetadataResolver:
+      metadataDecimals === undefined ? undefined : () => ({ decimals: metadataDecimals }),
     connection: fake<Connection>({
       rpcEndpoint: "http://127.0.0.1:8899",
       getBalance: async () => balance,
@@ -182,6 +186,7 @@ test.each(["before review", "before signing", "unchanged"] as const)(
     const instructions: { amount: bigint; decimals: number }[] = [];
     const { manager, submitted, statusReads } = localWallet(5 * SOL, {
       mintDecimals: () => mintDecimals,
+      metadataDecimals: caseName === "unchanged" ? 9 : undefined,
       onSubmit: (tx) => {
         const instruction = tx.message.compiledInstructions.at(-1);
         if (!instruction || instruction.data[0] !== 12) throw new Error("Missing TransferChecked");
@@ -302,29 +307,45 @@ test.each(["send", "wrap", "unwrap"] as const)(
   },
 );
 
-test.each([false, true])(
-  "Send Cancel revokes when the review card cannot be edited (reply also fails: %s)",
-  async (failReply) => {
-    const sent: unknown[][] = [];
-    stub(wallet, "transferSol", async (...args: unknown[]) => {
-      sent.push(args);
-      return "send-fixture";
-    });
-    const approval = await openNativeSend("25%");
-    const cancel = button(/Cancel/);
-    const refused = () => ({
-      ok: false,
-      error_code: 400,
-      description: "Bad Request: message can't be edited",
-    });
-    overrideApiMethod("editMessageText", refused);
-    if (failReply) overrideApiMethod("sendMessage", refused);
+test.each([
+  ["the edit", false],
+  ["both edit and reply", true],
+] as const)("Send Cancel revokes when Telegram refuses %s", async (_stage, failReply) => {
+  const sent: unknown[][] = [];
+  stub(wallet, "transferSol", async (...args: unknown[]) => {
+    sent.push(args);
+    return "send-fixture";
+  });
+  const approval = await openNativeSend("25%");
+  const cancel = button(/Cancel/);
+  const refused = () => ({
+    ok: false,
+    error_code: 400,
+    description: "Bad Request: message can't be edited",
+  });
+  overrideApiMethod("editMessageText", refused);
+  if (failReply) overrideApiMethod("sendMessage", refused);
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
     await tap(cancel);
-    await tap(approval);
-    expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
-    expect(sent).toEqual([]);
-  },
-);
+    expect(answers().at(-1)).toBe("Send cancelled");
+    const replacement = callsTo("sendMessage").at(-1);
+    expect(messageText(replacement)).toContain("Quick Send Amounts");
+    if (failReply) {
+      expect(errors.mock.calls).toContainEqual([
+        "Error showing menu after Send Cancel:",
+        expect.objectContaining({ error_code: 400 }),
+      ]);
+    } else {
+      expect(replacement?.result).toMatchObject({ message_id: expect.any(Number) });
+    }
+  } finally {
+    errors.mockRestore();
+  }
+  await tap(approval);
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  expect(sent).toEqual([]);
+});
 
 test("only the delivered fallback send card can authorize the transfer", async () => {
   const sent: number[] = [];
@@ -354,6 +375,34 @@ test("only the delivered fallback send card can authorize the transfer", async (
   expect(sent).toEqual([500_000_000]);
 });
 
+test("an address review cannot authorize a fallback card reported in another chat", async () => {
+  const sent: number[] = [];
+  stub(wallet, "transferSol", async (_id: bigint, _recipient: PublicKey, amount: number) => {
+    sent.push(amount);
+    return "send-fixture";
+  });
+  await press("send_amount_native-sol_0.5", { userId });
+  const wrongChat = userId + 1;
+  for (const method of ["editMessageText", "editMessageCaption"]) {
+    overrideApiMethod(method, () => ({
+      ok: false,
+      error_code: 400,
+      description: "Bad Request: message can't be edited",
+    }));
+  }
+  overrideApiMethod("sendMessage", ({ text }) => ({
+    message_id: 500_100,
+    chat: { id: wrongChat },
+    date: 1,
+    text,
+  }));
+  await reply(RECIPIENT);
+  const copied = button(/Confirm Send/);
+  await tap(copied, userId, wrongChat);
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  expect(sent).toEqual([]);
+});
+
 test("an obsolete, copied, or foreign Send Cancel does not revoke the current card", async () => {
   const sent: number[] = [];
   stub(wallet, "transferSol", async (_id: bigint, _recipient: PublicKey, amount: number) => {
@@ -369,8 +418,11 @@ test("an obsolete, copied, or foreign Send Cancel does not revoke the current ca
   expect(approval.messageId).toBe(old.messageId);
   const rendered = messageCalls().length;
   await tap(oldCancel);
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
   await tap(cancel, userId + 1);
+  expect(answers().at(-1)).toBe("❌ Unauthorized transaction");
   await tap({ ...cancel, messageId: approval.messageId + 1 });
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
   await tap(old);
   expect(messageCalls()).toHaveLength(rendered);
   expect(sent).toEqual([]);
@@ -397,7 +449,13 @@ test("a successful real SOL transfer polls its signature just once", async () =>
   const { manager, submitted, statusReads } = localWallet(5 * SOL);
   stub(wallet, "transferSol", manager.transferSol.bind(manager));
   stub(wallet, "confirmTransaction", manager.confirmTransaction.bind(manager));
-  await tap(confirmation);
+  const clear = spyOn(wallet, "clearCachedWalletData");
+  try {
+    await tap(confirmation);
+    expect(clear.mock.calls).toEqual([[BigInt(userId)]]);
+  } finally {
+    clear.mockRestore();
+  }
   expect(submitted).toHaveLength(1);
   expect(statusReads).toEqual(submitted);
   expect(lastText()).toContain("Transaction Completed");

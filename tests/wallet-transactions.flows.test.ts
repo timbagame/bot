@@ -1034,7 +1034,12 @@ describe("send confirmation edge cases", () => {
     ["no token", { token: "", amount: "1" }, "Token not specified in transaction"],
     [
       "no reviewed raw amount",
-      { token: TOKEN_MINT, amount: "1" },
+      { token: TOKEN_MINT, amount: "1", tokenDecimals: 6 },
+      "The token transfer amount was not reviewed.",
+    ],
+    [
+      "no reviewed decimals",
+      { token: TOKEN_MINT, amount: "1", rawAmount: 1_000_000 },
       "The token transfer amount was not reviewed.",
     ],
     [
@@ -1097,15 +1102,17 @@ describe("send confirmation edge cases", () => {
 });
 
 describe("wallet transaction callback routing", () => {
-  test.each(["other_confirm_wrap_1000", "other_confirm_unwrap_tx_1000", "other_confirm_send_test"])(
-    "%s does not enter a wallet confirmation handler",
-    async (data) => {
-      await press(data, { userId: USER });
-      expect(messageCalls()).toEqual([]);
-      expect(answers()).toEqual(["Game not found or has expired."]);
-      expect(transfers).toEqual([]);
-    },
-  );
+  test.each([
+    "other_confirm_wrap_1000",
+    "other_confirm_unwrap_tx_1000",
+    "other_confirm_send_test",
+    "other_cancel_send_test",
+  ])("%s does not enter a wallet confirmation handler", async (data) => {
+    await press(data, { userId: USER });
+    expect(messageCalls()).toEqual([]);
+    expect(answers()).toEqual(["Game not found or has expired."]);
+    expect(transfers).toEqual([]);
+  });
 });
 
 describe("wallet transaction callbacks without a Telegram identity", () => {
