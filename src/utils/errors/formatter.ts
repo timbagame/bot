@@ -108,6 +108,9 @@ interface ErrorContext {
 
 type ErrorHandler = (ctx: ErrorContext) => string | null;
 
+const NOT_ENOUGH_TOKENS_TEXT =
+  `💰 Not enough tokens\n` + `Check your balance with /balance and top up before trying again.`;
+
 const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: ErrorHandler }> = [
   {
     matcher: (ctx) => ctx.lowerMessage.includes("swaps under"),
@@ -123,6 +126,10 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
         `Opening a token account needs a small deposit. Keep at least ${minimum} SOL in your wallet and try again.`
       );
     },
+  },
+  {
+    matcher: (ctx) => ctx.lowerMessage.includes("insufficient token balance"),
+    handler: () => NOT_ENOUGH_TOKENS_TEXT,
   },
   {
     matcher: (ctx) => ctx.lowerMessage.includes("insufficient"),
@@ -166,8 +173,7 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
     matcher: (ctx) =>
       ctx.lowerMessage.includes("no record of a prior credit") ||
       ctx.lowerMessage.includes("attempt to debit an account"),
-    handler: () =>
-      `💰 Not enough tokens\n` + `Check your balance with /balance and top up before trying again.`,
+    handler: () => NOT_ENOUGH_TOKENS_TEXT,
   },
   {
     matcher: (ctx) =>

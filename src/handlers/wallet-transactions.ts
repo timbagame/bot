@@ -40,6 +40,7 @@ import {
 } from "../utils/amount";
 import { escapeHtml } from "../utils/format-amount";
 import { formatUserFriendlyError } from "../utils/errors";
+import { TransactionOutcomeUnknownError } from "../utils/errors/transaction-outcome";
 import { buildTransactionLinkMessage, NetworkDetector } from "../utils/network-detector";
 import { DEFAULT_MAINNET_ENDPOINT, resolvePrimaryRpcEndpoint } from "../utils/rpc-endpoints";
 import {
@@ -392,7 +393,7 @@ export const createWalletTransactionsModule = (
       "",
       `Reply to this message with the Solana wallet address.`,
       "",
-      `<b>Format:</b> Public key (44 characters)`,
+      `<b>Format:</b> Base58 public key`,
     ];
 
     if (exampleAddress) {
@@ -1236,7 +1237,12 @@ export const createWalletTransactionsModule = (
             text: escapeHtml(userFriendlyError),
             keyboard: createBackToWalletKeyboard(),
           });
-          await safeAnswerCallbackQuery(ctx, "❌ Send failed");
+          await safeAnswerCallbackQuery(
+            ctx,
+            txError instanceof TransactionOutcomeUnknownError
+              ? "⏳ Send still confirming. It may still go through."
+              : "❌ Send failed",
+          );
         }
       } catch (error) {
         console.error("Error in send confirmation:", error);
