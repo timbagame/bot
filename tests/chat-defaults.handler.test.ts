@@ -1428,11 +1428,10 @@ describe("chat defaults menus and inputs", () => {
           menus.push({ text, options: replyOptions });
           return { message_id: 50, chat: { id: 99 } };
         },
+        replyWithVideo: async (fileId: string) => ({
+          video: { file_id: fileId, file_unique_id: "AgAD7hcAApiwGUo" },
+        }),
         api: {
-          getFile: async (fileId: string) => ({
-            file_id: fileId,
-            file_unique_id: "AgAD7hcAApiwGUo",
-          }),
           editMessageText: async (
             _chat: number,
             messageId: number,
@@ -1769,7 +1768,11 @@ describe("chat defaults menus and inputs", () => {
     });
   });
 
-  const mediaInstructions = ["", "Send the media directly (video, photo, or GIF)."];
+  const mediaInstructions = [
+    "",
+    "Send the media directly (video, photo, or GIF).",
+    "If you paste a video file ID from this bot, a quiet preview appears here before saving.",
+  ];
   test.each([
     [
       "chat_defaults_token",
@@ -2445,12 +2448,11 @@ describe("chat defaults menus and inputs", () => {
     });
   });
 
-  test("a pasted file id is accepted, with an explicit media type when known", async () => {
+  test("a GIF attachment supplies its own media type", async () => {
     const h = setup();
-    const ctx = h.ctxFor();
-    ctx.__mediaType = "animation";
+    const ctx = h.ctxFor(undefined, { animation: { file_id: "file-id-123" } });
 
-    await h.module.handleSettingsInput(ctx, session("video_buy_alerts"), "  file-id-123 ");
+    await h.module.handleSettingsInput(ctx, session("video_buy_alerts"), "");
     expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
       media_file_id: "file-id-123",
       media_type: "animation",
@@ -2652,30 +2654,37 @@ describe("chat defaults menus and inputs", () => {
     expect(h.menus).toEqual([]);
   });
 
-  test("accepts a Telegram-confirmed media ID and refuses rejected or blank text", async () => {
+  test("accepts a previewed video ID and refuses rejected or blank text", async () => {
     const h = setup();
     const input = session("video_buy_alerts");
     const ctx = h.ctxFor(undefined, { photo: [] });
     const confirmedId = "BAACAgIAAxkBAAIDGWY7yGVkSzTtU14RsOHppY_NEyyTAALuFwACmLAZSh2VOEsT-kkNNQQ";
-    const lookedUp: string[] = [];
-    ctx.api.getFile = async (fileId: string) => {
-      lookedUp.push(fileId);
+    const previewed: string[] = [];
+    ctx.replyWithVideo = async (fileId: string) => {
+      previewed.push(fileId);
       if (fileId !== confirmedId) {
         throw new GrammyError(
-          "getFile failed",
+          "sendVideo failed",
           { ok: false, error_code: 400, description: "Bad Request: invalid file_id" },
-          "getFile",
-          { file_id: fileId },
+          "sendVideo",
+          { video: fileId },
         );
       }
-      return { file_id: fileId, file_unique_id: "AgAD7hcAApiwGUo" };
+      return { video: { file_id: fileId } };
     };
     await h.module.handleSettingsInput(ctx, input, `  ${confirmedId}  `);
     expect(h.replies).toEqual(["✅ Buy alert video set."]);
     expect(h.refreshes()).toBe(1);
-    for (const invalid of ["", "    ", "not-a-file"]) {
+    for (const [invalid, message] of [
+      ["", "❌ Invalid file ID. Please send a valid Telegram file ID."],
+      ["    ", "❌ Invalid file ID. Please send a valid Telegram file ID."],
+      [
+        "not-a-file",
+        "❌ Telegram could not preview this video. Check that the file ID is for a video from this bot, or send the media directly. Your current media was not changed.",
+      ],
+    ] as const) {
       expect(await refusalOf(h.module.handleSettingsInput(ctx, input, invalid))).toBe(
-        `❌ Invalid file ID. Please send a valid Telegram file ID.${RETRY_HINT}`,
+        message + RETRY_HINT,
       );
       expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
         media_file_id: confirmedId,
@@ -2684,7 +2693,7 @@ describe("chat defaults menus and inputs", () => {
       });
     }
     expect(h.refreshes()).toBe(1);
-    expect(lookedUp).toEqual([confirmedId, "not-a-file"]);
+    expect(previewed).toEqual([confirmedId, "not-a-file"]);
   });
 
   test("only an exact, case-insensitive reset clears a saved media ID", async () => {

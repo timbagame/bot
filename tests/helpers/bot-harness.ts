@@ -3,6 +3,9 @@
  * Telegram API call instead of sending it. Tests stub the wallet and other
  * singletons they need and restore them with `restoreStubs()`.
  */
+import { AbortController, type AbortSignal } from "abort-controller";
+import type { Transformer } from "grammy";
+
 process.env.TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || "TEST_TOKEN";
 process.env.MNEMONIC =
   process.env.MNEMONIC || "test walk nut penalty hip pave soap entry language right filter choice";
@@ -30,9 +33,27 @@ let nextMessageId = 500_000;
 let updateId = 9_000_000;
 const methodOverrides = new Map<string, (payload: any) => unknown>();
 
-const transformer = async (_prev: unknown, method: string, payload: any) => {
+type FakeFetch = (url: string, options: { signal: AbortSignal; body: string }) => Promise<Response>;
+let fakeTransport: { methods: string[]; cleanupSignal: AbortSignal } | undefined;
+
+const transformer: Transformer = async (prev, method, payload, signal) => {
   const call: ApiCall = { method, payload };
   calls.push(call);
+  if (fakeTransport?.methods.includes(method)) {
+    const { cleanupSignal } = fakeTransport;
+    if (!signal) return prev(method, payload, cleanupSignal);
+    const combined = new AbortController();
+    const abort = () => combined.abort();
+    if (signal.aborted || cleanupSignal.aborted) abort();
+    signal.addEventListener("abort", abort);
+    cleanupSignal.addEventListener("abort", abort);
+    try {
+      return await prev(method, payload, combined.signal);
+    } finally {
+      signal.removeEventListener("abort", abort);
+      cleanupSignal.removeEventListener("abort", abort);
+    }
+  }
   const response = await respond(method, payload);
   call.result = response.result;
   return response;
@@ -88,6 +109,21 @@ export const messageIdOf = (call: ApiCall | undefined): number =>
 export const useBotHarness = () => {
   bot.botInfo = { ...BOT_INFO };
   bot.api.config.use(transformer);
+};
+
+/** Use grammY's real API and bot transformers with a fake fetch for selected methods.
+ * The caller can abort a failing test's leftover requests with cleanupSignal.
+ */
+export const useFakeApiTransport = (
+  methods: string[],
+  fetch: FakeFetch,
+  cleanupSignal: AbortSignal,
+) => {
+  stub(bot.clientConfig, "fetch", fetch);
+  fakeTransport = { methods, cleanupSignal };
+  restorers.push(() => {
+    fakeTransport = undefined;
+  });
 };
 
 /** Make the next calls to `method` return `result(payload)` (or throw from it). */

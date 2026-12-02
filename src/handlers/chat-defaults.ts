@@ -1,4 +1,4 @@
-import { GrammyError, InlineKeyboard, type Bot, type Context } from "grammy";
+import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { GameDatabase } from "../utils/game-database";
 import { formatDuration } from "../utils/format-time";
 import { parseDecimalInteger } from "../utils/arg-parsing";
@@ -25,6 +25,7 @@ import {
   resolveChatTimeout,
 } from "../utils/chat-settings";
 import { escapeHtml } from "../utils/format-amount";
+import { withTelegramDeadline } from "../utils/telegram-deadline";
 import { respondWithMenu } from "../utils/menu-response";
 import {
   formatMinSolLabel,
@@ -452,6 +453,7 @@ const promptForSetting = async (
       `Send a video, image, or GIF for the ${gameType} game.`,
       "",
       "Send the media directly (video, photo, or GIF).",
+      "If you paste a video file ID from this bot, a quiet preview appears here before saving.",
       "",
       INPUT_TIMEOUT_HINT,
     );
@@ -460,6 +462,7 @@ const promptForSetting = async (
       "Send a video, image, or GIF for buy alerts.",
       "",
       "Send the media directly (video, photo, or GIF).",
+      "If you paste a video file ID from this bot, a quiet preview appears here before saving.",
       "",
       INPUT_TIMEOUT_HINT,
     );
@@ -587,21 +590,29 @@ const handleTimeoutUpdate = async (
 const refuseInvalidMediaId = () =>
   refuseSettingReply("❌ Invalid file ID. Please send a valid Telegram file ID.");
 
-const verifyTypedMediaId = async (ctx: Context, fileId: string): Promise<void> => {
-  try {
-    await ctx.api.getFile(fileId);
-  } catch (error) {
-    if (error instanceof GrammyError) {
-      switch (`${error.error_code}: ${error.description}`) {
-        // getFile applies a download limit after resolving the file ID. Reuse does not download it.
-        case "400: Bad Request: file is too big":
-          return;
-        case "400: Bad Request: invalid file_id":
-          throw refuseInvalidMediaId();
-      }
-    }
+type SettingsMedia = { fileId: string; type: "photo" | "video" | "animation" };
+
+const previewVideoId = async (ctx: Context, fileId: string): Promise<void> => {
+  // sendVideo also accepts URLs and upload references. Only accept Telegram's file ID alphabet.
+  if (!/^[A-Za-z0-9_-]+$/.test(fileId)) throw refuseInvalidMediaId();
+
+  // getFile does not prove the file is a video and cannot download large files.
+  // Preview with the same method used to deliver the saved video. The deadline
+  // includes waits inside grammY's retry transformer, not just one request.
+  const preview = await withTelegramDeadline(5_000, (signal) =>
+    ctx.replyWithVideo(
+      fileId,
+      {
+        caption: "Video preview for this setting.",
+        disable_notification: true,
+      },
+      signal,
+    ),
+  ).catch(() => undefined);
+
+  if (!preview?.video) {
     throw refuseSettingReply(
-      "❌ Telegram could not verify this file ID right now. Your current media was not changed. You can send the media directly instead.",
+      "❌ Telegram could not preview this video. Check that the file ID is for a video from this bot, or send the media directly. Your current media was not changed.",
     );
   }
 };
@@ -611,13 +622,13 @@ const handleVideoIdUpdate = async (
   deps: ChatDefaultsModuleDeps,
   input: string,
   target: "video_coinflip" | "video_giveaway" | "video_buy_alerts",
-  attachedFileId: string | undefined,
+  attachment: SettingsMedia | undefined,
 ): Promise<void> => {
   const chatId = ctx.chat?.id;
   if (chatId == null) return;
   const telegramId = getTelegramId(ctx);
 
-  const videoId = (attachedFileId ?? input).trim();
+  const videoId = (attachment?.fileId ?? input).trim();
   if (/^(clear|remove)$/i.test(videoId)) {
     if (target === "video_buy_alerts") {
       deps.chatDb.upsertChatBuyAlerts(chatId, {
@@ -645,20 +656,8 @@ const handleVideoIdUpdate = async (
   }
 
   if (!videoId) throw refuseInvalidMediaId();
-  if (attachedFileId === undefined) await verifyTypedMediaId(ctx, videoId);
-
-  const message = (ctx as any).message;
-  let mediaType: "photo" | "video" | "animation" = "video";
-
-  if ((ctx as any).__mediaType) {
-    mediaType = (ctx as any).__mediaType;
-  } else if (message?.video) {
-    mediaType = "video";
-  } else if (message?.photo && message.photo.length > 0) {
-    mediaType = "photo";
-  } else if (message?.animation) {
-    mediaType = "animation";
-  }
+  if (attachment === undefined) await previewVideoId(ctx, videoId);
+  const mediaType = attachment?.type ?? "video";
 
   if (target === "video_buy_alerts") {
     deps.chatDb.upsertChatBuyAlerts(chatId, {
@@ -1305,20 +1304,19 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       setting === "video_buy_alerts"
     ) {
       const message = ctx.message;
-      let fileId: string | undefined;
+      let attachment: SettingsMedia | undefined;
 
-      // Try to extract file ID from various media types
-      // Note: Documents are rejected by the dedicated message:document handler in bot.ts
+      // A Telegram attachment already tells us its type. Documents are handled by bot.ts.
       if (message?.video) {
-        fileId = message.video.file_id;
+        attachment = { type: "video", fileId: message.video.file_id };
       } else if (message?.animation) {
-        fileId = message.animation.file_id;
+        attachment = { type: "animation", fileId: message.animation.file_id };
       } else {
-        // Use the largest photo
-        fileId = message?.photo?.at(-1)?.file_id;
+        const photo = message?.photo?.at(-1);
+        if (photo) attachment = { type: "photo", fileId: photo.file_id };
       }
 
-      await handleVideoIdUpdate(ctx, deps, userMessage, setting, fileId);
+      await handleVideoIdUpdate(ctx, deps, userMessage, setting, attachment);
     } else if (setting === "token") {
       const refusal = await handleTokenChange(ctx, userMessage, deps);
       if (refusal) throw refuseSettingReply(refusal);

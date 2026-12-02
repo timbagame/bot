@@ -1,3 +1,4 @@
+import type { AbortSignal } from "abort-controller";
 import type { Context } from "grammy";
 
 type ReplyMethod = "reply" | "replyWithVideo";
@@ -5,27 +6,27 @@ type ReplyMethod = "reply" | "replyWithVideo";
 const wrapReplyMethod = (
   ctx: Context,
   method: ReplyMethod,
-  original: ((...args: any[]) => Promise<unknown>) | undefined,
+  original: ((payload: any, other?: any, signal?: AbortSignal) => Promise<unknown>) | undefined,
   replyId?: number,
 ): void => {
   if (!original) {
     return;
   }
 
-  (ctx as any)[method] = async (payload: any, other?: any) => {
+  (ctx as any)[method] = async (payload: any, other?: any, signal?: AbortSignal) => {
     const base = other ?? {};
     if (replyId && (base.reply_to_message_id === undefined || base.reply_to_message_id === null)) {
       base.reply_to_message_id = replyId;
     }
 
     try {
-      return await original(payload, base);
+      return await original(payload, base, signal);
     } catch (err: any) {
       const desc: string = err?.description || err?.message || "";
       if (desc.includes("message to be replied not found")) {
         const retry = { ...base };
         delete retry.reply_to_message_id;
-        return await original(payload, retry);
+        return await original(payload, retry, signal);
       }
       throw err;
     }

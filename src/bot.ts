@@ -208,6 +208,7 @@ import { getVerifiedTokenMints } from "./utils/verified-token-registry";
 import { OracleClient } from "./utils/oracle";
 import { getRetryAfterSeconds, isMessageNotModified, isRateLimited } from "./utils/telegram-errors";
 import { FaucetDatabase } from "./utils/faucet-database";
+import { withTelegramDeadline } from "./utils/telegram-deadline";
 import { outboundErrorGuard } from "./utils/outbound-error-guard";
 import { sendMediaWithFallback } from "./utils/media";
 import { MAX_TIMER_DELAY_MS } from "./utils/retry-delay";
@@ -5981,7 +5982,12 @@ const answerRefusedPromptReply = async (
 ): Promise<boolean> => {
   if (!(error instanceof PromptInputError)) return false;
   markInputSessionReplyOnly(sessionKey);
-  await replyErrorToMessage(ctx, error.message);
+  try {
+    // A Telegram outage can also prevent delivery of the refusal itself.
+    await withTelegramDeadline(2_000, (signal) => replyErrorToMessage(ctx, error.message, signal));
+  } catch (replyError) {
+    console.warn("Could not send prompt refusal to Telegram:", replyError);
+  }
   return true;
 };
 
@@ -6074,7 +6080,7 @@ bot.on("message:text", async (ctx, next) => {
 
 // Handle media messages (video, photo, animation) for chat defaults video ID settings
 const handleMediaForChatDefaults = async (
-  ctx: any,
+  ctx: Context,
   mediaType: "video" | "photo" | "animation" | "document",
 ) => {
   const userId = getTelegramIdString(ctx);
@@ -6149,8 +6155,6 @@ const handleMediaForChatDefaults = async (
       return;
     }
 
-    // Store the media type in context so handleVideoIdUpdate can access it
-    (ctx as any).__mediaType = mediaType;
     await chatDefaultsModule.handleSettingsInput(ctx, inputSession, "");
 
     clearInputSession(sessionKey, lockerId);

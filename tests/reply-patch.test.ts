@@ -1,3 +1,4 @@
+import { AbortController, type AbortSignal } from "abort-controller";
 import { test, expect } from "bun:test";
 import { patchReplyBehavior } from "../src/utils/reply-patch";
 
@@ -5,12 +6,12 @@ function makeCtx(messageId?: number) {
   const calls: any[] = [];
   const ctx: any = {
     message: messageId ? { message_id: messageId } : undefined,
-    reply: async (text: string, opts?: any) => {
-      calls.push(["reply", text, opts]);
+    reply: async (text: string, opts?: any, signal?: AbortSignal) => {
+      calls.push(["reply", text, opts, signal]);
       return { ok: true };
     },
-    replyWithVideo: async (vid: any, opts?: any) => {
-      calls.push(["video", vid, opts]);
+    replyWithVideo: async (vid: any, opts?: any, signal?: AbortSignal) => {
+      calls.push(["video", vid, opts, signal]);
       return { ok: true };
     },
     __calls: calls,
@@ -22,42 +23,48 @@ test("patchReplyBehavior sets reply_to_message_id and retries on not found", asy
   const ctx: any = makeCtx(123);
   // Simulate error on first call when reply_to_message_id is set
   const orig = ctx.reply;
-  ctx.reply = async (text: string, opts?: any) => {
+  ctx.reply = async (text: string, opts?: any, signal?: AbortSignal) => {
     if (opts && opts.reply_to_message_id) {
       // record the attempt that includes reply_to_message_id, then throw
-      await orig(text, opts);
+      await orig(text, opts, signal);
       const err: any = new Error("message to be replied not found");
       err.description = "message to be replied not found";
       throw err;
     }
-    return await orig(text, opts);
+    return await orig(text, opts, signal);
   };
   patchReplyBehavior(ctx as any);
-  await ctx.reply("hello");
+  const signal = new AbortController().signal;
+  await ctx.reply("hello", {}, signal);
   const calls = ctx.__calls;
   // First attempt then retry without reply_to_message_id
   expect(calls[0][2].reply_to_message_id).toBe(123);
   expect(calls[1][2].reply_to_message_id).toBeUndefined();
+  expect(calls[0][3]).toBe(signal);
+  expect(calls[1][3]).toBe(signal);
 });
 
 test("patchReplyBehavior also patches replyWithVideo similarly", async () => {
   const ctx: any = makeCtx(99);
   const orig = ctx.replyWithVideo;
-  ctx.replyWithVideo = async (vid: any, opts?: any) => {
+  ctx.replyWithVideo = async (vid: any, opts?: any, signal?: AbortSignal) => {
     if (opts && opts.reply_to_message_id) {
       // record the attempt with reply_to_message_id, then throw
-      await orig(vid, opts);
+      await orig(vid, opts, signal);
       const err: any = new Error("message to be replied not found");
       err.description = "message to be replied not found";
       throw err;
     }
-    return await orig(vid, opts);
+    return await orig(vid, opts, signal);
   };
   patchReplyBehavior(ctx as any);
-  await ctx.replyWithVideo("vid");
+  const signal = new AbortController().signal;
+  await ctx.replyWithVideo("vid", {}, signal);
   const calls = ctx.__calls;
   expect(calls[0][2].reply_to_message_id).toBe(99);
   expect(calls[1][2].reply_to_message_id).toBeUndefined();
+  expect(calls[0][3]).toBe(signal);
+  expect(calls[1][3]).toBe(signal);
 });
 
 test("retry removes reply_to_message_id before delegating", async () => {
