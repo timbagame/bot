@@ -3,14 +3,17 @@ import {
   answers,
   bot,
   botModule,
+  buttons,
   callsTo,
   failApiMethod,
   lastCall,
+  lastMessage,
   messageCalls,
   stub,
   overrideApiMethod,
   press,
   resetCalls,
+  sendText,
   restoreStubs,
   texts,
   useBotHarness,
@@ -136,6 +139,23 @@ const documentMessage = {
 
 /** The hint that a refused settings reply ends with. */
 const RETRY_HINT = "\n\nReply to the prompt to try again.";
+
+test("a late reply cannot change the buy alert minimum after Back", async () => {
+  const chatDb = botModule.__test_getChatDatabase();
+  chatDb.upsertChatBuyAlerts(CHAT, { min_sol_lamports: 500_000_000 });
+  const menu = { chatId: CHAT, userId: ADMIN, messageId: PROMPT };
+
+  await press("chat_defaults_set_buy_alerts_min_custom", menu);
+  expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ target: "buy_alerts_min_custom" });
+  expect(buttons(lastMessage())).toEqual([{ text: "← Back", data: "chat_defaults_buy_alerts" }]);
+  await press("chat_defaults_buy_alerts", menu);
+  expect(texts().at(-1)).toContain("Min buy: 0.5 SOL");
+
+  await sendText("0.25", { chatId: CHAT, userId: ADMIN, replyTo: PROMPT });
+
+  expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+  expect(chatDb.getChatBuyAlerts(CHAT)?.min_sol_lamports).toBe(500_000_000);
+});
 
 describe("media replies for chat defaults", () => {
   test("a video reply sets the coinflip media", async () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Bot } from "grammy";
+import { Bot, type InlineKeyboard } from "grammy";
 import {
   createChatDefaultsModule,
   isChatDefaultsMediaSetting,
@@ -8,6 +8,7 @@ import {
 } from "../src/handlers/chat-defaults";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { GameDatabase } from "../src/utils/game-database";
+import { INPUT_TIMEOUT_HINT } from "../src/utils/constants";
 import { resetTestDatabase } from "./helpers/database";
 import { PromptInputError } from "../src/utils/errors/prompt-input";
 import {
@@ -133,6 +134,10 @@ describe("chat defaults module", () => {
 
   test("accepts buy-alert media as a chat-defaults media setting", () => {
     expect(isChatDefaultsMediaSetting("video_buy_alerts")).toBe(true);
+    expect(isChatDefaultsMediaSetting("video_coinflip")).toBe(true);
+    expect(isChatDefaultsMediaSetting("video_giveaway")).toBe(true);
+    expect(isChatDefaultsMediaSetting("token")).toBe(false);
+    expect(isChatDefaultsMediaSetting(undefined)).toBe(false);
     expect(isChatDefaultsMediaSetting("video_coinflip")).toBe(true);
     expect(isChatDefaultsMediaSetting("token")).toBe(false);
   });
@@ -1381,7 +1386,8 @@ describe("chat defaults menus and inputs", () => {
     const mockBot = createMockBot();
     const tokenManager = options.tokenManager ?? baseTokenManager();
     const replies: string[] = [];
-    const menus: Array<{ text: string; options: any }> = [];
+    type MenuOptions = { reply_markup?: InlineKeyboard; parse_mode?: string };
+    const menus: Array<{ text: string; options?: MenuOptions }> = [];
     const answers: Array<string | undefined> = [];
     let refreshes = 0;
     const module = createChatDefaultsModule({
@@ -1414,7 +1420,7 @@ describe("chat defaults menus and inputs", () => {
         answerCallbackQuery: async (text?: string) => {
           answers.push(text);
         },
-        reply: async (text: string, replyOptions: any) => {
+        reply: async (text: string, replyOptions: MenuOptions) => {
           menus.push({ text, options: replyOptions });
           return { message_id: 50, chat: { id: 99 } };
         },
@@ -1423,23 +1429,41 @@ describe("chat defaults menus and inputs", () => {
             _chat: number,
             messageId: number,
             text: string,
-            editOptions: any,
+            editOptions: MenuOptions,
           ) => {
             menus.push({ text, options: editOptions });
             return { message_id: messageId, chat: { id: 99 } };
           },
         },
       };
-      if (data)
+      if (data) {
         ctx.callbackQuery = { id: "cb", data, message: { message_id: 11, chat: { id: 99 } } };
+        ctx.editMessageText = (text: string, options: MenuOptions) =>
+          ctx.api.editMessageText(99, ctx.callbackQuery.message.message_id, text, options);
+      }
       return ctx;
     };
     const press = (data: string) => mockBot.dispatch(data, ctxFor(data));
-    const lastMenu = () => menus.at(-1)!;
+    const lastMenu = () => {
+      const menu = menus.at(-1);
+      if (!menu) throw new Error("Expected a Telegram menu");
+      return menu;
+    };
     const lastCallbacks = () =>
       (lastMenu().options?.reply_markup?.inline_keyboard ?? [])
         .flat()
-        .map((button: any) => button.callback_data);
+        .flatMap((button) => ("callback_data" in button ? [button.callback_data] : []));
+    const expectMenu = (
+      text: readonly string[],
+      buttons: readonly (readonly [string, string][])[],
+    ) => {
+      const menu = lastMenu();
+      expect(menu.text).toBe(text.join("\n"));
+      expect(menu.options?.parse_mode).toBe("HTML");
+      expect(menu.options?.reply_markup?.inline_keyboard).toEqual(
+        buttons.map((row) => row.map(([label, callback_data]) => ({ text: label, callback_data }))),
+      );
+    };
     return {
       module,
       mockBot,
@@ -1451,6 +1475,7 @@ describe("chat defaults menus and inputs", () => {
       ctxFor,
       lastMenu,
       lastCallbacks,
+      expectMenu,
       refreshes: () => refreshes,
     };
   };
@@ -1459,8 +1484,6 @@ describe("chat defaults menus and inputs", () => {
     const h = setup();
     const prompt = "chat_defaults_set_buy_alerts_min_custom";
     const ctx = h.ctxFor(prompt);
-    ctx.editMessageText = (text: string, options: unknown) =>
-      ctx.api.editMessageText(99, 11, text, options);
     chatDb.upsertChatBuyAlerts(99, { min_sol_lamports: 500_000_000 });
 
     await h.mockBot.dispatch(prompt, ctx);
@@ -1474,6 +1497,326 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(500_000_000);
     expect(h.refreshes()).toBe(0);
   });
+
+  const mainBack: [string, string] = ["← Back", "chat_defaults_cancel"];
+  const buyAlertsBack: [string, string] = ["← Back", "chat_defaults_buy_alerts"];
+
+  test("the main menu shows how to edit each setting and keeps sections on separate lines", async () => {
+    const h = setup({ network: () => ({ chain: "evm", name: "Base <test>", token: undefined }) });
+    chatDb.upsertChatGameSettings(99, {
+      coinflip_default_privacy: "private",
+      giveaway_default_privacy: "public",
+      coinflip_max_players: 4,
+      giveaway_max_players: 8,
+      coinflip_video_id: "coinflip-gif",
+      giveaway_video_id: "__DISABLED__",
+      timeout_seconds: 1_800,
+      join_notifications_external: true,
+      join_notifications_per_minute: 5,
+      global_public_game_feed: true,
+    });
+    chatDb.upsertChatBuyAlerts(99, {
+      enabled: true,
+      token_ticker: "A&B",
+      token_mint: "alert-mint",
+      min_sol_lamports: 100_000_000,
+      media_file_id: "__DISABLED__",
+    });
+    const config = process.env["EVM_BOT_CONFIG_FILE"];
+    process.env["EVM_BOT_CONFIG_FILE"] = "test-evm-settings";
+    try {
+      await h.module.handleDefaultCommand(h.ctxFor());
+    } finally {
+      if (config === undefined) delete process.env["EVM_BOT_CONFIG_FILE"];
+      else process.env["EVM_BOT_CONFIG_FILE"] = config;
+    }
+    h.expectMenu(
+      [
+        "<b>⚙️ Chat settings</b>",
+        "<i>Admins can tap a button below to change a setting.</i>",
+        "",
+        "<b>General</b>",
+        "Network: Base &lt;test&gt;",
+        "🪙 Token: Network default",
+        "⏱️ Game timeout: 30m",
+        "",
+        "<b>Games</b>",
+        "👥 Coinflip: 4 players, Private 🔒, Custom media",
+        "🎁 Giveaway: 8 players, Public 🌍, Text only",
+        "",
+        "<b>Alerts</b>",
+        "📢 Join notifications: up to 5/min, other groups On",
+        "🌐 Public game feed: On",
+        "🚨 Buy alerts: On, A&amp;B, min 0.1 SOL, media None",
+      ],
+      [
+        [
+          ["🪙 Default token", "game_network_token"],
+          ["⏱️ Game timeout", "chat_defaults_timeout"],
+        ],
+        [
+          ["👥 Coinflip", "chat_defaults_game_coinflip"],
+          ["🎁 Giveaway", "chat_defaults_game_giveaway"],
+        ],
+        [
+          ["📢 Join notifications", "chat_defaults_join_notifications"],
+          ["🌐 Public game feed", "chat_defaults_public_game_feed"],
+        ],
+        [["🚨 Buy alerts", "chat_defaults_buy_alerts"]],
+        [["⛓️ Network", "game_network"]],
+      ],
+    );
+  });
+
+  test.each([
+    ["coinflip", "Coinflip", 2, "Public 🌍"],
+    ["giveaway", "Giveaway", 10, "Private 🔒"],
+  ] as const)(
+    "the %s menu opens the correct settings and edit actions",
+    async (game, title, players, privacy) => {
+      const h = setup();
+      await h.press(`chat_defaults_game_${game}`);
+      h.expectMenu(
+        [
+          `<b>${title} defaults</b>`,
+          "",
+          `👥 Players: ${players}`,
+          `👁️ Privacy: ${privacy}`,
+          "🎬 Media: Default media",
+        ],
+        [
+          [["👥 Max players", `chat_defaults_${game}`]],
+          [["👁️ Privacy", `chat_defaults_privacy_${game}`]],
+          [["🎬 Media", `chat_defaults_video_${game}`]],
+          [mainBack],
+        ],
+      );
+      await h.press(`chat_defaults_privacy_${game}`);
+      h.expectMenu(
+        [`Choose the default privacy setting for new ${title} games.`],
+        [
+          [
+            ["🌍 Public", `chat_defaults_set_privacy_${game}_public`],
+            ["🔒 Private", `chat_defaults_set_privacy_${game}_private`],
+          ],
+          [["↩️ Restore defaults", `chat_defaults_set_privacy_${game}_clear`]],
+          [mainBack],
+        ],
+      );
+      await h.press(`chat_defaults_video_${game}`);
+      h.expectMenu(
+        [`Choose an option for the ${game} game media.`],
+        [
+          [["📤 Set custom media", `chat_defaults_set_video_${game}`]],
+          [["🚫 Disable (no media)", `chat_defaults_disable_video_${game}`]],
+          [["↩️ Restore defaults", `chat_defaults_clear_video_${game}`]],
+          [mainBack],
+        ],
+      );
+      expect(h.answers).toEqual([undefined, undefined, undefined]);
+    },
+  );
+
+  test.each([false, true])(
+    "the join notice menu states the current limits and offers the opposite toggle (%s)",
+    async (external) => {
+      const h = setup();
+      if (external)
+        chatDb.upsertChatGameSettings(99, {
+          join_notifications_external: true,
+          join_notifications_per_minute: 10,
+        });
+      await h.press("chat_defaults_join_notifications");
+      h.expectMenu(
+        [
+          "<b>📢 Join notifications</b>",
+          "Post a message here when someone joins a game.",
+          "",
+          `<b>Limit:</b> ${external ? "up to 10/min" : "Off"}`,
+          "<i>Choose how many per minute (0 turns them off, max 30).</i>",
+          "",
+          `<b>Games from other groups:</b> ${external ? "On" : "Off"}`,
+          "<i>Also announce joins for games created in other groups.</i>",
+        ],
+        [
+          [
+            [
+              external ? "🔕 Hide other groups" : "🔔 Show other groups",
+              `chat_defaults_set_join_external_${external ? "off" : "on"}`,
+            ],
+          ],
+          [
+            ["0", "chat_defaults_set_join_rate_0"],
+            ["1", "chat_defaults_set_join_rate_1"],
+            ["5", "chat_defaults_set_join_rate_5"],
+            ["10", "chat_defaults_set_join_rate_10"],
+          ],
+          [["✏️ Custom", "chat_defaults_set_join_rate_custom"]],
+          [["↩️ Restore defaults", "chat_defaults_clear_join_notifications"]],
+          [mainBack],
+        ],
+      );
+    },
+  );
+
+  test.each([false, true])(
+    "the public feed menu explains what its toggle does (%s)",
+    async (enabled) => {
+      const h = setup();
+      if (enabled) chatDb.upsertChatGameSettings(99, { global_public_game_feed: true });
+      await h.press("chat_defaults_public_game_feed");
+      h.expectMenu(
+        [
+          "<b>Global Public Game Feed</b>",
+          "",
+          "Automatically post new public games created through the bot, web, or external wallets in this group.",
+          "",
+          `Current: ${enabled ? "✅ Enabled" : "❌ Disabled"}`,
+        ],
+        [
+          [
+            [
+              enabled ? "🔕 Disable" : "🔔 Enable",
+              `chat_defaults_set_public_game_feed_${enabled ? "off" : "on"}`,
+            ],
+          ],
+          [mainBack],
+        ],
+      );
+    },
+  );
+
+  test.each([false, true])(
+    "the buy alert menu shows the current token, minimum and media (%s)",
+    async (enabled) => {
+      const h = setup();
+      h.tokenManager.setChatDefaultToken(99, "token-mint", "A&B", "123");
+      if (enabled)
+        chatDb.upsertChatBuyAlerts(99, {
+          enabled: true,
+          min_sol_lamports: 500_000_000,
+          media_file_id: "alert-gif",
+        });
+      await h.press("chat_defaults_buy_alerts");
+      h.expectMenu(
+        [
+          "<b>🚨 Buy alerts</b>",
+          "",
+          `Current: ${enabled ? "✅ Enabled" : "❌ Disabled"}`,
+          "Token: A&amp;B (chat default)",
+          `Min buy: ${enabled ? "0.5 SOL" : "Off"}`,
+          `Media: ${enabled ? "Custom" : "None"}`,
+        ],
+        [
+          [
+            [
+              enabled ? "Disable" : "Enable",
+              `chat_defaults_set_buy_alerts_${enabled ? "off" : "on"}`,
+            ],
+            ["Media", "chat_defaults_buy_alerts_media"],
+          ],
+          [
+            ["Off", "chat_defaults_set_buy_alerts_min_off"],
+            ["0.1", "chat_defaults_set_buy_alerts_min_01"],
+            ["0.5", "chat_defaults_set_buy_alerts_min_05"],
+            ["1", "chat_defaults_set_buy_alerts_min_1"],
+          ],
+          [["✏️ Custom min", "chat_defaults_set_buy_alerts_min_custom"]],
+          [mainBack],
+        ],
+      );
+    },
+  );
+
+  test("the buy alert media menu lets admins set custom media, disable it, or restore its default", async () => {
+    const h = setup();
+    await h.press("chat_defaults_buy_alerts_media");
+    h.expectMenu(
+      ["Choose an option for buy alert media."],
+      [
+        [["📤 Set custom media", "chat_defaults_set_video_buy_alerts"]],
+        [["🚫 Disable (no media)", "chat_defaults_disable_video_buy_alerts"]],
+        [["↩️ Restore defaults", "chat_defaults_clear_video_buy_alerts"]],
+        [buyAlertsBack],
+      ],
+    );
+    await h.press("chat_defaults_set_buy_alerts_min_custom");
+    h.expectMenu(
+      [
+        "Send the minimum buy in SOL.",
+        "Examples: <code>0.05</code>, <code>0.25</code>, <code>2</code>.",
+        "Send <code>0</code> or <code>off</code> to post every buy.",
+        "Must be between 0.001 and 10000 SOL.",
+        "",
+        INPUT_TIMEOUT_HINT,
+      ],
+      [[buyAlertsBack]],
+    );
+    expect(getInputSession("99_11")).toMatchObject({
+      type: "chat_defaults",
+      target: "buy_alerts_min_custom",
+      chatId: 99,
+      messageId: 11,
+      initiatorId: "123",
+    });
+  });
+
+  const mediaInstructions = ["", "Send the media directly (video, photo, or GIF)."];
+  test.each([
+    [
+      "chat_defaults_token",
+      "token",
+      ["Send the SPL token ticker or mint you want to set as the chat default."],
+    ],
+    [
+      "chat_defaults_timeout",
+      "timeout",
+      ["Send the default game timeout in seconds.", "Must be between 300-86400 seconds."],
+    ],
+    [
+      "chat_defaults_coinflip",
+      "coinflip",
+      ["Send the default maximum players for new games.", "Must be between 2-50 players."],
+    ],
+    [
+      "chat_defaults_giveaway",
+      "giveaway",
+      ["Send the default maximum players for new games.", "Must be between 1-50 players."],
+    ],
+    [
+      "chat_defaults_set_video_coinflip",
+      "video_coinflip",
+      ["Send a video, image, or GIF for the coinflip game.", ...mediaInstructions],
+    ],
+    [
+      "chat_defaults_set_video_giveaway",
+      "video_giveaway",
+      ["Send a video, image, or GIF for the giveaway game.", ...mediaInstructions],
+    ],
+    [
+      "chat_defaults_set_video_buy_alerts",
+      "video_buy_alerts",
+      ["Send a video, image, or GIF for buy alerts.", ...mediaInstructions],
+    ],
+  ] as const)(
+    "%s tells the user how to reply to the %s prompt",
+    async (callback, setting, text) => {
+      const h = setup();
+      await h.press(callback);
+      h.expectMenu(
+        [...text, "", INPUT_TIMEOUT_HINT],
+        [[["↩️ Restore defaults", `chat_defaults_clear_${setting}`]], [mainBack]],
+      );
+      expect(getInputSession("99_11")).toMatchObject({
+        type: "chat_defaults",
+        setting,
+        chatId: 99,
+        messageId: 11,
+        initiatorId: "123",
+      });
+      expect(h.answers).toEqual([undefined]);
+    },
+  );
 
   test("game submenus summarise players, privacy and media", async () => {
     const h = setup();
@@ -1504,15 +1847,30 @@ describe("chat defaults menus and inputs", () => {
       timeout_seconds: 900,
       coinflip_video_id: "coinflip-video",
       giveaway_video_id: "giveaway-video",
+      coinflip_media_type: "video",
+      giveaway_media_type: "animation",
+      set_by_telegram_id: "456",
     });
-    chatDb.upsertChatBuyAlerts(99, { enabled: true, media_file_id: "alert-media" });
+    chatDb.upsertChatBuyAlerts(99, {
+      enabled: true,
+      media_file_id: "alert-media",
+      media_type: "photo",
+      set_by_telegram_id: "456",
+    });
+
+    await h.press("chat_defaults_token");
+    expect(getInputSession("99_11")).toMatchObject({ setting: "token" });
 
     await h.press("chat_defaults_clear_token");
     expect(h.tokenManager.getChatDefaultToken(99)).toBeNull();
+    expect(getInputSession("99_11")).toBeUndefined();
+    expect(h.refreshes()).toBe(1);
+    expect(chatDb.getChatBuyAlerts(99)?.media_file_id).toBe("alert-media");
     await h.press("chat_defaults_clear_timeout");
     await h.press("chat_defaults_clear_coinflip");
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       timeout_seconds: null,
+      set_by_telegram_id: "123",
       coinflip_max_players: null,
       giveaway_max_players: 12,
     });
@@ -1523,68 +1881,63 @@ describe("chat defaults menus and inputs", () => {
       giveaway_max_players: null,
       coinflip_video_id: "",
       giveaway_video_id: "",
+      coinflip_media_type: null,
+      giveaway_media_type: null,
     });
     expect(h.lastMenu().text).toContain("⚙️ Chat settings");
 
     await h.press("chat_defaults_clear_video_buy_alerts");
-    expect(chatDb.getChatBuyAlerts(99)).toMatchObject({ enabled: true, media_file_id: "" });
+    expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
+      enabled: true,
+      media_file_id: "",
+      media_type: null,
+      set_by_telegram_id: "123",
+    });
     expect(h.lastCallbacks()).toContain("chat_defaults_buy_alerts_media");
     expect(h.answers.at(-1)).toBe("Setting reset to default");
     expect(h.refreshes()).toBe(2);
   });
 
-  test.each([
-    ["token", "Send the SPL token ticker or mint"],
-    ["timeout", "Send the default game timeout in seconds."],
-    ["giveaway", "Must be between 1-50 players."],
-  ])("the %s button asks for a reply and remembers the prompt", async (setting, prompt) => {
-    const h = setup();
-
-    await h.press(`chat_defaults_${setting}`);
-
-    expect(h.lastMenu().text).toContain(prompt);
-    expect(h.lastCallbacks()).toContain(`chat_defaults_clear_${setting}`);
-    expect(promptSession()).toMatchObject({
-      type: "chat_defaults",
-      setting,
-      initiatorId: "123",
-    });
-  });
-
-  test("media buttons offer custom, disabled and default media", async () => {
-    const h = setup();
-
-    await h.press("chat_defaults_video_coinflip");
-    expect(h.lastMenu().text).toBe("Choose an option for the coinflip game media.");
-    expect(h.lastCallbacks()).toEqual([
-      "chat_defaults_set_video_coinflip",
-      "chat_defaults_disable_video_coinflip",
-      "chat_defaults_clear_video_coinflip",
-      "chat_defaults_cancel",
-    ]);
-
-    await h.press("chat_defaults_set_video_giveaway");
-    expect(h.lastMenu().text).toContain("Send a video, image, or GIF for the giveaway game.");
-
-    await h.press("chat_defaults_buy_alerts_media");
-    expect(h.lastMenu().text).toBe("Choose an option for buy alert media.");
-    await h.press("chat_defaults_set_video_buy_alerts");
-    expect(h.lastMenu().text).toContain("Send a video, image, or GIF for buy alerts.");
-  });
-
   test("disabling media stores the sentinel for each target", async () => {
     const h = setup();
 
+    chatDb.upsertChatGameSettings(99, {
+      coinflip_video_id: "old-video",
+      coinflip_media_type: "video",
+      giveaway_video_id: "old-gif",
+      giveaway_media_type: "animation",
+      set_by_telegram_id: "456",
+    });
+    chatDb.upsertChatBuyAlerts(99, {
+      enabled: true,
+      media_file_id: "old-image",
+      media_type: "photo",
+    });
     await h.press("chat_defaults_disable_video_coinflip");
     expect(h.answers.at(-1)).toBe("coinflip media disabled - games will send text only");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_media_type: null,
+      giveaway_video_id: "old-gif",
+      giveaway_media_type: "animation",
+      set_by_telegram_id: "123",
+    });
+    expect(h.refreshes()).toBe(0);
     await h.press("chat_defaults_disable_video_giveaway");
+    expect(h.answers.at(-1)).toBe("giveaway media disabled - games will send text only");
     await h.press("chat_defaults_disable_video_buy_alerts");
 
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       coinflip_video_id: "__DISABLED__",
       giveaway_video_id: "__DISABLED__",
+      giveaway_media_type: null,
     });
-    expect(chatDb.getChatBuyAlerts(99)?.media_file_id).toBe("__DISABLED__");
+    expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
+      enabled: true,
+      media_file_id: "__DISABLED__",
+      media_type: null,
+      set_by_telegram_id: "123",
+    });
+    expect(h.refreshes()).toBe(1);
     expect(h.answers.at(-1)).toBe("Buy alert media disabled");
   });
 
@@ -1700,33 +2053,65 @@ describe("chat defaults menus and inputs", () => {
     expect(chatDb.getChatGameSettings(99)).toBeNull();
   });
 
-  test("all guarded callbacks reject a missing chat before editing settings", async () => {
+  const actions = [
+    "chat_defaults_game_coinflip",
+    "chat_defaults_clear_token",
+    "chat_defaults_token",
+    "chat_defaults_set_public_game_feed_on",
+    "chat_defaults_set_buy_alerts_on",
+    "chat_defaults_set_buy_alerts_min_05",
+    "chat_defaults_set_buy_alerts_min_custom",
+    "chat_defaults_buy_alerts_media",
+    "chat_defaults_set_video_coinflip",
+    "chat_defaults_disable_video_coinflip",
+    "chat_defaults_set_privacy_giveaway_public",
+    "chat_defaults_set_join_external_on",
+    "chat_defaults_set_join_rate_5",
+    "chat_defaults_set_join_rate_custom",
+    "chat_defaults_clear_join_notifications",
+    "chat_defaults_cancel",
+  ];
+
+  test.each(["missing chat", "non-admin"] as const)(
+    "every settings callback protects menus, prompts and writes from %s",
+    async (rejected) => {
+      const h = setup({ admin: rejected !== "non-admin" });
+      for (const action of actions) {
+        const ctx = h.ctxFor(action);
+        if (rejected === "missing chat") delete ctx.chat;
+        expect(await h.mockBot.dispatch(action, ctx)).toBe(true);
+      }
+      expect(h.menus).toEqual([]);
+      expect(h.replies).toEqual([]);
+      expect(h.answers).toEqual(
+        rejected === "missing chat"
+          ? []
+          : actions.map(() => "Only admins can change chat defaults"),
+      );
+      expect(promptSession()).toBeUndefined();
+      expect(chatDb.getChatGameSettings(99)).toBeNull();
+      expect(chatDb.getChatBuyAlerts(99)).toBeNull();
+      expect(h.refreshes()).toBe(0);
+    },
+  );
+
+  test.each([
+    "chat_defaults_game_coinflip",
+    "chat_defaults_clear_timeout",
+    "chat_defaults_set_public_game_feed_on",
+    "chat_defaults_set_buy_alerts_on",
+    "chat_defaults_set_buy_alerts_min_05",
+    "chat_defaults_set_video_coinflip",
+    "chat_defaults_disable_video_giveaway",
+    "chat_defaults_set_join_rate_5",
+  ])("only routes complete settings callback data for %s", async (key) => {
     const h = setup();
-    const actions = [
-      "chat_defaults_game_coinflip",
-      "chat_defaults_clear_token",
-      "chat_defaults_token",
-      "chat_defaults_set_public_game_feed_on",
-      "chat_defaults_set_buy_alerts_on",
-      "chat_defaults_set_buy_alerts_min_05",
-      "chat_defaults_set_buy_alerts_min_custom",
-      "chat_defaults_buy_alerts_media",
-      "chat_defaults_set_video_coinflip",
-      "chat_defaults_set_privacy_giveaway_public",
-      "chat_defaults_set_join_external_on",
-      "chat_defaults_set_join_rate_5",
-      "chat_defaults_set_join_rate_custom",
-      "chat_defaults_clear_join_notifications",
-      "chat_defaults_cancel",
-    ];
-    for (const action of actions) {
-      const ctx = h.ctxFor(action);
-      delete ctx.chat;
-      await h.mockBot.dispatch(action, ctx);
+    for (const data of [`old_${key}`, `${key}_stale`]) {
+      expect(await h.press(data)).toBe(false);
     }
     expect(h.menus).toEqual([]);
-    expect(h.replies).toEqual([]);
     expect(h.answers).toEqual([]);
+    expect(promptSession()).toBeUndefined();
     expect(chatDb.getChatGameSettings(99)).toBeNull();
     expect(chatDb.getChatBuyAlerts(99)).toBeNull();
   });
@@ -1773,9 +2158,9 @@ describe("chat defaults menus and inputs", () => {
         expect(new Set(chats)).toEqual(new Set([99]));
         expect(h.lastMenu().text).toContain(tokenLine);
         expect(h.lastMenu().options).toMatchObject({ parse_mode: "HTML" });
-        const keyboard = h.lastMenu().options.reply_markup.inline_keyboard;
-        expect(keyboard[0][0]).toEqual({ text: "🪙 Default token", callback_data: callback });
-        expect(keyboard.at(-1)).toEqual([{ text: "⛓️ Network", callback_data: "game_network" }]);
+        const keyboard = h.lastMenu().options?.reply_markup?.inline_keyboard;
+        expect(keyboard?.[0]?.[0]).toEqual({ text: "🪙 Default token", callback_data: callback });
+        expect(keyboard?.at(-1)).toEqual([{ text: "⛓️ Network", callback_data: "game_network" }]);
       } finally {
         if (original === undefined) delete process.env[configKey];
         else process.env[configKey] = original;
@@ -1851,17 +2236,20 @@ describe("chat defaults menus and inputs", () => {
     const session = promptSession()!;
     expect(session).toMatchObject({ target: "buy_alerts_min_custom", chatId: 99 });
 
-    expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session, "lots"))).toStartWith(
-      "❌ Invalid amount.",
+    expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session, "lots"))).toBe(
+      `❌ Invalid amount. Enter a number between 0.001 and 10000 SOL, or 0 / off.${RETRY_HINT}`,
     );
+    expect(h.refreshes()).toBe(0);
 
-    await h.module.handleSettingsInput(h.ctxFor(), session, "0.25");
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session, "0.25")).toBe(true);
+    expect(h.refreshes()).toBe(1);
     expect(chatDb.getChatBuyAlerts(99)?.min_sol_lamports).toBe(250_000_000);
     expect(h.replies.at(-1)).toBe("✅ Min buy set to 0.25 SOL");
 
     const withoutChat = { ...session };
     delete withoutChat.chatId;
-    await h.module.handleSettingsInput(h.ctxFor(), withoutChat, "1");
+    expect(await h.module.handleSettingsInput(h.ctxFor(), withoutChat, "1")).toBe(true);
+    expect(h.refreshes()).toBe(1);
     expect(h.replies.at(-1)).toBe("❌ Session expired. Please try again.");
   });
 
@@ -2057,18 +2445,38 @@ describe("chat defaults menus and inputs", () => {
 
   test("replying clear resets media settings", async () => {
     const h = setup();
-    chatDb.upsertChatGameSettings(99, { coinflip_video_id: "a", giveaway_video_id: "b" });
-    chatDb.upsertChatBuyAlerts(99, { media_file_id: "c" });
+    chatDb.upsertChatGameSettings(99, {
+      coinflip_video_id: "a",
+      coinflip_media_type: "photo",
+      giveaway_video_id: "b",
+      giveaway_media_type: "animation",
+      set_by_telegram_id: "456",
+    });
+    chatDb.upsertChatBuyAlerts(99, { media_file_id: "c", media_type: "video" });
 
     await h.module.handleSettingsInput(h.ctxFor(), session("video_coinflip"), "clear");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_video_id: "",
+      coinflip_media_type: null,
+      giveaway_video_id: "b",
+      giveaway_media_type: "animation",
+      set_by_telegram_id: "123",
+    });
     await h.module.handleSettingsInput(h.ctxFor(), session("video_giveaway"), "remove");
+    expect(h.refreshes()).toBe(0);
     await h.module.handleSettingsInput(h.ctxFor(), session("video_buy_alerts"), "CLEAR");
 
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       coinflip_video_id: "",
       giveaway_video_id: "",
+      giveaway_media_type: null,
     });
-    expect(chatDb.getChatBuyAlerts(99)?.media_file_id).toBe("");
+    expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
+      media_file_id: "",
+      media_type: null,
+      set_by_telegram_id: "123",
+    });
+    expect(h.refreshes()).toBe(1);
     expect(h.replies).toEqual([
       "✅ Reset to bot default.",
       "✅ Reset to bot default.",
@@ -2158,6 +2566,166 @@ describe("chat defaults menus and inputs", () => {
     }
     await h.module.handleSettingsInput(h.ctxFor(), input, "0");
     expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(0);
+  });
+
+  test.each([
+    ["chat_defaults_timeout", "99_11"],
+    ["chat_defaults_set_buy_alerts_min_custom", "99_11"],
+  ])("%s does not register an input for an unaddressable menu", async (callback, expectedKey) => {
+    const h = setup();
+    for (const missing of ["message", "chat"] as const) {
+      const ctx = h.ctxFor(callback);
+      if (missing === "message") delete ctx.callbackQuery.message.message_id;
+      else {
+        delete ctx.chat.id;
+        delete ctx.callbackQuery.message.chat;
+      }
+      await h.mockBot.dispatch(callback, ctx);
+      expect(getInputSession(expectedKey)).toBeUndefined();
+      expect(promptSession()).toBeUndefined();
+    }
+    expect(h.menus).toHaveLength(2);
+    expect(h.answers).toEqual([undefined, undefined]);
+  });
+
+  test.each(["1", "10"])("sets the visible join rate preset %s in the same chat", async (rate) => {
+    const h = setup();
+    await h.press(`chat_defaults_set_join_rate_${rate}`);
+    expect(h.lastMenu().text).toContain(
+      `📢 Join notifications: up to ${rate}/min, other groups Off`,
+    );
+    expect(h.answers).toEqual([`Rate limit set to ${rate}/min`]);
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      join_notifications_per_minute: Number(rate),
+      set_by_telegram_id: "123",
+    });
+  });
+
+  test("non-decimal join rates leave the previous value and menu intact", async () => {
+    const h = setup();
+    chatDb.upsertChatGameSettings(99, { join_notifications_per_minute: 5 });
+    const input = { ...session(""), target: "join_rate_custom" };
+    for (const invalid of ["", "1.5", "12/min"]) {
+      expect(await refusalOf(h.module.handleSettingsInput(h.ctxFor(), input, invalid))).toBe(
+        `❌ Invalid rate. Please enter a number between 0 and 30.${RETRY_HINT}`,
+      );
+    }
+    expect(h.menus).toEqual([]);
+    expect(h.replies).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)?.join_notifications_per_minute).toBe(5);
+  });
+
+  test("uses the coinflip minimum in the reply when the player count is not an integer", async () => {
+    const h = setup();
+    expect(
+      await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("coinflip"), "2.5")),
+    ).toBe(`❌ Invalid number. Please enter a value between 2-50.${RETRY_HINT}`);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+    expect(h.menus).toEqual([]);
+  });
+
+  test("accepts a five-character media ID and refuses shorter or empty replies", async () => {
+    const h = setup();
+    const input = session("video_buy_alerts");
+    const ctx = h.ctxFor(undefined, { photo: [] });
+    await h.module.handleSettingsInput(ctx, input, "  abcde  ");
+    expect(h.replies).toEqual(["✅ Buy alert video set."]);
+    expect(h.refreshes()).toBe(1);
+    for (const short of ["", "    ", "abcd"]) {
+      expect(await refusalOf(h.module.handleSettingsInput(ctx, input, short))).toBe(
+        `❌ Invalid file ID. Please send a valid Telegram file ID.${RETRY_HINT}`,
+      );
+      expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
+        media_file_id: "abcde",
+        media_type: "video",
+        set_by_telegram_id: "123",
+      });
+    }
+    expect(h.refreshes()).toBe(1);
+  });
+
+  test("only an exact, case-insensitive reset clears a saved media ID", async () => {
+    const h = setup();
+    const input = session("video_coinflip");
+    for (const fileId of ["before-clear", "remove-suffix"]) {
+      await h.module.handleSettingsInput(h.ctxFor(), input, fileId);
+      expect(chatDb.getChatGameSettings(99)?.coinflip_video_id).toBe(fileId);
+    }
+    await h.module.handleSettingsInput(h.ctxFor(), input, "  rEmOvE  ");
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_video_id: "",
+      coinflip_media_type: null,
+      set_by_telegram_id: "123",
+    });
+    expect(h.replies.at(-1)).toBe("✅ Reset to bot default.");
+  });
+
+  test("game photo replies use the image label and do not change the other media setting", async () => {
+    const h = setup();
+    chatDb.upsertChatGameSettings(99, {
+      giveaway_video_id: "giveaway",
+      giveaway_media_type: "animation",
+    });
+    const ctx = h.ctxFor(undefined, { photo: [{ file_id: "small" }, { file_id: "large" }] });
+    await h.module.handleSettingsInput(ctx, session("video_coinflip"), "");
+    expect(h.replies).toEqual(["✅ Default coinflip image set. New games will use this image."]);
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      coinflip_video_id: "large",
+      coinflip_media_type: "photo",
+      giveaway_video_id: "giveaway",
+      giveaway_media_type: "animation",
+      set_by_telegram_id: "123",
+    });
+  });
+
+  test.each([0, 10])(
+    "escapes an unknown token and lists exactly %i supported tokens",
+    async (count) => {
+      const tokens = Array.from({ length: count }, (_, i) => ({ ticker: `T<${i}>` }));
+      const h = setup({
+        tokenManager: { ...baseTokenManager(), getSupportedGameTokens: () => tokens },
+      });
+      const value = "x&<y>";
+      const missing = '❌ Token "X&amp;&lt;Y&gt;" not found.\n\n';
+      const expected =
+        count === 0
+          ? missing + "💡 Contact the bot administrator to add new tokens."
+          : missing + "📋 Supported tokens:\n" + tokens.map((_, i) => `• T&lt;${i}&gt;\n`).join("");
+      expect(
+        await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("token"), value)),
+      ).toBe(expected + RETRY_HINT);
+      expect(h.tokenManager.getChatDefaultToken(99)).toBeNull();
+      expect(h.menus).toEqual([]);
+      expect(h.refreshes()).toBe(0);
+    },
+  );
+
+  test("the token prompt trims an exact reset and does not reset on a partial match", async () => {
+    const h = setup({ tokenManager: { ...baseTokenManager(), getSupportedGameTokens: () => [] } });
+    h.tokenManager.setChatDefaultToken(99, "mint", "AAA", "456");
+    for (const value of ["not-clear", "remove-next"]) {
+      expect(
+        await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("token"), value)),
+      ).toContain("not found");
+      expect(h.tokenManager.getChatDefaultToken(99)?.token_ticker).toBe("AAA");
+    }
+    expect(h.refreshes()).toBe(0);
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session("token"), "  cLeAr  ")).toBe(
+      true,
+    );
+    expect(h.tokenManager.getChatDefaultToken(99)).toBeNull();
+    expect(h.refreshes()).toBe(1);
+  });
+
+  test("an unsupported saved setting returns to the main menu without updating settings", async () => {
+    const h = setup();
+    expect(await h.module.handleSettingsInput(h.ctxFor(), session("retired_setting"), "10")).toBe(
+      true,
+    );
+    expect(h.lastMenu().text).toContain("⚙️ Chat settings");
+    expect(h.replies).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+    expect(chatDb.getChatBuyAlerts(99)).toBeNull();
   });
 
   test("unknown tokens list at most ten supported tokens", async () => {
