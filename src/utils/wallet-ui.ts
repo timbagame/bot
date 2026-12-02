@@ -1,3 +1,5 @@
+import { PromptInputError } from "./errors/prompt-input";
+import { isRateLimited } from "./telegram-errors";
 import { InlineKeyboard, type Context } from "grammy";
 import {
   copyableHtml,
@@ -481,8 +483,16 @@ export const upsertWalletMenuMessage = async ({
       targetMessageId,
       allowContextEdit,
       logLabel,
+      requireDelivery: true,
     },
-  );
+  ).catch((error: unknown) => {
+    if (isRateLimited(error)) {
+      throw new PromptInputError(
+        "Telegram could not show the wallet card. Please try your reply again in a moment.",
+      );
+    }
+    throw error;
+  });
 
   return {
     messageId: menuResult.messageId ?? undefined,

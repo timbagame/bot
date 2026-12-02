@@ -1067,10 +1067,14 @@ export const createWalletTransactionsModule = (
           selectionLabel: selection === "MAX" || selection.endsWith("%") ? selection : undefined,
         });
 
-        const shown = await respondWithMenu(ctx, {
-          text: confirmation.text,
-          keyboard: confirmation.keyboard,
-        });
+        const shown = await respondWithMenu(
+          ctx,
+          {
+            text: confirmation.text,
+            keyboard: confirmation.keyboard,
+          },
+          { requireDelivery: true },
+        );
         approval.shown(shown, lamportsToWrap);
 
         await safeAnswerCallbackQuery(ctx, `Wrap ${confirmation.displayAmount} SOL`);
@@ -1119,11 +1123,15 @@ export const createWalletTransactionsModule = (
               signature,
             });
 
-            await respondWithMenu(ctx, {
-              text: successView.text,
-              keyboard: createBackToWalletKeyboard(),
-              disableLinkPreview: successView.disablePreview,
-            });
+            await respondWithMenu(
+              ctx,
+              {
+                text: successView.text,
+                keyboard: createBackToWalletKeyboard(),
+                disableLinkPreview: successView.disablePreview,
+              },
+              { requireDelivery: true },
+            );
           },
           onError: async (error) => {
             console.error("Error in unwrap confirmation:", error);
@@ -1195,11 +1203,15 @@ export const createWalletTransactionsModule = (
               signature,
             });
 
-            await respondWithMenu(ctx, {
-              text,
-              keyboard: createBackToWalletKeyboard(),
-              disableLinkPreview: disablePreview,
-            });
+            await respondWithMenu(
+              ctx,
+              {
+                text,
+                keyboard: createBackToWalletKeyboard(),
+                disableLinkPreview: disablePreview,
+              },
+              { requireDelivery: true },
+            );
           },
           onError: async (error) => {
             console.error("Error in wrap confirmation:", error);
@@ -1389,11 +1401,15 @@ export const createWalletTransactionsModule = (
               address: transaction.address,
               signature,
             });
-            await respondWithMenu(ctx, {
-              text,
-              keyboard: createBackToWalletKeyboard(),
-              disableLinkPreview: disablePreview,
-            });
+            await respondWithMenu(
+              ctx,
+              {
+                text,
+                keyboard: createBackToWalletKeyboard(),
+                disableLinkPreview: disablePreview,
+              },
+              { requireDelivery: true },
+            );
           },
         );
         if (delivered) {

@@ -629,7 +629,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
             ...resolution.menuOptions,
           });
 
-          const shown = await respondWithMenu(ctx, menu);
+          const shown = await respondWithMenu(ctx, menu, {
+            requireDelivery: Boolean(resolution.onShown),
+          });
           resolution.onShown?.(shown);
 
           if (resolution.successAck) {

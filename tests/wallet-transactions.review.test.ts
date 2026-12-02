@@ -269,9 +269,16 @@ test.each([
   },
 );
 
-test.each(["send", "wrap", "unwrap"] as const)(
-  "a confirmed %s keeps its signature when Telegram refuses the success card",
-  async (kind) => {
+test.each([
+  ["send", 400],
+  ["wrap", 400],
+  ["unwrap", 400],
+  ["send", 429],
+  ["wrap", 429],
+  ["unwrap", 429],
+] as const)(
+  "a confirmed %s keeps its signature when Telegram refuses the success card with %i",
+  async (kind, code) => {
     const { manager, submitted, statusReads } = localWallet(5 * SOL, { wsol: 2n * BigInt(SOL) });
     stub(wallet, "transferSol", manager.transferSol.bind(manager));
     stub(wallet, "wrapSol", manager.wrapSol.bind(manager));
@@ -284,15 +291,16 @@ test.each(["send", "wrap", "unwrap"] as const)(
           rejected += 1;
           return {
             ok: false,
-            error_code: 400,
-            description: "Bad Request: message can't be edited",
+            error_code: code,
+            description:
+              code === 429 ? "Too Many Requests" : "Bad Request: message can't be edited",
           };
         }
         return { message_id: message_id ?? 999_001, chat: { id: chat_id }, date: 1, text };
       });
     }
     await tap(approval);
-    expect(rejected).toBe(2);
+    expect(rejected).toBe(code === 429 ? 1 : 2);
     expect(submitted).toHaveLength(1);
     expect(statusReads).toEqual(submitted);
     expect(
@@ -345,6 +353,51 @@ test.each([
   await tap(approval);
   expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
   expect(sent).toEqual([]);
+});
+
+test.each([
+  ["wrap_amount_25%", /Confirm Wrap/],
+  ["cmd_unwrap", /Unwrap All/],
+] as const)("a rate-limited %s card cannot authorize a conversion", async (action, label) => {
+  const id = 88123;
+  overrideApiMethod("editMessageText", () => ({
+    ok: false,
+    error_code: 429,
+    description: "Too Many Requests",
+  }));
+  await press(action, { userId, messageId: id });
+  const token = buttons(callsTo("editMessageText").at(-1)).find(({ text }) =>
+    label.test(text),
+  )?.data;
+  if (!token) throw new Error("Missing attempted conversion card");
+  await tap({ data: token, messageId: id });
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+});
+
+test("a throttled Send approval keeps the address prompt usable and cannot submit", async () => {
+  const sent: number[] = [];
+  stub(wallet, "transferSol", async (_id: bigint, _recipient: PublicKey, amount: number) => {
+    sent.push(amount);
+    return "send-fixture";
+  });
+  await press("send_amount_native-sol_0.5", { userId });
+  const prompt = messageIdOf(lastMessage());
+  overrideApiMethod("editMessageCaption", () => ({
+    ok: false,
+    error_code: 429,
+    description: "Too Many Requests",
+  }));
+  await sendText(RECIPIENT, { userId, replyTo: prompt });
+  const attempted = callsTo("editMessageCaption").at(-1);
+  const token = buttons(attempted).find(({ text }) => /Confirm Send/.test(text))?.data;
+  if (!token || prompt === undefined) throw new Error("Missing attempted send card");
+  await tap({ data: token, messageId: prompt });
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  expect(sent).toEqual([]);
+  clearApiOverride("editMessageCaption");
+  await sendText(RECIPIENT, { userId, replyTo: prompt });
+  await tap(button(/Confirm Send/));
+  expect(sent).toEqual([500_000_000]);
 });
 
 test("only the delivered fallback send card can authorize the transfer", async () => {

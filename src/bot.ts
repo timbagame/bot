@@ -5073,11 +5073,15 @@ const handleSolWsolSwap = async (
           signature,
         });
 
-        await resolvedDeps.respondWithMenu(ctx, {
-          text: successView.text,
-          keyboard: createBackToWalletKeyboard(),
-          disableLinkPreview: successView.disablePreview,
-        });
+        await resolvedDeps.respondWithMenu(
+          ctx,
+          {
+            text: successView.text,
+            keyboard: createBackToWalletKeyboard(),
+            disableLinkPreview: successView.disablePreview,
+          },
+          { requireDelivery: true },
+        );
       },
       onError: async (error) => {
         const userFriendlyError = await resolvedDeps.formatUserFriendlyError(
@@ -5130,11 +5134,15 @@ const handleSolWsolSwap = async (
         signature,
       });
 
-      await resolvedDeps.respondWithMenu(ctx, {
-        text: successView.text,
-        keyboard: createBackToWalletKeyboard(),
-        disableLinkPreview: successView.disablePreview,
-      });
+      await resolvedDeps.respondWithMenu(
+        ctx,
+        {
+          text: successView.text,
+          keyboard: createBackToWalletKeyboard(),
+          disableLinkPreview: successView.disablePreview,
+        },
+        { requireDelivery: true },
+      );
     },
     onError: async (error) => {
       const userFriendlyError = await resolvedDeps.formatUserFriendlyError(
