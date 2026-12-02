@@ -549,10 +549,59 @@ describe("typed replies to chat default prompts", () => {
         await pending;
       }
       expect(db.getChatGameSettings(CHAT)?.giveaway_video_id).toBe(expected);
-      expect(texts()).not.toContain(
-        "✅ Default giveaway video set. New games will use this video.",
+      expect(callsTo("sendMessage")).toHaveLength(0);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+    },
+  );
+
+  test.each(["rate limit", "missing reply"])(
+    "a reset cancels the next preview attempt after %s",
+    async (failure) => {
+      prompt("video_giveaway");
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const cleanup = new AbortController();
+      let attempts = 0;
+      useFakeApiTransport(
+        ["sendVideo"],
+        async () => {
+          if (++attempts === 1) {
+            started.resolve();
+            await finish.promise;
+            return Response.json(
+              failure === "rate limit"
+                ? {
+                    ok: false,
+                    error_code: 429,
+                    description: "Too Many Requests",
+                    parameters: { retry_after: 0 },
+                  }
+                : {
+                    ok: false,
+                    error_code: 400,
+                    description: "Bad Request: message to be replied not found",
+                  },
+            );
+          }
+          return Response.json({ ok: true, result: videoPreview(PASTED_VIDEO_ID) });
+        },
+        cleanup.signal,
+      );
+      const pending = sendReply(PASTED_VIDEO_ID);
+      await started.promise;
+      try {
+        await press("chat_defaults_clear_video_giveaway", otherAdminMenu());
+      } finally {
+        finish.resolve();
+        await pending;
+        cleanup.abort();
+      }
+      expect(attempts).toBe(1);
+      expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
+        "",
       );
       expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+      expect(callsTo("sendMessage")).toHaveLength(0);
     },
   );
 
@@ -575,7 +624,8 @@ describe("typed replies to chat default prompts", () => {
     }
     expect(getInputSession(`${CHAT}_${PROMPT}`)?.initiatorId).toBe(String(ADMIN + 1));
     expect(getInputSession(`${CHAT}_${PROMPT}`)?.["replyOnly"]).toBeUndefined();
-    expect(texts()).not.toContain(PREVIEW_FAILURE + RETRY_HINT);
+    expect(callsTo("sendMessage")).toHaveLength(0);
+    expect(errorSpy).not.toHaveBeenCalledWith("Error handling user input:", expect.any(Error));
     await sendMedia(photo, { from: ADMIN + 1 });
     expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
       "large-photo",
@@ -856,6 +906,39 @@ describe("typed replies to chat default prompts", () => {
       cleanup.abort();
     }
   }, 8_000);
+
+  test.each([
+    ["repeated immediate rate limits", 0, 4],
+    ["a rate limit over the configured maximum", 61, 1],
+  ] as const)("stops after %s", async (_label, delay, limit) => {
+    prompt("video_giveaway");
+    const cleanup = new AbortController();
+    let attempts = 0;
+    useFakeApiTransport(
+      ["sendVideo"],
+      async () => {
+        if (++attempts > limit)
+          return Response.json({ ok: true, result: videoPreview(PASTED_VIDEO_ID) });
+        return Response.json({
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests",
+          parameters: { retry_after: delay },
+        });
+      },
+      cleanup.signal,
+    );
+    const guard = setTimeout(() => cleanup.abort(), 1500);
+    try {
+      await sendReply(PASTED_VIDEO_ID);
+      expect(cleanup.signal.aborted).toBe(false);
+      expect(attempts).toBe(limit);
+      expectRefusalOnlyToSender(PREVIEW_FAILURE + RETRY_HINT);
+    } finally {
+      clearTimeout(guard);
+      cleanup.abort();
+    }
+  });
 
   test("a long rate limit is cancelled within the preview deadline", async () => {
     prompt("video_giveaway");

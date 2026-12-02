@@ -2414,6 +2414,23 @@ describe("chat defaults menus and inputs", () => {
     initiatorId: "123",
   });
 
+  test("media replies with an expired lock or missing chat are consumed without confirmation", async () => {
+    const h = setup();
+    const target = session("video_coinflip");
+    const ctx = h.ctxFor();
+    expect(
+      await h.module.handleSettingsInput(ctx, target, "clear", {
+        key: "99_11",
+        lockerId: "expired",
+      }),
+    ).toBe(true);
+    delete ctx.chat;
+    expect(await h.module.handleSettingsInput(ctx, target, "clear")).toBe(true);
+    expect(h.replies).toEqual([]);
+    expect(h.menus).toEqual([]);
+    expect(chatDb.getChatGameSettings(99)).toBeNull();
+  });
+
   test("media replies store the file id and media type for each target", async () => {
     const h = setup();
 
@@ -2719,7 +2736,7 @@ describe("chat defaults menus and inputs", () => {
       giveaway_media_type: "animation",
     });
     const ctx = h.ctxFor(undefined, { photo: [{ file_id: "small" }, { file_id: "large" }] });
-    await h.module.handleSettingsInput(ctx, session("video_coinflip"), "");
+    expect(await h.module.handleSettingsInput(ctx, session("video_coinflip"), "")).toBe(true);
     expect(h.replies).toEqual(["✅ Default coinflip image set. New games will use this image."]);
     expect(chatDb.getChatGameSettings(99)).toMatchObject({
       coinflip_video_id: "large",

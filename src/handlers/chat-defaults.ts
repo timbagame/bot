@@ -601,7 +601,11 @@ const refuseInvalidMediaId = () =>
 
 type SettingsMedia = { fileId: string; type: "photo" | "video" | "animation" };
 
-const previewVideoId = async (ctx: Context, fileId: string): Promise<void> => {
+const previewVideoId = async (
+  ctx: Context,
+  fileId: string,
+  lock?: InputSessionLock,
+): Promise<void> => {
   // sendVideo also accepts URLs and upload references. Only accept Telegram's file ID alphabet.
   if (!/^[A-Za-z0-9_-]+$/.test(fileId)) throw refuseInvalidMediaId();
 
@@ -609,15 +613,17 @@ const previewVideoId = async (ctx: Context, fileId: string): Promise<void> => {
   // Preview with the same method used to deliver the saved video. The deadline
   // includes waits inside grammY's retry transformer, not just one request.
   const preview = await withTelegramDeadline(5_000, (signal) =>
-    previewDelivery.run(true, () =>
-      ctx.replyWithVideo(
-        fileId,
-        {
-          caption: "Video preview for this setting.",
-          disable_notification: true,
-        },
-        signal,
-      ),
+    previewDelivery.run(
+      () => !lock || ownsInputSession(lock),
+      () =>
+        ctx.replyWithVideo(
+          fileId,
+          {
+            caption: "Video preview for this setting.",
+            disable_notification: true,
+          },
+          signal,
+        ),
     ),
   ).catch(() => undefined);
 
@@ -684,7 +690,7 @@ const handleVideoIdUpdate = async (
 
   const reset = /^(clear|remove)$/i.test(fileId);
   if (!reset && attachment === undefined) {
-    await previewVideoId(ctx, fileId);
+    await previewVideoId(ctx, fileId, lock);
     if (lock && !ownsInputSession(lock)) return;
   }
   const type = attachment?.type ?? "video";
