@@ -1,10 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Context } from "grammy";
 import {
   beginWalletConversion,
   cancelWalletConversion,
   takeWalletConversion,
 } from "../src/bot/flows/wallet-conversion-confirmation";
+import { INPUT_TIMEOUT_MS } from "../src/utils/constants";
 import { fake } from "./helpers/fakes";
 
 const context = (chatId: number, userId: number, messageId: number) =>
@@ -69,4 +70,24 @@ test("a failed or obsolete delivery cannot authorize the amount", () => {
   expect(current.isCurrent()).toBe(false);
   current.shown({ chatId: 22_020, messageId: 12 }, 50);
   expect(takeWalletConversion(ctx, "wrap", currentId)).toBeUndefined();
+});
+
+test.each([0, 1])("a tap crossing the expiry boundary by %d ms is consumed safely", (elapsed) => {
+  const ctx = context(22_030, 22_031, 12);
+  const shownAt = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(shownAt);
+  try {
+    const approval = beginWalletConversion(ctx, "wrap");
+    const id = approval.callback.slice("confirm_wrap_".length);
+    approval.shown({ chatId: 22_030, messageId: 12 }, 100);
+
+    // Validation sees the last valid millisecond. Consumption can run after it.
+    const boundary = shownAt + INPUT_TIMEOUT_MS;
+    clock.mockReturnValueOnce(boundary).mockReturnValue(boundary + elapsed);
+    expect(takeWalletConversion(ctx, "wrap", id)).toBe(elapsed === 0 ? 100 : undefined);
+    expect(takeWalletConversion(ctx, "wrap", id)).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+    cancelWalletConversion(ctx);
+  }
 });

@@ -333,9 +333,10 @@ describe("WSOL unwrap planning", () => {
     const wallet = walletWith({
       getAccountInfo: async () => ({
         owner: TOKEN_PROGRAM_ID,
-        lamports: 1,
+        lamports: account.amount + (account.rent ?? 2_039_280n),
         data: tokenAccountData({
           ...account,
+          rent: account.rent ?? 2_039_280n,
           owner: owner.publicKey,
           mint: new PublicKey(WSOL_MINT),
         }),

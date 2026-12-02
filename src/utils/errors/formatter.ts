@@ -117,6 +117,10 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
     handler: () => "⚠️ WSOL balance changed\nOpen Unwrap again to review the new balance.",
   },
   {
+    matcher: (ctx) => ctx.lowerMessage === "token decimals changed. select the asset again.",
+    handler: () => "⚠️ Token decimals changed\nOpen Withdraw again to review the token.",
+  },
+  {
     matcher: (ctx) => ctx.lowerMessage.includes("swaps under"),
     handler: () => `⚠️ Amount too small\n` + `Increase the swap amount and try again.`,
   },

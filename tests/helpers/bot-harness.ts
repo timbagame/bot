@@ -1,3 +1,6 @@
+import type { Bot } from "grammy";
+import type { MessageEntity, UserFromGetMe } from "grammy/types";
+
 /**
  * Drives the real bot (src/bot.ts) through `bot.handleUpdate`, recording every
  * Telegram API call instead of sending it. Tests stub the wallet and other
@@ -15,7 +18,7 @@ export const botModule = await import("../../src/bot");
 export const bot: any = botModule.bot;
 export const wallet: any = botModule.wallet;
 
-const BOT_INFO = {
+const BOT_INFO: UserFromGetMe = {
   id: 424_242,
   is_bot: true,
   first_name: "test-bot",
@@ -23,6 +26,12 @@ const BOT_INFO = {
   can_join_groups: true,
   can_read_all_group_messages: false,
   supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+  has_topics_enabled: false,
+  allows_users_to_create_topics: false,
+  can_manage_bots: false,
+  supports_join_request_queries: false,
 };
 
 export const calls: ApiCall[] = [];
@@ -85,9 +94,9 @@ export const messageIdOf = (call: ApiCall | undefined): number =>
  * every test file that uses this harness: other suites install their own
  * transformers on the shared bot, and the last one installed wins.
  */
-export const useBotHarness = () => {
-  bot.botInfo = { ...BOT_INFO };
-  bot.api.config.use(transformer);
+export const useBotHarness = (target: Bot = bot) => {
+  target.botInfo = { ...BOT_INFO };
+  target.api.config.use(transformer);
 };
 
 /** Make the next calls to `method` return `result(payload)` (or throw from it). */
@@ -156,12 +165,15 @@ export const sendText = async (
     /** Send the text as a photo caption. Telegram commands can come this way too. */
     caption?: boolean;
   } = {},
+  target: Bot = bot,
 ) => {
   const userId = options.userId ?? 1001;
   const messageId = options.messageId ?? ++nextMessageId;
   const chat = chatFor({ ...options, userId });
   const command = text.startsWith("/") ? text.split(/\s+/)[0]! : undefined;
-  const entities = command ? [{ type: "bot_command", offset: 0, length: command.length }] : [];
+  const entities: MessageEntity[] = command
+    ? [{ type: "bot_command", offset: 0, length: command.length }]
+    : [];
   const content = options.caption
     ? {
         photo: [{ file_id: "photo", file_unique_id: "photo", width: 1, height: 1 }],
@@ -169,7 +181,7 @@ export const sendText = async (
         ...(command ? { caption_entities: entities } : {}),
       }
     : { text, ...(command ? { entities } : {}) };
-  await bot.handleUpdate({
+  await target.handleUpdate({
     update_id: ++updateId,
     message: {
       message_id: messageId,
@@ -188,8 +200,9 @@ export const sendText = async (
               message_id: options.replyTo,
               date: Math.floor(Date.now() / 1000),
               chat,
-              from: { id: bot.botInfo.id, is_bot: true, first_name: "test-bot" },
+              from: { id: target.botInfo.id, is_bot: true, first_name: "test-bot" },
               text: "prompt",
+              reply_to_message: undefined,
             },
           }
         : {}),
@@ -201,10 +214,11 @@ export const sendText = async (
 export const press = async (
   data: string,
   options: ChatOptions & { messageId?: number; messageText?: string } = {},
+  target: Bot = bot,
 ) => {
   const userId = options.userId ?? 1001;
   const id = ++updateId;
-  await bot.handleUpdate({
+  await target.handleUpdate({
     update_id: id,
     callback_query: {
       id: `cb-${id}`,
@@ -215,7 +229,7 @@ export const press = async (
         message_id: options.messageId ?? 77,
         date: Math.floor(Date.now() / 1000),
         chat: chatFor({ ...options, userId }),
-        from: { id: bot.botInfo.id, is_bot: true, first_name: "test-bot" },
+        from: { id: target.botInfo.id, is_bot: true, first_name: "test-bot" },
         text: options.messageText ?? "menu",
       },
     },

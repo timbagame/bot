@@ -45,6 +45,7 @@ async function prepare(nativeBalance: bigint | number) {
   stub(wallet, "unwrapSolWithKeypair", WalletManager.prototype.unwrapSolWithKeypair.bind(wallet));
   stub(wallet, "connection", { getBalance: async () => nativeBalance });
   stub(wallet, "getKeyPair", async () => user);
+  stub(wallet, "getEffectiveWrappedSolBalance", async () => fullBalance);
   stub(wallet, "getOperatorKeypair", async () => {
     operatorLoads += 1;
     return operator;
@@ -87,6 +88,11 @@ async function prepareRealPlan(nativeBalance: bigint, wsolBalance: bigint) {
     data,
   );
   stub(wallet, "buildUnwrapWsolPlan", WalletManager.prototype.buildUnwrapWsolPlan.bind(wallet));
+  stub(
+    wallet,
+    "getEffectiveWrappedSolBalance",
+    WalletManager.prototype.getEffectiveWrappedSolBalance.bind(wallet),
+  );
   stub(wallet, "connection", {
     getBalance: async () => nativeBalance,
     getAccountInfo: async () => ({

@@ -74,6 +74,7 @@ describe("conversion confirmation outer error handling", () => {
     async (kind) => {
       const conversions: unknown[] = [];
       stub(wallet, "getBalance", async () => 5_000_000_000);
+      stub(wallet, "getEffectiveWrappedSolBalance", async () => 1_000_000_000);
       stub(wallet, "wrapSol", async (...args: unknown[]) => {
         conversions.push(args);
         return "sig";

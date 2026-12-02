@@ -1,6 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Keypair } from "#solana";
 import {
+  bindWalletSendApproval,
+  type PendingSendTransaction,
+} from "../src/bot/flows/wallet-send-confirmation";
+import {
   bot,
   botModule,
   callsTo,
@@ -26,11 +30,7 @@ import * as amountModule from "../src/utils/amount";
 import { INPUT_TIMEOUT_HINT, MIN_SOL_FOR_TX, WSOL_MINT } from "../src/utils/constants";
 import { MISSING_TELEGRAM_ID_MESSAGE } from "../src/utils/context-helpers";
 import { TransactionOutcomeUnknownError } from "../src/utils/wallet";
-import {
-  __test_listInputSessions,
-  clearAllInputSessions,
-  storePendingTransaction,
-} from "../src/utils/user-state";
+import { __test_listInputSessions, clearAllInputSessions } from "../src/utils/user-state";
 
 useBotHarness();
 
@@ -97,10 +97,15 @@ beforeEach(() => {
   stub(wallet, "getAllWalletTokenBalances", async () => walletTokens);
   stub(wallet, "getBalance", async () => 5 * LAMPORTS);
   stub(wallet, "getTokenBalance", async () => 0);
+  stub(
+    wallet,
+    "getEffectiveWrappedSolBalance",
+    async () => walletTokens.find(({ mint }) => mint === WSOL_MINT)?.balance ?? 0,
+  );
   stub(wallet, "confirmTransaction", async (signature: string) => {
     transfers.push({ kind: "confirm", args: [signature] });
   });
-  stub(wallet, "getTokenTransferSafety", async () => ({ warnings: [] }));
+  stub(wallet, "reviewTokenTransfer", async () => ({ decimals: 6, warnings: [] }));
   stub(wallet, "transferSol", async (...args: unknown[]) => {
     transfers.push({ kind: "sol", args });
     return "sol-signature";
@@ -217,7 +222,7 @@ describe("send flow", () => {
     const confirm = confirmButton("confirm_send_");
     expect(buttons(lastMessage())).toEqual([
       { text: "✅ Confirm Send", data: confirm },
-      { text: "❌ Cancel", data: "send_select_native-sol" },
+      { text: "❌ Cancel", data: confirm.replace("confirm_send_", "cancel_send_") },
     ]);
     expect(lastMessage()?.payload.parse_mode).toBe("HTML");
     expect(transfers).toEqual([]);
@@ -286,10 +291,22 @@ describe("send flow", () => {
     expect(transfers).toEqual([]);
   });
 
-  test("a stale token button shows a zero balance rather than the native SOL balance", async () => {
-    await press("send_select_GONE", { userId: USER });
-    expect(lastText()).toContain("<b>Balance:</b> 0 GONE");
-    expect(answers()).toEqual(["Token selected"]);
+  test("a stale token button returns to the withdraw menu without offering send amounts", async () => {
+    await press("cmd_withdraw", { userId: USER });
+    const selector = buttons(lastMessage()).find(
+      ({ data }) => data === `send_select_${TOKEN_MINT}`,
+    );
+    if (!selector) throw new Error("Missing the wallet token selector");
+
+    walletTokens = [];
+    await botModule.__test_clearWalletCache(BigInt(USER));
+    await press(selector.data, { userId: USER, messageId: messageIdOf(lastMessage()) });
+    expect(lastText()).toContain(`<b>Balance:</b> 0 ${TOKEN_MINT}`);
+    expect(buttons(lastMessage())).toEqual([
+      { text: "← Back", data: "cmd_withdraw" },
+      { text: "← Back to Wallet", data: "main_wallet" },
+    ]);
+    expect(answers().at(-1)).toBe("Token selected");
   });
 
   test("the withdraw menu lists SOL and wallet tokens", async () => {
@@ -341,7 +358,11 @@ describe("send flow", () => {
   });
 
   test("MAX SOL that cannot cover fees reports a friendly error", async () => {
-    stub(wallet, "withdrawAllSol", async () => ({ signature: "x", totalLamportsSent: 0 }));
+    stub(wallet, "withdrawAllSol", async () => {
+      throw new Error(
+        "Not enough SOL to cover the transaction fee. Leave a small amount for fees and try again.",
+      );
+    });
     await press("send_amount_SOL_MAX", { userId: USER });
     await replyToPrompt(recipient);
     await press(confirmButton("confirm_send_"), { userId: USER });
@@ -365,7 +386,8 @@ describe("send flow", () => {
   });
 
   test("token sends show transfer warnings and send raw token units", async () => {
-    stub(wallet, "getTokenTransferSafety", async () => ({
+    stub(wallet, "reviewTokenTransfer", async () => ({
+      decimals: 6,
       warnings: ["This token charges a fee <1%>", "The recipient gets less"],
     }));
     await press(`send_amount_${TOKEN_MINT}_CUSTOM`, { userId: USER });
@@ -384,7 +406,8 @@ describe("send flow", () => {
   });
 
   test("blocked tokens cannot be sent", async () => {
-    stub(wallet, "getTokenTransferSafety", async () => ({
+    stub(wallet, "reviewTokenTransfer", async () => ({
+      decimals: 6,
       warnings: [],
       blockedReason: "Token is frozen",
     }));
@@ -553,6 +576,8 @@ describe("send flow", () => {
     expect(transfers.find(({ kind }) => kind === "token")?.args.slice(2)).toEqual([
       2_500_000,
       TOKEN_MINT,
+      undefined,
+      { expectedDecimals: 6 },
     ]);
   });
 });
@@ -628,7 +653,7 @@ describe("wrap and unwrap flows", () => {
     [
       3 * LAMPORTS,
       "3",
-      "Unwrap converts WSOL back to native SOL and closes the WSOL account.",
+      "Unwrap closes the WSOL account and returns all its SOL, including the rent reserve.\nThe balance shown can change before the transaction completes.",
       "✅ Unwrap All WSOL",
       expect.stringMatching(/^confirm_unwrap_tx_/),
     ],
@@ -817,7 +842,7 @@ describe("wrap and unwrap flows", () => {
   test("the unwrap menu reflects the WSOL balance", async () => {
     seedWallet({ wsol: 3 * LAMPORTS });
     await press("cmd_unwrap", { userId: USER });
-    expect(lastText()).toContain("Unwrap converts WSOL back to native SOL");
+    expect(lastText()).toContain("Unwrap closes the WSOL account");
     expect(answers()).toContain("🧼 Ready to unwrap WSOL");
 
     seedWallet({ wsol: 0 });
@@ -830,13 +855,12 @@ describe("wrap and unwrap flows", () => {
     stub(wallet, "unwrapSol", async () => ({ signature: "unwrap-sig", amountLamports: LAMPORTS }));
     await openUnwrap();
     await tapConversion("unwrap");
-    // The approval records the exact amount shown on the unwrap card.
     expect(texts()).toContain(
-      "⏳ <b>Unwrapping…</b>\n\nUnwrapping 1 WSOL to SOL...\n\n<i>This usually takes a few seconds.</i>",
+      "⏳ <b>Unwrapping…</b>\n\nClosing the WSOL account and returning its SOL.\n\n<i>This usually takes a few seconds.</i>",
     );
     expect(transfers).toEqual([]);
     expect(lastText()).toBe(
-      '✅ <b>Unwrap Completed</b>\n\nUnwrapped 1 WSOL to SOL\n\n<a href="https://solscan.io/tx/unwrap-sig">🔗 View transaction</a>',
+      '✅ <b>Unwrap Completed</b>\n\nWSOL account closed. Its SOL and rent reserve were returned to your wallet.\n\n<a href="https://solscan.io/tx/unwrap-sig">🔗 View transaction</a>',
     );
     expect(lastMessage()?.payload.link_preview_options).toEqual({ is_disabled: true });
     expect(buttons(lastMessage())).toEqual([{ text: "← Back to Wallet", data: "main_wallet" }]);
@@ -911,12 +935,13 @@ describe("wrap and unwrap flows", () => {
 
 describe("send confirmation edge cases", () => {
   let txCounter = 0;
-  const pending = (fields: Record<string, unknown>) => {
+  const pending = (fields: Partial<PendingSendTransaction>) => {
     const txId = `edge-${++txCounter}`;
-    storePendingTransaction(txId, {
-      type: "send",
+    bindWalletSendApproval(USER, 77, txId, {
       userId: String(USER),
       address: recipient,
+      token: "native-sol",
+      amount: "0.5",
       ...fields,
     });
     return `confirm_send_${txId}`;
@@ -947,7 +972,8 @@ describe("send confirmation edge cases", () => {
 
   test("an exact token balance is spendable and a lower balance does not ask for more SOL", async () => {
     seedWallet({ tokenBalance: 1_249_999 });
-    await press(pending({ token: TOKEN_MINT, amount: "1.25" }), { userId: USER });
+    const approval = { token: TOKEN_MINT, amount: "1.25", rawAmount: 1_250_000, tokenDecimals: 6 };
+    await press(pending(approval), { userId: USER });
     expect(transfers).toEqual([]);
     expect(lastText()).toBe(
       "💰 Not enough tokens\nCheck your balance with /balance and top up before trying again.",
@@ -955,7 +981,7 @@ describe("send confirmation edge cases", () => {
     expect(answers().at(-1)).toBe("❌ Send failed");
 
     seedWallet({ tokenBalance: 1_250_000 });
-    await press(pending({ token: TOKEN_MINT, amount: "1.25" }), { userId: USER });
+    await press(pending(approval), { userId: USER });
     expect(transfers.find(({ kind }) => kind === "token")?.args[2]).toBe(1_250_000);
     expect(answers().at(-1)).toBe("✅ Transaction submitted");
   });
@@ -995,7 +1021,10 @@ describe("send confirmation edge cases", () => {
     );
     expect(transfers.find((entry) => entry.kind === "sol")?.args[2]).toBe(LAMPORTS / 2);
 
-    await press(pending({ token: TOKEN_MINT, amount: "max" }), { userId: USER });
+    await press(
+      pending({ token: TOKEN_MINT, amount: "max", rawAmount: 2_500_000, tokenDecimals: 6 }),
+      { userId: USER },
+    );
     expect(texts().some((text) => text.includes(`Sending MAX ${TOKEN_MINT}...`))).toBe(true);
     expect(transfers.find((entry) => entry.kind === "token")?.args[2]).toBe(2_500_000);
   });
@@ -1026,10 +1055,13 @@ describe("send confirmation edge cases", () => {
   test("fails a MAX token send when the balance is empty", async () => {
     seedWallet({ tokenBalance: 0 });
 
-    await press(pending({ token: TOKEN_MINT, amount: "max" }), { userId: USER });
+    await press(
+      pending({ token: TOKEN_MINT, amount: "max", rawAmount: 2_500_000, tokenDecimals: 6 }),
+      { userId: USER },
+    );
 
     expect(answers().at(-1)).toBe("❌ Send failed");
-    expect(lastText()).toContain("Something went wrong");
+    expect(lastText()).toContain("Not enough tokens");
     expect(transfers).toEqual([]);
   });
 
@@ -1060,7 +1092,7 @@ describe("send confirmation edge cases", () => {
 });
 
 describe("wallet transaction callback routing", () => {
-  test.each(["other_confirm_wrap_1000", "other_confirm_send_test"])(
+  test.each(["other_confirm_wrap_1000", "other_confirm_unwrap_tx_1000", "other_confirm_send_test"])(
     "%s does not enter a wallet confirmation handler",
     async (data) => {
       await press(data, { userId: USER });
@@ -1072,6 +1104,16 @@ describe("wallet transaction callback routing", () => {
 });
 
 describe("wallet transaction callbacks without a Telegram identity", () => {
+  test("token selection logs which action could not resolve the sender", async () => {
+    await checkErrorLog(
+      () => press(`send_select_${TOKEN_MINT}`, { userId: 0, chatId: 5 }),
+      "Error in send token selection:",
+      expect.objectContaining({ message: "Missing Telegram user id for send token selection" }),
+    );
+    expect(answers()).toEqual(["❌ Error processing selection"]);
+    expect(messageCalls()).toEqual([]);
+  });
+
   test.each(["wrap_custom", "send_amount_SOL_CUSTOM"])(
     "%s does not open a prompt with no sender",
     async (data) => {

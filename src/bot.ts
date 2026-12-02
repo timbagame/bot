@@ -124,6 +124,7 @@ import {
   type UnwrapFlowResult,
   type WrapFlowResult,
 } from "./bot/flows/sol-conversion";
+import { confirmedWalletTransactionAlert } from "./bot/flows/confirmed-wallet-transaction";
 import { onBalance, type BalanceDeps } from "./handlers/wallet";
 import { inferMaxPlayers } from "./utils/arg-parsing";
 import type {
@@ -5069,10 +5070,18 @@ const handleSolWsolSwap = async (
       },
     });
 
-    await resolvedDeps.safeAnswerCallbackQuery(
-      ctx,
-      solConversionToast({ kind: "wrap", status: result.status }),
-    );
+    if (result.status === "success" && result.deliveryFailed) {
+      await resolvedDeps.safeAnswerCallbackQuery(
+        ctx,
+        confirmedWalletTransactionAlert(result.signature),
+        { showAlert: true },
+      );
+    } else {
+      await resolvedDeps.safeAnswerCallbackQuery(
+        ctx,
+        solConversionToast({ kind: "wrap", status: result.status }),
+      );
+    }
 
     return result.status;
   }
@@ -5118,10 +5127,18 @@ const handleSolWsolSwap = async (
     },
   });
 
-  await resolvedDeps.safeAnswerCallbackQuery(
-    ctx,
-    solConversionToast({ kind: "unwrap", status: result.status }),
-  );
+  if (result.status === "success" && result.deliveryFailed) {
+    await resolvedDeps.safeAnswerCallbackQuery(
+      ctx,
+      confirmedWalletTransactionAlert(result.signature),
+      { showAlert: true },
+    );
+  } else {
+    await resolvedDeps.safeAnswerCallbackQuery(
+      ctx,
+      solConversionToast({ kind: "unwrap", status: result.status }),
+    );
+  }
 
   return result.status;
 };

@@ -1,16 +1,22 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { type Connection, PublicKey, type VersionedTransaction } from "#solana";
+import { type Connection, Keypair, PublicKey, type VersionedTransaction } from "#solana";
 import bs58 from "bs58";
 import { AccountLayout, TOKEN_PROGRAM_ID } from "#token";
+import { getMintEncoder } from "@solana-program/token";
 import { WalletManager } from "../src/utils/wallet";
-import { INPUT_TIMEOUT_MS, WSOL_MINT } from "../src/utils/constants";
+import { INPUT_TIMEOUT_MS, WALLET_RATE_LIMIT_MS, WSOL_MINT } from "../src/utils/constants";
 import {
   answers,
   botModule,
   buttons,
+  callsTo,
+  clearApiOverride,
   lastMessage,
   lastText,
+  messageCalls,
+  messageText,
   messageIdOf,
+  overrideApiMethod,
   press,
   resetCalls,
   restoreStubs,
@@ -43,15 +49,21 @@ const seed = (tokens = [holding(WSOL_MINT, "WSOL", 2 * SOL, 9)]) => {
   botModule.__test_setWalletCache(BigInt(userId), { solBalance: 5 * SOL, tokenBalances: tokens });
 };
 
+let throttleTimers: ReturnType<typeof stubInstantTimers>;
 beforeEach(() => {
   userId += 1;
   resetCalls();
   seed();
   stub(wallet, "getBalance", async () => 5 * SOL);
-  stub(wallet, "getTokenTransferSafety", async () => ({ warnings: [] }));
+  stub(wallet, "reviewTokenTransfer", async () => ({ decimals: 6, warnings: [] }));
+  stub(wallet, "getEffectiveWrappedSolBalance", async () => 2 * SOL);
   stub(wallet, "confirmTransaction", async () => {});
+  throttleTimers = stubInstantTimers((ms) => ms > 0 && ms <= WALLET_RATE_LIMIT_MS);
 });
-afterEach(restoreStubs);
+afterEach(() => {
+  throttleTimers.restore();
+  restoreStubs();
+});
 
 const reply = (text: string) => sendText(text, { userId, replyTo: messageIdOf(lastMessage()) });
 const button = (label: RegExp) => {
@@ -78,7 +90,12 @@ const openConversion = async (kind: "wrap" | "unwrap") => {
 
 const localWallet = (
   balance: number,
-  options: { wsol?: bigint; failure?: "submit" | "confirm" } = {},
+  options: {
+    wsol?: bigint | (() => { amount: bigint; effective: bigint });
+    mintDecimals?: () => number;
+    onSubmit?: (tx: VersionedTransaction) => void;
+    failure?: "submit" | "confirm";
+  } = {},
 ) => {
   const submitted: string[] = [];
   const statusReads: string[] = [];
@@ -87,22 +104,38 @@ const localWallet = (
     connection: fake<Connection>({
       rpcEndpoint: "http://127.0.0.1:8899",
       getBalance: async () => balance,
-      getAccountInfo: async () => {
+      getAccountInfo: async (key: PublicKey) => {
+        if (key.toBase58() === MINT && options.mintDecimals) {
+          const data = Uint8Array.from(
+            getMintEncoder().encode({
+              mintAuthority: null,
+              supply: 100_000_000n,
+              decimals: options.mintDecimals(),
+              isInitialized: true,
+              freezeAuthority: null,
+            }),
+          );
+          return { data, owner: TOKEN_PROGRAM_ID, lamports: 1n };
+        }
         if (options.wsol === undefined) return null;
+        const { amount, effective } =
+          typeof options.wsol === "function"
+            ? options.wsol()
+            : { amount: options.wsol, effective: options.wsol };
         const rent = 2_039_280n;
         const data = Buffer.alloc(AccountLayout.span);
         AccountLayout.encode(
           {
             mint: new PublicKey(WSOL_MINT),
             owner: (await manager.getKeyPair(BigInt(userId))).publicKey,
-            amount: options.wsol,
+            amount,
             state: 1,
             isNativeOption: 1,
             isNative: rent,
           },
           data,
         );
-        return { data, owner: TOKEN_PROGRAM_ID, lamports: options.wsol + rent };
+        return { data, owner: TOKEN_PROGRAM_ID, lamports: effective + rent };
       },
       getLatestBlockhash: async () => ({
         blockhash: PublicKey.default.toBase58(),
@@ -113,6 +146,7 @@ const localWallet = (
         return { context: { slot: 5 }, value: 5_000 };
       },
       sendTransaction: async (tx: VersionedTransaction) => {
+        options.onSubmit?.(tx);
         const sig = tx.signatures[0];
         if (!sig) throw new Error("Missing fixture signature");
         const signature = bs58.encode(sig);
@@ -138,6 +172,206 @@ const localWallet = (
   });
   return { manager, submitted, statusReads, fees };
 };
+
+test.each(["before review", "before signing", "unchanged"] as const)(
+  "a token transfer validates the authoritative mint scale %s",
+  async (caseName) => {
+    const balanceDecimals = caseName === "before review" ? 9 : 6;
+    seed([holding(MINT, "SOL", 5_000_000, balanceDecimals)]);
+    let mintDecimals = 6;
+    const instructions: { amount: bigint; decimals: number }[] = [];
+    const { manager, submitted, statusReads } = localWallet(5 * SOL, {
+      mintDecimals: () => mintDecimals,
+      onSubmit: (tx) => {
+        const instruction = tx.message.compiledInstructions.at(-1);
+        if (!instruction || instruction.data[0] !== 12) throw new Error("Missing TransferChecked");
+        const data = Buffer.from(instruction.data);
+        instructions.push({ amount: data.readBigUInt64LE(1), decimals: data.readUInt8(9) });
+      },
+    });
+    stub(wallet, "reviewTokenTransfer", (mint: string) => manager.reviewTokenTransfer(mint));
+    stub(wallet, "transferToken", manager.transferToken.bind(manager));
+    await press(`send_amount_${MINT}_CUSTOM`, { userId });
+    await reply("0.001");
+    const recipient = (await Keypair.generate()).publicKey.toBase58();
+    await reply(recipient);
+
+    if (caseName === "before review") {
+      expect(lastText()).toContain("Token decimals changed");
+      expect(buttons(lastMessage()).some(({ text }) => text.includes("Confirm Send"))).toBe(false);
+      expect(submitted).toEqual([]);
+      return;
+    }
+
+    expect(lastText()).toContain("<b>Amount:</b> 0.001 SOL");
+    const approval = button(/Confirm Send/);
+    if (caseName === "before signing") mintDecimals = 9;
+    await tap(approval);
+    if (caseName === "before signing") {
+      expect(lastText()).toContain("Token decimals changed");
+      expect(instructions).toEqual([]);
+      expect(submitted).toEqual([]);
+    } else {
+      expect(instructions).toEqual([{ amount: 1_000n, decimals: 6 }]);
+      expect(submitted).toHaveLength(1);
+      expect(statusReads).toEqual(submitted);
+      expect(lastText()).toContain("Sent 0.001 SOL");
+    }
+  },
+);
+
+test.each([
+  "unsynced at review",
+  "changed before planning",
+  "changed before signing",
+  "changed at execution",
+] as const)(
+  "full unwrap uses effective lamports and does not claim the executed amount when %s",
+  async (when) => {
+    const stored = 2n * BigInt(SOL);
+    let effective = when === "unsynced at review" ? 3n * BigInt(SOL) : stored;
+    let reads = 0;
+    const signedOps: number[][] = [];
+    const { manager, submitted } = localWallet(5 * SOL, {
+      wsol: () => {
+        if (++reads === 3 && when === "changed before signing") effective = 3n * BigInt(SOL);
+        return { amount: stored, effective };
+      },
+      onSubmit: (tx) => {
+        if (when === "changed at execution") effective = 3n * BigInt(SOL);
+        signedOps.push(tx.message.compiledInstructions.map(({ data }) => data[0] ?? -1));
+      },
+    });
+    stub(wallet, "getEffectiveWrappedSolBalance", (id: bigint) =>
+      manager.getEffectiveWrappedSolBalance(id),
+    );
+    stub(wallet, "unwrapSol", manager.unwrapSol.bind(manager));
+    const approval = await openConversion("unwrap");
+    expect(lastText()).toContain(`<b>WSOL:</b> ${when === "unsynced at review" ? 3 : 2}`);
+    if (when === "changed before planning") effective = 3n * BigInt(SOL);
+    await tap(approval);
+
+    if (when === "changed before planning" || when === "changed before signing") {
+      expect(lastText()).toContain("WSOL balance changed");
+      expect(submitted).toEqual([]);
+    } else {
+      expect(submitted).toHaveLength(1);
+      expect(signedOps[0]?.slice(-2)).toEqual([17, 9]); // SyncNative, then CloseAccount.
+      expect(lastText()).toContain("WSOL account closed");
+      expect(lastText()).toContain("rent reserve");
+      expect(lastText()).not.toMatch(/Unwrapped [\d.]+ WSOL/);
+    }
+  },
+);
+
+test.each(["send", "wrap", "unwrap"] as const)(
+  "a confirmed %s keeps its signature when Telegram refuses the success card",
+  async (kind) => {
+    const { manager, submitted, statusReads } = localWallet(5 * SOL, { wsol: 2n * BigInt(SOL) });
+    stub(wallet, "transferSol", manager.transferSol.bind(manager));
+    stub(wallet, "wrapSol", manager.wrapSol.bind(manager));
+    stub(wallet, "unwrapSol", manager.unwrapSol.bind(manager));
+    const approval = kind === "send" ? await openNativeSend("25%") : await openConversion(kind);
+    let rejected = 0;
+    for (const method of ["editMessageText", "sendMessage"]) {
+      overrideApiMethod(method, ({ text, message_id, chat_id }) => {
+        if (typeof text === "string" && text.includes("Completed")) {
+          rejected += 1;
+          return {
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: message can't be edited",
+          };
+        }
+        return { message_id: message_id ?? 999_001, chat: { id: chat_id }, date: 1, text };
+      });
+    }
+    await tap(approval);
+    expect(rejected).toBe(2);
+    expect(submitted).toHaveLength(1);
+    expect(statusReads).toEqual(submitted);
+    expect(
+      messageCalls().some((call) => /didn.t go through|Try again/.test(messageText(call))),
+    ).toBe(false);
+    expect(callsTo("answerCallbackQuery").at(-1)?.payload).toMatchObject({
+      text: `Transaction confirmed. Do not retry.\nSignature: ${submitted[0]}`,
+      show_alert: true,
+    });
+    await tap(approval);
+    expect(submitted).toHaveLength(1);
+  },
+);
+
+test("Send Cancel revokes the approval when Telegram cannot edit the review card", async () => {
+  const sent: unknown[][] = [];
+  stub(wallet, "transferSol", async (...args: unknown[]) => {
+    sent.push(args);
+    return "send-fixture";
+  });
+  const approval = await openNativeSend("25%");
+  const cancel = button(/Cancel/);
+  overrideApiMethod("editMessageText", () => ({
+    ok: false,
+    error_code: 400,
+    description: "Bad Request: message can't be edited",
+  }));
+  await tap(cancel);
+  await tap(approval);
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  expect(sent).toEqual([]);
+});
+
+test("only the delivered fallback send card can authorize the transfer", async () => {
+  const sent: number[] = [];
+  stub(wallet, "transferSol", async (_id: bigint, _recipient: PublicKey, amount: number) => {
+    sent.push(amount);
+    return "send-fixture";
+  });
+  await press("send_amount_native-sol_0.5", { userId });
+  const prompt = messageIdOf(lastMessage());
+  for (const method of ["editMessageText", "editMessageCaption"]) {
+    overrideApiMethod(method, () => ({
+      ok: false,
+      error_code: 400,
+      description: "Bad Request: message can't be edited",
+    }));
+  }
+  await reply(RECIPIENT);
+  clearApiOverride("editMessageText");
+  clearApiOverride("editMessageCaption");
+  const approval = button(/Confirm Send/);
+  expect(approval.messageId).not.toBe(prompt);
+  await tap({ ...approval, messageId: prompt });
+  await tap(approval, userId, userId + 1);
+  expect(sent).toEqual([]);
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  await tap(approval);
+  expect(sent).toEqual([500_000_000]);
+});
+
+test("an obsolete, copied, or foreign Send Cancel does not revoke the current card", async () => {
+  const sent: number[] = [];
+  stub(wallet, "transferSol", async (_id: bigint, _recipient: PublicKey, amount: number) => {
+    sent.push(amount);
+    return "send-fixture";
+  });
+  const old = await openNativeSend("25%");
+  const oldCancel = button(/Cancel/);
+  await press("send_amount_native-sol_0.5", { userId, messageId: old.messageId });
+  await reply(RECIPIENT);
+  const approval = button(/Confirm Send/);
+  const cancel = button(/Cancel/);
+  expect(approval.messageId).toBe(old.messageId);
+  const rendered = messageCalls().length;
+  await tap(oldCancel);
+  await tap(cancel, userId + 1);
+  await tap({ ...cancel, messageId: approval.messageId + 1 });
+  await tap(old);
+  expect(messageCalls()).toHaveLength(rendered);
+  expect(sent).toEqual([]);
+  await tap(approval);
+  expect(sent).toEqual([500_000_000]);
+});
 
 test.each([5_000, 0])(
   "MAX SOL reports the real wallet refusal at %d lamports after the card opens",
@@ -258,9 +492,18 @@ test("legacy tickers cannot switch the asset after the wallet list changes", asy
 
 test("legacy ticker selections do not guess when two assets have the same name", async () => {
   seed([holding(MINT, "COIN", 1_000_000, 6), holding(OTHER_MINT, "COIN", 2_000_000, 6)]);
-  await press("send_amount_COIN_CUSTOM", { userId });
-  expect(lastText()).toBeUndefined();
-  expect(answers().at(-1)).toBe("❌ Error processing amount");
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await press("send_amount_COIN_CUSTOM", { userId });
+    expect(lastText()).toBeUndefined();
+    expect(answers().at(-1)).toBe("❌ Error processing amount");
+    expect(errors.mock.calls).toContainEqual([
+      "Error in send amount selection:",
+      expect.objectContaining({ message: "Ambiguous token ticker. Select the asset again." }),
+    ]);
+  } finally {
+    errors.mockRestore();
+  }
 });
 
 test.each(["wrap", "unwrap"] as const)(
@@ -274,7 +517,7 @@ test.each(["wrap", "unwrap"] as const)(
     await tap(card);
     expect(submitted).toHaveLength(1);
     expect(statusReads).toEqual(submitted);
-    expect(lastText()).toContain(kind === "wrap" ? "Wrapped 1.24999 SOL" : "Unwrapped 2 WSOL");
+    expect(lastText()).toContain(kind === "wrap" ? "Wrapped 1.24999 SOL" : "WSOL account closed");
   },
 );
 
@@ -350,9 +593,20 @@ test("a ticker menu pins the mint even if the wallet changes before amount selec
 
 test("a native button remains explicit when an SPL token also calls itself SOL", async () => {
   seed([holding(MINT, "SOL", 2_500_000, 6)]);
-  await press("send_amount_SOL_25%", { userId });
-  expect(lastText()).toBeUndefined();
-  expect(answers().at(-1)).toBe("❌ Error processing amount");
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await press("send_amount_SOL_25%", { userId });
+    expect(lastText()).toBeUndefined();
+    expect(answers().at(-1)).toBe("❌ Error processing amount");
+    expect(errors.mock.calls).toContainEqual([
+      "Error in send amount selection:",
+      expect.objectContaining({
+        message: "Ambiguous legacy SOL selection. Select the asset again.",
+      }),
+    ]);
+  } finally {
+    errors.mockRestore();
+  }
   const confirmation = await openNativeSend("25%");
   const amounts: unknown[] = [];
   stub(wallet, "transferSol", async (_id: bigint, _address: PublicKey, amount: number) => {
@@ -363,20 +617,98 @@ test("a native button remains explicit when an SPL token also calls itself SOL",
   expect(amounts).toEqual([1_249_990_000]);
 });
 
-test("a reviewed MAX token send does not grow when the balance grows", async () => {
+test("a MAX token review uses the balance at address entry and sends exactly that amount", async () => {
   seed([holding(MINT, "COIN", 2_500_000, 6)]);
   await press(`send_amount_${MINT}_MAX`, { userId });
+  expect(lastText()).toContain("MAX (~2.5 COIN)");
+
+  seed([holding(MINT, "COIN", 3_123_456, 6)]);
   await reply(RECIPIENT);
-  expect(lastText()).toContain("2.5 COIN");
-  const approval = button(/Confirm Send/);
-  seed([holding(MINT, "COIN", 3_500_000, 6)]);
+  expect(lastText()).toContain("<b>Amount:</b> 3.123456 COIN");
+  const confirmation = button(/Confirm Send/);
+
+  seed([holding(MINT, "COIN", 4_000_000, 6)]);
   const sent: unknown[][] = [];
   stub(wallet, "transferToken", async (...args: unknown[]) => {
     sent.push(args);
     return "token-fixture";
   });
-  await tap(approval);
-  expect(sent.map((args) => args.slice(2))).toEqual([[2_500_000, MINT]]);
+  await tap(confirmation);
+  expect(sent.map((args) => args.slice(2))).toEqual([
+    [3_123_456, MINT, undefined, { expectedDecimals: 6 }],
+  ]);
+  expect(lastText()).toContain("Sent 3.123456 COIN");
+});
+
+test.each([
+  ["changed decimals", 2_500_000, 9, "Token decimals changed. Select the asset again."],
+  ["zero balance", 0, 6, "Invalid transaction amount"],
+] as const)(
+  "a MAX token quote with %s does not show a send card",
+  async (_, balance, decimals, why) => {
+    seed([holding(MINT, "COIN", 2_500_000, 6)]);
+    await press(`send_amount_${MINT}_MAX`, { userId });
+    expect(lastText()).toContain("Enter destination address");
+
+    seed([holding(MINT, "COIN", balance, decimals)]);
+    stub(wallet, "reviewTokenTransfer", async () => ({ decimals, warnings: [] }));
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await reply(RECIPIENT);
+      expect(lastText()).toContain("Error processing input");
+      expect(messageCalls().some((call) => messageText(call).includes("Send Confirmation"))).toBe(
+        false,
+      );
+      expect(errors.mock.calls).toContainEqual([
+        "Error handling user input:",
+        expect.objectContaining({ message: why }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  },
+);
+
+test("a fixed native send reviews the entered amount without reloading the asset list", async () => {
+  await press("send_amount_native-sol_0.123456789", { userId });
+  expect(lastText()).toContain("Enter destination address");
+
+  await botModule.__test_clearWalletCache(BigInt(userId));
+  const tokenReads: bigint[] = [];
+  stub(wallet, "getAllWalletTokenBalances", async (id: bigint) => {
+    tokenReads.push(id);
+    throw new Error("Asset list unavailable");
+  });
+  await reply(RECIPIENT);
+  expect(lastText()).toContain("<b>Amount:</b> 0.123456789 SOL");
+  const confirmation = button(/Confirm Send/);
+
+  const sent: number[] = [];
+  stub(wallet, "transferSol", async (_id: bigint, _address: PublicKey, amount: number) => {
+    sent.push(amount);
+    return "native-fixture";
+  });
+  await tap(confirmation);
+  expect(tokenReads).toEqual([]);
+  expect(sent).toEqual([123_456_789]);
+  expect(lastText()).toContain("Sent 0.123456789 SOL");
+});
+
+test("a custom wrap reply approves the exact amount on the displayed card once", async () => {
+  const wrapped: unknown[][] = [];
+  stub(wallet, "wrapSol", async (...args: unknown[]) => {
+    wrapped.push(args);
+    return "wrap-fixture";
+  });
+  await press("wrap_custom", { userId });
+  await reply("0.123456789");
+  expect(lastText()).toContain("<b>Amount:</b> 0.123456789 SOL → WSOL");
+  const confirmation = button(/Confirm Wrap/);
+  await tap(confirmation);
+  expect(lastText()).toContain("Wrapped 0.123456789 SOL to WSOL");
+  await tap(confirmation);
+  expect(answers().at(-1)).toBe("❌ Transaction expired or not found");
+  expect(wrapped).toEqual([[BigInt(userId), 123_456_789]]);
 });
 
 test("a reviewed token does not submit if its decimals no longer match the checked asset", async () => {
