@@ -270,23 +270,45 @@ test.each([
 );
 
 test.each([
-  ["send", 400],
-  ["wrap", 400],
-  ["unwrap", 400],
-  ["send", 429],
-  ["wrap", 429],
-  ["unwrap", 429],
+  ["send", 400, "accepted"],
+  ["wrap", 400, "accepted"],
+  ["unwrap", 400, "accepted"],
+  ["send", 429, "accepted"],
+  ["wrap", 429, "accepted"],
+  ["unwrap", 429, "accepted"],
+  ["send", 429, "expired"],
+  ["wrap", 429, "expired"],
+  ["unwrap", 429, "expired"],
+  ["send", 429, "all refused"],
 ] as const)(
-  "a confirmed %s keeps its signature when Telegram refuses the success card with %i",
-  async (kind, code) => {
+  "a confirmed %s keeps its signature after receipt error %i with alert %s",
+  async (kind, code, delivery) => {
     const { manager, submitted, statusReads } = localWallet(5 * SOL, { wsol: 2n * BigInt(SOL) });
     stub(wallet, "transferSol", manager.transferSol.bind(manager));
     stub(wallet, "wrapSol", manager.wrapSol.bind(manager));
     stub(wallet, "unwrapSol", manager.unwrapSol.bind(manager));
     const approval = kind === "send" ? await openNativeSend("25%") : await openConversion(kind);
+    if (delivery !== "accepted") {
+      overrideApiMethod("answerCallbackQuery", ({ show_alert }) =>
+        show_alert
+          ? { ok: false, error_code: 400, description: "Bad Request: query is too old" }
+          : true,
+      );
+    }
     let rejected = 0;
     for (const method of ["editMessageText", "sendMessage"]) {
       overrideApiMethod(method, ({ text, message_id, chat_id }) => {
+        if (
+          delivery === "all refused" &&
+          method === "sendMessage" &&
+          String(text).includes("Signature:")
+        ) {
+          return {
+            ok: false,
+            error_code: 403,
+            description: "Forbidden: bot was blocked by the user",
+          };
+        }
         if (typeof text === "string" && text.includes("Completed")) {
           rejected += 1;
           return {
@@ -299,7 +321,19 @@ test.each([
         return { message_id: message_id ?? 999_001, chat: { id: chat_id }, date: 1, text };
       });
     }
-    await tap(approval);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await tap(approval);
+      if (delivery === "all refused") {
+        expect(errors.mock.calls).toContainEqual([
+          "Could not send standalone confirmed transaction receipt:",
+          submitted[0],
+          expect.objectContaining({ error_code: 403 }),
+        ]);
+      }
+    } finally {
+      errors.mockRestore();
+    }
     expect(rejected).toBe(code === 429 ? 1 : 2);
     expect(submitted).toHaveLength(1);
     expect(statusReads).toEqual(submitted);
@@ -310,6 +344,13 @@ test.each([
       text: `Transaction confirmed. Do not retry.\nSignature: ${submitted[0]}`,
       show_alert: true,
     });
+    const receipt = `Transaction confirmed. Do not retry.\nSignature: ${submitted[0]}`;
+    const messages = callsTo("sendMessage").filter((call) => messageText(call) === receipt);
+    expect(messages.map((call) => call.payload.chat_id)).toEqual(
+      delivery === "accepted" ? [] : [userId],
+    );
+    expect(messages[0]?.payload.reply_parameters).toBeUndefined();
+    expect(messages[0]?.payload.reply_to_message_id).toBeUndefined();
     await tap(approval);
     expect(submitted).toHaveLength(1);
   },

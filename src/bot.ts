@@ -126,6 +126,7 @@ import {
 } from "./bot/flows/sol-conversion";
 import {
   confirmedWalletTransactionAlert,
+  notifyConfirmedWalletTransaction,
   deliverConfirmedWalletTransaction,
 } from "./bot/flows/confirmed-wallet-transaction";
 import { onBalance, type BalanceDeps } from "./handlers/wallet";
@@ -5096,11 +5097,7 @@ const handleSolWsolSwap = async (
     });
 
     if (result.status === "success" && result.deliveryFailed) {
-      await resolvedDeps.safeAnswerCallbackQuery(
-        ctx,
-        confirmedWalletTransactionAlert(result.signature),
-        { showAlert: true },
-      );
+      await notifyConfirmedWalletTransaction(ctx, result.signature);
     } else {
       await resolvedDeps.safeAnswerCallbackQuery(
         ctx,
@@ -5157,11 +5154,7 @@ const handleSolWsolSwap = async (
   });
 
   if (result.status === "success" && result.deliveryFailed) {
-    await resolvedDeps.safeAnswerCallbackQuery(
-      ctx,
-      confirmedWalletTransactionAlert(result.signature),
-      { showAlert: true },
-    );
+    await notifyConfirmedWalletTransaction(ctx, result.signature);
   } else {
     await resolvedDeps.safeAnswerCallbackQuery(
       ctx,

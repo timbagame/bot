@@ -3,7 +3,7 @@ import { PublicKey } from "#solana";
 
 import { createSolConversionUtilities, solConversionToast } from "../bot/flows/sol-conversion";
 import {
-  confirmedWalletTransactionAlert,
+  notifyConfirmedWalletTransaction,
   deliverConfirmedWalletTransaction,
 } from "../bot/flows/confirmed-wallet-transaction";
 import {
@@ -1145,9 +1145,7 @@ export const createWalletTransactionsModule = (
         });
 
         if (result.status === "success" && result.deliveryFailed) {
-          await safeAnswerCallbackQuery(ctx, confirmedWalletTransactionAlert(result.signature), {
-            showAlert: true,
-          });
+          await notifyConfirmedWalletTransaction(ctx, result.signature);
         } else {
           await safeAnswerCallbackQuery(
             ctx,
@@ -1224,9 +1222,7 @@ export const createWalletTransactionsModule = (
         });
 
         if (result.status === "success" && result.deliveryFailed) {
-          await safeAnswerCallbackQuery(ctx, confirmedWalletTransactionAlert(result.signature), {
-            showAlert: true,
-          });
+          await notifyConfirmedWalletTransaction(ctx, result.signature);
         } else {
           await safeAnswerCallbackQuery(
             ctx,
@@ -1415,9 +1411,7 @@ export const createWalletTransactionsModule = (
         if (delivered) {
           await safeAnswerCallbackQuery(ctx, "✅ Transaction submitted");
         } else {
-          await safeAnswerCallbackQuery(ctx, confirmedWalletTransactionAlert(signature), {
-            showAlert: true,
-          });
+          await notifyConfirmedWalletTransaction(ctx, signature);
         }
       } catch (error) {
         console.error("Error in send confirmation:", error);
