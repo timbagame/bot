@@ -207,3 +207,36 @@ test("a failed first quote clears its placeholder and does not start another cac
     timers.mockRestore();
   }
 });
+
+for (const olderBatch of [false, true]) {
+  for (const olderFinishesFirst of [false, true]) {
+    test(`overlapping price requests keep the newer quote (older batch: ${olderBatch}, finishes first: ${olderFinishesFirst})`, async () => {
+      const older = Promise.withResolvers<Response>();
+      const newer = Promise.withResolvers<Response>();
+      const batchKey = `${USDC},${BONK}`;
+      const { fetchImpl, calls } = jupiterFixture({
+        [USDC]: () => (olderBatch ? newer.promise : older.promise),
+        [batchKey]: () => (olderBatch ? older.promise : newer.promise),
+      });
+      const single = () => getPriceUSD(USDC, fetchImpl);
+      const batch = async () => (await getPricesUSD([USDC, BONK], fetchImpl))[USDC];
+      const first = olderBatch ? batch() : single();
+      const second = olderBatch ? single() : batch();
+      const quote = (usdPrice: number) =>
+        Response.json({ [USDC]: { usdPrice }, [BONK]: { usdPrice: 0.000018 } });
+      if (olderFinishesFirst) {
+        older.resolve(quote(0.98));
+        expect(await first).toBe(0.98);
+        newer.resolve(quote(1.02));
+      } else {
+        newer.resolve(quote(1.02));
+        expect(await second).toBe(1.02);
+        older.resolve(quote(0.98));
+        expect(await first).toBe(1.02);
+      }
+      expect(await second).toBe(1.02);
+      expect(await single()).toBe(1.02);
+      expect(calls).toEqual(olderBatch ? [batchKey, USDC] : [USDC, batchKey]);
+    });
+  }
+}

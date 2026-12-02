@@ -5,11 +5,22 @@ import { createExpiringCache, type ExpiringCache } from "./expiring-cache";
 import type { FetchLike } from "../types";
 
 type PriceCacheEntry = {
-  value?: number;
+  quote?: { value: number; requestOrder: number };
   inflight?: Promise<number>;
 };
 
 const priceCache: ExpiringCache<PriceCacheEntry> = createExpiringCache(PRICES_CACHE_TTL_MS);
+let requestOrder = 0;
+
+// Single and batch requests publish to the same cache. A late response must
+// not replace a quote from a request that started later.
+function publishQuote(mint: string, value: number, order: number): number {
+  const previous = priceCache.peek(mint)?.quote;
+  if (previous && previous.requestOrder > order) return previous.value;
+  priceCache.setWithTTL(mint, { quote: { value, requestOrder: order } });
+  return value;
+}
+
 const JUPITER_PRICE_BATCH_SIZE = 50;
 
 const PRICES_ENV_KEY = "PRICES_ENABLED";
@@ -146,11 +157,11 @@ export async function getPriceUSD(
     return cachedOrPending.inflight;
   }
 
-  if (liveEntry?.value !== undefined) {
-    return liveEntry.value;
+  if (liveEntry?.quote) {
+    return liveEntry.quote.value;
   }
 
-  const staleValue = cachedOrPending?.value;
+  const order = ++requestOrder;
 
   const inflightRef: { current?: Promise<number> } = {};
 
@@ -161,8 +172,7 @@ export async function getPriceUSD(
       const entry = entries?.[key];
       const fromJup = entry ? pickUsdPrice(entry, key) : null;
       if (fromJup && fromJup > 0) {
-        priceCache.setWithTTL(key, { value: fromJup });
-        return fromJup;
+        return publishQuote(key, fromJup, order);
       }
 
       // 2) Give up
@@ -171,8 +181,8 @@ export async function getPriceUSD(
       // A successful fetch already replaced the in-flight entry above.
       const latest = priceCache.peek(key);
       if (latest?.inflight === inflightRef.current) {
-        if (latest?.value !== undefined) {
-          priceCache.setWithTTL(key, { value: latest.value });
+        if (latest?.quote) {
+          priceCache.setWithTTL(key, { quote: latest.quote });
         } else {
           priceCache.delete(key);
         }
@@ -182,7 +192,7 @@ export async function getPriceUSD(
 
   inflightRef.current = pendingPromise;
 
-  priceCache.setWithTTL(key, { value: staleValue, inflight: pendingPromise });
+  priceCache.setWithTTL(key, { quote: cachedOrPending?.quote, inflight: pendingPromise });
   return pendingPromise;
 }
 
@@ -206,13 +216,14 @@ export async function getPricesUSD(
   for (const offset of requests.keys()) {
     if (offset % JUPITER_PRICE_BATCH_SIZE !== 0) continue;
     const batch = requests.slice(offset, offset + JUPITER_PRICE_BATCH_SIZE);
+    const order = ++requestOrder;
     const fetched = await fetchBatchFromJupiter(batch, fetchImpl, PRICES_TIMEOUT_MS);
 
     for (const mint of batch) {
       const price = fetched[mint];
       // pickUsdPrice returns null or a positive finite price.
       if (!price) continue;
-      priceCache.setWithTTL(mint, { value: price });
+      publishQuote(mint, price, order);
     }
   }
 
