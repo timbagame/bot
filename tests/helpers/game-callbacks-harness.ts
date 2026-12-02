@@ -52,6 +52,7 @@ export type InvokeOptions = {
   message?: Record<string, unknown> | null;
   /** Makes ctx.editMessageText fail with this error. */
   editError?: Error;
+  onAnswer?: () => void;
   api?: Record<string, unknown>;
   reply?: (text: string, options?: unknown) => Promise<unknown>;
 };
@@ -210,7 +211,10 @@ export function makeGameCallbacksHarness(options: HarnessOptions = {}) {
   };
 
   const callbackCtx = (data: string, match: unknown, extra: InvokeOptions = {}) => {
-    const answerCallbackQuery = mock(async (_text?: unknown, _other?: unknown) => true);
+    const answerCallbackQuery = mock(async (_text?: unknown, _other?: unknown) => {
+      extra.onAnswer?.();
+      return true;
+    });
     const reply = mock(
       extra.reply ??
         (async (_text: string, _options?: unknown): Promise<unknown> => ({

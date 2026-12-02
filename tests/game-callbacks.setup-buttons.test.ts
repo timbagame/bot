@@ -257,7 +257,7 @@ describe("the players buttons", () => {
   ] as const)("the %s button reads the settings of the session chat", async (_l, data) => {
     seedHarnessSession({ chatId: -555 });
     const h = makeGameCallbacksHarness({
-      chatSettings: { chat_id: -555, timeout_seconds: 900 } as never,
+      chatSettings: { chat_id: -555, updated_at: 0, timeout_seconds: 900 },
     });
     await h.invoke(data(2));
     expect(h.getChatGameSettings.mock.calls).toEqual([[-555]]);
@@ -475,7 +475,7 @@ describe("the visibility, timeout and minimum players buttons", () => {
   ])("%s reads the settings of the session chat", async (_label, data) => {
     seedHarnessSession({ chatId: -555 });
     const h = makeGameCallbacksHarness({
-      chatSettings: { chat_id: -555, coinflip_default_privacy: "private" } as never,
+      chatSettings: { chat_id: -555, updated_at: 0, coinflip_default_privacy: "private" },
     });
     await h.invoke(data());
     expect(h.getChatGameSettings.mock.calls).toEqual([[-555]]);

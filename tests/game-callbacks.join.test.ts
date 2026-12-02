@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { PublicKey } from "#solana";
 import { JOIN_PENDING_TOAST } from "../src/handlers/game-callbacks";
+import { CALLBACK_ANSWER_GRACE_MS } from "../src/utils/context-helpers";
 import { clearAllGameSetupSessions } from "../src/utils/user-state";
 import { HARNESS_CHAT as CHAT, makeGameCallbacksHarness } from "./helpers/game-callbacks-harness";
+import { stubInstantTimers, withinTestDeadline } from "./helpers/timers";
 
 const GAME = "So11111111111111111111111111111111111111112";
 const MISSING = Object.assign(new Error("Account does not exist"), {});
@@ -48,9 +50,9 @@ const nextSender = () => ({ id: ++sender, username: "alice" });
 
 describe("generic game callback routing", () => {
   test.each([
-    ["", { id: 7 }],
-    [`join_${GAME}`, null],
-  ] as const)("data %p with sender %p passes on", async (data, from) => {
+    ["empty data", "", { id: 7 }],
+    ["missing sender", `join_${GAME}`, null],
+  ] as const)("%s passes on", async (_name, data, from) => {
     const h = withGame();
     const { next, answerCallbackQuery } = await h.generic(data, { from });
     expect(next).toHaveBeenCalledTimes(1);
@@ -185,9 +187,9 @@ describe("the refresh button", () => {
   });
 
   test.each([
-    [{ isValid: false, error: "Token mismatch" }, "Token mismatch"],
-    [{ isValid: false }, "Invalid game data"],
-  ])("invalid game data %p is refused", async (validation, toast) => {
+    ["token mismatch", { isValid: false, error: "Token mismatch" }, "Token mismatch"],
+    ["unclassified error", { isValid: false }, "Invalid game data"],
+  ])("invalid game data is refused on %s", async (_name, validation, toast) => {
     const h = withGame(game(), { deps: { validateGameTokenData: () => validation } });
     const { answerCallbackQuery } = await h.generic(`refresh_${GAME}`, { from: nextSender() });
     expect(answerCallbackQuery.mock.calls).toEqual([[toast]]);
@@ -456,9 +458,9 @@ describe("the join button", () => {
 
 describe("a join from a chat without the game card", () => {
   test.each([
-    [undefined, "no card anywhere"],
-    [new Map([[-1, 1]]), "a card in another chat"],
-  ])("recreates the card with %p (%s)", async (messages) => {
+    ["no card anywhere", undefined],
+    ["a card in another chat", new Map([[-1, 1]])],
+  ])("recreates the card with %s", async (_name, messages) => {
     const h = withGame(game({ game_type: "giveaway", token_ticker: "" }));
     h.manager.getActiveGameMessages.mockImplementation(() => messages);
     const { ctx } = await h.generic(`join_${GAME}`, { from: nextSender() });
@@ -508,14 +510,19 @@ describe("a join from a chat without the game card", () => {
 
 describe("the joining player's name", () => {
   test.each([
-    [{ username: "  @@bob " }, "@bob", true],
-    [{ username: "@@" }, null, true],
-    [{ username: "  ", first_name: " Ann ", last_name: " Lee " }, "Ann Lee", false],
-    [{ first_name: "Ann" }, "Ann", false],
-    [{ last_name: "Lee" }, "Lee", false],
-    [{ first_name: " ", last_name: "" }, null, false],
-    [{ first_name: 5 }, null, false],
-  ])("%p is shown as %p", async (fields, name, isHandle) => {
+    ["padded handle", { username: "  @@bob " }, "@bob", true],
+    ["only at-signs", { username: "@@" }, null, true],
+    [
+      "full name without a handle",
+      { username: "  ", first_name: " Ann ", last_name: " Lee " },
+      "Ann Lee",
+      false,
+    ],
+    ["just first name", { first_name: "Ann" }, "Ann", false],
+    ["just last name", { last_name: "Lee" }, "Lee", false],
+    ["all whitespace", { first_name: " ", last_name: "" }, null, false],
+    ["non-string name", { first_name: 5 }, null, false],
+  ])("uses the expected display name for %s", async (_case, fields, name, isHandle) => {
     const h = withGame();
     const from = { id: ++sender, ...fields };
     const { ctx } = await h.generic(`join_${GAME}`, { from });
@@ -544,41 +551,44 @@ describe("the joining player's name", () => {
 });
 
 describe("a slow join", () => {
-  test("shows the pending toast, then sends only failures to the player", async () => {
+  const finishAfterPendingAnswer = async (result: Record<string, unknown>) => {
     const h = withGame();
-    let finish: (value: Record<string, unknown>) => void = () => {};
-    h.manager.joinGame.mockImplementation(
-      () =>
-        new Promise<Record<string, unknown>>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const running = h.generic(`join_${GAME}`, { from: nextSender() });
-    await Bun.sleep(450);
-    finish({ success: false, error: "game is already full" });
-    const { answerCallbackQuery, reply } = await running;
-    expect(answerCallbackQuery.mock.calls).toEqual([[JOIN_PENDING_TOAST]]);
+    const outcome = Promise.withResolvers<Record<string, unknown>>();
+    const answer = Promise.withResolvers<void>();
+    h.manager.joinGame.mockImplementation(() => outcome.promise);
+    const timers = stubInstantTimers((delay) => delay === CALLBACK_ANSWER_GRACE_MS);
+    try {
+      const running = h.generic(`join_${GAME}`, { from: nextSender(), onAnswer: answer.resolve });
+      try {
+        await withinTestDeadline(answer.promise, "pending join answer");
+      } finally {
+        outcome.resolve(result);
+        await withinTestDeadline(running, "join callback after pending answer");
+      }
+      const call = await running;
+      expect(call.answerCallbackQuery.mock.calls).toEqual([[JOIN_PENDING_TOAST]]);
+      expect(timers.delays).toContain(CALLBACK_ANSWER_GRACE_MS);
+      return call;
+    } finally {
+      timers.restore();
+    }
+  };
+
+  test("shows the pending toast, then sends only failures to the player", async () => {
+    const { reply } = await finishAfterPendingAnswer({
+      success: false,
+      error: "game is already full",
+    });
     expect(JOIN_PENDING_TOAST).toBe("⏳ Joining…");
     expect(reply.mock.calls).toHaveLength(1);
     expect(reply.mock.calls[0]?.[0]).toBe("This game is already full!");
   });
 
   test.each([
-    [{ success: true, ticketsCount: 1, maxTickets: 2, gameAccount: {} }],
-    [{ success: false, error: "already joined" }],
-  ])("a late success or second join %p sends nothing", async (result) => {
-    const h = withGame();
-    let finish: (value: Record<string, unknown>) => void = () => {};
-    h.manager.joinGame.mockImplementation(
-      () =>
-        new Promise<Record<string, unknown>>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const running = h.generic(`join_${GAME}`, { from: nextSender() });
-    await Bun.sleep(450);
-    finish(result);
-    const { reply } = await running;
+    ["a late success", { success: true, ticketsCount: 1, maxTickets: 2, gameAccount: {} }],
+    ["a late duplicate join", { success: false, error: "already joined" }],
+  ])("%s sends nothing after the pending toast", async (_name, result) => {
+    const { reply } = await finishAfterPendingAnswer(result);
     expect(reply).not.toHaveBeenCalled();
   });
 });

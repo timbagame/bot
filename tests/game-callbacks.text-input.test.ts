@@ -298,9 +298,10 @@ describe("a typed player count", () => {
     const h = makeGameCallbacksHarness({
       chatSettings: {
         chat_id: CHAT,
+        updated_at: 0,
         coinflip_default_privacy: "private",
         timeout_seconds: 600,
-      } as never,
+      },
     });
     await h.text("3");
     expect(h.getChatGameSettings.mock.calls).toEqual([[CHAT]]);
