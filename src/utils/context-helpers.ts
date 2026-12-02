@@ -1,3 +1,4 @@
+import type { AbortSignal } from "abort-controller";
 import type { Context } from "grammy";
 import type { EphemeralMessageParameters } from "grammy/types";
 import type { CallbackError, ErrorHandlingOptions } from "../types";
@@ -390,21 +391,28 @@ export const replyEphemeralToSender = async (
   ctx: Context,
   text: string,
   other: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<void> => {
   const userId = getEphemeralReceiver(ctx);
   if (!isGroupChat(ctx) || userId === undefined) {
-    await ctx.reply(text, other);
+    await ctx.reply(text, other, signal);
     return;
   }
-  await sendEphemeralOrPublic(userId, (extra) => ctx.reply(text, { ...other, ...extra }));
+  await sendEphemeralOrPublic(userId, (extra) => ctx.reply(text, { ...other, ...extra }, signal));
 };
 
 /** Replies to the sender's command with an error that concerns only them. */
-export const replyErrorToMessage = async (ctx: Context, text: string): Promise<void> => {
-  await replyEphemeralToSender(ctx, text, {
-    parse_mode: "HTML",
-    reply_to_message_id: ctx.message?.message_id,
-  });
+export const replyErrorToMessage = async (
+  ctx: Context,
+  text: string,
+  signal?: AbortSignal,
+): Promise<void> => {
+  await replyEphemeralToSender(
+    ctx,
+    text,
+    { parse_mode: "HTML", reply_to_message_id: ctx.message?.message_id },
+    signal,
+  );
 };
 
 /**

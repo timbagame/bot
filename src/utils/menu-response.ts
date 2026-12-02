@@ -1,3 +1,4 @@
+import type { AbortSignal } from "abort-controller";
 import type { Context, InlineKeyboard } from "grammy";
 import { awaitTelegramRetry } from "./media";
 import {
@@ -46,6 +47,21 @@ const buildMenuTextOptions = (payload: MenuPayload) => ({
     is_disabled: payload.disableLinkPreview ?? true,
   },
 });
+
+export const replyWithMenu = (
+  ctx: Context,
+  payload: MenuPayload,
+  replyToId: number | undefined,
+  signal?: AbortSignal,
+) =>
+  ctx.reply(
+    payload.text,
+    {
+      ...buildMenuTextOptions(payload),
+      reply_to_message_id: replyToId,
+    },
+    signal,
+  );
 
 type MenuEditKind = "text" | "caption";
 
@@ -307,10 +323,7 @@ export const respondWithMenu = async (
           message_thread_id:
             ctx.message?.message_thread_id ?? ctx.callbackQuery?.message?.message_thread_id,
         })
-      : ctx.reply(payload.text, {
-          ...buildMenuTextOptions(payload),
-          reply_to_message_id: replyToId ?? undefined,
-        }),
+      : replyWithMenu(ctx, payload, replyToId),
   );
 
   return {

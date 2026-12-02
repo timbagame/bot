@@ -7,7 +7,6 @@ import {
   DEFAULT_COINFLIP_MAX_PLAYERS,
   DEFAULT_GAME_TIMEOUT,
   DEFAULT_GIVEAWAY_MAX_PLAYERS,
-  DEFAULT_TOKEN_TICKER,
   INPUT_TIMEOUT_HINT,
   LAMPORTS_PER_SOL,
   MAX_GAME_TIMEOUT,
@@ -26,7 +25,10 @@ import {
   resolveChatTimeout,
 } from "../utils/chat-settings";
 import { escapeHtml } from "../utils/format-amount";
-import { respondWithMenu } from "../utils/menu-response";
+import type { AbortSignal } from "abort-controller";
+import { mediaSettingDelivery } from "../utils/telegram-retry";
+import { withTelegramDeadline } from "../utils/telegram-deadline";
+import { respondWithMenu, replyWithMenu } from "../utils/menu-response";
 import {
   formatMinSolLabel,
   MAX_BUY_ALERT_SOL,
@@ -39,7 +41,14 @@ import {
   getTelegramIdString,
   safeAnswerCallbackQuery,
 } from "../utils/context-helpers";
-import { clearInputSession, setInputSession, type InputSessionState } from "../utils/user-state";
+import {
+  clearInputSession,
+  clearInputSessionsWhere,
+  ownsInputSession,
+  setInputSession,
+  type InputSessionLock,
+  type InputSessionState,
+} from "../utils/user-state";
 import type { ChatDatabase } from "../utils/chat-database";
 import type { TokenManager } from "../utils/token-manager";
 import type { GameManager } from "../utils/game";
@@ -71,9 +80,9 @@ const formatBuyAlertMediaSummary = (mediaId: string | null | undefined): string 
   return "Custom";
 };
 
-export const isChatDefaultsMediaSetting = (
-  setting: string | undefined,
-): setting is "video_coinflip" | "video_giveaway" | "video_buy_alerts" =>
+type MediaSetting = "video_coinflip" | "video_giveaway" | "video_buy_alerts";
+
+export const isChatDefaultsMediaSetting = (setting: string | undefined): setting is MediaSetting =>
   setting === "video_coinflip" || setting === "video_giveaway" || setting === "video_buy_alerts";
 
 type SettingsTarget =
@@ -99,7 +108,7 @@ type ChatDefaultsModuleDeps = {
   wrapCallbackHandler: WrapCallbackHandler;
   getOracleMaxPlayers: () => number;
   isUserGroupAdmin: (ctx: Context, userId: number) => Promise<boolean>;
-  replyToMessage: (ctx: Context, text: string) => Promise<void>;
+  replyToMessage: (ctx: Context, text: string, signal?: AbortSignal) => Promise<void>;
   /** Replies to the sender alone where Telegram allows it; for their own mistakes. */
   replyErrorToMessage: (ctx: Context, text: string) => Promise<void>;
   buyAlerts?: {
@@ -113,6 +122,7 @@ export type ChatDefaultsModule = {
     ctx: Context,
     session: InputSessionState,
     userMessage: string,
+    lock?: InputSessionLock,
   ) => Promise<boolean>;
 };
 
@@ -132,16 +142,13 @@ const buildMenuKeyboard = (evm = false): InlineKeyboard => {
   return keyboard;
 };
 
-const buildSettingsSummary = async (
-  chatId: number,
-  deps: ChatDefaultsModuleDeps,
-): Promise<string> => {
+const buildSettingsSummary = (chatId: number, deps: ChatDefaultsModuleDeps): string => {
   const tokenManager = deps.getTokenManager();
   const chatToken = tokenManager.getChatDefaultToken(chatId);
   const defaultToken = tokenManager.getDefaultToken();
   const chatSettings = deps.chatDb.getChatGameSettings(chatId);
 
-  let tokenLine = `🪙 Token: ${escapeHtml(DEFAULT_TOKEN_TICKER)}`;
+  let tokenLine: string;
 
   if (chatToken) {
     // Look up display name from game database (username mappings)
@@ -152,7 +159,7 @@ const buildSettingsSummary = async (
         : `@${escapeHtml(setByDisplayName)}`
       : `User ${chatToken.set_by_telegram_id}`;
     tokenLine = `🪙 Token: ${escapeHtml(chatToken.token_ticker)} (set by ${setByDisplay})\n🏷️ Mint: <code>${escapeHtml(chatToken.token_mint)}</code>`;
-  } else if (defaultToken) {
+  } else {
     tokenLine = `🪙 Token: ${escapeHtml(defaultToken.tokenTicker)}\n🏷️ Mint: <code>${escapeHtml(defaultToken.tokenMint)}</code>`;
   }
 
@@ -375,6 +382,7 @@ const handleTokenChange = async (
   ctx: Context,
   tokenInput: string,
   deps: ChatDefaultsModuleDeps,
+  lock?: InputSessionLock,
 ): Promise<string | undefined> => {
   // Handle 'clear' command to remove chat default token
   if (/^(clear|remove)$/i.test(tokenInput.trim())) {
@@ -393,6 +401,7 @@ const handleTokenChange = async (
     (typeof tokenManager.resolveSwapToken === "function"
       ? await tokenManager.resolveSwapToken(tokenInput)
       : null);
+  if (lock && !ownsInputSession(lock)) return;
   if (!knownToken) {
     const allTokens = tokenManager.getSupportedGameTokens();
     const escapedTokenInput = escapeHtml(tokenInput.toUpperCase());
@@ -453,6 +462,7 @@ const promptForSetting = async (
       `Send a video, image, or GIF for the ${gameType} game.`,
       "",
       "Send the media directly (video, photo, or GIF).",
+      "If you paste a video file ID from this bot, a quiet preview appears here before saving.",
       "",
       INPUT_TIMEOUT_HINT,
     );
@@ -461,6 +471,7 @@ const promptForSetting = async (
       "Send a video, image, or GIF for buy alerts.",
       "",
       "Send the media directly (video, photo, or GIF).",
+      "If you paste a video file ID from this bot, a quiet preview appears here before saving.",
       "",
       INPUT_TIMEOUT_HINT,
     );
@@ -585,110 +596,145 @@ const handleTimeoutUpdate = async (
   await deps.replyToMessage(ctx, `✅ Default game timeout set to ${formatDuration(clamped)}.`);
 };
 
+const refuseInvalidMediaId = () =>
+  refuseSettingReply("❌ Invalid file ID. Please send a valid Telegram file ID.");
+
+type SettingsMedia = { fileId: string; type: "photo" | "video" | "animation" };
+
+const previewVideoId = async (
+  ctx: Context,
+  fileId: string,
+  lock?: InputSessionLock,
+): Promise<void> => {
+  // sendVideo also accepts URLs and upload references. Only accept Telegram's file ID alphabet.
+  if (!/^[A-Za-z0-9_-]+$/.test(fileId)) throw refuseInvalidMediaId();
+
+  // getFile does not prove the file is a video and cannot download large files.
+  // Preview with the same method used to deliver the saved video. The deadline
+  // includes waits inside grammY's retry transformer, not just one request.
+  const preview = await withTelegramDeadline(5_000, (signal) =>
+    mediaSettingDelivery.run(
+      () => !lock || ownsInputSession(lock),
+      () =>
+        ctx.replyWithVideo(
+          fileId,
+          {
+            caption: "Video preview for this setting.",
+            disable_notification: true,
+          },
+          signal,
+        ),
+    ),
+  ).catch(() => undefined);
+
+  if (!preview?.video) {
+    throw refuseSettingReply(
+      "❌ Telegram could not preview this video. Check that the file ID is for a video from this bot, or send the media directly. Your current media was not changed.",
+    );
+  }
+};
+
+const saveMediaSetting = (
+  deps: ChatDefaultsModuleDeps,
+  chatId: number,
+  telegramId: bigint,
+  target: MediaSetting,
+  fileId: string,
+  mediaType: SettingsMedia["type"] | null,
+  currentPrompt?: string,
+): void => {
+  const setBy = telegramId.toString();
+  if (target === "video_buy_alerts") {
+    deps.chatDb.upsertChatBuyAlerts(chatId, {
+      media_file_id: fileId,
+      media_type: mediaType,
+      set_by_telegram_id: setBy,
+    });
+    notifyBuyAlertsChanged(deps);
+  } else if (target === "video_coinflip") {
+    deps.chatDb.upsertChatGameSettings(chatId, {
+      coinflip_video_id: fileId,
+      coinflip_media_type: mediaType,
+      set_by_telegram_id: setBy,
+    });
+  } else {
+    deps.chatDb.upsertChatGameSettings(chatId, {
+      giveaway_video_id: fileId,
+      giveaway_media_type: mediaType,
+      set_by_telegram_id: setBy,
+    });
+  }
+
+  // A newer write on another menu supersedes pending input for this setting.
+  clearInputSessionsWhere(
+    (key, session) =>
+      key !== currentPrompt &&
+      session.chatId === chatId &&
+      session["setting"] === target &&
+      session.processing === true,
+  );
+};
+
 const handleVideoIdUpdate = async (
   ctx: Context,
   deps: ChatDefaultsModuleDeps,
   input: string,
-  target: "video_coinflip" | "video_giveaway" | "video_buy_alerts",
-): Promise<void> => {
+  target: MediaSetting,
+  attachment: SettingsMedia | undefined,
+  lock?: InputSessionLock,
+): Promise<string | undefined> => {
   const chatId = ctx.chat?.id;
   if (chatId == null) return;
-  const telegramId = getTelegramId(ctx);
+  const fileId = (attachment?.fileId ?? input).trim();
+  if (!fileId) throw refuseInvalidMediaId();
 
-  if (/^(clear|remove)$/i.test(input.trim())) {
-    if (target === "video_buy_alerts") {
-      deps.chatDb.upsertChatBuyAlerts(chatId, {
-        media_file_id: "",
-        media_type: null,
-        set_by_telegram_id: telegramId.toString(),
-      });
-      notifyBuyAlertsChanged(deps);
-      await deps.replyToMessage(ctx, "✅ Buy alert media cleared.");
-      return;
-    }
-    const updateData: any = {
-      set_by_telegram_id: telegramId.toString(),
-    };
-    if (target === "video_coinflip") {
-      updateData.coinflip_video_id = "";
-      updateData.coinflip_media_type = null;
-    } else {
-      updateData.giveaway_video_id = "";
-      updateData.giveaway_media_type = null;
-    }
-    deps.chatDb.upsertChatGameSettings(chatId, updateData);
-    await deps.replyToMessage(ctx, "✅ Reset to bot default.");
-    return;
+  const reset = /^(clear|remove)$/i.test(fileId);
+  if (!reset && attachment === undefined) {
+    await previewVideoId(ctx, fileId, lock);
+    if (lock && !ownsInputSession(lock)) return;
   }
-
-  const videoId = input.trim();
-  if (!videoId || videoId.length < 5) {
-    throw refuseSettingReply("❌ Invalid file ID. Please send a valid Telegram file ID.");
-  }
-
-  const message = (ctx as any).message;
-  let mediaType: "photo" | "video" | "animation" = "video";
-
-  if ((ctx as any).__mediaType) {
-    mediaType = (ctx as any).__mediaType;
-  } else if (message?.video) {
-    mediaType = "video";
-  } else if (message?.photo && message.photo.length > 0) {
-    mediaType = "photo";
-  } else if (message?.animation) {
-    mediaType = "animation";
-  }
-
-  if (target === "video_buy_alerts") {
-    deps.chatDb.upsertChatBuyAlerts(chatId, {
-      media_file_id: videoId,
-      media_type: mediaType,
-      set_by_telegram_id: telegramId.toString(),
-    });
-    notifyBuyAlertsChanged(deps);
-    const mediaTypeLabel =
-      mediaType === "photo" ? "image" : mediaType === "animation" ? "GIF" : "video";
-    await deps.replyToMessage(ctx, `✅ Buy alert ${mediaTypeLabel} set.`);
-    return;
-  }
-
-  const updateData: any = {
-    set_by_telegram_id: telegramId.toString(),
-  };
-  if (target === "video_coinflip") {
-    updateData.coinflip_video_id = videoId;
-    updateData.coinflip_media_type = mediaType;
-  } else {
-    updateData.giveaway_video_id = videoId;
-    updateData.giveaway_media_type = mediaType;
-  }
-  deps.chatDb.upsertChatGameSettings(chatId, updateData);
-
-  const mediaTypeLabel =
-    mediaType === "photo" ? "image" : mediaType === "animation" ? "GIF" : "video";
-  await deps.replyToMessage(
-    ctx,
-    target === "video_coinflip"
-      ? `✅ Default coinflip ${mediaTypeLabel} set. New games will use this ${mediaTypeLabel}.`
-      : `✅ Default giveaway ${mediaTypeLabel} set. New games will use this ${mediaTypeLabel}.`,
+  const type = attachment?.type ?? "video";
+  saveMediaSetting(
+    deps,
+    chatId,
+    getTelegramId(ctx),
+    target,
+    reset ? "" : fileId,
+    reset ? null : type,
+    lock?.key,
   );
+  if (reset)
+    return target === "video_buy_alerts"
+      ? "✅ Buy alert media cleared."
+      : "✅ Reset to bot default.";
+
+  const label = type === "photo" ? "image" : type === "animation" ? "GIF" : "video";
+  if (target === "video_buy_alerts") return `✅ Buy alert ${label} set.`;
+  const game = target === "video_coinflip" ? "coinflip" : "giveaway";
+  return `✅ Default ${game} ${label} set. New games will use this ${label}.`;
 };
 
 export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefaultsModule => {
-  const renderMenu = async (ctx: Context) => {
+  const renderMenu = async (ctx: Context, replySignal?: AbortSignal) => {
     const chatId = ctx.chat?.id;
     if (chatId == null) return;
 
-    const summary = await buildSettingsSummary(chatId, deps);
+    const summary = buildSettingsSummary(chatId, deps);
 
-    await respondWithMenu(ctx, {
+    const menu = {
       text: summary,
-      parseMode: "HTML",
       keyboard: buildMenuKeyboard(deps.network?.(chatId)?.chain === "evm"),
-    });
+    };
+    if (replySignal) {
+      // A successful media input is a message update. The installed transformer
+      // handles rate limits within the shared confirmation deadline.
+      await replyWithMenu(ctx, menu, ctx.msgId, replySignal);
+    } else {
+      await respondWithMenu(ctx, menu);
+    }
   };
 
-  const handleDefaultCommand = async (ctx: Context, args: string[] = []): Promise<void> => {
+  const handleDefaultCommand = async (ctx: Context, args?: string[]): Promise<void> => {
     const chat = ctx.chat;
     if (!chat) return;
     if (chat.type === "private") {
@@ -707,16 +753,6 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     const tokenInput = args[1];
     if (!tokenInput) {
       await deps.replyErrorToMessage(ctx, "Please provide a token ticker.");
-      return;
-    }
-
-    if (tokenInput.toUpperCase() === "CLEAR" || tokenInput.toUpperCase() === "REMOVE") {
-      deps.getTokenManager().removeChatDefaultToken(chat.id);
-      notifyBuyAlertsChanged(deps);
-      await deps.replyToMessage(
-        ctx,
-        "✅ Default token cleared for this chat. Using bot default token now.",
-      );
       return;
     }
 
@@ -773,28 +809,11 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
           giveaway_max_players: null,
           set_by_telegram_id: telegramId.toString(),
         });
-      } else if (target === "video_coinflip") {
-        deps.chatDb.upsertChatGameSettings(chatId, {
-          coinflip_video_id: "",
-          coinflip_media_type: null,
-          set_by_telegram_id: telegramId.toString(),
-        });
-      } else if (target === "video_giveaway") {
-        deps.chatDb.upsertChatGameSettings(chatId, {
-          giveaway_video_id: "",
-          giveaway_media_type: null,
-          set_by_telegram_id: telegramId.toString(),
-        });
-      } else if (target === "video_buy_alerts") {
-        deps.chatDb.upsertChatBuyAlerts(chatId, {
-          media_file_id: "",
-          media_type: null,
-          set_by_telegram_id: telegramId.toString(),
-        });
-        notifyBuyAlertsChanged(deps);
+      } else {
+        saveMediaSetting(deps, chatId, telegramId, target, "", null);
       }
 
-      clearInputSession(`${ctx.chat.id}_${ctx.callbackQuery?.message?.message_id}`);
+      clearInputSession(`${ctx.chat.id}_${ctx.msgId}`);
 
       if (target === "video_buy_alerts") {
         await respondWithMenu(ctx, buildBuyAlertsMenu(ctx, deps));
@@ -878,6 +897,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
             .text("← Back", "chat_defaults_cancel"),
         });
       } else if (action === "buy_alerts") {
+        // The Back button on the custom minimum prompt returns here.
+        clearInputSession(`${ctx.chat.id}_${ctx.msgId}`);
         await respondWithMenu(ctx, buildBuyAlertsMenu(ctx, deps));
       } else {
         await promptForSetting(ctx, deps, action);
@@ -1005,7 +1026,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     /^chat_defaults_set_(video_coinflip|video_giveaway|video_buy_alerts)$/,
     deps.wrapCallbackHandler(async (ctx) => {
       if (!ctx.chat) return;
-      const target = ctx.match?.[1] as "video_coinflip" | "video_giveaway" | "video_buy_alerts";
+      const target = ctx.match?.[1] as MediaSetting;
       if (!target) return;
 
       if (!(await checkCallbackAdmin(ctx, deps))) return;
@@ -1019,7 +1040,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     /^chat_defaults_disable_(video_coinflip|video_giveaway|video_buy_alerts)$/,
     deps.wrapCallbackHandler(async (ctx) => {
       if (!ctx.chat) return;
-      const target = ctx.match?.[1] as "video_coinflip" | "video_giveaway" | "video_buy_alerts";
+      const target = ctx.match?.[1] as MediaSetting;
       if (!target) return;
 
       const allowed = await ensureAdmin(ctx, deps);
@@ -1031,31 +1052,14 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       const chatId = ctx.chat.id;
       const telegramId = getTelegramId(ctx);
 
+      saveMediaSetting(deps, chatId, telegramId, target, CHAT_MEDIA_DISABLED_SENTINEL, null);
       if (target === "video_buy_alerts") {
-        deps.chatDb.upsertChatBuyAlerts(chatId, {
-          media_file_id: CHAT_MEDIA_DISABLED_SENTINEL,
-          media_type: null,
-          set_by_telegram_id: telegramId.toString(),
-        });
-        notifyBuyAlertsChanged(deps);
         await respondWithMenu(ctx, buildBuyAlertsMenu(ctx, deps));
         await safeAnswerCallbackQuery(ctx, "Buy alert media disabled");
         return;
       }
 
       const gameType = target === "video_coinflip" ? "coinflip" : "giveaway";
-      const updateData: any = {
-        set_by_telegram_id: telegramId.toString(),
-      };
-      if (target === "video_coinflip") {
-        updateData.coinflip_video_id = CHAT_MEDIA_DISABLED_SENTINEL;
-        updateData.coinflip_media_type = null;
-      } else {
-        updateData.giveaway_video_id = CHAT_MEDIA_DISABLED_SENTINEL;
-        updateData.giveaway_media_type = null;
-      }
-      deps.chatDb.upsertChatGameSettings(chatId, updateData);
-
       await renderMenu(ctx);
       await safeAnswerCallbackQuery(ctx, `${gameType} media disabled - games will send text only`);
     }),
@@ -1071,11 +1075,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       const target = ctx.match![1] as "coinflip" | "giveaway";
       const value = ctx.match![2];
       const telegramId = getTelegramId(ctx);
-      let newPrivacy: "public" | "private" | undefined | null = null;
-
-      if (value === "public") newPrivacy = "public";
-      else if (value === "private") newPrivacy = "private";
-      else if (value === "clear") newPrivacy = null;
+      const newPrivacy = value === "public" || value === "private" ? value : null;
 
       const updateData: any = {
         set_by_telegram_id: telegramId.toString(),
@@ -1083,7 +1083,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       if (target === "coinflip") {
         updateData.coinflip_default_privacy = newPrivacy;
-      } else if (target === "giveaway") {
+      } else {
         updateData.giveaway_default_privacy = newPrivacy;
       }
 
@@ -1199,7 +1199,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
-      clearInputSession(`${ctx.chat?.id || 0}_${ctx.callbackQuery?.message?.message_id}`);
+      clearInputSession(`${ctx.chat.id}_${ctx.msgId}`);
       await renderMenu(ctx);
       await safeAnswerCallbackQuery(ctx);
     }),
@@ -1209,6 +1209,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     ctx: Context,
     session: InputSessionState,
     userMessage: string,
+    lock?: InputSessionLock,
   ): Promise<boolean> => {
     if (session.type !== "chat_defaults") return false;
 
@@ -1228,6 +1229,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
     const telegramId = getTelegramId(ctx);
     const admin = await deps.isUserGroupAdmin(ctx, Number(telegramId));
+    if (lock && !ownsInputSession(lock)) return true;
     if (!admin) {
       await deps.replyErrorToMessage(ctx, "🔒 Only group administrators can update chat defaults.");
       return true;
@@ -1295,25 +1297,43 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
       setting === "video_giveaway" ||
       setting === "video_buy_alerts"
     ) {
-      const message = (ctx as any).message;
-      let fileId: string | undefined;
+      const message = ctx.message;
+      let attachment: SettingsMedia | undefined;
 
-      // Try to extract file ID from various media types
-      // Note: Documents are rejected by the dedicated message:document handler in bot.ts
+      // A Telegram attachment already tells us its type. Documents are handled by bot.ts.
       if (message?.video) {
-        fileId = message.video.file_id;
+        attachment = { type: "video", fileId: message.video.file_id };
       } else if (message?.animation) {
-        fileId = message.animation.file_id;
-      } else if (message?.photo && message.photo.length > 0) {
-        // Use the largest photo
-        fileId = message.photo[message.photo.length - 1].file_id;
+        attachment = { type: "animation", fileId: message.animation.file_id };
+      } else {
+        const photo = message?.photo?.at(-1);
+        if (photo) attachment = { type: "photo", fileId: photo.file_id };
       }
 
-      // Use file ID from media if available, otherwise use text input
-      const videoIdInput = fileId || userMessage;
-      await handleVideoIdUpdate(ctx, deps, videoIdInput, setting);
+      const confirmation = await handleVideoIdUpdate(
+        ctx,
+        deps,
+        userMessage,
+        setting,
+        attachment,
+        lock,
+      );
+      if (!confirmation) return true;
+      try {
+        await mediaSettingDelivery.run(
+          () => !lock || ownsInputSession(lock),
+          () =>
+            withTelegramDeadline(2_000, async (signal) => {
+              await deps.replyToMessage(ctx, confirmation, signal);
+              if (!lock || ownsInputSession(lock)) await renderMenu(ctx, signal);
+            }),
+        );
+      } catch (error) {
+        console.warn("Could not send media setting confirmation to Telegram:", error);
+      }
+      return true;
     } else if (setting === "token") {
-      const refusal = await handleTokenChange(ctx, userMessage, deps);
+      const refusal = await handleTokenChange(ctx, userMessage, deps, lock);
       if (refusal) throw refuseSettingReply(refusal);
     } else if (setting === "timeout") {
       await handleTimeoutUpdate(ctx, deps, userMessage);

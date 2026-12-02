@@ -1,8 +1,10 @@
+import { AbortController, type AbortSignal } from "abort-controller";
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import {
   CALLBACK_ANSWER_GRACE_MS,
   answerCallbackWithGrace,
   replyEphemeralToSender,
+  replyErrorToMessage,
   replyToCallbackMessage,
   safeAnswerCallbackQuery,
 } from "../src/utils/context-helpers";
@@ -367,6 +369,27 @@ describe("replyEphemeralToSender", () => {
       ["You can't tip yourself!", { parse_mode: "HTML" }],
     ]);
   });
+
+  test.each([
+    ["private", []],
+    ["supergroup", [NOT_ADMIN]],
+  ] as const)(
+    "keeps the same abort signal on every %s reply attempt",
+    async (chatType, refusals) => {
+      const { ctx } = makeCommandCtx(chatType, [...refusals]);
+      const signal = new AbortController().signal;
+      const seen: Array<AbortSignal | undefined> = [];
+      const reply = ctx.reply;
+      ctx.reply = (text: string, options: object, receivedSignal?: AbortSignal) => {
+        seen.push(receivedSignal);
+        return reply(text, options);
+      };
+
+      await replyErrorToMessage(ctx, "Reply to the prompt to try again.", signal);
+
+      expect(seen).toEqual(chatType === "private" ? [signal] : [signal, signal]);
+    },
+  );
 
   test("replies publicly once and logs why when Telegram refuses the ephemeral message for another reason", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});

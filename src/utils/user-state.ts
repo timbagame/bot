@@ -198,9 +198,14 @@ export const findInputSession = (
   return latest ? { key: latest.key, session: latest.session } : undefined;
 };
 
+export type InputSessionLock = { key: string; lockerId: string };
+
+export const ownsInputSession = ({ key, lockerId }: InputSessionLock): boolean =>
+  getInputSession(key)?.processingBy === lockerId;
+
 export const clearInputSession = (key: string, lockerId?: string): void => {
   // An async handler may finish after another prompt has replaced this key.
-  if (lockerId !== undefined && getInputSession(key)?.processingBy !== lockerId) return;
+  if (lockerId !== undefined && !ownsInputSession({ key, lockerId })) return;
   clearNamespacedState(INPUT_SESSION_NAMESPACE, key);
 };
 
