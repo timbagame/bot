@@ -429,6 +429,9 @@ test("a throttled Send approval keeps the address prompt usable and cannot submi
     description: "Too Many Requests",
   }));
   await sendText(RECIPIENT, { userId, replyTo: prompt });
+  expect(lastText()).toBe(
+    "Telegram could not show the wallet card. Please try your reply again in a moment.",
+  );
   const attempted = callsTo("editMessageCaption").at(-1);
   const token = buttons(attempted).find(({ text }) => /Confirm Send/.test(text))?.data;
   if (!token || prompt === undefined) throw new Error("Missing attempted send card");
