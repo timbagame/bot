@@ -128,7 +128,8 @@ const video = {
 const photo = {
   photo: [
     { file_id: "small", file_unique_id: "s", width: 1, height: 1 },
-    { file_id: "large-photo", file_unique_id: "l", width: 2, height: 2 },
+    { file_id: "medium-photo", file_unique_id: "m", width: 2, height: 2 },
+    { file_id: "large-photo", file_unique_id: "l", width: 3, height: 3 },
   ],
 };
 const gif = {
@@ -176,7 +177,7 @@ describe("media replies for chat defaults", () => {
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
   });
 
-  test("a photo sent without replying still finds the open prompt", async () => {
+  test("a photo sent without replying saves the largest size in the open prompt", async () => {
     prompt("video_giveaway");
 
     await sendMedia(photo);
