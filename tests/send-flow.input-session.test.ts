@@ -160,8 +160,9 @@ describe("message input sessions", () => {
     const session = getInputSession(sessionKey);
     expect(session).toBeTruthy();
     expect(session?.type).toBe("send_address");
-    expect(session?.token).toBe("SOL");
-    expect(session?.amount).toBeTruthy();
+    expect(session?.token).toBe("native-sol");
+    expect(session?.amount).toBe("0.5");
+    expect(session?.rawAmount).toBe(500_000_000);
     expect(session?.amountDisplay).toBeTruthy();
     expect(editCalls.length).toBeGreaterThan(0);
     expect(replyCalls.length).toBe(0);

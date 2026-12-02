@@ -170,9 +170,11 @@ describe("buildUnwrapWsolPlan", () => {
 
   test("keeps the lookup error as the cause when no WSOL account exists", async () => {
     const wallet = walletWith({ getAccountInfo: async () => null });
+    const owner = keyFromSeed(9);
+    const address = await getAssociatedTokenAddress(WSOL, owner);
 
     const failure = await wallet
-      .buildUnwrapWsolPlan({ owner: keyFromSeed(9), payer: await Keypair.generate() })
+      .buildUnwrapWsolPlan({ owner, payer: await Keypair.generate() })
       .then(
         () => null,
         (error: unknown) => error,
@@ -181,6 +183,9 @@ describe("buildUnwrapWsolPlan", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure instanceof Error && failure.message).toBe("No WSOL account found to unwrap.");
     expect(failure instanceof Error && failure.cause).toBeInstanceOf(TokenAccountNotFoundError);
+    expect(failure).toMatchObject({
+      cause: expect.objectContaining({ message: `Token account ${address} was not found` }),
+    });
   });
 
   test("rejects a zero unwrap amount", async () => {

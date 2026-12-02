@@ -18,6 +18,8 @@ export type MenuPayload = {
 export type MenuResponseOptions = {
   replyToMessageId?: number | null;
   skipEdit?: boolean;
+  /** Surface a refused edit when the caller needs proof that the card is visible. */
+  requireDelivery?: boolean;
   targetChatId?: number;
   targetMessageId?: number;
   allowContextEdit?: boolean;
@@ -282,6 +284,7 @@ export const respondWithMenu = async (
         }
 
         if (result.status === "rate_limited") {
+          if (options.requireDelivery) throw result.error;
           if (result.error) {
             console.warn(
               `${logLabel}: editMessage throttled, keeping current message`,

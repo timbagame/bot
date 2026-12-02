@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { Buffer } from "buffer";
 import { Connection, Keypair, PublicKey, SystemProgram, TransactionInstruction } from "#solana";
 import { WalletManager } from "../src/utils/wallet";
-import { TOKEN_PROGRAM_ID } from "#token";
+import { AccountLayout, TOKEN_PROGRAM_ID } from "#token";
+import { WSOL_MINT } from "../src/utils/constants";
 import { stubInstantTimers } from "./helpers/timers";
+import { fake } from "./helpers/fakes";
 
 // Retry/backoff/poll sleeps are not under test here; run them instantly.
 let instantTimers: ReturnType<typeof stubInstantTimers>;
@@ -349,99 +351,74 @@ test("buildUnwrapWsolPlan throws when no WSOL account found", async () => {
   );
 });
 
-test("buildUnwrapWsolPlan throws when WSOL account is empty", async () => {
-  const accountData = Buffer.alloc(165);
-  accountData.writeBigUInt64LE(0n, 64); // Amount at offset 64
-  const connection = {
-    getAccountInfo: vi.fn().mockResolvedValue({
-      data: accountData,
-      owner: TOKEN_PROGRAM_ID,
-      lamports: 0,
-    }),
-  };
-
-  const wm = WalletManager.createForTest(
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-    { connection: connection as any, fetch: globalThis.fetch as any, timeNow: () => Date.now() },
+const walletWithWsolAccount = (
+  owner: PublicKey,
+  amount: bigint,
+  rent: bigint | null = 2_039_280n,
+) => {
+  const data = Buffer.alloc(AccountLayout.span);
+  AccountLayout.encode(
+    {
+      mint: new PublicKey(WSOL_MINT),
+      owner,
+      amount,
+      state: 1,
+      isNativeOption: rent === null ? 0 : 1,
+      isNative: rent ?? 0n,
+    },
+    data,
   );
+  return WalletManager.createForTest(
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    {
+      connection: fake<Connection>({
+        getAccountInfo: async () => ({
+          data,
+          owner: TOKEN_PROGRAM_ID,
+          lamports: amount + (rent ?? 0n),
+          executable: false,
+          rentEpoch: 0n,
+        }),
+      }),
+    },
+  );
+};
 
-  const owner = (await Keypair.generate()).publicKey;
+test("buildUnwrapWsolPlan throws when WSOL account is empty", async () => {
   const payer = await Keypair.generate();
-
-  await expect(wm.buildUnwrapWsolPlan({ owner, payer })).rejects.toThrow(
+  const owner = payer.publicKey;
+  const wallet = walletWithWsolAccount(owner, 0n);
+  await expect(wallet.buildUnwrapWsolPlan({ owner, payer })).rejects.toThrow(
     "Your WSOL account is already empty.",
   );
 });
 
 test("buildUnwrapWsolPlan throws when unwrap amount exceeds balance", async () => {
-  const accountData = Buffer.alloc(165);
-  accountData.writeBigUInt64LE(1000n, 64); // Amount = 1000
-  const connection = {
-    getAccountInfo: vi.fn().mockResolvedValue({
-      data: accountData,
-      owner: TOKEN_PROGRAM_ID,
-    }),
-  };
-
-  const wm = WalletManager.createForTest(
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-    { connection: connection as any, fetch: globalThis.fetch as any, timeNow: () => Date.now() },
-  );
-
-  const owner = (await Keypair.generate()).publicKey;
   const payer = await Keypair.generate();
-
-  await expect(wm.buildUnwrapWsolPlan({ owner, payer, amountLamports: 2000 })).rejects.toThrow(
+  const owner = payer.publicKey;
+  const wallet = walletWithWsolAccount(owner, 1_000n);
+  await expect(wallet.buildUnwrapWsolPlan({ owner, payer, amountLamports: 2_000 })).rejects.toThrow(
     /exceeds current balance/,
   );
 });
 
 test("buildUnwrapWsolPlan rejects a partial unwrap without a known rent reserve", async () => {
-  const accountData = Buffer.alloc(165);
-  accountData.writeBigUInt64LE(1_000n, 64);
-  const connection = {
-    getAccountInfo: vi.fn().mockResolvedValue({
-      data: accountData,
-      owner: TOKEN_PROGRAM_ID,
-    }),
-  };
-  const wm = WalletManager.createForTest(
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-    { connection: connection as any, fetch: globalThis.fetch as any, timeNow: () => Date.now() },
+  const payer = await Keypair.generate();
+  const owner = payer.publicKey;
+  const wallet = walletWithWsolAccount(owner, 1_000n, null);
+  await expect(wallet.buildUnwrapWsolPlan({ owner, payer, amountLamports: 500 })).rejects.toThrow(
+    /rent reserve is unavailable/,
   );
-
-  await expect(
-    wm.buildUnwrapWsolPlan({
-      owner: (await Keypair.generate()).publicKey,
-      payer: await Keypair.generate(),
-      amountLamports: 500,
-    }),
-  ).rejects.toThrow(/rent reserve is unavailable/);
 });
 
 test("buildUnwrapWsolPlan throws for invalid unwrap amounts", async () => {
-  const accountData = Buffer.alloc(165);
-  accountData.writeBigUInt64LE(1000n, 64); // Amount = 1000
-  const connection = {
-    getAccountInfo: vi.fn().mockResolvedValue({
-      data: accountData,
-      owner: TOKEN_PROGRAM_ID,
-    }),
-  };
-
-  const wm = WalletManager.createForTest(
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-    { connection: connection as any, fetch: globalThis.fetch as any, timeNow: () => Date.now() },
-  );
-
-  const owner = (await Keypair.generate()).publicKey;
   const payer = await Keypair.generate();
-
-  await expect(wm.buildUnwrapWsolPlan({ owner, payer, amountLamports: -100 })).rejects.toThrow(
+  const owner = payer.publicKey;
+  const wallet = walletWithWsolAccount(owner, 1_000n);
+  await expect(wallet.buildUnwrapWsolPlan({ owner, payer, amountLamports: -100 })).rejects.toThrow(
     "Unwrap amount must be greater than zero.",
   );
-
-  await expect(wm.buildUnwrapWsolPlan({ owner, payer, amountLamports: 1.5 })).rejects.toThrow(
+  await expect(wallet.buildUnwrapWsolPlan({ owner, payer, amountLamports: 1.5 })).rejects.toThrow(
     "Unwrap amount must be a safe integer in lamports.",
   );
 });

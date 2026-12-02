@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createSolConversionUtilities } from "../src/bot/flows/sol-conversion";
 import { TransactionOutcomeUnknownError } from "../src/utils/errors/transaction-outcome";
 
@@ -14,6 +14,7 @@ const createUtilities = (
       lamports?: number,
     ) => Promise<{ signature: string; amountLamports?: number }>;
     confirmTransaction?: () => Promise<void>;
+    cacheError?: Error;
   } = {},
 ) => {
   const events: Events = [];
@@ -37,6 +38,7 @@ const createUtilities = (
     wallet: wallet as any,
     clearWalletCache: (telegramId) => {
       events.push(["clearCache", telegramId]);
+      if (overrides.cacheError) throw overrides.cacheError;
     },
     buildTransactionLinkMessage: (({ signature, networkOverride }: any) => ({
       solscanUrl: `https://solscan.io/tx/${signature}?net=${networkOverride ?? "default"}`,
@@ -77,7 +79,7 @@ describe("executeWrapFlow", () => {
     expect(events).toEqual([]);
   });
 
-  test("wraps, confirms, clears the cache and reports the explorer link", async () => {
+  test("reports a wallet-confirmed wrap and clears the cache without polling again", async () => {
     const previousRpc = process.env["RPC_URL"];
     process.env["RPC_URL"] = "devnet";
     try {
@@ -86,7 +88,6 @@ describe("executeWrapFlow", () => {
       expect(result).toEqual({ status: "success", signature: "wrap-signature" });
       expect(events).toEqual([
         ["processing", "0.5 SOL"],
-        ["confirm", "wrap-signature"],
         ["clearCache", 7n],
         [
           "success",
@@ -123,7 +124,7 @@ describe("executeWrapFlow", () => {
 
   test("rethrows wrap failures without an error handler", async () => {
     const { utilities, events } = createUtilities({
-      confirmTransaction: async () => {
+      wrapSol: async () => {
         throw new Error("not confirmed");
       },
     });
@@ -166,7 +167,7 @@ describe("an unknown outcome", () => {
 
   test("a wrap whose confirmation timed out reports unknown, not error", async () => {
     const { utilities, events } = createUtilities({
-      confirmTransaction: async () => {
+      wrapSol: async () => {
         throw slow();
       },
     });
@@ -202,6 +203,7 @@ describe("executeUnwrapFlow", () => {
     });
     expect(events[0]).toEqual(["processing", undefined]);
     expect(events).toContainEqual(["clearCache", 3n]);
+    expect(events.some(([kind]) => kind === "confirm")).toBe(false);
   });
 
   test("uses the expected amount for the processing message and partial unwraps", async () => {
@@ -236,16 +238,35 @@ describe("executeUnwrapFlow", () => {
     }
   });
 
-  test("treats missing or zero unwrapped amounts as empty", async () => {
-    for (const amountLamports of [undefined, 0]) {
+  test.each([undefined, 0, -1, Number.POSITIVE_INFINITY])(
+    "keeps a confirmed signature when its amount cannot be displayed (%s)",
+    async (amountLamports) => {
       const { utilities, events } = createUtilities({
         unwrapSol: async () => ({ signature: "sig", amountLamports }),
       });
-      const result = await utilities.executeUnwrapFlow(3n, unwrapHandlers(events));
-      expect(result.status).toBe("empty");
-      expect(events.at(-1)).toEqual(["empty"]);
-    }
-  });
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const result = await utilities.executeUnwrapFlow(3n, unwrapHandlers(events));
+        expect(result).toEqual({
+          status: "success",
+          signature: "sig",
+          formattedAmount: undefined,
+          deliveryFailed: true,
+        });
+        expect(events).toEqual([
+          ["processing", undefined],
+          ["clearCache", 3n],
+        ]);
+        expect(errors.mock.calls).toContainEqual([
+          "Could not deliver confirmed transaction result:",
+          "sig",
+          expect.objectContaining({ message: "Invalid amount returned for confirmed transaction" }),
+        ]);
+      } finally {
+        errors.mockRestore();
+      }
+    },
+  );
 
   test("maps empty-account errors to the empty outcome", async () => {
     for (const message of ["No WSOL account found", "WSOL account is already empty"]) {
@@ -266,13 +287,26 @@ describe("executeUnwrapFlow", () => {
     expect((await utilities.executeUnwrapFlow(3n, unwrapHandlers(events))).status).toBe("empty");
   });
 
-  test("reports other failures, including non-finite amounts", async () => {
-    const { utilities, events } = createUtilities({
-      unwrapSol: async () => ({ signature: "sig", amountLamports: Number.POSITIVE_INFINITY }),
-    });
-    const result = await utilities.executeUnwrapFlow(3n, unwrapHandlers(events));
-    expect(result).toEqual({ status: "error" });
-    expect(events.at(-1)).toEqual(["error", "Invalid transaction amount"]);
+  test("refresh failure does not block delivery of the confirmed result", async () => {
+    const cacheError = new Error("Cache unavailable");
+    const { utilities, events } = createUtilities({ cacheError });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await utilities.executeUnwrapFlow(3n, unwrapHandlers(events));
+      expect(result).toEqual({
+        status: "success",
+        signature: "unwrap-signature",
+        formattedAmount: "0.25 SOL",
+      });
+      expect(events.map(([kind]) => kind)).toEqual(["processing", "clearCache", "success"]);
+      expect(errors.mock.calls).toContainEqual([
+        "Could not refresh wallet after confirmed transaction:",
+        "unwrap-signature",
+        cacheError,
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   test("rethrows failures without an error handler", async () => {

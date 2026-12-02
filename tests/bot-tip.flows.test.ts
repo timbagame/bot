@@ -373,7 +373,12 @@ describe("/tip recipients and amounts", () => {
 
     await tip("/tip 3 NFT", { replyFrom: { id: TARGET, is_bot: false, first_name: "T" } });
 
-    expect(transferToken.mock.calls[0]?.slice(2)).toEqual([3, "NftMint"]);
+    expect(transferToken.mock.calls[0]?.slice(2)).toEqual([
+      3,
+      "NftMint",
+      undefined,
+      { expectedDecimals: 0 },
+    ]);
     expect(texts()).toContain("⏳ Tip of 3 NFT ($6) to T…");
     expect(priceSpy.mock.calls[0]?.[0]).toMatchObject({ tokenMint: "NftMint" });
   });

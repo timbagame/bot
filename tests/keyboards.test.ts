@@ -204,29 +204,29 @@ test("back to settings keyboard returns wallet_settings callback", () => {
 });
 
 describe("keyboards: misc menus", () => {
-  test("confirm wrap keyboard embeds amount and cancel", () => {
-    const kb = createConfirmWrapKeyboard(42);
+  test("confirm wrap keyboard uses the approval callback and cancel", () => {
+    const kb = createConfirmWrapKeyboard("confirm_wrap_fixture");
     const callbacks = extractCallbacks(kb);
-    expect(callbacks).toContain("confirm_wrap_42");
+    expect(callbacks).toContain("confirm_wrap_fixture");
     expect(callbacks).toContain("cmd_wrap");
   });
 
   test("confirm unwrap keyboard shows actionable button when balance exists", () => {
-    const kb = createConfirmUnwrapKeyboard(true);
+    const kb = createConfirmUnwrapKeyboard("confirm_unwrap_fixture");
     const callbacks = extractCallbacks(kb);
     const texts = extractTexts(kb);
 
-    expect(callbacks).toContain("unwrap_confirm");
+    expect(callbacks).toContain("confirm_unwrap_fixture");
     expect(callbacks).not.toContain("noop");
     expect(texts).toContain("✅ Unwrap All WSOL");
   });
 
   test("confirm unwrap keyboard disables action when no balance", () => {
-    const kb = createConfirmUnwrapKeyboard(false);
+    const kb = createConfirmUnwrapKeyboard();
     const callbacks = extractCallbacks(kb);
     const texts = extractTexts(kb);
 
-    expect(callbacks).not.toContain("unwrap_confirm");
+    expect(callbacks).not.toContain("confirm_unwrap_fixture");
     expect(callbacks).toContain("noop");
     expect(texts).toContain("❌ No WSOL to unwrap");
   });

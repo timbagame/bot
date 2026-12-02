@@ -108,7 +108,18 @@ interface ErrorContext {
 
 type ErrorHandler = (ctx: ErrorContext) => string | null;
 
+const NOT_ENOUGH_TOKENS_TEXT =
+  `💰 Not enough tokens\n` + `Check your balance with /balance and top up before trying again.`;
+
 const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: ErrorHandler }> = [
+  {
+    matcher: (ctx) => ctx.lowerMessage === "wsol balance changed since confirmation.",
+    handler: () => "⚠️ WSOL balance changed\nOpen Unwrap again to review the new balance.",
+  },
+  {
+    matcher: (ctx) => ctx.lowerMessage === "token decimals changed. select the asset again.",
+    handler: () => "⚠️ Token decimals changed\nOpen Withdraw again to review the token.",
+  },
   {
     matcher: (ctx) => ctx.lowerMessage.includes("swaps under"),
     handler: () => `⚠️ Amount too small\n` + `Increase the swap amount and try again.`,
@@ -125,7 +136,14 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
     },
   },
   {
-    matcher: (ctx) => ctx.lowerMessage.includes("insufficient"),
+    matcher: (ctx) => ctx.lowerMessage.includes("insufficient token balance"),
+    handler: () => NOT_ENOUGH_TOKENS_TEXT,
+  },
+  {
+    matcher: (ctx) =>
+      ctx.lowerMessage.includes("insufficient") ||
+      ctx.lowerMessage.startsWith("not enough sol to cover the transaction fee.") ||
+      ctx.lowerMessage === "no sol available to withdraw.",
     handler: (ctx) => {
       const minimum = ctx.minimumSolForFees ?? "enough";
       return (
@@ -166,8 +184,7 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
     matcher: (ctx) =>
       ctx.lowerMessage.includes("no record of a prior credit") ||
       ctx.lowerMessage.includes("attempt to debit an account"),
-    handler: () =>
-      `💰 Not enough tokens\n` + `Check your balance with /balance and top up before trying again.`,
+    handler: () => NOT_ENOUGH_TOKENS_TEXT,
   },
   {
     matcher: (ctx) =>

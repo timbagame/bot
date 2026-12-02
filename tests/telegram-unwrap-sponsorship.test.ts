@@ -7,7 +7,11 @@ import { WSOL_MINT } from "../src/utils/token-registry";
 import { storePendingTransaction } from "../src/utils/user-state";
 import {
   answers,
+  botModule,
+  buttons,
+  lastMessage,
   lastText,
+  messageIdOf,
   press,
   resetCalls,
   restoreStubs,
@@ -41,6 +45,7 @@ async function prepare(nativeBalance: bigint | number) {
   stub(wallet, "unwrapSolWithKeypair", WalletManager.prototype.unwrapSolWithKeypair.bind(wallet));
   stub(wallet, "connection", { getBalance: async () => nativeBalance });
   stub(wallet, "getKeyPair", async () => user);
+  stub(wallet, "getEffectiveWrappedSolBalance", async () => fullBalance);
   stub(wallet, "getOperatorKeypair", async () => {
     operatorLoads += 1;
     return operator;
@@ -83,6 +88,11 @@ async function prepareRealPlan(nativeBalance: bigint, wsolBalance: bigint) {
     data,
   );
   stub(wallet, "buildUnwrapWsolPlan", WalletManager.prototype.buildUnwrapWsolPlan.bind(wallet));
+  stub(
+    wallet,
+    "getEffectiveWrappedSolBalance",
+    WalletManager.prototype.getEffectiveWrappedSolBalance.bind(wallet),
+  );
   stub(wallet, "connection", {
     getBalance: async () => nativeBalance,
     getAccountInfo: async () => ({
@@ -109,6 +119,18 @@ async function confirmSwap(amount: number) {
     quote: {},
   });
   await press(`confirm_swap_${id}`, { userId });
+}
+
+async function confirmDirect(amount: number) {
+  botModule.__test_setWalletCache(BigInt(userId), {
+    solBalance: 0,
+    tokenBalances: [{ mint: WSOL_MINT, ticker: "WSOL", balance: amount, decimals: 9 }],
+  });
+  await press("cmd_unwrap", { userId });
+  const card = lastMessage();
+  const callback = buttons(card).find(({ text }) => text.includes("Unwrap All WSOL"))?.data;
+  if (!callback) throw new Error("No unwrap approval");
+  await press(callback, { userId, messageId: messageIdOf(card) });
 }
 
 describe("Telegram unwrap sponsorship", () => {
@@ -143,7 +165,7 @@ describe("Telegram unwrap sponsorship", () => {
 
   test("the direct unwrap confirmation also sponsors a zero-SOL wallet", async () => {
     const fixture = await prepare(0n);
-    await press("unwrap_confirm", { userId });
+    await confirmDirect(fullBalance);
     expect(answers()).toContain("✅ Unwrapped WSOL to SOL");
     expect(fixture.submissions).toHaveLength(1);
     expect(fixture.submissions[0]!.signers).toEqual([fixture.operator, fixture.user]);
@@ -153,7 +175,7 @@ describe("Telegram unwrap sponsorship", () => {
     test(`the ${entry} confirmation repays a full dust unwrap fee from released account rent`, async () => {
       const fixture = await prepareRealPlan(0n, 1n);
       if (entry === "swap") await confirmSwap(1);
-      else await press("unwrap_confirm", { userId });
+      else await confirmDirect(1);
       expect(fixture.submissions).toHaveLength(1);
       const sent = fixture.submissions[0]!;
       expect(sent.signers).toEqual([fixture.operator, fixture.user]);

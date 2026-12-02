@@ -1552,3 +1552,36 @@ describe("createGameViaCommand helper", () => {
     expect(optionsArg).toEqual({ isPrivate: false, replyToMessageId: 1, creationMessageId: 100 });
   });
 });
+
+test("the SOL amount presenter keeps caller wording and controls the fee hint", () => {
+  const common = {
+    assetTicker: "SOL",
+    decimals: 9,
+    formatSol: (lamports: number) => String(lamports / 1_000_000_000),
+    formatToken: String,
+    solFeeBufferLamports: 40_000,
+  };
+  const present = botModule.__test_presentSpendAmount;
+  expect(() => present({ ...common, amount: "1", solBalance: 500_000_000 })).toThrow(
+    "Insufficient SOL balance for this purchase",
+  );
+  const swapFees = "This swap needs SOL for fees";
+  expect(() =>
+    present({
+      ...common,
+      amount: "50%",
+      solBalance: 0,
+      applySolFeeBuffer: false,
+      insufficientSolForFeesMessage: swapFees,
+    }),
+  ).toThrow(new Error(swapFees));
+  expect(() =>
+    present({
+      ...common,
+      amount: "50%",
+      solBalance: 1_000,
+      insufficientSolForFeesMessage: swapFees,
+      omitSolFeeBufferHint: true,
+    }),
+  ).toThrow(new Error(swapFees));
+});

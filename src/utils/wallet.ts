@@ -1698,7 +1698,13 @@ export class WalletManager {
       throw new Error("Invalid Token-2022 mint account");
     }
 
-    const mintState = unpackMint(mint, accountInfo, TOKEN_2022_PROGRAM_ID);
+    return this.inspectTokenTransferSafety(unpackMint(mint, accountInfo, TOKEN_2022_PROGRAM_ID));
+  }
+
+  private inspectTokenTransferSafety(mintState: ReturnType<typeof unpackMint>): {
+    warnings: string[];
+    blockedReason?: string;
+  } {
     const warnings: string[] = [];
     if (getPermanentDelegate(mintState)) {
       warnings.push("This token has a permanent delegate that can transfer or burn balances.");
@@ -1725,6 +1731,31 @@ export class WalletManager {
 
   public async getTokenTransferWarnings(tokenMint: string): Promise<string[]> {
     return (await this.getTokenTransferSafety(tokenMint)).warnings;
+  }
+
+  private async readTokenTransferMint(mint: PublicKey) {
+    await this.throttle(`mint:${mint.toBase58()}`);
+    const account = await this.connection.getAccountInfo(mint, "confirmed");
+    if (!account) throw new Error(`Token mint ${mint.toBase58()} was not found`);
+    const detection = await detectTokenProgram(this.connection, mint, account);
+    const state = unpackMint(mint, account, detection.programId);
+    if (!state.isInitialized || !isMintDecimals(state.decimals)) {
+      throw new Error("Invalid token mint account");
+    }
+    return { detection, state, decimals: state.decimals };
+  }
+
+  /** Read the mint account itself. Profile metadata and balance snapshots can report another scale. */
+  public async reviewTokenTransfer(
+    tokenMint: string,
+  ): Promise<{ decimals: number; warnings: string[]; blockedReason?: string }> {
+    const { detection, state, decimals } = await this.readTokenTransferMint(
+      new PublicKey(tokenMint),
+    );
+    const safety = detection.isToken2022
+      ? this.inspectTokenTransferSafety(state)
+      : { warnings: [] };
+    return { decimals, ...safety };
   }
 
   public async getTokenMetadata(
@@ -1892,14 +1923,51 @@ export class WalletManager {
     };
   }
 
+  private async readWrappedSolAccount(address: PublicKey, owner: PublicKey) {
+    await this.throttle(this.walletThrottleKey(owner));
+    const rawAccount = await this.connection.getAccountInfo(address, "confirmed");
+    if (!rawAccount) throw new TokenAccountNotFoundError(`Token account ${address} was not found`);
+    const account = unpackAccount(address, rawAccount, TOKEN_PROGRAM_ID);
+    if (!account.mint.equals(new PublicKey(WSOL_MINT)) || !account.owner.equals(owner)) {
+      throw new Error("Invalid WSOL account identity.");
+    }
+    const rentReserve = account.rentExemptReserve;
+    if (rentReserve == null) throw new Error("WSOL account rent reserve is unavailable.");
+    const rentReserveLamports = Number(rentReserve);
+    if (!Number.isSafeInteger(rentReserveLamports)) {
+      throw new Error("WSOL account rent reserve is invalid.");
+    }
+    // SyncNative sees SOL deposits that have not updated the stored token amount.
+    const availableLamports = Number(BigInt(rawAccount.lamports) - rentReserve);
+    if (!Number.isSafeInteger(availableLamports)) {
+      throw new Error("WSOL balance is too large to unwrap in a single transaction.");
+    }
+    if (availableLamports < 0) throw new Error("WSOL account lamports are below its rent reserve.");
+    return { availableLamports, rentReserveLamports };
+  }
+
+  public async getEffectiveWrappedSolBalance(telegramId: bigint): Promise<number> {
+    const { publicKey: owner } = await this.getKeyPair(telegramId);
+    const address = await getAssociatedTokenAddress(new PublicKey(WSOL_MINT), owner);
+    try {
+      const { availableLamports } = await this.readWrappedSolAccount(address, owner);
+      return availableLamports;
+    } catch (error) {
+      if (error instanceof TokenAccountNotFoundError) return 0;
+      throw error;
+    }
+  }
+
   public async buildUnwrapWsolPlan({
     owner,
     payer,
     amountLamports,
+    expectedFullBalanceLamports,
   }: {
     owner: PublicKey;
     payer: Keypair;
     amountLamports?: number;
+    expectedFullBalanceLamports?: number;
   }): Promise<{
     instructions: TransactionInstruction[];
     unwrapLamports: number;
@@ -1910,20 +1978,26 @@ export class WalletManager {
     const wsolMint = new PublicKey(WSOL_MINT);
     const wsolAta = await getAssociatedTokenAddress(wsolMint, owner, false, TOKEN_PROGRAM_ID);
 
-    await this.throttle(this.walletThrottleKey(owner));
-    let accountInfo;
+    let wsolAccount;
     try {
-      accountInfo = await getAccount(this.connection, wsolAta, "confirmed", TOKEN_PROGRAM_ID);
+      wsolAccount = await this.readWrappedSolAccount(wsolAta, owner);
     } catch (error) {
-      throw new Error("No WSOL account found to unwrap.", { cause: error });
+      if (error instanceof TokenAccountNotFoundError) {
+        throw new Error("No WSOL account found to unwrap.", { cause: error });
+      }
+      throw error;
     }
 
-    const availableLamports = Number(accountInfo.amount);
-    if (!Number.isFinite(availableLamports) || availableLamports <= 0) {
+    const { availableLamports, rentReserveLamports } = wsolAccount;
+    if (availableLamports <= 0) {
       throw new Error("Your WSOL account is already empty.");
     }
-    if (!Number.isSafeInteger(availableLamports)) {
-      throw new Error("WSOL balance is too large to unwrap in a single transaction.");
+
+    if (
+      expectedFullBalanceLamports !== undefined &&
+      expectedFullBalanceLamports !== availableLamports
+    ) {
+      throw new Error("WSOL balance changed since confirmation.");
     }
 
     const unwrapLamports = amountLamports !== undefined ? amountLamports : availableLamports;
@@ -1940,12 +2014,6 @@ export class WalletManager {
     }
 
     const remainingLamports = availableLamports - unwrapLamports;
-    const rentReserveLamports = Number(accountInfo.rentExemptReserve ?? 0n);
-
-    // getAccount decodes the reserve from an unsigned u64, so it is never negative.
-    if (!Number.isSafeInteger(rentReserveLamports)) {
-      throw new Error("WSOL account rent reserve is invalid.");
-    }
     const payerRentLamports = remainingLamports > 0 ? rentReserveLamports : 0;
     if (remainingLamports > 0 && payerRentLamports === 0) {
       throw new Error("WSOL account rent reserve is unavailable for a partial unwrap.");
@@ -2030,12 +2098,14 @@ export class WalletManager {
     owner,
     payer,
     amountLamports,
+    expectedFullBalanceLamports,
     adminTopUpLamports = 0,
     operatorKeypair,
   }: {
     owner: PublicKey;
     payer: Keypair;
     amountLamports?: number;
+    expectedFullBalanceLamports?: number;
     adminTopUpLamports?: number | bigint;
     operatorKeypair?: Keypair;
   }): Promise<{
@@ -2067,7 +2137,12 @@ export class WalletManager {
       remainingLamports,
       payerRentLamports,
       releasedRentLamports = 0,
-    } = await this.buildUnwrapWsolPlan({ owner, payer: transactionPayer, amountLamports });
+    } = await this.buildUnwrapWsolPlan({
+      owner,
+      payer: transactionPayer,
+      amountLamports,
+      expectedFullBalanceLamports,
+    });
 
     const instructions: TransactionInstruction[] = [...unwrapInstructions];
     const signers: Keypair[] = isSponsored ? [transactionPayer, payer] : [payer];
@@ -2134,13 +2209,20 @@ export class WalletManager {
     amount: number,
     tokenMint: string,
     onPrepared?: PreparedTransactionCallback,
+    { expectedDecimals }: { expectedDecimals?: number } = {},
   ): Promise<string> {
     const fromKeypair = await this.getKeyPair(fromTelegramId);
     const tokenMintPubkey = new PublicKey(tokenMint);
-    const { decimals } = await this.getTokenMetadata(tokenMint);
-
-    // Detect if this is a Token-2022 token
-    const detection = await detectTokenProgram(this.connection, tokenMintPubkey);
+    const reviewedMint =
+      expectedDecimals === undefined
+        ? undefined
+        : await this.readTokenTransferMint(tokenMintPubkey);
+    if (reviewedMint && reviewedMint.decimals !== expectedDecimals) {
+      throw new Error("Token decimals changed. Select the asset again.");
+    }
+    const { decimals } = reviewedMint ?? (await this.getTokenMetadata(tokenMint));
+    const detection =
+      reviewedMint?.detection ?? (await detectTokenProgram(this.connection, tokenMintPubkey));
     if (!detection) {
       this.logMissingMintWarning(tokenMint);
       throw new Error(`Token mint ${tokenMint} was not found`);
@@ -3475,6 +3557,7 @@ export class WalletManager {
   public async getUnwrapFeeShortfall(
     userKeypair: Keypair,
     amountLamports?: number,
+    expectedFullBalanceLamports?: number,
   ): Promise<number> {
     // Telegram swap and direct-unwrap confirmations both enter here. Check
     // native SOL before the WSOL close; its future refund cannot pay the fee.
@@ -3486,6 +3569,7 @@ export class WalletManager {
       owner: userKeypair.publicKey,
       payer: userKeypair,
       amountLamports,
+      expectedFullBalanceLamports,
     });
     const userPaidFee = await this.estimateFee(userKeypair.publicKey, userPaidPlan.instructions, {
       allowFallback: false,
@@ -3499,15 +3583,21 @@ export class WalletManager {
   public async unwrapSol(
     telegramId: bigint,
     amountLamports?: number,
+    { expectedFullBalanceLamports }: { expectedFullBalanceLamports?: number } = {},
   ): Promise<{ signature: string; amountLamports: number }> {
     const userKeypair = await this.getKeyPair(telegramId);
-    const adminTopUpLamports = await this.getUnwrapFeeShortfall(userKeypair, amountLamports);
+    const adminTopUpLamports = await this.getUnwrapFeeShortfall(
+      userKeypair,
+      amountLamports,
+      expectedFullBalanceLamports,
+    );
     const operatorKeypair = adminTopUpLamports > 0 ? await this.getOperatorKeypair() : undefined;
 
     const result = await this.unwrapSolWithKeypair({
       owner: userKeypair.publicKey,
       payer: userKeypair,
       amountLamports,
+      expectedFullBalanceLamports,
       adminTopUpLamports,
       operatorKeypair,
     });

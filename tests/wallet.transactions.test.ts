@@ -328,16 +328,26 @@ describe("token metadata lookups", () => {
 });
 
 describe("WSOL unwrap planning", () => {
-  const planWith = async (account: { amount: bigint; rent?: bigint }, amountLamports?: number) => {
+  const planWith = async (
+    account: {
+      amount: bigint;
+      rent?: bigint;
+      lamports?: bigint;
+      mint?: PublicKey;
+      owner?: PublicKey;
+    },
+    amountLamports?: number,
+  ) => {
     const owner = await Keypair.generate();
     const wallet = walletWith({
       getAccountInfo: async () => ({
         owner: TOKEN_PROGRAM_ID,
-        lamports: 1,
+        lamports: account.lamports ?? account.amount + (account.rent ?? 2_039_280n),
         data: tokenAccountData({
           ...account,
-          owner: owner.publicKey,
-          mint: new PublicKey(WSOL_MINT),
+          rent: account.rent ?? 2_039_280n,
+          owner: account.owner ?? owner.publicKey,
+          mint: account.mint ?? new PublicKey(WSOL_MINT),
         }),
       }),
     });
@@ -354,6 +364,36 @@ describe("WSOL unwrap planning", () => {
     await expect(planWith({ amount: 1_000n, rent: 2n ** 60n }, 400)).rejects.toThrow(
       "WSOL account rent reserve is invalid.",
     );
+    await expect(planWith({ amount: 1_000n, rent: 0n }, 400)).rejects.toThrow(
+      "WSOL account rent reserve is unavailable for a partial unwrap.",
+    );
+  });
+
+  test("rejects a quote when lamports do not cover the account's rent reserve", async () => {
+    await expect(planWith({ amount: 1_000n, rent: 2_000n, lamports: 1_999n })).rejects.toThrow(
+      "WSOL account lamports are below its rent reserve.",
+    );
+  });
+
+  test.each(["owner", "mint"] as const)(
+    "rejects a WSOL account with the wrong %s",
+    async (field) => {
+      await expect(planWith({ amount: 1_000n, [field]: PublicKey.default })).rejects.toThrow(
+        "Invalid WSOL account identity.",
+      );
+    },
+  );
+
+  test("an absent WSOL account is empty, but an RPC failure is not", async () => {
+    const empty = walletWith({ getAccountInfo: async () => null });
+    expect(await empty.getEffectiveWrappedSolBalance(500n)).toBe(0);
+    const failure = new Error("RPC unavailable");
+    const unavailable = walletWith({
+      getAccountInfo: async () => {
+        throw failure;
+      },
+    });
+    await expect(unavailable.getEffectiveWrappedSolBalance(500n)).rejects.toBe(failure);
   });
 });
 

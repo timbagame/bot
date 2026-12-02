@@ -20,6 +20,7 @@ import {
   lastText,
   messageCalls,
   messageText,
+  overrideApiMethod,
   press,
   resetCalls,
   restoreStubs,
@@ -348,6 +349,64 @@ describe("quoting and confirming a swap", () => {
     expect(wraps).toEqual([[BigInt(USER), LAMPORTS / 2]]);
     expect(answers().at(-1)).toBe("✅ Wrapped SOL to WSOL");
   });
+
+  test.each([
+    ["wrap", "valid"],
+    ["unwrap", "valid"],
+    ["wrap", "expired"],
+    ["unwrap", "expired"],
+  ] as const)(
+    "a confirmed %s swap retains its signature after a refused menu with a %s callback",
+    async (kind, callback) => {
+      const expired = callback === "expired";
+      if (expired) {
+        overrideApiMethod("answerCallbackQuery", () => ({
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: query is too old",
+        }));
+      }
+      const signature = "sealed-swap-signature";
+      const convert = mock(async () => signature);
+      stub(wallet, "wrapSol", convert);
+      stub(wallet, "unwrapSol", async () => ({
+        signature: await convert(),
+        amountLamports: LAMPORTS / 2,
+      }));
+      for (const method of ["editMessageText", "sendMessage"]) {
+        overrideApiMethod(method, ({ text, message_id, chat_id }) =>
+          typeof text === "string" && text.includes("Completed")
+            ? {
+                ok: false,
+                error_code: expired ? 429 : 400,
+                description: expired ? "Too Many Requests" : "Bad Request: message can't be edited",
+              }
+            : { message_id: message_id ?? 500_020, chat: { id: chat_id }, date: 1, text },
+        );
+      }
+      storePendingTransaction("swap-delivery", {
+        type: "swap",
+        fromToken: kind === "wrap" ? "SOL" : "WSOL",
+        toToken: kind === "wrap" ? "WSOL" : "SOL",
+        amount: "0.5",
+        rawAmount: String(LAMPORTS / 2),
+        userId: String(USER),
+      });
+
+      await at("confirm_swap_swap-delivery");
+      expect(convert).toHaveBeenCalledTimes(1);
+      expect(callsTo("answerCallbackQuery").at(-1)?.payload).toMatchObject({
+        text: `Transaction confirmed. Do not retry.\nSignature: ${signature}`,
+        show_alert: true,
+      });
+      const receipts = callsTo("sendMessage").filter(
+        (call) =>
+          messageText(call) === `Transaction confirmed. Do not retry.\nSignature: ${signature}`,
+      );
+      expect(receipts.map((call) => call.payload.chat_id)).toEqual(expired ? [USER] : []);
+      expect(texts().some((text) => /didn.t go through|Try again/.test(text))).toBe(false);
+    },
+  );
 });
 
 describe("custom swap inputs", () => {
