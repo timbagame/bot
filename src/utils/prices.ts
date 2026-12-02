@@ -16,7 +16,9 @@ let requestOrder = 0;
 // not replace a quote from a request that started later.
 function publishQuote(mint: string, value: number, order: number): number {
   const previous = priceCache.peek(mint)?.quote;
-  if (previous && previous.requestOrder > order) return previous.value;
+  if (previous && previous.requestOrder > order) {
+    return priceCache.get(mint) ? previous.value : value;
+  }
   priceCache.setWithTTL(mint, { quote: { value, requestOrder: order } });
   return value;
 }
@@ -212,6 +214,7 @@ export async function getPricesUSD(
     }
   }
 
+  const batchQuotes = new Map<string, number>();
   const requests = Array.from(batchTargets);
   for (const offset of requests.keys()) {
     if (offset % JUPITER_PRICE_BATCH_SIZE !== 0) continue;
@@ -224,11 +227,22 @@ export async function getPricesUSD(
       // pickUsdPrice returns null or a positive finite price.
       if (!price) continue;
       publishQuote(mint, price, order);
+      batchQuotes.set(mint, price);
     }
   }
 
   const entries = await Promise.all(
-    ids.map(async (id) => [id, await getPriceUSD(id, fetchImpl)] as const),
+    ids.map(async (id) => {
+      const mint = normalizeKey(id);
+      const batchQuote = batchQuotes.get(mint);
+      // A successful batch answers this lookup even if a later request's
+      // cached quote expired while another part of the batch was in flight.
+      const price =
+        batchQuote === undefined
+          ? await getPriceUSD(id, fetchImpl)
+          : (priceCache.get(mint)?.quote?.value ?? batchQuote);
+      return [id, price] as const;
+    }),
   );
   return Object.fromEntries(entries);
 }

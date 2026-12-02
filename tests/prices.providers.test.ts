@@ -240,3 +240,28 @@ for (const olderBatch of [false, true]) {
     });
   }
 }
+
+test("an answered wallet batch keeps its price when a newer cached quote has expired", async () => {
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const response = Promise.withResolvers<Response>();
+  let singleRequests = 0;
+  const { fetchImpl, calls } = jupiterFixture({
+    [USDC]: () =>
+      ++singleRequests === 1 ? Response.json({ [USDC]: { usdPrice: 1.02 } }) : Response.error(),
+    [`${USDC},${BONK}`]: () => response.promise,
+  });
+  try {
+    const wallet = getPricesUSD([USDC, BONK], fetchImpl);
+    expect(await getPriceUSD(USDC, fetchImpl)).toBe(1.02);
+    now += PRICES_CACHE_TTL_MS + 1;
+    response.resolve(Response.json({ [USDC]: { usdPrice: 1.05 }, [BONK]: { usdPrice: 0.000018 } }));
+    expect(await wallet).toEqual({ [USDC]: 1.05, [BONK]: 0.000018 });
+    expect(calls).toEqual([`${USDC},${BONK}`, USDC]);
+    expect(await getPriceUSD(USDC, fetchImpl)).toBe(0);
+    expect(calls).toEqual([`${USDC},${BONK}`, USDC, USDC]);
+  } finally {
+    response.resolve(Response.error());
+    clock.mockRestore();
+  }
+});
