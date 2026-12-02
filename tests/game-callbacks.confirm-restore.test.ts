@@ -22,12 +22,15 @@ describe("snapshotConfirmMessage", () => {
     expect(CONFIRM_RETRY_LABEL).toBe("🔁 Try again");
   });
 
-  test.each([null, undefined, {}, { text: 5 }, { text: "" }])(
-    "a message without text (%p) has nothing to restore",
-    (message) => {
-      expect(snapshotConfirmMessage(message)).toBeNull();
-    },
-  );
+  test.each([
+    ["null message", null],
+    ["undefined message", undefined],
+    ["no text field", {}],
+    ["non-text value", { text: 5 }],
+    ["empty text", { text: "" }],
+  ])("a card with %s has nothing to restore", (_name, message) => {
+    expect(snapshotConfirmMessage(message)).toBeNull();
+  });
 
   test("keeps the text, entities and keyboard", () => {
     expect(

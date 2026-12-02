@@ -697,19 +697,19 @@ describe("a failed creation", () => {
     );
   });
 
-  test.each([[{ confirmedSignature: "SIG" }], [{ gameAddress: "GAME" }]])(
-    "a failure with only %p is a normal failure",
-    async (fields) => {
-      seedHarnessSession();
-      const h = makeGameCallbacksHarness();
-      h.manager.createGame.mockImplementation(async () => ({ success: false, ...fields }));
-      const { api } = await h.invoke(confirm(), card());
-      expect(h.manager.recoverPendingGameCreationByAddress).not.toHaveBeenCalled();
-      expect(api.editMessageText.mock.calls.at(-1)).toEqual(
-        restoredCard("❌ Failed to create game. Please try again."),
-      );
-    },
-  );
+  test.each([
+    ["a confirmed signature", { confirmedSignature: "SIG" }],
+    ["a game address", { gameAddress: "GAME" }],
+  ])("a failure with only %s is a normal failure", async (_name, fields) => {
+    seedHarnessSession();
+    const h = makeGameCallbacksHarness();
+    h.manager.createGame.mockImplementation(async () => ({ success: false, ...fields }));
+    const { api } = await h.invoke(confirm(), card());
+    expect(h.manager.recoverPendingGameCreationByAddress).not.toHaveBeenCalled();
+    expect(api.editMessageText.mock.calls.at(-1)).toEqual(
+      restoredCard("❌ Failed to create game. Please try again."),
+    );
+  });
 });
 
 describe("an interrupted creation", () => {
