@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Bot, type InlineKeyboard } from "grammy";
+import { Bot, GrammyError, type InlineKeyboard } from "grammy";
 import {
   createChatDefaultsModule,
   isChatDefaultsMediaSetting,
@@ -1429,6 +1429,10 @@ describe("chat defaults menus and inputs", () => {
           return { message_id: 50, chat: { id: 99 } };
         },
         api: {
+          getFile: async (fileId: string) => ({
+            file_id: fileId,
+            file_unique_id: "AgAD7hcAApiwGUo",
+          }),
           editMessageText: async (
             _chat: number,
             messageId: number,
@@ -2454,7 +2458,7 @@ describe("chat defaults menus and inputs", () => {
     expect(h.replies.at(-1)).toBe("✅ Buy alert GIF set.");
 
     expect(
-      await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("video_giveaway"), "abc")),
+      await refusalOf(h.module.handleSettingsInput(h.ctxFor(), session("video_giveaway"), "  ")),
     ).toBe(`❌ Invalid file ID. Please send a valid Telegram file ID.${RETRY_HINT}`);
   });
 
@@ -2648,24 +2652,39 @@ describe("chat defaults menus and inputs", () => {
     expect(h.menus).toEqual([]);
   });
 
-  test("accepts a five-character media ID and refuses shorter or empty replies", async () => {
+  test("accepts a Telegram-confirmed media ID and refuses rejected or blank text", async () => {
     const h = setup();
     const input = session("video_buy_alerts");
     const ctx = h.ctxFor(undefined, { photo: [] });
-    await h.module.handleSettingsInput(ctx, input, "  abcde  ");
+    const confirmedId = "BAACAgIAAxkBAAIDGWY7yGVkSzTtU14RsOHppY_NEyyTAALuFwACmLAZSh2VOEsT-kkNNQQ";
+    const lookedUp: string[] = [];
+    ctx.api.getFile = async (fileId: string) => {
+      lookedUp.push(fileId);
+      if (fileId !== confirmedId) {
+        throw new GrammyError(
+          "getFile failed",
+          { ok: false, error_code: 400, description: "Bad Request: invalid file_id" },
+          "getFile",
+          { file_id: fileId },
+        );
+      }
+      return { file_id: fileId, file_unique_id: "AgAD7hcAApiwGUo" };
+    };
+    await h.module.handleSettingsInput(ctx, input, `  ${confirmedId}  `);
     expect(h.replies).toEqual(["✅ Buy alert video set."]);
     expect(h.refreshes()).toBe(1);
-    for (const short of ["", "    ", "abcd"]) {
-      expect(await refusalOf(h.module.handleSettingsInput(ctx, input, short))).toBe(
+    for (const invalid of ["", "    ", "not-a-file"]) {
+      expect(await refusalOf(h.module.handleSettingsInput(ctx, input, invalid))).toBe(
         `❌ Invalid file ID. Please send a valid Telegram file ID.${RETRY_HINT}`,
       );
       expect(chatDb.getChatBuyAlerts(99)).toMatchObject({
-        media_file_id: "abcde",
+        media_file_id: confirmedId,
         media_type: "video",
         set_by_telegram_id: "123",
       });
     }
     expect(h.refreshes()).toBe(1);
+    expect(lookedUp).toEqual([confirmedId, "not-a-file"]);
   });
 
   test("only an exact, case-insensitive reset clears a saved media ID", async () => {

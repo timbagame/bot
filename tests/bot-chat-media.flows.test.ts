@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { HttpError } from "grammy";
 import {
   answers,
   bot,
@@ -139,6 +140,8 @@ const documentMessage = {
 
 /** The hint that a refused settings reply ends with. */
 const RETRY_HINT = "\n\nReply to the prompt to try again.";
+const INVALID_FILE_ID = "Bad Request: invalid file_id";
+const PASTED_VIDEO_ID = "BAACAgIAAxkBAAIDGWY7yGVkSzTtU14RsOHppY_NEyyTAALuFwACmLAZSh2VOEsT-kkNNQQ";
 
 test("a late reply cannot change the buy alert minimum after Back", async () => {
   const chatDb = botModule.__test_getChatDatabase();
@@ -160,8 +163,11 @@ test("a late reply cannot change the buy alert minimum after Back", async () => 
 describe("media replies for chat defaults", () => {
   test("a video reply sets the coinflip media", async () => {
     prompt("video_coinflip");
+    failApiMethod("getFile", "Internal Server Error", 500);
 
     await sendMedia(video, { replyTo: PROMPT });
+
+    expect(callsTo("getFile")).toHaveLength(0);
 
     expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
       coinflip_video_id: "video-file",
@@ -217,7 +223,7 @@ describe("media replies for chat defaults", () => {
     prompt("video_coinflip");
 
     await sendMedia(
-      { video: { file_id: "abc", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
+      { video: { file_id: "", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
       { replyTo: PROMPT },
     );
 
@@ -236,12 +242,13 @@ describe("media replies for chat defaults", () => {
     ["a text with a bad file id", { text: "abc" }],
     [
       "a video with a bad file id",
-      { video: { file_id: "abc", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
+      { video: { file_id: "", file_unique_id: "v", width: 1, height: 1, duration: 1 } },
     ],
   ] as const)(
     "after %s is refused, only a reply fills the prompt, not any later media",
     async (_name, refused) => {
       prompt("video_coinflip");
+      failApiMethod("getFile", INVALID_FILE_ID);
       await sendMedia(refused, { replyTo: PROMPT });
 
       // A later photo that does not reply to the prompt is not taken as the game media.
@@ -434,6 +441,7 @@ describe("typed replies to chat default prompts", () => {
     "%s is answered only to the admin who typed it",
     async (_name, fields, input, text) => {
       promptFor(fields);
+      failApiMethod("getFile", INVALID_FILE_ID);
 
       await sendReply(input);
 
@@ -458,6 +466,151 @@ describe("typed replies to chat default prompts", () => {
       await sendReply(valid);
 
       expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject(saved);
+      expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+    },
+  );
+
+  test("keeps working buy alert media when Telegram rejects a typed file ID", async () => {
+    const chatDb = botModule.__test_getChatDatabase();
+    chatDb.upsertChatBuyAlerts(CHAT, {
+      enabled: true,
+      media_file_id: "working-gif",
+      media_type: "animation",
+    });
+    const original = chatDb.getChatBuyAlerts(CHAT);
+    promptFor({ setting: "video_buy_alerts" });
+    failApiMethod("getFile", INVALID_FILE_ID);
+
+    await sendReply("hello");
+
+    expect(chatDb.getChatBuyAlerts(CHAT)).toEqual(original);
+    expect(callsTo("getFile").map((call) => call.payload)).toEqual([{ file_id: "hello" }]);
+    expectRefusalOnlyToSender(
+      "❌ Invalid file ID. Please send a valid Telegram file ID." + RETRY_HINT,
+    );
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({
+      setting: "video_buy_alerts",
+      replyOnly: true,
+    });
+
+    overrideApiMethod("getFile", () => ({
+      file_id: PASTED_VIDEO_ID,
+      file_unique_id: "AgAD7hcAApiwGUo",
+      file_size: 427_208,
+      file_path: "videos/file_12.mp4",
+    }));
+    await sendReply(`  ${PASTED_VIDEO_ID}  `);
+
+    expect(callsTo("getFile").map((call) => call.payload)).toEqual([
+      { file_id: "hello" },
+      { file_id: PASTED_VIDEO_ID },
+    ]);
+    expect(chatDb.getChatBuyAlerts(CHAT)).toMatchObject({
+      enabled: true,
+      media_file_id: PASTED_VIDEO_ID,
+      media_type: "video",
+    });
+    expect(texts()).toContain("✅ Buy alert video set.");
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+  });
+
+  test.each([
+    [
+      "an ambiguous Telegram refusal",
+      () => ({
+        ok: false,
+        error_code: 400,
+        description: "Bad Request: wrong file_id or the file is temporarily unavailable",
+      }),
+    ],
+    [
+      "a Telegram service error",
+      () => ({ ok: false, error_code: 500, description: "Internal Server Error" }),
+    ],
+    [
+      "a Telegram rate limit",
+      () => ({
+        ok: false,
+        error_code: 429,
+        description: "Too Many Requests: retry after 30",
+        parameters: { retry_after: 30 },
+      }),
+    ],
+    [
+      "a network failure",
+      () => {
+        throw new HttpError("Network request for 'getFile' failed!", new Error("connection reset"));
+      },
+    ],
+  ] as const)("keeps saved game media and the prompt after %s", async (_name, response) => {
+    const chatDb = botModule.__test_getChatDatabase();
+    chatDb.upsertChatGameSettings(CHAT, {
+      giveaway_video_id: "working-image",
+      giveaway_media_type: "photo",
+    });
+    const original = chatDb.getChatGameSettings(CHAT);
+    promptFor({ setting: "video_giveaway" });
+    overrideApiMethod("getFile", response);
+
+    await sendReply(PASTED_VIDEO_ID);
+
+    expect(chatDb.getChatGameSettings(CHAT)).toEqual(original);
+    expect(callsTo("getFile")).toHaveLength(1);
+    expectRefusalOnlyToSender(
+      "❌ Telegram could not verify this file ID right now. Your current media was not changed. You can send the media directly instead." +
+        RETRY_HINT,
+    );
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({
+      setting: "video_giveaway",
+      replyOnly: true,
+    });
+
+    await sendMedia(gif, { replyTo: PROMPT });
+    expect(chatDb.getChatGameSettings(CHAT)).toMatchObject({
+      giveaway_video_id: "gif-file",
+      giveaway_media_type: "animation",
+    });
+    expect(callsTo("getFile")).toHaveLength(1);
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+  });
+
+  test("a verified file too large to download remains usable by ID", async () => {
+    const chatDb = botModule.__test_getChatDatabase();
+    promptFor({ setting: "video_coinflip" });
+    failApiMethod("getFile", "Bad Request: file is too big");
+
+    await sendReply(PASTED_VIDEO_ID);
+
+    expect(chatDb.getChatGameSettings(CHAT)).toMatchObject({
+      coinflip_video_id: PASTED_VIDEO_ID,
+      coinflip_media_type: "video",
+    });
+    expect(callsTo("getFile").map((call) => call.payload)).toEqual([{ file_id: PASTED_VIDEO_ID }]);
+    expect(texts()).toContain("✅ Default coinflip video set. New games will use this video.");
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
+  });
+
+  test.each(["cLeAr", "ReMoVe"])(
+    "%s still clears media without a getFile request",
+    async (alias) => {
+      const chatDb = botModule.__test_getChatDatabase();
+      chatDb.upsertChatBuyAlerts(CHAT, {
+        enabled: true,
+        media_file_id: "working-gif",
+        media_type: "animation",
+      });
+      promptFor({ setting: "video_buy_alerts" });
+      failApiMethod("getFile", "Internal Server Error", 500);
+
+      await sendReply(`  ${alias}  `);
+
+      expect(chatDb.getChatBuyAlerts(CHAT)).toMatchObject({
+        enabled: true,
+        media_file_id: "",
+        media_type: null,
+      });
+      expect(callsTo("getFile")).toHaveLength(0);
+      expect(texts()).toContain("✅ Buy alert media cleared.");
       expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
     },
   );
