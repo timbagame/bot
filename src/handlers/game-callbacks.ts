@@ -301,7 +301,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     return `$${formatUsdValue(usdValue)}`;
   };
 
-  const maxPlayersLimitFor = (session?: GameSetupSessionState): number =>
+  const maxPlayersLimitFor = (session?: Pick<GameSetupSessionState, "maxPlayersLimit">): number =>
     session?.maxPlayersLimit ?? deps.getOracleMaxPlayers();
 
   const resolveChatSettingsForContext = (
