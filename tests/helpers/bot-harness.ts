@@ -1,4 +1,5 @@
-import type { Bot } from "grammy";
+import { AbortController, type AbortSignal } from "abort-controller";
+import type { Bot, Transformer } from "grammy";
 import type { MessageEntity, UserFromGetMe } from "grammy/types";
 
 /**
@@ -6,9 +7,6 @@ import type { MessageEntity, UserFromGetMe } from "grammy/types";
  * Telegram API call instead of sending it. Tests stub the wallet and other
  * singletons they need and restore them with `restoreStubs()`.
  */
-import { AbortController, type AbortSignal } from "abort-controller";
-import type { Transformer } from "grammy";
-
 process.env.TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || "TEST_TOKEN";
 process.env.MNEMONIC =
   process.env.MNEMONIC || "test walk nut penalty hip pave soap entry language right filter choice";
