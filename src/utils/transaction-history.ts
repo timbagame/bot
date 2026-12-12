@@ -203,40 +203,48 @@ export class TransactionHistory extends BaseDatabase {
   private ensureSwapFinanceSchema(): void {
     const columns = this.all<{ name: string }>(
       "PRAGMA table_info(swap_stats)",
-      [],
+      undefined,
       "reading swap finance schema",
     );
     const names = new Set(columns.map((column) => column.name));
     if (!names.has("fee_amount")) {
-      this.run("ALTER TABLE swap_stats ADD COLUMN fee_amount TEXT", [], "adding swap fee amount");
+      this.run(
+        "ALTER TABLE swap_stats ADD COLUMN fee_amount TEXT",
+        undefined,
+        "adding swap fee amount",
+      );
     }
     if (!names.has("fee_bps")) {
-      this.run("ALTER TABLE swap_stats ADD COLUMN fee_bps INTEGER", [], "adding swap fee bps");
+      this.run(
+        "ALTER TABLE swap_stats ADD COLUMN fee_bps INTEGER",
+        undefined,
+        "adding swap fee bps",
+      );
     }
     if (!names.has("sponsor_cost_lamports")) {
       this.run(
         "ALTER TABLE swap_stats ADD COLUMN sponsor_cost_lamports TEXT",
-        [],
+        undefined,
         "adding swap sponsor cost",
       );
     }
     if (!names.has("sponsor_reimbursement_lamports")) {
       this.run(
         "ALTER TABLE swap_stats ADD COLUMN sponsor_reimbursement_lamports TEXT",
-        [],
+        undefined,
         "adding swap sponsor reimbursement",
       );
     }
     if (!names.has("sponsor_cost_estimated")) {
       this.run(
         "ALTER TABLE swap_stats ADD COLUMN sponsor_cost_estimated INTEGER",
-        [],
+        undefined,
         "adding swap sponsor cost accuracy",
       );
     }
     this.run(
       "CREATE INDEX IF NOT EXISTS idx_swap_stats_wallet ON swap_stats(wallet)",
-      [],
+      undefined,
       "indexing swap stats by wallet",
     );
   }
@@ -401,10 +409,11 @@ export class TransactionHistory extends BaseDatabase {
        WHERE completed = 0
        ORDER BY updated_at ASC, source_key ASC
        LIMIT 1`,
-      [],
+      undefined,
       "getting next finance backfill source",
     );
-    return source ? { ...source, completed: source.completed === 1 } : null;
+    // The query reads only sources that are not completed.
+    return source ? { ...source, completed: false } : null;
   }
 
   advanceFinanceBackfillSource(
@@ -447,7 +456,7 @@ export class TransactionHistory extends BaseDatabase {
          COALESCE(SUM(completed), 0) AS completedSources,
          COALESCE(SUM(processed_transactions), 0) AS processedTransactions
        FROM finance_backfill_state`,
-      [],
+      undefined,
       "getting finance backfill totals",
     );
     const error = this.get<{ lastError: string | null }>(
@@ -456,13 +465,15 @@ export class TransactionHistory extends BaseDatabase {
        WHERE last_error IS NOT NULL
        ORDER BY updated_at DESC
        LIMIT 1`,
-      [],
+      undefined,
       "getting finance backfill error",
     );
     return {
+      // Stryker disable OptionalChaining: an ungrouped SQLite aggregate returns one row or throws.
       totalSources: totals?.totalSources ?? 0,
       completedSources: totals?.completedSources ?? 0,
       processedTransactions: totals?.processedTransactions ?? 0,
+      // Stryker restore OptionalChaining
       lastError: error?.lastError ?? null,
     };
   }
@@ -488,7 +499,7 @@ export class TransactionHistory extends BaseDatabase {
              OR fee_mint = token_mints.mint) AS lastTradedAt
       FROM token_mints
       ORDER BY feeMintSelections DESC, inputSwaps + outputSwaps DESC, lastTradedAt DESC`,
-      [],
+      undefined,
       "getting swap token statistics",
     );
   }
@@ -624,12 +635,11 @@ export class TransactionHistory extends BaseDatabase {
    */
   getUserTransactionCount(userId: string): number {
     try {
-      const result = this.get<{ count: number }>(
+      return this.getCount(
         "SELECT COUNT(*) as count FROM transaction_history WHERE user_id = ?",
         [userId],
         "getting transaction count",
       );
-      return result?.count ?? 0;
     } catch (error) {
       console.error("Error getting transaction count:", error);
       return 0;
