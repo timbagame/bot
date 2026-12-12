@@ -49,6 +49,27 @@ test("only the latest card can bind the amount to the delivered message", () => 
   expect(takeWalletConversion(ctx, "wrap", id)).toBeUndefined();
 });
 
+test("a tap without a delivered message cannot take or consume an approval", () => {
+  const ctx = context(22_040, 22_041, 12);
+  const card = beginWalletConversion(ctx, "wrap");
+  const id = card.callback.slice("confirm_wrap_".length);
+  const noMessage = fake<Context>({
+    chat: { id: 22_040 },
+    from: { id: 22_041 },
+    callbackQuery: { data: card.callback },
+  });
+  const noCallback = fake<Context>({ chat: { id: 22_040 }, from: { id: 22_041 } });
+
+  expect(takeWalletConversion(noMessage, "wrap", id)).toBeUndefined();
+  expect(takeWalletConversion(noCallback, "wrap", id)).toBeUndefined();
+
+  // The refused taps did not consume the approval: the delivered card still works.
+  card.shown({ chatId: 22_040, messageId: 12 }, 70);
+  expect(takeWalletConversion(noMessage, "wrap", id)).toBeUndefined();
+  expect(takeWalletConversion(noCallback, "wrap", id)).toBeUndefined();
+  expect(takeWalletConversion(ctx, "wrap", id)).toBe(70);
+});
+
 test("a failed or obsolete delivery cannot authorize the amount", () => {
   const ctx = context(22_020, 22_021, 12);
   const first = beginWalletConversion(ctx, "wrap");

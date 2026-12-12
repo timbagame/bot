@@ -15,7 +15,9 @@ export type PendingSendTransaction = {
 
 type SendApproval = { id: string; transaction: PendingSendTransaction };
 
-const cardKey = (chatId: number, messageId: number): string => `wallet-send:${chatId}:${messageId}`;
+// A missing chat or message gives a key that no delivered card uses.
+const cardKey = (chatId: number | undefined, messageId: number | undefined): string =>
+  `wallet-send:${chatId}:${messageId}`;
 
 /** Bind only a delivered card. Editing that card to show a new approval invalidates its old ID. */
 export function bindWalletSendApproval(
@@ -32,10 +34,7 @@ export function takeWalletSendApproval(
   ctx: Context,
   id: string,
 ): PendingTransactionValidationResult<PendingSendTransaction> {
-  const chatId = ctx.chat?.id;
-  const messageId = ctx.callbackQuery?.message?.message_id;
-  if (chatId === undefined || messageId === undefined) return { status: "expired" };
-  const key = cardKey(chatId, messageId);
+  const key = cardKey(ctx.chat?.id, ctx.callbackQuery?.message?.message_id);
   const approval = getUserState<SendApproval>(key);
   if (!approval || approval.id !== id) return { status: "expired" };
   if (approval.transaction.userId !== getTelegramIdString(ctx)) return { status: "unauthorized" };

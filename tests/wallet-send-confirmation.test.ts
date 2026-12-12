@@ -15,6 +15,11 @@ test("an inline send callback with no delivered card cannot authorize a transfer
   expect(takeWalletSendApproval(ctx, "test")).toEqual({ status: "expired" });
 });
 
+test("a message that is not a button tap cannot authorize a transfer", () => {
+  const ctx = fake<Context>({ chat: { id: 240_001 }, from: { id: 240_003 } });
+  expect(takeWalletSendApproval(ctx, "test")).toEqual({ status: "expired" });
+});
+
 test("a foreign sender gets an unauthorized result and does not consume the owner's approval", () => {
   const chatId = 240_004;
   const messageId = 240_005;

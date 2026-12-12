@@ -111,6 +111,13 @@ describe("executeWrapFlow", () => {
     expect(events).toEqual([["insufficient", "0.999995 SOL"]]);
   });
 
+  test("wraps when the balance covers exactly the amount and the fee buffer", async () => {
+    const { utilities, events } = createUtilities({ balance: 1_000_000_000, feeBuffer: 10_000 });
+    const result = await utilities.executeWrapFlow(1n, 999_990_000, wrapHandlers(events));
+    expect(result).toEqual({ status: "success", signature: "wrap-signature" });
+    expect(events[0]).toEqual(["processing", "0.99999 SOL"]);
+  });
+
   test("reports wrap failures through the error handler", async () => {
     const { utilities, events } = createUtilities({
       wrapSol: async () => {

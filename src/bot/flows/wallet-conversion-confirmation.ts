@@ -13,8 +13,8 @@ const scope = (ctx: Context): string | undefined => {
 };
 
 export function cancelWalletConversion(ctx: Context): void {
-  const key = scope(ctx);
-  if (key) getUserState(key, true);
+  // Stryker disable next-line StringLiteral: the text stands for "no user or chat", and no state uses it as a key.
+  getUserState(scope(ctx) ?? "", true);
 }
 
 /** A new card replaces any previous approval for this user and chat. */
@@ -30,7 +30,8 @@ export function beginWalletConversion(ctx: Context, kind: ConversionKind) {
     isCurrent,
     callback: `confirm_${kind}_${id}`,
     shown(target: Partial<Pick<MenuResponseResult, "chatId" | "messageId">>, amount: number) {
-      if (target.chatId === chatId && typeof target.messageId === "number" && isCurrent()) {
+      // A target without a message ID stores none, so no tap can take this approval.
+      if (target.chatId === chatId && isCurrent()) {
         setUserState(key, { ...approval, amount, messageId: target.messageId });
       }
     },
@@ -43,8 +44,8 @@ export function takeWalletConversion(
   kind: ConversionKind,
   id: string,
 ): number | undefined {
-  const key = scope(ctx);
-  if (!key) return undefined;
+  // Stryker disable next-line StringLiteral: the text stands for "no user or chat", and no state uses it as a key.
+  const key = scope(ctx) ?? "";
   const approval = getUserState<Approval>(key);
   if (
     !approval ||

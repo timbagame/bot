@@ -6,48 +6,19 @@ import { INPUT_TIMEOUT_MS } from "../../utils/constants";
 import { TransactionOutcomeUnknownError } from "../../utils/errors/transaction-outcome";
 import { deliverConfirmedWalletTransaction } from "./confirmed-wallet-transaction";
 
-export type SolConversionValidationResult =
-  | { status: "ok"; formattedAmount?: string }
-  | { status: "insufficient"; formattedAmount: string }
-  | { status: "empty"; formattedAmount?: string };
-
-export type SolConversionFlowOutcome =
-  | (ConfirmedConversion & { formattedAmount?: string })
-  | { status: "insufficient"; formattedAmount: string }
-  | { status: "empty"; formattedAmount?: string }
-  | { status: "unknown" }
-  | { status: "error" };
-
 type ConfirmedConversion = { status: "success"; signature: string; deliveryFailed?: true };
 
-export interface SolConversionFlowConfig {
-  telegramId: bigint;
-  ensureProceed: () => Promise<SolConversionValidationResult>;
-  perform: () => Promise<{ signature: string; amountLamports?: number }>;
-  onProcessing: (formattedAmount?: string) => Promise<void>;
-  onSuccess: (details: {
-    signature: string;
-    formattedAmount: string;
-    solscanUrl?: string | null;
-  }) => Promise<void>;
-  onInsufficient?: (formattedAmount: string) => Promise<void>;
-  onEmpty?: (formattedAmount?: string) => Promise<void>;
-  onError?: (error: unknown, formattedAmount?: string) => Promise<void>;
-  formatAmount: (lamports: number) => string;
-  initialAmountLamports?: number;
-  handleEmptyError?: (error: unknown) => boolean;
-  networkOverride?: string | null;
-}
+type ConversionSuccessHandler = (details: {
+  signature: string;
+  formattedAmount: string;
+  solscanUrl?: string | null;
+}) => Promise<void>;
 
 export type WrapFlowResult = ConfirmedConversion | { status: "insufficient" | "unknown" | "error" };
 
 export type WrapFlowHandlers = {
   onProcessing: (formattedAmount: string) => Promise<void>;
-  onSuccess: (details: {
-    signature: string;
-    formattedAmount: string;
-    solscanUrl?: string | null;
-  }) => Promise<void>;
+  onSuccess: ConversionSuccessHandler;
   onInsufficientBalance: (formattedAmount: string) => Promise<void>;
   onError?: (error: unknown, formattedAmount: string) => Promise<void>;
 };
@@ -63,11 +34,7 @@ export type UnwrapFlowHandlers = {
   expectedFullBalanceLamports?: number;
   onProcessing: (formattedAmount?: string) => Promise<void>;
   onNoBalance: () => Promise<void>;
-  onSuccess: (details: {
-    signature: string;
-    formattedAmount: string;
-    solscanUrl?: string | null;
-  }) => Promise<void>;
+  onSuccess: ConversionSuccessHandler;
   onError?: (error: unknown) => Promise<void>;
 };
 
@@ -132,55 +99,40 @@ export const createSolConversionUtilities = ({
   getPendingTransaction,
   getSolFeeBufferLamports,
 }: CreateSolConversionUtilitiesOptions) => {
-  const executeSolConversionFlow = async ({
+  /**
+   * Reports a failed conversion through the error handler. Without a handler the error is thrown.
+   */
+  const reportFailure = async (
+    error: unknown,
+    onError: ((error: unknown) => Promise<void>) | undefined,
+  ): Promise<{ status: "unknown" | "error" }> => {
+    if (!onError) {
+      throw error;
+    }
+    await onError(error);
+    return { status: error instanceof TransactionOutcomeUnknownError ? "unknown" : "error" };
+  };
+
+  /**
+   * Sends a wrap or an unwrap that passed its checks. A confirmed transaction refreshes the
+   * wallet and reports its amount. A failed one gives the result of `onFailure`.
+   */
+  const runConversion = async <Stopped>({
     telegramId,
-    ensureProceed,
     perform,
-    onProcessing,
     onSuccess,
-    onInsufficient,
-    onEmpty,
-    onError,
-    formatAmount,
-    initialAmountLamports,
-    handleEmptyError,
-    networkOverride,
-  }: SolConversionFlowConfig): Promise<SolConversionFlowOutcome> => {
-    const validation = await ensureProceed();
-
-    if (validation.status === "insufficient") {
-      await onInsufficient?.(validation.formattedAmount);
-      return { status: "insufficient", formattedAmount: validation.formattedAmount };
-    }
-
-    if (validation.status === "empty") {
-      await onEmpty?.(validation.formattedAmount);
-      return { status: "empty", formattedAmount: validation.formattedAmount };
-    }
-
-    const processingAmount =
-      validation.formattedAmount ??
-      (initialAmountLamports !== undefined ? formatAmount(initialAmountLamports) : undefined);
-
-    await onProcessing(processingAmount);
-
-    let confirmation: Awaited<ReturnType<SolConversionFlowConfig["perform"]>>;
+    onFailure,
+  }: {
+    telegramId: bigint;
+    perform: () => Promise<{ signature: string; amountLamports?: number }>;
+    onSuccess: ConversionSuccessHandler;
+    onFailure: (error: unknown) => Promise<Stopped>;
+  }): Promise<(ConfirmedConversion & { formattedAmount?: string }) | Stopped> => {
+    let confirmation: Awaited<ReturnType<typeof perform>>;
     try {
       confirmation = await perform();
     } catch (error) {
-      if (handleEmptyError?.(error)) {
-        await onEmpty?.(validation.formattedAmount);
-        return { status: "empty", formattedAmount: validation.formattedAmount };
-      }
-
-      if (onError) {
-        await onError(error, processingAmount);
-        return error instanceof TransactionOutcomeUnknownError
-          ? { status: "unknown" }
-          : { status: "error" };
-      }
-
-      throw error;
+      return onFailure(error);
     }
 
     const { signature } = confirmation;
@@ -189,14 +141,15 @@ export const createSolConversionUtilities = ({
       signature,
       () => clearWalletCache(telegramId),
       async () => {
-        const amount = confirmation.amountLamports ?? initialAmountLamports;
-        if (amount === undefined || !Number.isFinite(amount) || amount <= 0) {
+        // A missing amount counts as zero, which is not a valid amount.
+        const amount = confirmation.amountLamports ?? 0;
+        if (!Number.isFinite(amount) || amount <= 0) {
           throw new Error("Invalid amount returned for confirmed transaction");
         }
-        formattedAmount = formatAmount(amount);
+        formattedAmount = wallet.formatSolBalance(amount);
         const { solscanUrl } = buildTransactionLinkMessage({
           signature,
-          networkOverride: networkOverride ?? process.env["RPC_URL"],
+          networkOverride: process.env["RPC_URL"],
         });
         await onSuccess({ signature, formattedAmount, solscanUrl });
       },
@@ -218,105 +171,77 @@ export const createSolConversionUtilities = ({
       throw new Error("Wrap amount must be greater than zero");
     }
 
-    const onError = handlers.onError;
-    const result = await executeSolConversionFlow({
+    const formattedAmount = wallet.formatSolBalance(amountLamports);
+    const balanceLamports = await wallet.getBalance(telegramId);
+    if (amountLamports + getSolFeeBufferLamports() > balanceLamports) {
+      await handlers.onInsufficientBalance(formattedAmount);
+      return { status: "insufficient" };
+    }
+
+    await handlers.onProcessing(formattedAmount);
+
+    const { onError } = handlers;
+    const result = await runConversion({
       telegramId,
-      initialAmountLamports: amountLamports,
-      formatAmount: (lamports) => wallet.formatSolBalance(lamports),
-      ensureProceed: async () => {
-        const formattedAmount = wallet.formatSolBalance(amountLamports);
-        const balanceLamports = await wallet.getBalance(telegramId);
-        const feeBuffer = getSolFeeBufferLamports();
-
-        if (amountLamports + feeBuffer > balanceLamports) {
-          return { status: "insufficient", formattedAmount } as const;
-        }
-
-        return { status: "ok", formattedAmount } as const;
-      },
       perform: async () => ({
         signature: await wallet.wrapSol(telegramId, amountLamports),
         amountLamports,
       }),
-      onProcessing: async (amount) =>
-        handlers.onProcessing(amount ?? wallet.formatSolBalance(amountLamports)),
       onSuccess: handlers.onSuccess,
-      onInsufficient: handlers.onInsufficientBalance,
-      onError: onError
-        ? (error, formattedAmount) =>
-            onError(error, formattedAmount ?? wallet.formatSolBalance(amountLamports))
-        : undefined,
+      onFailure: (error) =>
+        reportFailure(error, onError ? (failure) => onError(failure, formattedAmount) : undefined),
     });
 
     if (result.status === "success") {
       const { formattedAmount: _, ...confirmation } = result;
       return confirmation;
     }
+    return result;
+  };
 
-    if (result.status === "insufficient" || result.status === "unknown") {
-      return { status: result.status };
-    }
-
-    return { status: "error" };
+  /** True for the wallet errors that mean there is no WSOL to unwrap. */
+  const isEmptyWsolError = (error: unknown): boolean => {
+    const message = error instanceof Error ? error.message : String(error);
+    return (
+      message.includes("already empty") ||
+      message.includes("No WSOL account") ||
+      message.includes("WSOL account is already empty")
+    );
   };
 
   const executeUnwrapFlow = async (
     telegramId: bigint,
     handlers: UnwrapFlowHandlers,
   ): Promise<UnwrapFlowResult> => {
-    const targetLamports = handlers.unwrapLamports ?? handlers.expectedAmountLamports;
+    const expected = handlers.expectedAmountLamports;
+    let formattedAmount: string | undefined;
+    if (expected !== undefined) {
+      if (!Number.isFinite(expected) || expected <= 0) {
+        await handlers.onNoBalance();
+        return { status: "empty" };
+      }
+      formattedAmount = wallet.formatSolBalance(expected);
+    }
 
-    const result = await executeSolConversionFlow({
+    await handlers.onProcessing(formattedAmount);
+
+    return runConversion({
       telegramId,
-      formatAmount: (lamports) => wallet.formatSolBalance(lamports),
-      ensureProceed: async () => {
-        const expected = handlers.expectedAmountLamports;
-        if (expected !== undefined) {
-          if (!Number.isFinite(expected) || expected <= 0) {
-            return { status: "empty" } as const;
-          }
-
-          return {
-            status: "ok",
-            formattedAmount: wallet.formatSolBalance(expected),
-          } as const;
-        }
-
-        return { status: "ok" } as const;
-      },
       perform: async () =>
         handlers.expectedFullBalanceLamports === undefined
-          ? wallet.unwrapSol(telegramId, targetLamports)
+          ? wallet.unwrapSol(telegramId, handlers.unwrapLamports ?? expected)
           : wallet.unwrapSol(telegramId, undefined, {
               expectedFullBalanceLamports: handlers.expectedFullBalanceLamports,
             }),
-      onProcessing: handlers.onProcessing,
       onSuccess: handlers.onSuccess,
-      onEmpty: handlers.onNoBalance,
-      onError: handlers.onError,
-      handleEmptyError: (error) => {
-        const message = error instanceof Error ? (error.message ?? "") : String(error ?? "");
-        return (
-          message.includes("already empty") ||
-          message.includes("No WSOL account") ||
-          message.includes("WSOL account is already empty")
-        );
+      onFailure: async (error) => {
+        if (isEmptyWsolError(error)) {
+          await handlers.onNoBalance();
+          return { status: "empty", formattedAmount };
+        }
+        return reportFailure(error, handlers.onError);
       },
     });
-
-    if (result.status === "success") {
-      return result;
-    }
-
-    if (result.status === "empty") {
-      return { status: "empty", formattedAmount: result.formattedAmount };
-    }
-
-    if (result.status === "unknown") {
-      return { status: "unknown" };
-    }
-
-    return { status: "error" };
   };
 
   const validatePendingTransaction = <T extends { type: string; userId: string }>(
@@ -343,21 +268,16 @@ export const createSolConversionUtilities = ({
     }
 
     const { timestamp, ...transaction } = entry;
-    const entryTimestamp =
-      typeof timestamp === "number" && Number.isFinite(timestamp) ? timestamp : undefined;
 
-    if (
-      entryTimestamp !== undefined &&
-      Number.isFinite(entryTimestamp) &&
-      timeoutMs > 0 &&
-      now - entryTimestamp > timeoutMs
-    ) {
+    // An entry without a timestamp has no age, so it does not expire.
+    if (timeoutMs > 0 && now - (timestamp ?? now) > timeoutMs) {
       getPendingTransaction(txId, true);
       return { status: "expired" };
     }
 
-    const telegramId = ctx?.from?.id ?? ctx?.chat?.id;
-    if (telegramId == null || entry.userId !== String(telegramId)) {
+    // Without a sender and a chat, the text "undefined" matches no user ID.
+    const telegramId = ctx.from?.id ?? ctx.chat?.id;
+    if (entry.userId !== String(telegramId)) {
       return { status: "unauthorized" };
     }
 
