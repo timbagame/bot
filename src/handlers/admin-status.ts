@@ -14,7 +14,9 @@ export const resolveBotAdminIds = (
   env: Record<string, string | undefined> = process.env,
 ): Set<string> => {
   const ids = new Set(FINANCE_ADMIN_TELEGRAM_IDS);
-  for (const raw of (env[BOT_ADMIN_IDS_ENV] ?? "").split(",")) {
+  // Stryker disable next-line StringLiteral: text that is not a number adds no admin.
+  const configured = env[BOT_ADMIN_IDS_ENV] ?? "";
+  for (const raw of configured.split(",")) {
     const id = raw.trim();
     if (/^\d+$/.test(id)) ids.add(id);
   }
@@ -44,12 +46,16 @@ export const describeRpcEndpoint = (endpoint: string): string => {
 };
 
 const describeProbeError = (error: unknown): string => {
-  const name = String((error as { name?: unknown })?.name ?? "");
+  const name = (error as { name?: unknown } | null | undefined)?.name;
   if (name === "TimeoutError" || name === "AbortError") return "timed out";
   const message = error instanceof Error ? error.message : String(error);
   // Keep it short and free of URLs, which may include credentials.
   return message.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 80) || "error";
 };
+
+/** Only a number is a safe integer, and a slot is never negative. */
+const isSlot = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
 
 /** Times one getSlot JSON-RPC call against `endpoint`. Never throws. */
 export const probeRpcEndpoint = async (
@@ -81,7 +87,7 @@ export const probeRpcEndpoint = async (
     const payload = (await response.json()) as { result?: unknown; error?: { message?: string } };
     const latencyMs = Math.round(now() - startedAt);
     const slot = payload?.result;
-    if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot < 0) {
+    if (!isSlot(slot)) {
       return {
         endpoint,
         ok: false,

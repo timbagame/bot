@@ -91,6 +91,7 @@ test("ChatDatabase stores per-chat buy alert settings off by default", () => {
   db.upsertChatBuyAlerts(55, { enabled: false });
   expect(db.getChatBuyAlerts(55)?.enabled).toBe(false);
   expect(db.getChatBuyAlerts(55)?.token_mint).toBe("mint-timba");
+  expect(db.getChatBuyAlerts(55)?.min_sol_lamports).toBe(100_000_000);
   expect(db.getEnabledChatBuyAlerts()).toEqual([]);
 
   db.upsertChatBuyAlerts(56, { enabled: true });

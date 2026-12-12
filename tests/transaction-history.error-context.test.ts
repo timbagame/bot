@@ -1,67 +1,25 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   TransactionHistory,
   createTransactionRecord,
   formatTransactionForDisplay,
 } from "../src/utils/transaction-history";
-
-type SpyHandle = { mock: { calls: unknown[][] }; mockClear(): void; mockRestore(): void };
+import { STATEMENT_FAILURE, useDatabaseErrorHarness } from "./helpers/database-errors";
 
 /**
  * Each statement names its step in the operator error log. A missing or wrong name hides which
  * read or write failed, so these tests make one statement fail at a time and read the log.
  */
 describe("TransactionHistory error context", () => {
-  let dir: string;
-  let originalDir: string | undefined;
-  let logSpy: SpyHandle;
-  let errorSpy: SpyHandle;
-  let prepareSpy: SpyHandle | undefined;
-  const opened: TransactionHistory[] = [];
+  const { dir, failStatement, errorLabels, logCalls, clearLog, track } = useDatabaseErrorHarness(
+    "transaction-history-error-context",
+  );
 
-  const open = (): TransactionHistory => {
-    const history = Reflect.construct(TransactionHistory, []) as TransactionHistory;
-    opened.push(history);
-    return history;
-  };
+  const open = (): TransactionHistory =>
+    track(Reflect.construct(TransactionHistory, []) as TransactionHistory);
 
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "transaction-history-error-context-"));
-    originalDir = process.env["BOT_DB_DIR"];
-    process.env["BOT_DB_DIR"] = dir;
-    logSpy = spyOn(console, "log").mockImplementation(() => {});
-    errorSpy = spyOn(console, "error").mockImplementation(() => {});
-  });
-
-  afterEach(() => {
-    prepareSpy?.mockRestore();
-    prepareSpy = undefined;
-    for (const history of opened.splice(0)) history.close();
-    logSpy.mockRestore();
-    errorSpy.mockRestore();
-    if (originalDir === undefined) delete process.env["BOT_DB_DIR"];
-    else process.env["BOT_DB_DIR"] = originalDir;
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  /** Prepares each statement as usual, except the one that contains `part`, which fails. */
-  const failStatement = (part: string): void => {
-    const prepare = Database.prototype.prepare;
-    prepareSpy = spyOn(Database.prototype, "prepare").mockImplementation(function (
-      this: Database,
-      sql: string,
-      ...rest: unknown[]
-    ) {
-      if (sql.includes(part)) throw new Error("test statement failure");
-      return Reflect.apply(prepare, this, [sql, ...rest]);
-    } as Database["prepare"]);
-  };
-
-  const errorLabels = (): unknown[] => errorSpy.mock.calls.map((call) => call[0]);
   const label = (operation: string): string => `[TransactionHistory DB] Error during ${operation}:`;
 
   const swap = (signature: string) => ({
@@ -150,17 +108,15 @@ describe("TransactionHistory error context", () => {
 
   test.each(throwingCases)("a failed statement is logged as %s", (operation, part, action) => {
     const history = open();
-    errorSpy.mockClear();
     failStatement(part);
 
-    expect(() => action(history)).toThrow("test statement failure");
+    expect(() => action(history)).toThrow(STATEMENT_FAILURE);
 
     expect(errorLabels()).toContain(label(operation));
   });
 
   test("a failed status update is logged with its step and does not throw", () => {
     const history = open();
-    errorSpy.mockClear();
     failStatement("UPDATE transaction_history");
 
     history.updateTransactionStatus("sig-a", "SUCCESS");
@@ -172,7 +128,7 @@ describe("TransactionHistory error context", () => {
   });
 
   const legacySwapStats = (): void => {
-    const raw = new Database(join(dir, "transaction-history.sqlite"), { create: true });
+    const raw = new Database(join(dir(), "transaction-history.sqlite"), { create: true });
     try {
       raw.run(
         `CREATE TABLE swap_stats (
@@ -207,7 +163,7 @@ describe("TransactionHistory error context", () => {
     legacySwapStats();
     failStatement(part);
 
-    expect(open).toThrow("test statement failure");
+    expect(open).toThrow(STATEMENT_FAILURE);
 
     expect(errorLabels()).toEqual([label(operation)]);
   });
@@ -221,7 +177,7 @@ describe("TransactionHistory error context", () => {
 
   test("logs each stored, updated and cleaned record", () => {
     const history = open();
-    logSpy.mockClear();
+    clearLog();
     const old = createTransactionRecord("user-a", "BUY", "sig-old", "SOL", "TOK", "1");
     old.timestamp = Date.now() - 91 * 24 * 60 * 60 * 1000;
 
@@ -229,7 +185,7 @@ describe("TransactionHistory error context", () => {
     history.updateTransactionStatus("sig-old", "FAILED");
     expect(history.cleanOldTransactions()).toBe(1);
 
-    expect(logSpy.mock.calls).toEqual([
+    expect(logCalls()).toEqual([
       ["📝 Added transaction record: BUY SOL→TOK for user user-a"],
       ["🔄 Updated transaction sig-old status to FAILED"],
       ["🧹 Cleaned 1 old transaction records (older than 90 days)"],

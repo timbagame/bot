@@ -134,7 +134,7 @@ export class FaucetDatabase extends BaseDatabase {
     if (!faucetColumns.has("creator_display_name")) {
       this.run(
         "ALTER TABLE faucets ADD COLUMN creator_display_name TEXT",
-        [],
+        undefined,
         "adding faucet creator display name",
       );
     }
@@ -153,7 +153,7 @@ export class FaucetDatabase extends BaseDatabase {
       if (!claimColumns.has(column)) {
         this.run(
           `ALTER TABLE faucet_claims ADD COLUMN ${column} ${type}`,
-          [],
+          undefined,
           `adding faucet claim ${column}`,
         );
       }
@@ -221,18 +221,10 @@ export class FaucetDatabase extends BaseDatabase {
   getProgress(id: number): FaucetProgress | null {
     const faucet = this.getFaucet(id);
     if (!faucet) return null;
-    const counts = this.get<{ paid: number; processing: number }>(
-      `SELECT
-        SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid,
-        SUM(CASE WHEN status IN ('processing', 'submitted') THEN 1 ELSE 0 END) AS processing
-       FROM faucet_claims WHERE faucet_id = ?`,
-      [id],
-      "loading faucet progress",
-    );
     return {
       faucet,
-      paidClaims: Number(counts?.paid ?? 0),
-      processingClaims: Number(counts?.processing ?? 0),
+      paidClaims: this.countPaidClaims(id),
+      processingClaims: this.countUnsettledClaims(id),
       collectors: this.all<{
         telegramId: string;
         displayName: string | null;
@@ -245,6 +237,25 @@ export class FaucetDatabase extends BaseDatabase {
         "loading faucet collectors",
       ),
     };
+  }
+
+  /** Claims that received their payment. */
+  private countPaidClaims(faucetId: number): number {
+    return this.getCount(
+      "SELECT COUNT(*) AS count FROM faucet_claims WHERE faucet_id = ? AND status = 'paid'",
+      [faucetId],
+      "counting paid faucet claims",
+    );
+  }
+
+  /** Claims that hold a slot while their payment has no final result. */
+  private countUnsettledClaims(faucetId: number): number {
+    return this.getCount(
+      `SELECT COUNT(*) AS count FROM faucet_claims
+       WHERE faucet_id = ? AND status IN ('processing', 'submitted')`,
+      [faucetId],
+      "counting unsettled faucet claims",
+    );
   }
 
   getReservedAmount(
@@ -263,34 +274,19 @@ export class FaucetDatabase extends BaseDatabase {
     );
     let reserved = 0;
     for (const faucet of faucets) {
-      const paid = this.getCount(
-        "SELECT COUNT(*) AS count FROM faucet_claims WHERE faucet_id = ? AND status = 'paid'",
-        [faucet.id],
-        "counting paid faucet claims",
-      );
+      const paid = this.countPaidClaims(faucet.id);
       reserved += Number(faucet.amount_per_claim) * Math.max(0, faucet.max_claims - paid);
     }
     return reserved;
   }
 
   expireDue(now: number): FaucetRecord[] {
-    const due = this.all<FaucetRecord>(
-      "SELECT * FROM faucets WHERE status = 'active' AND expires_at <= ?",
+    return this.all<FaucetRecord>(
+      `UPDATE faucets SET status = 'expired'
+       WHERE status = 'active' AND expires_at <= ? RETURNING *`,
       [now],
-      "loading expired faucets",
+      "expiring due faucets",
     );
-    if (due.length === 0) return [];
-    const expire = this.db.transaction(() => {
-      for (const faucet of due) {
-        this.run(
-          "UPDATE faucets SET status = 'expired' WHERE id = ? AND status = 'active'",
-          [faucet.id],
-          "expiring faucet",
-        );
-      }
-    });
-    expire();
-    return due.map((faucet) => ({ ...faucet, status: "expired" }));
   }
 
   reserveClaim(
@@ -321,12 +317,7 @@ export class FaucetDatabase extends BaseDatabase {
         return { ok: false, reason: "processing", faucet };
       }
 
-      const allocated = this.getCount(
-        `SELECT COUNT(*) AS count FROM faucet_claims
-         WHERE faucet_id = ? AND status IN ('processing', 'submitted', 'paid')`,
-        [faucetId],
-        "counting allocated claims",
-      );
+      const allocated = this.countPaidClaims(faucetId) + this.countUnsettledClaims(faucetId);
       if (allocated >= faucet.max_claims) return { ok: false, reason: "full", faucet };
 
       if (existing) {
@@ -367,7 +358,7 @@ export class FaucetDatabase extends BaseDatabase {
   getSubmittedClaims(): FaucetClaimRecord[] {
     return this.all<FaucetClaimRecord>(
       "SELECT * FROM faucet_claims WHERE status = 'submitted' AND transaction_signature IS NOT NULL",
-      [],
+      undefined,
       "loading submitted faucet claims",
     );
   }
@@ -395,7 +386,6 @@ export class FaucetDatabase extends BaseDatabase {
     const releasable = staleClaims.filter(
       (claim) => !protectedClaimKeys.has(`${claim.faucet_id}:${claim.telegram_id}`),
     );
-    if (releasable.length === 0) return 0;
 
     const release = this.db.transaction(() => {
       let changed = 0;
@@ -424,20 +414,14 @@ export class FaucetDatabase extends BaseDatabase {
         [signature, now, faucetId, telegramId.toString()],
         "completing faucet claim",
       );
-      const faucet = this.getFaucet(faucetId);
-      if (!faucet || faucet.status !== "active") return;
-      const paid = this.getCount(
-        "SELECT COUNT(*) AS count FROM faucet_claims WHERE faucet_id = ? AND status = 'paid'",
-        [faucetId],
-        "counting paid claims",
+      this.run(
+        `UPDATE faucets SET status = 'completed'
+         WHERE id = ? AND status = 'active' AND max_claims <= (
+           SELECT COUNT(*) FROM faucet_claims WHERE faucet_id = ? AND status = 'paid'
+         )`,
+        [faucetId, faucetId],
+        "completing faucet",
       );
-      if (paid >= faucet.max_claims) {
-        this.run(
-          "UPDATE faucets SET status = 'completed' WHERE id = ? AND status = 'active'",
-          [faucetId],
-          "completing faucet",
-        );
-      }
     });
     complete();
   }
@@ -506,7 +490,6 @@ export class FaucetDatabase extends BaseDatabase {
   }
 
   migrateChatId(oldChatId: number, newChatId: number): void {
-    if (oldChatId === newChatId) return;
     this.run(
       "UPDATE faucets SET chat_id = ? WHERE chat_id = ?",
       [String(newChatId), String(oldChatId)],
@@ -522,13 +505,8 @@ export class FaucetDatabase extends BaseDatabase {
         return { ok: false, reason: "not_creator", faucet };
       }
       if (faucet.status !== "active") return { ok: false, reason: "inactive", faucet };
-      const processing = this.getCount(
-        `SELECT COUNT(*) AS count FROM faucet_claims
-         WHERE faucet_id = ? AND status IN ('processing', 'submitted')`,
-        [faucetId],
-        "counting processing claims",
-      );
-      if (processing > 0) return { ok: false, reason: "processing", faucet };
+      if (this.countUnsettledClaims(faucetId) > 0)
+        return { ok: false, reason: "processing", faucet };
       this.run(
         "UPDATE faucets SET status = 'cancelled' WHERE id = ? AND status = 'active'",
         [faucetId],

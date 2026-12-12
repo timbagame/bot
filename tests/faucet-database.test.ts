@@ -74,16 +74,19 @@ describe("FaucetDatabase", () => {
 
   test("expires old faucets before reserving a claim", () => {
     const faucet = createFaucet({ expiresAt: 2_000 });
-    expect(db.reserveClaim(faucet.id, 1n, 2_000)).toEqual(
-      expect.objectContaining({ ok: false, reason: "expired" }),
-    );
+    expect(db.reserveClaim(faucet.id, 1n, 2_000)).toEqual({
+      ok: false,
+      reason: "expired",
+      faucet: { ...faucet, status: "expired" },
+    });
     expect(db.getFaucet(faucet.id)?.status).toBe("expired");
   });
 
   test("expires active faucets in a scheduled batch", () => {
     const due = createFaucet({ expiresAt: 2_000 });
     const future = createFaucet({ expiresAt: 4_000 });
-    expect(db.expireDue(3_000).map((faucet) => faucet.id)).toEqual([due.id]);
+    expect(db.expireDue(3_000)).toEqual([{ ...due, status: "expired" }]);
+    expect(db.expireDue(3_000)).toEqual([]);
     expect(db.getFaucet(due.id)?.status).toBe("expired");
     expect(db.getFaucet(future.id)?.status).toBe("active");
   });
@@ -98,7 +101,10 @@ describe("FaucetDatabase", () => {
       expect.objectContaining({ ok: false, reason: "processing" }),
     );
     db.failClaim(faucet.id, 1n, "failed", 2_001);
-    expect(db.cancelFaucet(faucet.id, 10n)).toMatchObject({ ok: true });
+    expect(db.cancelFaucet(faucet.id, 10n)).toEqual({
+      ok: true,
+      faucet: { ...faucet, status: "cancelled" },
+    });
     expect(db.getFaucet(faucet.id)?.status).toBe("cancelled");
   });
 
@@ -256,6 +262,44 @@ describe("FaucetDatabase", () => {
     expect(db.getClaim(faucet.id, 1n)?.status).toBe("processing");
     expect(db.releaseStaleProcessing(2_000, 3_001)).toBe(1);
     expect(db.getClaim(faucet.id, 1n)?.status).toBe("failed");
+  });
+
+  test("a retry stores the new display name, and keeps the old one when it gets none", () => {
+    const faucet = createFaucet();
+    db.reserveClaim(faucet.id, 1n, 2_000, "@first");
+    db.failClaim(faucet.id, 1n, "failed", 2_001);
+
+    expect(db.reserveClaim(faucet.id, 1n, 2_002, "@second")).toMatchObject({ ok: true });
+    expect(db.getClaim(faucet.id, 1n)?.claimant_display_name).toBe("@second");
+
+    db.failClaim(faucet.id, 1n, "failed", 2_003);
+    expect(db.reserveClaim(faucet.id, 1n, 2_004)).toMatchObject({ ok: true });
+    expect(db.getClaim(faucet.id, 1n)?.claimant_display_name).toBe("@second");
+  });
+
+  test("a faucet completes only when each slot is paid, and only while it is active", () => {
+    const faucet = createFaucet();
+    db.reserveClaim(faucet.id, 1n, 2_000);
+    db.reserveClaim(faucet.id, 2n, 2_000);
+
+    db.completeClaim(faucet.id, 1n, "sig-1", 2_001);
+    expect(db.getFaucet(faucet.id)?.status).toBe("active");
+
+    db.markFaucetEmpty(faucet.id);
+    db.completeClaim(faucet.id, 2n, "sig-2", 2_002);
+    expect(db.getClaim(faucet.id, 2n)?.status).toBe("paid");
+    expect(db.getFaucet(faucet.id)?.status).toBe("empty");
+
+    expect(() => db.completeClaim(9_999, 1n, "sig-3", 2_003)).not.toThrow();
+  });
+
+  test("a paid claim of another faucet does not lower the reserved amount", () => {
+    const first = createFaucet();
+    createFaucet({ maxClaims: 3 });
+    db.reserveClaim(first.id, 1n, 2_000);
+    db.completeClaim(first.id, 1n, "sig", 2_001);
+
+    expect(db.getReservedAmount(10n, "mint", false, 2_002)).toBe(100 + 300);
   });
 
   test("migrateChatId moves faucets to the upgraded supergroup id", () => {

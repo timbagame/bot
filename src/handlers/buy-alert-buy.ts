@@ -8,9 +8,8 @@ export const BUY_ALERT_SWAP_FAILED = "Couldn't open Swap. Try Wallet → Swap.";
 export const BUY_ALERT_SWAP_TOAST = "Swap opened in your private chat.";
 
 export function buyAlertNeedDmText(botUsername?: string): string {
-  const botMention = botUsername ? `@${botUsername}` : "the bot";
   const startInstruction = botUsername
-    ? `Tap ${botMention} and press Start, then tap Buy again.`
+    ? `Tap @${botUsername} and press Start, then tap Buy again.`
     : "Open a private chat with the bot, tap Start, then tap Buy again.";
 
   return [

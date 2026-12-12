@@ -139,12 +139,7 @@ export function createFinanceHandlers(dependencies: FinanceHandlerDependencies) 
   const isAuthorized = (ctx: Context): boolean =>
     ctx.chat?.type === "private" && ctx.from?.id !== undefined && adminIds.has(String(ctx.from.id));
 
-  const render = async (
-    ctx: Context,
-    period: FinancePeriod,
-    edit: boolean,
-    loadingMessage?: FinanceLoadingMessage,
-  ): Promise<void> => {
+  const buildReportText = async (period: FinancePeriod): Promise<string> => {
     const now = dependencies.now?.() ?? Date.now();
     const window = resolveFinanceWindow(period, now);
     const [snapshot, contractCapital] = await Promise.all([
@@ -171,25 +166,33 @@ export function createFinanceHandlers(dependencies: FinanceHandlerDependencies) 
       resolveTokenMetadata: dependencies.resolveTokenMetadata,
       resolveTokenPriceUsd: dependencies.resolveTokenPriceUsd,
     });
-    const text = formatFinanceReport(report);
-    const options = { parse_mode: "HTML" as const, reply_markup: keyboard() };
+    return formatFinanceReport(report);
+  };
 
-    if (edit && ctx.callbackQuery) {
-      try {
-        await ctx.editMessageText(text, options);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (!/message is not modified/i.test(message)) throw error;
-      }
-      return;
-    }
-    if (loadingMessage) {
-      await ctx.api.editMessageText(
-        loadingMessage.chat.id,
-        loadingMessage.message_id,
-        text,
-        options,
-      );
+  const reportOptions = () => ({ parse_mode: "HTML" as const, reply_markup: keyboard() });
+
+  /** The /finance command: the 30-day report replaces the loading message. */
+  const showInLoadingMessage = async (
+    ctx: Context,
+    loadingMessage: FinanceLoadingMessage,
+  ): Promise<void> => {
+    const text = await buildReportText("30d");
+    await ctx.api.editMessageText(
+      loadingMessage.chat.id,
+      loadingMessage.message_id,
+      text,
+      reportOptions(),
+    );
+  };
+
+  /** A period button: the report replaces the card that has the button. */
+  const showInCard = async (ctx: Context, period: FinancePeriod): Promise<void> => {
+    const text = await buildReportText(period);
+    try {
+      await ctx.editMessageText(text, reportOptions());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/message is not modified/i.test(message)) throw error;
     }
   };
 
@@ -216,11 +219,7 @@ export function createFinanceHandlers(dependencies: FinanceHandlerDependencies) 
       })
       .finally(() => activeReports.delete(key));
 
-    if (dependencies.trackBackgroundTask) {
-      dependencies.trackBackgroundTask(guardedTask);
-    } else {
-      void guardedTask;
-    }
+    dependencies.trackBackgroundTask?.(guardedTask);
   };
 
   const handleCommand = async (ctx: Context): Promise<void> => {
@@ -235,7 +234,7 @@ export function createFinanceHandlers(dependencies: FinanceHandlerDependencies) 
     const loadingMessage = await ctx.reply(
       "⏳ Building the finance report. You can continue using the bot.",
     );
-    runInBackground(ctx, key, render(ctx, "30d", false, loadingMessage), loadingMessage);
+    runInBackground(ctx, key, showInLoadingMessage(ctx, loadingMessage), loadingMessage);
   };
 
   const handleCallback = async (ctx: Context, period: FinancePeriod): Promise<void> => {
@@ -251,7 +250,7 @@ export function createFinanceHandlers(dependencies: FinanceHandlerDependencies) 
     }
 
     await ctx.answerCallbackQuery("Refreshing finance report…");
-    runInBackground(ctx, key, render(ctx, period, true));
+    runInBackground(ctx, key, showInCard(ctx, period));
   };
 
   return {

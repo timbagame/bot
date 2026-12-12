@@ -1,6 +1,19 @@
 import type { ChatBuyAlertConfig, ChatGameSettings, ChatTokenConfig } from "../types";
 import { BaseDatabase, initializeDatabaseSingleton } from "./base-database";
 
+/** A `chat_buy_alerts` row as SQLite returns it: `enabled` is the integer 0 or 1. */
+interface ChatBuyAlertRow {
+  chat_id: number;
+  enabled: number;
+  token_mint: string | null;
+  token_ticker: string | null;
+  min_sol_lamports: number | null;
+  media_file_id: string | null;
+  media_type: string | null;
+  set_by_telegram_id: string | null;
+  updated_at: number;
+}
+
 /**
  * Database service for storing chat-related settings
  */
@@ -127,7 +140,7 @@ export class ChatDatabase extends BaseDatabase {
   public getAllChatTokenConfigs(): ChatTokenConfig[] {
     return this.all<ChatTokenConfig>(
       "SELECT * FROM chat_token_configs ORDER BY set_at DESC",
-      [],
+      undefined,
       "getting all chat token configs",
     );
   }
@@ -290,7 +303,7 @@ export class ChatDatabase extends BaseDatabase {
       `SELECT chat_id FROM chat_game_settings
        WHERE global_public_game_feed = 1
        ORDER BY chat_id ASC`,
-      [],
+      undefined,
       "getting global public game feed chats",
     );
     return rows.map(({ chat_id }) => chat_id);
@@ -305,7 +318,6 @@ export class ChatDatabase extends BaseDatabase {
   }
 
   public migrateChatId(oldChatId: number, newChatId: number): void {
-    if (oldChatId === newChatId) return;
     const migrate = this.db.transaction(() => {
       for (const table of [
         "chat_token_configs",
@@ -354,24 +366,14 @@ export class ChatDatabase extends BaseDatabase {
   // BUY ALERT SETTINGS
   // ================================
 
-  private mapBuyAlertRow(row: {
-    chat_id: number;
-    enabled: number | boolean | null;
-    token_mint: string | null;
-    token_ticker: string | null;
-    min_sol_lamports: number | null;
-    media_file_id?: string | null;
-    media_type?: string | null;
-    set_by_telegram_id: string | null;
-    updated_at: number;
-  }): ChatBuyAlertConfig {
+  private mapBuyAlertRow(row: ChatBuyAlertRow): ChatBuyAlertConfig {
     const mediaType =
       row.media_type === "photo" || row.media_type === "video" || row.media_type === "animation"
         ? row.media_type
         : null;
     return {
       chat_id: row.chat_id,
-      enabled: row.enabled === 1 || row.enabled === true,
+      enabled: row.enabled === 1,
       token_mint: row.token_mint ?? null,
       token_ticker: row.token_ticker ?? null,
       min_sol_lamports: row.min_sol_lamports ?? null,
@@ -444,30 +446,18 @@ export class ChatDatabase extends BaseDatabase {
   }
 
   public getChatBuyAlerts(chatId: number): ChatBuyAlertConfig | null {
-    const row = this.get<{
-      chat_id: number;
-      enabled: number | boolean | null;
-      token_mint: string | null;
-      token_ticker: string | null;
-      min_sol_lamports: number | null;
-      set_by_telegram_id: string | null;
-      updated_at: number;
-    }>("SELECT * FROM chat_buy_alerts WHERE chat_id = ?", [chatId], "getting chat buy alerts");
+    const row = this.get<ChatBuyAlertRow>(
+      "SELECT * FROM chat_buy_alerts WHERE chat_id = ?",
+      [chatId],
+      "getting chat buy alerts",
+    );
     return row ? this.mapBuyAlertRow(row) : null;
   }
 
   public getEnabledChatBuyAlerts(): ChatBuyAlertConfig[] {
-    const rows = this.all<{
-      chat_id: number;
-      enabled: number | boolean | null;
-      token_mint: string | null;
-      token_ticker: string | null;
-      min_sol_lamports: number | null;
-      set_by_telegram_id: string | null;
-      updated_at: number;
-    }>(
+    const rows = this.all<ChatBuyAlertRow>(
       "SELECT * FROM chat_buy_alerts WHERE enabled = 1 ORDER BY chat_id ASC",
-      [],
+      undefined,
       "getting enabled chat buy alerts",
     );
     return rows.map((row) => this.mapBuyAlertRow(row));
@@ -476,7 +466,7 @@ export class ChatDatabase extends BaseDatabase {
   public getChatCount(): number {
     return this.getCount(
       "SELECT COUNT(DISTINCT chat_id) as count FROM chat_token_configs",
-      [],
+      undefined,
       "getting chat count",
     );
   }
