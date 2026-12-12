@@ -180,6 +180,28 @@ describe("the tokens the wallet reads look for", () => {
     expect(reads.pages).toEqual([[1n, KNOWN, 2, 8]]);
   });
 
+  test("give the wrapped SOL balance of a full read", async () => {
+    const { wallet } = makeWallet({
+      getAllWalletTokenBalances: async () => [
+        balance("MintB", "B", 5),
+        balance(WSOL_MINT, "WSOL", 9),
+      ],
+    });
+    const { module } = makeModule(wallet);
+
+    expect((await module.getCachedWalletData(1n)).wsolBalance).toBe(9);
+    expect((await module.getCachedWalletData(2n)).solBalance).toBe(1_000);
+  });
+
+  test("a full read without wrapped SOL has a wrapped SOL balance of zero", async () => {
+    const { wallet } = makeWallet({
+      getAllWalletTokenBalances: async () => [balance("MintB", "B", 5)],
+    });
+    const { module } = makeModule(wallet);
+
+    expect((await module.getCachedWalletData(1n)).wsolBalance).toBe(0);
+  });
+
   test("are none before the token manager exists", async () => {
     const { wallet, reads } = makeWallet();
     const { module } = makeModule(wallet, { getTokenManager: () => undefined });
@@ -573,6 +595,22 @@ describe("a wallet action menu button", () => {
       ["reply", expect.stringContaining("Send")],
       ["answer", "📤 Send"],
     ]);
+  });
+
+  test("shows nothing when the button resolves to no menu", async () => {
+    const { wallet } = makeWallet();
+    const { module, registered } = makeModule(wallet);
+    module.registerWalletActionMenuHandler({
+      callback: "wallet_send",
+      errorAck: "❌ Error",
+      resolve: async () => null,
+    });
+    const [, handler] = findItem(registered, ([trigger]) => trigger === "wallet_send");
+    const { ctx, calls } = ctxWithCalls();
+
+    await handler(ctx, async () => {});
+
+    expect(calls).toEqual([]);
   });
 
   test("leaves the button answer to the caller when it gives no text", async () => {

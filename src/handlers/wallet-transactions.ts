@@ -120,12 +120,14 @@ type WrapConfirmationResult = {
 
 const NATIVE_SOL_SELECTOR = "native-sol";
 
+const NATIVE_SOL_ASSET = { isNativeSol: true, identifier: NATIVE_SOL_SELECTOR, token: undefined };
+
 const resolveSendAsset = (
   tokenBalances: WalletMenuBalances["tokenBalances"],
   identifier: string,
   allowLegacyTicker = false,
 ) => {
-  if (identifier === NATIVE_SOL_SELECTOR) return { isNativeSol: true, identifier };
+  if (identifier === NATIVE_SOL_SELECTOR) return NATIVE_SOL_ASSET;
   if (identifier === "SOL") {
     // Old native-SOL buttons did not distinguish a token whose symbol is SOL.
     if (tokenBalances.some((token) => token.ticker === identifier)) {
@@ -134,12 +136,11 @@ const resolveSendAsset = (
     return { isNativeSol: true, identifier: NATIVE_SOL_SELECTOR };
   }
 
-  const exact = tokenBalances.find((token) => token.mint === identifier && token.mint.length > 0);
+  const exact = tokenBalances.find((token) => token.mint === identifier);
   const matching =
     !exact && allowLegacyTicker ? tokenBalances.filter((token) => token.ticker === identifier) : [];
   if (matching.length > 1) throw new Error("Ambiguous token ticker. Select the asset again.");
   const token = exact ?? matching[0];
-  if (token && !token.mint) throw new Error(`Token mint not found for ${identifier}`);
   return { isNativeSol: false, identifier: token?.mint ?? identifier, token };
 };
 
@@ -194,18 +195,18 @@ export type WalletTransactionsModule = {
 };
 
 const toRawAmount = (value: string, decimals: number): number =>
-  parseDecimalAmount(value, decimals, { returnType: "number" });
+  parseDecimalAmount(value, decimals);
 
 const tryGetUserWalletAddress = async (
   wallet: WalletManager,
   telegramId: bigint,
-): Promise<string | undefined> => {
-  try {
-    return (await wallet.getKeyPair(telegramId)).publicKey.toBase58();
-  } catch {
-    return undefined;
-  }
-};
+): Promise<string | undefined> =>
+  Promise.resolve()
+    .then(() => wallet.getKeyPair(telegramId))
+    .then(
+      (keypair) => keypair.publicKey.toBase58(),
+      () => undefined,
+    );
 
 const buildSolscanSuccessMessage = ({
   title,
@@ -219,9 +220,7 @@ const buildSolscanSuccessMessage = ({
   linkText?: string;
 }): { text: string; disablePreview: boolean } => {
   const lines: string[] = [title];
-  const normalizedBody = bodyLines.filter(
-    (line) => typeof line === "string" && line.trim().length > 0,
-  );
+  const normalizedBody = bodyLines.filter((line) => line.trim().length > 0);
 
   if (normalizedBody.length > 0) {
     lines.push("", ...normalizedBody);
@@ -234,8 +233,6 @@ const buildSolscanSuccessMessage = ({
       DEFAULT_MAINNET_ENDPOINT,
     ),
     linkText,
-    format: "html",
-    fallbackToSignature: false,
   });
 
   let finalMessage = message;
@@ -267,7 +264,7 @@ const assertSessionOwnership = (
   }
 
   if (
-    typeof session?.initiatorId === "string" &&
+    typeof session.initiatorId === "string" &&
     session.initiatorId.length > 0 &&
     session.initiatorId !== userId
   ) {
@@ -505,7 +502,7 @@ export const createWalletTransactionsModule = (
   ): Promise<void> => {
     const initiatorId = assertSessionOwnership(ctx, userState);
     const token = userState.token;
-    const telegramId = requireTelegramId(ctx, "send custom amount");
+    const telegramId = requireTelegramId(ctx);
     const { solBalance, tokenBalances } = await getCachedWalletData(telegramId);
 
     const asset = resolveSendAsset(tokenBalances, token);
@@ -566,21 +563,18 @@ export const createWalletTransactionsModule = (
     const invalidAddress = new PromptInputError(
       "❌ Invalid wallet address format\n\nReply to the prompt with a Solana wallet address.",
     );
-    if (address.length < 30 || address.length > 50) {
-      throw invalidAddress;
-    }
-
     try {
-      // Ensure address is a valid base58 public key before persisting state
+      // Only a base58 text of 32 bytes is an address. This also refuses each text of a wrong length.
       new PublicKey(address);
     } catch {
       throw invalidAddress;
     }
 
-    const telegramId = requireTelegramId(ctx, "send confirmation");
-    const tokenBalances =
-      selector === NATIVE_SOL_SELECTOR ? [] : (await getCachedWalletData(telegramId)).tokenBalances;
-    const asset = resolveSendAsset(tokenBalances, selector);
+    const telegramId = requireTelegramId(ctx);
+    const asset =
+      selector === NATIVE_SOL_SELECTOR
+        ? NATIVE_SOL_ASSET
+        : resolveSendAsset((await getCachedWalletData(telegramId)).tokenBalances, selector);
     const selectedToken = asset.token;
     let transferWarnings: string[] = [];
     let rawAmount: number | undefined;
@@ -656,8 +650,7 @@ export const createWalletTransactionsModule = (
         : typeof ctx.chat?.id === "number"
           ? ctx.chat.id
           : undefined;
-    const targetMessageId =
-      typeof userState.messageId === "number" ? userState.messageId : undefined;
+    const targetMessageId: number | undefined = userState.messageId;
 
     const shown = await upsertWalletMenuMessage({
       ctx,
@@ -666,7 +659,7 @@ export const createWalletTransactionsModule = (
       parseMode: "HTML",
       targetChatId,
       targetMessageId,
-      replyToMessageId: ctx.message?.message_id ?? undefined,
+      replyToMessageId: ctx.message?.message_id,
       logLabel: "handleAddressInput",
     });
     if (
@@ -685,17 +678,16 @@ export const createWalletTransactionsModule = (
   ): Promise<void> => {
     const initiatorId = assertSessionOwnership(ctx, userState);
     const approval = beginWalletConversion(ctx, "wrap");
-    const trimmedAmount = amount.trim();
     let lamportsToWrap: number;
     try {
       // Throws unless the amount is a positive safe integer of lamports.
-      lamportsToWrap = toRawAmount(trimmedAmount, 9);
+      lamportsToWrap = toRawAmount(amount, 9);
     } catch (error) {
       if (!(error instanceof AmountInputError)) throw error;
       throw refuseAmountReply(error, "Reply to the prompt with a SOL amount such as 0.5 or 1.25.");
     }
 
-    const telegramId = requireTelegramId(ctx, "wrap custom amount input");
+    const telegramId = requireTelegramId(ctx);
     let nativeSolBalance = 0;
     let wsolBalance = 0;
 
@@ -785,11 +777,13 @@ export const createWalletTransactionsModule = (
     const recipient = new PublicKey(transaction.address);
     const telegramId = BigInt(transaction.userId);
     if (!transaction.token) throw new Error("Token not specified in transaction");
-    const tokenBalances =
+    const asset =
       transaction.token === NATIVE_SOL_SELECTOR
-        ? []
-        : (await getCachedWalletData(telegramId)).tokenBalances;
-    const asset = resolveSendAsset(tokenBalances, transaction.token);
+        ? NATIVE_SOL_ASSET
+        : resolveSendAsset(
+            (await getCachedWalletData(telegramId)).tokenBalances,
+            transaction.token,
+          );
 
     if (asset.isNativeSol) {
       if (transaction.amount === "max") {
@@ -874,13 +868,12 @@ export const createWalletTransactionsModule = (
       errorAck: "❌ Error loading wrap menu",
       resolve: async (ctx) => {
         cancelWalletConversion(ctx);
+        let wsolLamports = 0;
         return {
           menuOptions: {
             title: `🔧 <b>Wrap SOL</b>`,
-            bodyLines: ({ solBalance, tokenBalances }) => {
+            bodyLines: ({ solBalance }) => {
               const formattedSolBalance = wallet.formatSolBalance(solBalance);
-              const wsolLamports =
-                tokenBalances.find((token) => token.mint === WSOL_MINT)?.balance ?? 0;
               const formattedWsolBalance = wallet.formatSolBalance(wsolLamports);
               return [
                 `<b>Native SOL:</b> ${escapeHtml(formattedSolBalance)}`,
@@ -910,19 +903,9 @@ export const createWalletTransactionsModule = (
                 wallet.getBalance(telegramId),
                 wallet.getTokenBalance(telegramId, WSOL_MINT),
               ]);
-
-              return {
-                solBalance,
-                tokenBalances: [
-                  {
-                    mint: WSOL_MINT,
-                    ticker: "WSOL",
-                    balance: wsolBalance,
-                    decimals: 9,
-                    rawBalance: wsolBalance.toString(),
-                  },
-                ],
-              };
+              wsolLamports = wsolBalance;
+              // Stryker disable next-line ArrayDeclaration: the wrap buttons read only the SOL balance.
+              return { solBalance, tokenBalances: [] };
             },
           },
           successAck: "🔧 Select wrap amount",
@@ -952,18 +935,16 @@ export const createWalletTransactionsModule = (
         return {
           menuOptions: {
             title: `🧼 <b>Unwrap WSOL</b>`,
-            bodyLines: ({ solBalance, tokenBalances }) => {
-              const wsolLamports =
-                tokenBalances.find((token) => token.mint === WSOL_MINT)?.balance ?? 0;
+            bodyLines: () => {
               const formattedSolBalance = wallet.formatSolBalance(solBalance);
-              const formattedWsolBalance = wallet.formatSolBalance(wsolLamports);
+              const formattedWsolBalance = wallet.formatSolBalance(wsolBalance);
 
               const lines = [
                 `<b>Native SOL:</b> ${escapeHtml(formattedSolBalance)}`,
                 `<b>WSOL:</b> ${escapeHtml(formattedWsolBalance)}`,
               ];
 
-              if (wsolLamports > 0) {
+              if (hasBalance) {
                 lines.push(
                   "",
                   "Unwrap closes the WSOL account and returns all its SOL, including the rent reserve.",
@@ -980,18 +961,8 @@ export const createWalletTransactionsModule = (
               keyboard: createConfirmUnwrapKeyboard(hasBalance ? approval.callback : undefined),
             },
             backButton: { label: "← Back to Settings", callback: "wallet_settings" },
-            getBalances: async () => ({
-              solBalance,
-              tokenBalances: [
-                {
-                  mint: WSOL_MINT,
-                  ticker: "WSOL",
-                  balance: wsolBalance,
-                  decimals: 9,
-                  rawBalance: wsolBalance.toString(),
-                },
-              ],
-            }),
+            // Stryker disable next-line ArrayDeclaration: the unwrap button reads no token balance.
+            getBalances: () => ({ solBalance, tokenBalances: [] }),
           },
           successAck: hasBalance ? "🧼 Ready to unwrap WSOL" : "ℹ️ No WSOL balance found",
           onShown: hasBalance ? (shown) => approval.shown(shown, wsolBalance) : undefined,
@@ -1003,7 +974,7 @@ export const createWalletTransactionsModule = (
       "callback_query",
       wrapCallbackHandler(
         async (ctx, next) => {
-          const callbackData = ctx.callbackQuery?.data;
+          const callbackData = ctx.callbackQuery.data;
           if (callbackData !== "wrap_custom") {
             return await next();
           }
@@ -1144,7 +1115,8 @@ export const createWalletTransactionsModule = (
           },
         });
 
-        if (result.status === "success" && result.deliveryFailed) {
+        // Only a confirmed conversion whose result card was not delivered has this mark.
+        if ("deliveryFailed" in result) {
           await notifyConfirmedWalletTransaction(ctx, result.signature);
         } else {
           await safeAnswerCallbackQuery(
@@ -1194,7 +1166,7 @@ export const createWalletTransactionsModule = (
             });
           },
           onSuccess: async ({ signature, formattedAmount: amountDisplay }) => {
-            const amountLabel = escapeHtml(amountDisplay ?? "0");
+            const amountLabel = escapeHtml(amountDisplay);
             const { text, disablePreview } = buildSolscanSuccessMessage({
               title: "✅ <b>Wrap Completed</b>",
               bodyLines: [`Wrapped ${amountLabel} SOL to WSOL`],
@@ -1221,7 +1193,8 @@ export const createWalletTransactionsModule = (
           },
         });
 
-        if (result.status === "success" && result.deliveryFailed) {
+        // Only a confirmed conversion whose result card was not delivered has this mark.
+        if ("deliveryFailed" in result) {
           await notifyConfirmedWalletTransaction(ctx, result.signature);
         } else {
           await safeAnswerCallbackQuery(
@@ -1270,9 +1243,10 @@ export const createWalletTransactionsModule = (
 
     registerCallbackPrefixHandler("send_amount_", async (ctx, { payload }) => {
       try {
-        const segments = payload.split("_");
-        const token = segments.shift() ?? "";
-        const amountChoice = segments.join("_");
+        // The token is the text before the first underscore; the amount is the rest.
+        const separator = payload.indexOf("_");
+        const token = payload.slice(0, Math.max(separator, 0));
+        const amountChoice = payload.slice(separator + 1);
         if (!token || !amountChoice) {
           throw new Error("Invalid amount selection");
         }
@@ -1280,8 +1254,7 @@ export const createWalletTransactionsModule = (
         const userId = getTelegramIdString(ctx);
         if (!userId) return;
 
-        const telegramId = await resolveTelegramIdOrRespond(ctx, "send amount selection");
-        if (telegramId == null) return;
+        const telegramId = BigInt(userId);
         const { solBalance, tokenBalances } = await getCachedWalletData(telegramId);
         const asset = resolveSendAsset(tokenBalances, token, true);
         const selectedToken = asset.token;

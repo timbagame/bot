@@ -106,7 +106,10 @@ describe("wallet menu cache guards", () => {
     const old = module.getCachedWalletData(1n);
     try {
       wallet.clearCachedWalletData(1n);
-      const fresh = await module.getCachedWalletData(1n);
+      const freshRead = module.getCachedWalletData(1n);
+      // A read that joined the old one would wait for it: fail here instead of waiting.
+      expect(getBalance).toHaveBeenCalledTimes(2);
+      const fresh = await freshRead;
       expect(fresh.nativeSolBalance).toBe(222);
       oldResult.resolve(111);
       expect((await old).nativeSolBalance).toBe(111);

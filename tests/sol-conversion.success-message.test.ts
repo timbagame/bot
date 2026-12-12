@@ -16,6 +16,15 @@ describe("renderSolConversionSuccess", () => {
     expect(disablePreview).toBe(true);
   });
 
+  test("a wrap without an amount text shows zero", () => {
+    const { text } = __test_renderSolConversionSuccess({
+      kind: "wrap",
+      formattedAmount: undefined,
+      signature: "",
+    });
+    expect(text).toBe("✅ <b>Wrap Completed</b>\n\nWrapped 0 SOL to WSOL");
+  });
+
   test("does not invent a final amount for a successful conversion", () => {
     const { text } = __test_renderSolConversionSuccess({
       kind: "unwrap",

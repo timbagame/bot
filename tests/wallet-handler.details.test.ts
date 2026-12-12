@@ -243,6 +243,47 @@ describe("the wallet screen", () => {
   });
 });
 
+describe("the wallet video", () => {
+  const videoCtx = (overrides: Record<string, unknown>) => {
+    const media: string[] = [];
+    const made = makeCtx({
+      editMessageMedia: async () => {
+        media.push("edit");
+        return true;
+      },
+      replyWithVideo: async () => {
+        media.push("send");
+        return { message_id: 700, chat: { id: 1 }, video: { file_id: "wallet-video" } };
+      },
+      ...overrides,
+    });
+    return { ...made, media };
+  };
+  const videoDeps = () => makeDeps({ WINNER_VIDEO_ID: "wallet-video" }).deps;
+
+  test("is sent as a new message for a button without a message", async () => {
+    const { ctx, media } = videoCtx({ callbackQuery: { id: "cb", data: "main_wallet" } });
+
+    await showWalletUI(ctx, videoDeps());
+
+    expect(media).toEqual(["send"]);
+  });
+
+  test("is sent as a new message when the bot does not know its own ID", async () => {
+    const { ctx, media } = videoCtx({
+      me: undefined,
+      callbackQuery: {
+        id: "cb",
+        message: { message_id: 11, chat: { id: 1 }, from: { id: 42, is_bot: false } },
+      },
+    });
+
+    await showWalletUI(ctx, videoDeps());
+
+    expect(media).toEqual(["send"]);
+  });
+});
+
 describe("the notice that the bot cannot write to the user", () => {
   const NOTICE_OPTIONS = { parse_mode: "HTML", link_preview_options: { is_disabled: true } };
 
@@ -283,6 +324,27 @@ describe("the notice that the bot cannot write to the user", () => {
         },
       ],
     ]);
+  });
+});
+
+describe("a cached wallet page that the bot cannot send", () => {
+  test("gets one notice in the group and no error card", async () => {
+    const pageData = { solBalance: 1e9, tokenBalances: [], page: 0, pageCount: 1 };
+    const { ctx, calls } = makeCtx({
+      __originChatId: -7,
+      reply: async () => {
+        throw forbidden();
+      },
+    });
+    const { deps } = makeDeps({
+      getWalletPageData: async () => pageData,
+      peekWalletPageData: () => ({ data: pageData, fetchedAt: NOW - 60_000 }),
+    });
+
+    await showWalletUI(ctx, deps);
+
+    expect(calls.map(([kind, chatId]) => [kind, chatId])).toEqual([["send", -7]]);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -357,6 +419,28 @@ describe("the wallet buttons", () => {
     expect(calls.map(([kind, text]) => [kind, text])).toEqual([
       ["answer", "❌ Error loading settings"],
     ]);
+  });
+});
+
+describe("/balance in a group", () => {
+  test("drops the cached balances of the sender before it shows the wallet in private", async () => {
+    const steps: string[] = [];
+    const { ctx } = makeCtx({ chat: { id: -50, type: "supergroup" } });
+
+    await onBalance(ctx, {
+      isPrivateChat: () => false,
+      clearWalletCache: (telegramId) => {
+        steps.push(`clear ${telegramId}`);
+      },
+      showWalletUI: async () => {
+        steps.push("show");
+      },
+      handleCommandError: async () => {
+        steps.push("error");
+      },
+    });
+
+    expect(steps).toEqual(["clear 1", "show"]);
   });
 });
 
