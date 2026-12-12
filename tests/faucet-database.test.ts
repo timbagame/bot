@@ -302,6 +302,16 @@ describe("FaucetDatabase", () => {
     expect(db.getReservedAmount(10n, "mint", false, 2_002)).toBe(100 + 300);
   });
 
+  test("stores the message of the faucet card for that faucet only", () => {
+    const first = createFaucet();
+    const second = createFaucet();
+
+    db.setMessageId(first.id, 555);
+
+    expect(db.getFaucet(first.id)?.message_id).toBe(555);
+    expect(db.getFaucet(second.id)?.message_id).toBeNull();
+  });
+
   test("migrateChatId moves faucets to the upgraded supergroup id", () => {
     const moved = createFaucet({ chatId: -100 });
     const other = createFaucet({ chatId: -200 });

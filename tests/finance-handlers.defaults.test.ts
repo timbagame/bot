@@ -50,10 +50,14 @@ const runCommand = async (overrides: Partial<Dependencies> = {}) => {
     ...overrides,
   });
   const edits: unknown[][] = [];
+  const replies: unknown[][] = [];
   const ctx = fake<Context>({
     chat: { id: Number(ADMIN), type: "private" },
     from: { id: Number(ADMIN) },
-    reply: async () => ({ chat: { id: Number(ADMIN) }, message_id: 7 }),
+    reply: async (...args: unknown[]) => {
+      replies.push(args);
+      return { chat: { id: Number(ADMIN) }, message_id: 7 };
+    },
     api: {
       editMessageText: async (...args: unknown[]) => {
         edits.push(args);
@@ -62,7 +66,7 @@ const runCommand = async (overrides: Partial<Dependencies> = {}) => {
   });
   await handlers.handleCommand(ctx);
   await Promise.all(tasks);
-  return { text: String(edits[0]?.[2]), edits, windows, tasks };
+  return { text: String(edits[0]?.[2]), edits, replies, windows, tasks };
 };
 
 let warnSpy: ReturnType<typeof spyOn>;
@@ -81,6 +85,13 @@ describe("/finance with the default settings", () => {
 
     expect(text).toContain("DigitalOcean VPS: $7.00");
     expect(text).toContain("timba.cc domain: $0.67");
+  });
+
+  test("says first that the report is being built, then puts the report in that message", async () => {
+    const { replies, edits } = await runCommand({ now: () => NOW });
+
+    expect(replies).toEqual([["⏳ Building the finance report. You can continue using the bot."]]);
+    expect(edits.map(([chatId, messageId]) => [chatId, messageId])).toEqual([[Number(ADMIN), 7]]);
   });
 
   test("shows the fallback contract deposit as an estimate, without a warning", async () => {

@@ -156,6 +156,16 @@ describe("the pending creations line", () => {
     expect(pendingLine([])).toBe("Pending game creations: 0");
   });
 
+  test("lists the states in alphabetical order", () => {
+    expect(
+      pendingLine([
+        { state: "unknown", paused: false },
+        { state: "prepared", paused: false },
+        { state: "sent", paused: false },
+      ]),
+    ).toBe("Pending game creations: 3 (1 prepared, 1 sent, 1 unknown)");
+  });
+
   test("names no paused count when nothing is paused", () => {
     expect(pendingLine([{ state: "sent", paused: false }])).toBe(
       "Pending game creations: 1 (1 sent)",
@@ -172,6 +182,25 @@ describe("the status snapshot", () => {
 
   afterEach(() => {
     warnSpy.mockRestore();
+  });
+
+  test("probes each endpoint over the network when no probe is given", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => Response.json({ result: 77 }), {
+        preconnect: globalThis.fetch.preconnect,
+      }),
+    );
+    try {
+      const result = await collectAdminStatus(
+        deps({ getRpcEndpoints: () => ["https://rpc.example/key"] }),
+      );
+
+      expect(result.rpc).toEqual([
+        expect.objectContaining({ endpoint: "https://rpc.example/key", ok: true, slot: 77 }),
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   test("warns and shows no pending creations when their read fails", async () => {

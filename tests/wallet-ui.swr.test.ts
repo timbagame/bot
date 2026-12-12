@@ -41,6 +41,13 @@ type Setup = {
   editText?: (...args: any[]) => Promise<unknown>;
   editCaption?: (...args: any[]) => Promise<unknown>;
   isCurrent?: () => boolean;
+  /** Extra members of the context, such as an edit adapter target. */
+  ctxExtra?: Record<string, unknown>;
+  /** What the context edit of the pressed message does. The default is a success. */
+  contextEdit?: () => Promise<unknown>;
+  /** What Telegram returns for a new reply. The default is message 500 in chat 99. */
+  replyResult?: Record<string, unknown>;
+  videoId?: string;
 };
 
 const run = async (setup: Setup) => {
@@ -65,7 +72,7 @@ const run = async (setup: Setup) => {
       : undefined,
     editMessageText: async (...args: any[]) => {
       calls.push(["ctxEditText", ...args]);
-      return true;
+      return setup.contextEdit ? setup.contextEdit() : true;
     },
     ...(setup.contextCanEditCaption
       ? {
@@ -77,7 +84,7 @@ const run = async (setup: Setup) => {
       : {}),
     reply: async (...args: any[]) => {
       calls.push(["reply", ...args]);
-      return { message_id: 500, chat: { id: 99 } };
+      return setup.replyResult ?? { message_id: 500, chat: { id: 99 } };
     },
     api: {
       editMessageText: async (...args: any[]) => {
@@ -89,6 +96,7 @@ const run = async (setup: Setup) => {
         return setup.editCaption ? setup.editCaption(...args) : true;
       },
     },
+    ...setup.ctxExtra,
   };
   const captured: string[] = [];
   await showWalletUI(ctx, {
@@ -113,7 +121,7 @@ const run = async (setup: Setup) => {
       return caption;
     },
     createWalletKeyboard: () => new InlineKeyboard().text("🔄 Refresh", "wallet_refresh"),
-    WINNER_VIDEO_ID: null,
+    WINNER_VIDEO_ID: setup.videoId ?? null,
     now: () => NOW,
   });
   await ctx.__walletBackgroundRefresh;
@@ -393,6 +401,132 @@ describe("showWalletUI stale-while-revalidate", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  const STALE = { data: page(1e9), fetchedAt: NOW - 12_000 };
+  const NOT_EDITABLE = tgError("Bad Request: message can't be edited");
+  /** The background edits as [method, chat, message]. */
+  const backgroundEdits = (calls: any[]) =>
+    calls
+      .filter(([kind]) => kind.startsWith("apiEdit"))
+      .map(([kind, chatId, messageId]) => [kind, chatId, messageId]);
+
+  test("a text reply below a photo that cannot be edited is refreshed as text", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { calls } = await run({
+        cached: STALE,
+        callbackMessage: { photo: [{ file_id: "photo" }] },
+        contextEdit: async () => {
+          throw NOT_EDITABLE;
+        },
+      });
+
+      expect(backgroundEdits(calls)).toEqual([["apiEditText", 99, 500]]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test.each([
+    ["below a photo with a button", { photo: [{ file_id: "photo" }] }],
+    ["after a command", null],
+  ] as const)(
+    "a text wallet edited in another message %s is refreshed as text",
+    async (_, message) => {
+      const { calls } = await run({
+        cached: STALE,
+        callbackMessage: message,
+        ctxExtra: { __editAdapterTarget: { messageId: 900, chatId: 99 } },
+      });
+
+      expect(backgroundEdits(calls)).toEqual([["apiEditText", 99, 900]]);
+    },
+  );
+
+  test("a wallet in a message of an unknown chat is not refreshed", async () => {
+    const { calls, fetches } = await run({
+      cached: STALE,
+      callbackMessage: null,
+      ctxExtra: { chat: { type: "private" }, __editAdapterTarget: { messageId: 900 } },
+    });
+
+    expect(fetches()).toBe(1);
+    expect(backgroundEdits(calls)).toEqual([]);
+  });
+
+  test("a text message that became the wallet video is refreshed by its caption", async () => {
+    const mediaEdits: unknown[][] = [];
+    const { calls } = await run({
+      cached: STALE,
+      callbackMessage: { text: "old" },
+      videoId: "wallet-video",
+      ctxExtra: {
+        editMessageMedia: async (...args: unknown[]) => {
+          mediaEdits.push(args);
+          return true;
+        },
+      },
+    });
+
+    expect(mediaEdits).toHaveLength(1);
+    expect(backgroundEdits(calls)).toEqual([["apiEditCaption", 99, 11]]);
+  });
+
+  test("a sent wallet video is refreshed by its caption", async () => {
+    const { calls } = await run({
+      cached: STALE,
+      callbackMessage: null,
+      videoId: "wallet-video",
+      ctxExtra: {
+        replyWithVideo: async () => ({
+          message_id: 700,
+          chat: { id: 99 },
+          video: { file_id: "wallet-video" },
+        }),
+      },
+    });
+
+    expect(backgroundEdits(calls)).toEqual([["apiEditCaption", 99, 700]]);
+    expect(calls.find(([kind]) => kind === "apiEditCaption")[3]).toEqual({
+      caption: expect.stringContaining("SOL: <code>2</code>"),
+      parse_mode: "HTML",
+      reply_markup: expect.any(InlineKeyboard),
+    });
+  });
+
+  test("a text message whose new copy has no ID is refreshed as text", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { calls } = await run({
+        cached: STALE,
+        callbackMessage: { text: "old" },
+        contextEdit: async () => {
+          throw NOT_EDITABLE;
+        },
+        replyResult: {},
+      });
+
+      expect(backgroundEdits(calls)).toEqual([["apiEditText", 99, 11]]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("the refreshed caption shows the time of the fresh read", async () => {
+    const { captured } = await run({
+      cached: STALE,
+      fresh: async () => page(2e9, NOW - 20_000),
+    });
+
+    expect(captured[1]).toContain("<i>Updated 20s ago</i>");
+  });
+
+  test("the first caption shows the time of its read", async () => {
+    const { captured } = await run({ fresh: async () => page(2e9, NOW - 20_000) });
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toContain("<i>Updated 20s ago</i>");
   });
 
   test("a wallet sent as a new reply is refreshed in that new message", async () => {

@@ -60,20 +60,32 @@ const walletBalancesFingerprint = (data: WalletPageView): string =>
 
 type WalletMessageTarget = { chatId: number; messageId: number; preferCaption: boolean };
 
-const messageHasCaption = (message: any): boolean =>
+/** The message fields that tell a media message (edited by caption) from a text message. */
+type MessageContent = {
+  photo?: unknown;
+  video?: unknown;
+  animation?: unknown;
+  document?: unknown;
+  caption?: unknown;
+};
+
+const messageHasCaption = (message: MessageContent): boolean =>
   Boolean(
-    message?.photo ||
-    message?.video ||
-    message?.animation ||
-    message?.document ||
-    message?.caption !== undefined,
+    message.photo ||
+    message.video ||
+    message.animation ||
+    message.document ||
+    message.caption !== undefined,
   );
 
 /** Works out which message the wallet was just rendered into. */
-const resolveWalletMessageTarget = (ctx: any, sent: any): WalletMessageTarget | null => {
-  const result = sent?.result;
+const resolveWalletMessageTarget = (
+  ctx: any,
+  sent: { result: any; usedVideo: boolean },
+): WalletMessageTarget | null => {
+  const result = sent.result;
+  const callbackMessage = ctx.callbackQuery?.message;
   if (result && typeof result.messageId === "number" && typeof result.chatId === "number") {
-    const callbackMessage = ctx?.callbackQuery?.message;
     const editedCallbackMessage =
       !result.respondedWithReply && callbackMessage?.message_id === result.messageId;
     return {
@@ -86,22 +98,18 @@ const resolveWalletMessageTarget = (ctx: any, sent: any): WalletMessageTarget | 
     return {
       chatId: result.chat.id,
       messageId: result.message_id,
-      preferCaption: Boolean(sent?.usedVideo) || messageHasCaption(result),
+      // A sent video is a message with a `video` field, so the content tells both cases.
+      preferCaption: messageHasCaption(result),
     };
   }
-  const callbackMessage = ctx?.callbackQuery?.message;
-  if (
-    callbackMessage &&
-    typeof callbackMessage.message_id === "number" &&
-    typeof callbackMessage.chat?.id === "number"
-  ) {
-    return {
-      chatId: callbackMessage.chat.id,
-      messageId: callbackMessage.message_id,
-      preferCaption: Boolean(sent?.usedVideo) || messageHasCaption(callbackMessage),
-    };
-  }
-  return null;
+  // An edit in place returns no message: the wallet is in the message of the pressed button.
+  return callbackMessage
+    ? {
+        chatId: callbackMessage.chat.id,
+        messageId: callbackMessage.message_id,
+        preferCaption: sent.usedVideo || messageHasCaption(callbackMessage),
+      }
+    : null;
 };
 
 /**
@@ -220,30 +228,25 @@ export async function showWalletUI(ctx: any, deps: ShowWalletUIDeps) {
   const keypair = await wallet.getKeyPair(telegramId);
   const walletAddress = keypair.publicKey.toBase58();
   const walletVideoFileId = WINNER_VIDEO_ID ?? null;
-  const requestedPageMatch = String(ctx?.callbackQuery?.data ?? "").match(/^wallet_page_(\d+)$/);
+  const requestedPageMatch = ctx.callbackQuery?.data?.match(/^wallet_page_(\d+)$/);
   const requestedPage = requestedPageMatch ? Number(requestedPageMatch[1]) : 0;
   let pagination: WalletPagination | undefined;
   const getWalletKeyboard = () => createWalletKeyboard(pagination);
-  const callbackMessage = ctx?.callbackQuery?.message;
-  const botId = ctx?.me?.id;
-  const messageAuthorId = callbackMessage?.from?.id;
-  const authoredByBot = Boolean(
-    callbackMessage?.from?.is_bot ||
-    (botId != null && messageAuthorId != null && String(messageAuthorId) === String(botId)),
-  );
+  const messageAuthor = ctx.callbackQuery?.message?.from;
+  // Only a message of a bot can become the wallet video. A context without the pressed
+  // button, such as the private copy of a group /balance, has no message to edit.
   const canEditBotMessage = Boolean(
-    typeof ctx?.editMessageMedia === "function" && callbackMessage && authoredByBot,
+    messageAuthor &&
+    (messageAuthor.is_bot ||
+      (messageAuthor.id != null && String(messageAuthor.id) === String(ctx.me?.id))),
   );
 
   const resolveOriginChatId = (): number | undefined => {
-    if (ctx.chat && ctx.chat.type !== "private" && typeof ctx.chat.id === "number") {
+    if (ctx.chat && ctx.chat.type !== "private") {
       return ctx.chat.id;
     }
     const fromCtx = (ctx as any).__originChatId;
-    if (typeof fromCtx === "number" && !Number.isNaN(fromCtx)) {
-      return fromCtx;
-    }
-    return undefined;
+    return Number.isFinite(fromCtx) ? fromCtx : undefined;
   };
 
   // Messages to the group where /balance was typed, as replies to it. Quoting it
@@ -266,10 +269,9 @@ export async function showWalletUI(ctx: any, deps: ShowWalletUIDeps) {
       return;
     }
 
-    const botUsername = ctx?.me?.username;
-    const botMention = botUsername ? `@${botUsername}` : "the bot";
+    const botUsername = ctx.me?.username;
     const startInstruction = botUsername
-      ? `Tap <a href="https://t.me/${botUsername}">${botMention}</a> and press <b>Start</b>, then run /balance again.`
+      ? `Tap <a href="https://t.me/${botUsername}">@${botUsername}</a> and press <b>Start</b>, then run /balance again.`
       : "Open a private chat with the bot, tap <b>Start</b>, then run /balance again.";
 
     const lines = [
@@ -403,9 +405,8 @@ export async function showWalletUI(ctx: any, deps: ShowWalletUIDeps) {
 
       if (now() - cached.fetchedAt >= WALLET_BACKGROUND_REFRESH_MIN_AGE_MS) {
         const target = resolveWalletMessageTarget(ctx, sent);
-        const isStillCurrent = target
-          ? (deps.captureMessageView?.(target.chatId, target.messageId) ?? (() => true))
-          : undefined;
+        const isStillCurrent =
+          (target && deps.captureMessageView?.(target.chatId, target.messageId)) || (() => true);
         const shownAgeMs = now() - cached.fetchedAt;
 
         (ctx as any).__walletBackgroundRefresh = (async () => {
@@ -417,7 +418,7 @@ export async function showWalletUI(ctx: any, deps: ShowWalletUIDeps) {
               return;
             }
             const freshCaption = await renderWalletCaption(fresh, fresh.fetchedAt ?? now());
-            if (!isStillCurrent?.()) {
+            if (!isStillCurrent()) {
               return;
             }
             await editWalletMessage(ctx, target, freshCaption, getWalletKeyboard());
@@ -535,12 +536,9 @@ export async function onWalletRefresh(ctx: any, deps: WalletHandlersDeps) {
 
 export async function onWalletSettings(ctx: any, deps: WalletHandlersDeps) {
   try {
-    const settingsContent = `⚙️ Settings\n\nChoose an option:`;
-    const response = [settingsContent];
-    const keyboard = deps.createSettingsKeyboard();
     await respondWithMenu(ctx, {
-      text: response.join("\n"),
-      keyboard,
+      text: "⚙️ Settings\n\nChoose an option:",
+      keyboard: deps.createSettingsKeyboard(),
     });
     await safeAnswerCallbackQuery(ctx, "⚙️ Settings");
   } catch (error) {
