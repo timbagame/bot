@@ -71,7 +71,6 @@ interface InstructionBuilder {
 }
 
 const asAddress = (value: unknown): Address => {
-  if (value instanceof PublicKey) return value.toBase58();
   if (typeof value === "string") return value as Address;
   if (value && typeof value === "object" && "toBase58" in value) {
     return (value as { toBase58(): string }).toBase58() as Address;
@@ -80,8 +79,7 @@ const asAddress = (value: unknown): Address => {
 };
 
 const signer = (value: unknown) => addressOnlySigner(new PublicKey(asAddress(value)));
-const bigint = (value: unknown): bigint =>
-  typeof value === "bigint" ? value : BigInt(String(value ?? 0));
+const bigint = (value: unknown): bigint => BigInt(String(value ?? 0));
 
 const funds = (accounts: AccountRecord): AccountRecord =>
   (accounts["gameTokenCtx"] ?? accounts["gameVaultCtx"] ?? {}) as AccountRecord;
@@ -121,10 +119,8 @@ function accountClient<T>(options: {
   supported?: boolean;
 }): TimbaAccountClient<T> {
   const decode = (data: Uint8Array): T => {
-    if (
-      data.length < options.discriminator.length ||
-      options.discriminator.some((byte, index) => data[index] !== byte)
-    ) {
+    // Data shorter than the discriminator has no byte to match, so it fails here too.
+    if (options.discriminator.some((byte, index) => data[index] !== byte)) {
       throw new Error("Account discriminator does not match the expected Timba account type");
     }
     return options.normalize(options.decoder.decode(data));
@@ -144,7 +140,7 @@ function accountClient<T>(options: {
     return decodeInfo(address, await options.connection.getAccountInfo(address, "confirmed"));
   };
   const fetchMultiple = async (addresses: PublicKey[]): Promise<Array<T | null>> => {
-    if (options.supported === false || addresses.length === 0) {
+    if (options.supported === false) {
       return addresses.map(() => null);
     }
     const results: Array<T | null> = [];
@@ -189,7 +185,7 @@ export function createTimbaProgram(connection: Connection): TimbaProgram {
   const version030 = contractVersion === "0.3.0";
   const client = getContractClient(contractVersion);
   const programId = new PublicKey(client.TIMBA_PROGRAM_ADDRESS);
-  const programAddress = programId.toBase58() as Address;
+  // The generated builders of each version target that version's program address by default.
   const gameDecoder = client.getGameDecoder();
   const oracleDecoder = client.getOracleDecoder();
   const gameDiscriminator = client.GAME_DISCRIMINATOR;
@@ -227,9 +223,7 @@ export function createTimbaProgram(connection: Connection): TimbaProgram {
         isPrivate: Boolean(config["isPrivate"]),
         randomHash: Uint8Array.from(randomHash),
       };
-      return version030
-        ? getCreateGameInstruction(input, { programAddress })
-        : getInitializeGameInstruction(input, { programAddress });
+      return version030 ? getCreateGameInstruction(input) : getInitializeGameInstruction(input);
     });
 
   const buildJoin = () =>
@@ -246,7 +240,7 @@ export function createTimbaProgram(connection: Connection): TimbaProgram {
         oracle: asAddress(accounts["oracle"]),
       };
       if (accounts["oracleOperator"]) input.oracleOperator = signer(accounts["oracleOperator"]);
-      return client.getJoinGameInstruction(input, { programAddress });
+      return client.getJoinGameInstruction(input);
     });
 
   const buildRefund = () =>
@@ -263,9 +257,7 @@ export function createTimbaProgram(connection: Connection): TimbaProgram {
         tokenProgram: asAddress(context["tokenProgram"]),
         playerTokenAccount: asAddress(accounts["playerTokenAccount"]),
       };
-      return version030
-        ? getRefundPlayerInstruction(input, { programAddress })
-        : getUnjoinGameInstruction(input, { programAddress });
+      return version030 ? getRefundPlayerInstruction(input) : getUnjoinGameInstruction(input);
     });
 
   const buildClose = () =>
@@ -281,27 +273,24 @@ export function createTimbaProgram(connection: Connection): TimbaProgram {
         tokenProgram: asAddress(context["tokenProgram"]),
         creatorTokenAccount: asAddress(accounts["creatorTokenAccount"]),
       };
-      return client.getCloseGameInstruction(input, { programAddress });
+      return client.getCloseGameInstruction(input);
     });
 
   const buildWithdraw = () =>
     instructionBuilder((accounts) => {
       if (version030) throw new Error("v0.3.0 transfers completion fees directly");
       const context = funds(accounts);
-      return getWithdrawTokenFeeInstruction(
-        {
-          tokenMint: asAddress(context["tokenMint"]),
-          gameToken: asAddress(context["gameToken"]),
-          gameVault: asAddress(context["gameVault"]),
-          gameTokenAccount: asAddress(context["gameTokenAccount"]),
-          tokenProgram: asAddress(context["tokenProgram"]),
-          associatedTokenProgram: asAddress(context["associatedTokenProgram"]),
-          oracle: asAddress(accounts["oracle"]),
-          oracleOperator: signer(accounts["oracleOperator"]),
-          oracleOperatorTokenAccount: asAddress(accounts["oracleOperatorTokenAccount"]),
-        },
-        { programAddress },
-      );
+      return getWithdrawTokenFeeInstruction({
+        tokenMint: asAddress(context["tokenMint"]),
+        gameToken: asAddress(context["gameToken"]),
+        gameVault: asAddress(context["gameVault"]),
+        gameTokenAccount: asAddress(context["gameTokenAccount"]),
+        tokenProgram: asAddress(context["tokenProgram"]),
+        associatedTokenProgram: asAddress(context["associatedTokenProgram"]),
+        oracle: asAddress(accounts["oracle"]),
+        oracleOperator: signer(accounts["oracleOperator"]),
+        oracleOperatorTokenAccount: asAddress(accounts["oracleOperatorTokenAccount"]),
+      });
     });
 
   return {
