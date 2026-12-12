@@ -17,7 +17,7 @@ function errorCode(error: unknown): unknown {
   return typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 }
 
-const POLICY_REJECTION_CODES = new Set<CreationPolicyRejectionCode>([
+const POLICY_REJECTION_CODES: ReadonlySet<unknown> = new Set<CreationPolicyRejectionCode>([
   "unsupported_mint",
   "token_disabled",
   "amount_below_minimum",
@@ -27,8 +27,8 @@ const POLICY_REJECTION_CODES = new Set<CreationPolicyRejectionCode>([
 const TOKEN_POLICY_CACHE_TTL_MS = 5_000;
 
 function isCreationPolicyRejection(value: unknown): value is CreationPolicyRejection {
-  if (typeof value !== "object" || value === null || !("code" in value)) return false;
-  return POLICY_REJECTION_CODES.has((value as { code: CreationPolicyRejectionCode }).code);
+  // An HTTP error for a status outside the contract has no data, and data without a code is no rejection.
+  return POLICY_REJECTION_CODES.has((value as { code?: unknown } | null | undefined)?.code);
 }
 
 export class OraclePolicyError extends Error {
