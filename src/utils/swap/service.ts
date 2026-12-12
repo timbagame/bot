@@ -27,25 +27,19 @@ export interface SwapBackend {
   ): Promise<string>;
 }
 
-const safeBigIntToNumber = (value: bigint): number => {
-  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
-
-  if (value > maxSafe) {
-    return Number.MAX_SAFE_INTEGER;
-  }
-  return Number(value);
-};
+/** A bigint as a number, capped at the largest safe integer. */
+const safeBigIntToNumber = (value: bigint): number =>
+  Math.min(Number(value), Number.MAX_SAFE_INTEGER);
 
 export class SwapService {
   constructor(
     private readonly wallet: WalletManager,
     private readonly backend: SwapBackend,
   ) {
-    const connection = (wallet as any)?.getConnection?.();
-    this.feeBudget = connection ? FeeBudgetManager.getInstance(connection) : null;
+    this.feeBudget = FeeBudgetManager.getInstance(wallet.getConnection());
   }
 
-  private readonly feeBudget: FeeBudgetManager | null;
+  private readonly feeBudget: FeeBudgetManager;
 
   private async getSponsorAccounting(quote: SwapQuote, signature: string) {
     if (quote.integrator?.payerKind !== "admin") {
@@ -116,7 +110,8 @@ export class SwapService {
 
     const amountLamports = quote.inputAmountRaw ? BigInt(quote.inputAmountRaw) : 0n;
 
-    if (amountLamports > 0 && userBalance < safeBigIntToNumber(amountLamports)) {
+    // A balance is never negative, so an amount of zero or less never exceeds it.
+    if (userBalance < safeBigIntToNumber(amountLamports)) {
       throw new Error(`Insufficient balance to attempt this swap. Add SOL or reduce the amount.`);
     }
 
@@ -141,27 +136,25 @@ export class SwapService {
       const rentFeeLamports = await getMinimumBalanceForRentExemptAccount(
         this.wallet.getConnection(),
       );
-      const wrapLamports = (await this.feeBudget?.getWrapFeeBufferLamports().catch(() => 0)) ?? 0;
-      const fallbackWrapLamports = this.feeBudget?.getDefaultWrapFeeBufferLamports() ?? 0;
+      const wrapLamports = await this.feeBudget.getWrapFeeBufferLamports().catch(() => 0);
+      const fallbackWrapLamports = this.feeBudget.getDefaultWrapFeeBufferLamports();
       const signatureFeeLamports = Math.max(wrapLamports, fallbackWrapLamports);
-      if (Number.isFinite(rentFeeLamports) && rentFeeLamports > 0) {
-        providerCosts = {
-          rentFeeLamports: Math.max(providerCosts?.rentFeeLamports ?? 0, rentFeeLamports),
-          prioritizationFeeLamports: providerCosts?.prioritizationFeeLamports ?? 0,
-          signatureFeeLamports: Math.max(
-            providerCosts?.signatureFeeLamports ?? 0,
-            signatureFeeLamports,
-          ),
-        };
-      }
+      // The rent read above returns a positive whole number or throws.
+      providerCosts = {
+        rentFeeLamports: Math.max(providerCosts?.rentFeeLamports ?? 0, rentFeeLamports),
+        prioritizationFeeLamports: providerCosts?.prioritizationFeeLamports ?? 0,
+        signatureFeeLamports: Math.max(
+          providerCosts?.signatureFeeLamports ?? 0,
+          signatureFeeLamports,
+        ),
+      };
     }
 
+    // The padding rounds up and the largest of route, padding and base is required: the defaults.
     const { routeLamports, requiredLamports } = calculateRouteCosts(providerCosts, {
       paddingRatio: 0.25,
       paddingExtraLamports: 200_000,
-      paddingRounding: "ceil",
       baseRequiredLamports: USER_SOL_MAX_BUFFER_LAMPORTS,
-      requiredStrategy: "max",
     });
 
     const leftover = BigInt(userBalance) - amountLamports;
