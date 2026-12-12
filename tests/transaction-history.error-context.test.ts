@@ -75,17 +75,16 @@ describe("TransactionHistory error context", () => {
     referral_applied: false,
     timestamp: 1_000,
   });
-  const financeEvent = () =>
-    ({
-      eventId: "event-1",
-      source: "program",
-      category: "revenue",
-      kind: "game_fee",
-      signature: "sig-1",
-      mint: "mint",
-      amountRaw: "1",
-      timestamp: 1_000,
-    }) as Parameters<TransactionHistory["recordFinanceEvent"]>[0];
+  const financeEvent = (): Parameters<TransactionHistory["recordFinanceEvent"]>[0] => ({
+    eventId: "event-1",
+    source: "program",
+    category: "game_fee",
+    kind: "earned",
+    signature: "sig-1",
+    mint: "mint",
+    amountRaw: "1",
+    timestamp: 1_000,
+  });
 
   const throwingCases: Array<[string, string, (history: TransactionHistory) => unknown]> = [
     ["getting wallet swap history", "WHERE wallet = ?", (h) => h.getSwapsByWallet("wallet-a")],

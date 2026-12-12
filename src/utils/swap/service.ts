@@ -35,11 +35,7 @@ export class SwapService {
   constructor(
     private readonly wallet: WalletManager,
     private readonly backend: SwapBackend,
-  ) {
-    this.feeBudget = FeeBudgetManager.getInstance(wallet.getConnection());
-  }
-
-  private readonly feeBudget: FeeBudgetManager;
+  ) {}
 
   private async getSponsorAccounting(quote: SwapQuote, signature: string) {
     if (quote.integrator?.payerKind !== "admin") {
@@ -133,11 +129,11 @@ export class SwapService {
     };
 
     if (await shouldIncludeWrapRentBuffer()) {
-      const rentFeeLamports = await getMinimumBalanceForRentExemptAccount(
-        this.wallet.getConnection(),
-      );
-      const wrapLamports = await this.feeBudget.getWrapFeeBufferLamports().catch(() => 0);
-      const fallbackWrapLamports = this.feeBudget.getDefaultWrapFeeBufferLamports();
+      const connection = this.wallet.getConnection();
+      const rentFeeLamports = await getMinimumBalanceForRentExemptAccount(connection);
+      const feeBudget = FeeBudgetManager.getInstance(connection);
+      const wrapLamports = await feeBudget.getWrapFeeBufferLamports().catch(() => 0);
+      const fallbackWrapLamports = feeBudget.getDefaultWrapFeeBufferLamports();
       const signatureFeeLamports = Math.max(wrapLamports, fallbackWrapLamports);
       // The rent read above returns a positive whole number or throws.
       providerCosts = {

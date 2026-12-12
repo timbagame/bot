@@ -104,7 +104,7 @@ describe.each(["0.2.0", "0.3.0"] as const)("contract %s instruction builders", (
         })
         .instruction();
 
-      expect(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
+      expect<string>(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
       expect([...instruction.data.subarray(0, 8)]).toEqual([...discriminators.create]);
       expectVersionAccounts(instruction, version, context);
       expect(signers(instruction).sort()).toEqual(
@@ -128,7 +128,7 @@ describe.each(["0.2.0", "0.3.0"] as const)("contract %s instruction builders", (
         })
         .instruction();
 
-      expect(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
+      expect<string>(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
       expect([...instruction.data.subarray(0, 8)]).toEqual([...discriminators.join]);
       expectVersionAccounts(instruction, version, context);
       expect(signers(instruction)).toEqual([player.toBase58()]);
@@ -152,7 +152,7 @@ describe.each(["0.2.0", "0.3.0"] as const)("contract %s instruction builders", (
         })
         .instruction();
 
-      expect(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
+      expect<string>(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
       expect([...instruction.data.subarray(0, 8)]).toEqual([...discriminators.refund]);
       expectVersionAccounts(instruction, version, context);
       expect(addresses(instruction)).toContain(player.toBase58());
@@ -175,7 +175,7 @@ describe.each(["0.2.0", "0.3.0"] as const)("contract %s instruction builders", (
         })
         .instruction();
 
-      expect(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
+      expect<string>(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
       expect([...instruction.data.subarray(0, 8)]).toEqual([...discriminators.close]);
       expectVersionAccounts(instruction, version, context);
       expect(signers(instruction)).toEqual([creator.toBase58()]);
@@ -204,7 +204,7 @@ describe("the fee withdrawal", () => {
 
       const instruction = await builder.instruction();
 
-      expect(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
+      expect<string>(instruction.programId.toBase58()).toBe(PROGRAM_ADDRESS);
       expect([...instruction.data]).toEqual([...v020.WITHDRAW_TOKEN_FEE_DISCRIMINATOR]);
       expect(addresses(instruction).sort()).toEqual(
         [
@@ -243,9 +243,9 @@ describe("game token accounts", () => {
         tokenMint: tokenMint.toBase58(),
         minAmount: 5n,
         feeAmount: 7n,
-        bump: 1,
         vaultBump: 2,
-      } as Parameters<ReturnType<typeof v020.getGameTokenEncoder>["encode"]>[0]),
+        enabled: true,
+      }),
     );
     let reads = 0;
     const connection = fake<Connection>({
@@ -346,7 +346,7 @@ describe("account reads", () => {
 
     expect(calls).toHaveLength(1);
     const [programId, options] = calls[0] as [PublicKey, Record<string, unknown>];
-    expect(programId.toBase58()).toBe(PROGRAM_ADDRESS);
+    expect<string>(programId.toBase58()).toBe(PROGRAM_ADDRESS);
     expect(options["commitment"]).toBe("confirmed");
     expect(options["withContext"]).toBe(false);
   });

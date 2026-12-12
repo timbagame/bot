@@ -170,6 +170,12 @@ const accountsWithRole = (
     .map((address) => address.toBase58())
     .sort();
 
+const lookupsOf = (transaction: VersionedTransaction) => {
+  const { message } = transaction;
+  if (!("addressTableLookups" in message)) throw new Error("The claim is not a version 0 message");
+  return message.addressTableLookups;
+};
+
 const base58 = (addresses: PublicKey[]): string[] => addresses.map((address) => address.toBase58());
 
 describe("the Jupiter referral claim transaction", () => {
@@ -244,21 +250,20 @@ describe("the Jupiter referral claim transaction", () => {
       numReadonlySignedAccounts: 0,
       numReadonlyUnsignedAccounts: 9,
     });
-    expect(transaction.message.addressTableLookups).toEqual([]);
+    expect(lookupsOf(transaction)).toEqual([]);
     expect(chain.commitments).toEqual(["confirmed", "confirmed", "confirmed"]);
     expect(chain.lookupTableReads).toEqual([REFERRAL_LOOKUP_TABLE]);
   });
 
   test("loads accounts through the referral lookup table when the chain has it", async () => {
-    let token: TokenAccountFixture | undefined;
     const chain = await chainWith({
-      tokens: async (referral) => [(token = await tokenAccount(referral, 10n))],
+      tokens: async (referral) => [await tokenAccount(referral, 10n)],
       lookupTable: ({ project }) =>
         new AddressLookupTableAccount({
           key: new PublicKey(REFERRAL_LOOKUP_TABLE),
           state: {
             deactivationSlot: 2n ** 64n - 1n,
-            lastExtendedSlot: 0,
+            lastExtendedSlot: 0n,
             lastExtendedSlotStartIndex: 0,
             authority: undefined,
             addresses: [project],
@@ -269,9 +274,9 @@ describe("the Jupiter referral claim transaction", () => {
     const [transaction] = await claim(chain);
 
     if (!transaction) throw new Error("No claim transaction was built");
-    expect(transaction.message.addressTableLookups).toHaveLength(1);
-    const [lookup] = transaction.message.addressTableLookups;
-    expect(lookup?.accountKey.toBase58()).toBe(REFERRAL_LOOKUP_TABLE);
+    const [lookup, ...otherLookups] = lookupsOf(transaction);
+    expect(otherLookups).toEqual([]);
+    expect<string | undefined>(lookup?.accountKey.toBase58()).toBe(REFERRAL_LOOKUP_TABLE);
     expect(lookup?.writableIndexes).toEqual([]);
     expect(lookup?.readonlyIndexes).toEqual([0]);
     expect(base58(transaction.message.staticAccountKeys)).not.toContain(chain.project.toBase58());
@@ -290,7 +295,9 @@ describe("the Jupiter referral claim transaction", () => {
     const transactions = await claim(chain);
 
     expect(transactions).toHaveLength(1);
-    expect(transactions[0]?.message.addressTableLookups).toEqual([]);
+    const [transaction] = transactions;
+    if (!transaction) throw new Error("No claim transaction was built");
+    expect(lookupsOf(transaction)).toEqual([]);
     expect(transactions[0]?.message.compiledInstructions).toHaveLength(3);
   });
 
