@@ -172,7 +172,8 @@ describe("unjoinPlayerFromGame", () => {
 
     await gm["unjoinPlayerFromGame"](GAME, keypair(PLAYER), PLAYER);
 
-    expect(known).toEqual([["1", "2"]]);
+    // The strict check also fails for an extra undefined ID.
+    expect(known).toStrictEqual([["1", "2"]]);
     expect(removeGameParticipant).not.toHaveBeenCalled();
   });
 

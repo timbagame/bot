@@ -443,6 +443,37 @@ describe("GameManager recoverParticipantsFromChain", () => {
     expect(warnSpy).toHaveBeenCalledWith(`⚠️ Unable to map 1 participant(s) for ${GAME_ADDRESS}`);
   });
 
+  test("stops reading the stored mappings when every participant is matched", async () => {
+    const recoverable = await freshKey();
+    const other = await freshKey();
+    const read: string[] = [];
+    const mapping = (telegramId: string, publicKey: string) => ({
+      get telegram_id() {
+        read.push(telegramId);
+        return telegramId;
+      },
+      public_key: publicKey,
+    });
+    const gm = makeManager(undefined, {
+      getPlayerPublicKey: () => null,
+      getAllPlayerMappings: () => [
+        mapping("40", other.toBase58()),
+        mapping("41", recoverable.toBase58()),
+        mapping("42", recoverable.toBase58()),
+      ],
+      saveGameParticipant: () => undefined,
+    });
+
+    const result = gm.recoverParticipantsFromChain(
+      GAME_PDA,
+      { participants: [recoverable] },
+      new Set<string>(),
+    );
+
+    expect(result.recovered).toEqual([{ telegramId: "41", publicKey: recoverable.toBase58() }]);
+    expect(read).toEqual(["40", "41"]);
+  });
+
   test("keeps going and leaves the participant unknown when persisting a recovered one fails", async () => {
     const recoverable = await freshKey();
     const failure = new Error("disk full");

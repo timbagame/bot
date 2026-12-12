@@ -1250,6 +1250,11 @@ describe("createGame funding inputs", () => {
       error:
         "❌ Not enough TIMBA. You have 0.5 but need 1. Add more TIMBA or lower the amount and try again.",
     });
+    expect(warnSpy.mock.calls.map((call: unknown[]) => call[0])).toContainEqual(
+      expect.stringMatching(
+        /^⚠️ Token balance check failed \(TIMBA\)\. have=0\.5 TIMBA, need=1TIMBA, detected SOL=\S+$/,
+      ),
+    );
   });
 
   test("a token balance equal to the stake is enough", async () => {

@@ -297,6 +297,22 @@ describe("updateGameMessageInternal", () => {
       expect(gm.formatGameMessage).not.toHaveBeenCalled();
     });
 
+    test("restores the message targets from the database and reports how many", async () => {
+      const { gm, db, run, api } = setup();
+      gm.activeGameMessages.clear();
+      db.getGameMessages = vi.fn(() => [
+        { chatId: CHAT, messageId: MSG },
+        { chatId: CHAT + 1, messageId: MSG + 1 },
+      ]);
+      await run();
+      expect(logSpy).toHaveBeenCalledWith(`♻️ Restored 2 message target(s) from DB for game ${GAME}`);
+      expect([...gm.activeGameMessages.get(GAME).values()]).toEqual([
+        { chatId: CHAT, messageId: MSG, usesVideo: true },
+        { chatId: CHAT + 1, messageId: MSG + 1, usesVideo: true },
+      ]);
+      expect(api.editMessageCaption).toHaveBeenCalledTimes(2);
+    });
+
     test("logs and stops when the card cannot be formatted", async () => {
       const { gm, run, api } = setup();
       const failure = new Error("format failed");

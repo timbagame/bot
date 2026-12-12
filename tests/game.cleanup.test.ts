@@ -272,6 +272,9 @@ describe("handleExpiredCoinflip bookkeeping", () => {
 
     expect(result).toBe(true);
     expect(removed).toEqual(["2"]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      `⚠️ Clearing 2 stale participant(s) from local DB for ${GAME}`,
+    );
     expect(warned("Failed to remove participant 1 from local DB")).toBe(true);
     expect(cancelled).toHaveLength(1);
     expect(cancelled[0]!.slice(2)).toEqual(["77", GAME, "coinflip"]);

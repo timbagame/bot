@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { __test_resolveGameMedia as resolveGameMedia } from "../src/utils/game";
 import {
@@ -35,6 +35,16 @@ describe("resolveGameMedia", () => {
         fileId: defaultGiveawayVideoId,
         mediaType: "video",
       });
+    });
+
+    test("reads no chat settings when there is no chat", () => {
+      const read = spyOn(ChatDatabase.prototype, "getChatGameSettings");
+      try {
+        resolveGameMedia("coinflip", undefined);
+        expect(read).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+      }
     });
 
     test("returns undefined for unknown game type", () => {

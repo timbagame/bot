@@ -355,6 +355,17 @@ const isDefinitiveGameCreationFailure = (error: unknown): boolean => {
 
 const INTEGER_PATTERN = /^-?\d+$/;
 
+/** The public key that a value holds, or null when the value is not a key. */
+const toPublicKeyOrNull = (value: unknown): PublicKey | null => {
+  let key: PublicKey | null = null;
+  try {
+    key = new PublicKey(value as ConstructorParameters<typeof PublicKey>[0]);
+  } catch {
+    // Not a key.
+  }
+  return key;
+};
+
 const MAX_SAFE_LAMPORTS = BigInt(Number.MAX_SAFE_INTEGER);
 
 const coerceLamportValue = (value: unknown): bigint | null => {
@@ -380,7 +391,7 @@ const coerceLamportValue = (value: unknown): bigint | null => {
   if (typeof value === "object" && value !== null) {
     const candidate = value as {
       toString?: () => string;
-      toNumber?: () => number;
+      toNumber: () => number;
     };
     if (typeof candidate.toString === "function") {
       const stringified = candidate.toString().trim();
@@ -389,15 +400,13 @@ const coerceLamportValue = (value: unknown): bigint | null => {
       }
     }
 
-    if (typeof candidate.toNumber === "function") {
-      try {
-        const asNumber = candidate.toNumber();
-        if (Number.isFinite(asNumber)) {
-          return BigInt(Math.trunc(asNumber));
-        }
-      } catch {
-        // swallow and fall through to null return
+    try {
+      const asNumber = candidate.toNumber();
+      if (Number.isFinite(asNumber)) {
+        return BigInt(Math.trunc(asNumber));
       }
+    } catch {
+      // A missing or failing toNumber falls through to the null return.
     }
   }
 
@@ -539,7 +548,7 @@ const toNonNegativeAmount = (value: unknown): number => {
  * 0.25 -> "0.25".
  */
 const formatCompactAmount = (amount: number, decimals: number = 0): string => {
-  const value = decimals > 0 ? amount / Math.pow(10, decimals) : amount;
+  const value = amount / Math.pow(10, Math.max(decimals, 0));
 
   if (value >= 1_000_000) {
     const m = value / 1_000_000;
@@ -1631,13 +1640,7 @@ export class GameManager {
       const participants = gameAccount?.participants;
       if (!Array.isArray(participants)) return false;
 
-      return participants.some((value: any) => {
-        try {
-          return new PublicKey(value).equals(playerPubkey);
-        } catch {
-          return false;
-        }
-      });
+      return participants.some((value: unknown) => toPublicKeyOrNull(value)?.equals(playerPubkey));
     } catch (error) {
       if (options?.throwOnChainReadError) {
         // A closed account is a definite answer; anything else is an RPC failure.
@@ -1650,13 +1653,15 @@ export class GameManager {
   }
 
   private async isGameAccountClosed(gamePda: PublicKey): Promise<boolean> {
+    let closed = false;
     try {
       const accountInterface = this.program.account.game as any;
       if (typeof accountInterface?.fetchNullable !== "function") return false;
-      return (await accountInterface.fetchNullable(gamePda)) === null;
+      closed = (await accountInterface.fetchNullable(gamePda)) === null;
     } catch {
-      return false;
+      // A failed read does not show that the account is closed.
     }
+    return closed;
   }
 
   private async verifyParticipantJoin(
@@ -1730,14 +1735,8 @@ export class GameManager {
       if (!playerKeyStr) {
         playerKeyStr = this.gameDb.getPlayerPublicKey?.(telegramId) ?? null;
       }
-      if (!playerKeyStr) {
-        continue;
-      }
-
-      let playerPubkey: PublicKey;
-      try {
-        playerPubkey = new PublicKey(playerKeyStr);
-      } catch (_) {
+      const playerPubkey = toPublicKeyOrNull(playerKeyStr);
+      if (!playerPubkey) {
         continue;
       }
 
@@ -1792,15 +1791,10 @@ export class GameManager {
     );
 
     for (const telegramId of knownTelegramIds) {
-      const publicKey = this.gameDb.getPlayerPublicKey(telegramId);
-      if (!publicKey) {
-        continue;
-      }
-
-      try {
-        unmatchedParticipants.delete(String(new PublicKey(publicKey).toBase58()));
-      } catch (_) {
-        // Ignore invalid stale mappings and continue recovery.
+      // A missing or invalid stale mapping matches no participant.
+      const publicKey = toPublicKeyOrNull(this.gameDb.getPlayerPublicKey(telegramId));
+      if (publicKey) {
+        unmatchedParticipants.delete(publicKey.toBase58());
       }
     }
 
@@ -1819,19 +1813,18 @@ export class GameManager {
         continue;
       }
 
-      let identifier: string;
-      try {
-        identifier = new PublicKey(publicKey).toBase58();
-      } catch (_) {
+      const mappedKey = toPublicKeyOrNull(publicKey);
+      if (!mappedKey) {
         continue;
       }
 
-      if (unmatchedParticipants.has(String(identifier))) {
+      const identifier = mappedKey.toBase58();
+      if (unmatchedParticipants.has(identifier)) {
         recovered.push({ telegramId, publicKey });
-        unmatchedParticipants.delete(String(identifier));
+        unmatchedParticipants.delete(identifier);
       }
 
-      // Stryker disable next-line BlockStatement: the loop only stops early here; with nothing left to match, the other mappings change nothing.
+      // With nothing left to match, the other mappings are not read.
       if (unmatchedParticipants.size === 0) {
         break;
       }
@@ -2014,8 +2007,9 @@ export class GameManager {
   ): Promise<{ text: string; price: number } | null> {
     const reference = isSol ? WSOL_MINT : tokenMint;
     if (!reference) return null;
-    const lamports = coerceLamportValue(amount);
-    if (lamports === null || lamports <= 0n) return null;
+    // An amount that is not a number counts as zero.
+    const lamports = coerceLamportValue(amount) ?? 0n;
+    if (lamports <= 0n) return null;
     if (lamports > MAX_SAFE_LAMPORTS) return null;
 
     try {
@@ -2170,12 +2164,13 @@ export class GameManager {
         // Stryker disable next-line StringLiteral: this probe never throws, so its label shows only in debug traces, which print only with TIMBA_DEBUG=true.
         label: "Game account exists",
         check: async () => {
+          let exists = false;
           try {
-            const gameAccount = await fetchGameAccountNullable();
-            return Boolean(gameAccount);
+            exists = Boolean(await fetchGameAccountNullable());
           } catch {
-            return false;
+            // A failed read does not show that the account exists.
           }
+          return exists;
         },
       });
     } else if (operationType === "Game close") {
@@ -2183,12 +2178,13 @@ export class GameManager {
         // Stryker disable next-line StringLiteral: this probe never throws, so its label shows only in debug traces, which print only with TIMBA_DEBUG=true.
         label: "Game account closed",
         check: async () => {
+          let closed = false;
           try {
-            const gameAccount = await fetchGameAccountNullable();
-            return !gameAccount;
+            closed = !(await fetchGameAccountNullable());
           } catch {
-            return false;
+            // A failed read does not show that the account is closed.
           }
+          return closed;
         },
       });
     } else if (playerPubkey) {
@@ -2466,7 +2462,9 @@ export class GameManager {
       };
     }
 
+    // Stryker disable next-line CallExpression: this debug trace prints only with TIMBA_DEBUG=true, and its balance formatting changes nothing.
     debugLog(
+      // Stryker disable next-line StringLiteral: this debug trace prints only with TIMBA_DEBUG=true.
       `✅ Wrapped SOL. New WSOL balance: ${this.wallet.formatSolBalance(
         updatedTokenBalance,
       )}, remaining SOL: ${this.wallet.formatSolBalance(updatedSolBalance)}`,
@@ -2787,8 +2785,8 @@ export class GameManager {
       // Calculate totalPot based on game type
       let totalPot = providedTotalPot ?? null;
       if (totalPot === null) {
-        const chainTotal = coerceLamportValue(gameAccount.totalAmount);
-        if (chainTotal !== null && chainTotal > 0n) {
+        const chainTotal = coerceLamportValue(gameAccount.totalAmount) ?? 0n;
+        if (chainTotal > 0n) {
           totalPot = chainTotal;
         } else {
           // A giveaway pot is the creator's prize. A coinflip pot is the amount per participant.
@@ -2871,10 +2869,9 @@ export class GameManager {
     let totalPot = providedTotalPot ?? null;
     if (totalPot === null) {
       // Prefer canonical `totalPot` and fall back to legacy `total_amount` for older rows.
-      const storedTotal = coerceLamportValue(
-        (gameData as any)?.totalPot ?? (gameData as any)?.total_amount,
-      );
-      if (storedTotal !== null && storedTotal > 0n) {
+      const storedTotal =
+        coerceLamportValue((gameData as any)?.totalPot ?? (gameData as any)?.total_amount) ?? 0n;
+      if (storedTotal > 0n) {
         totalPot = storedTotal;
       } else {
         // Any game that is not a giveaway, including a missing type, uses the coinflip pot.
@@ -3595,9 +3592,7 @@ export class GameManager {
   ): Promise<void> {
     const generation = updateGeneration ?? this.nextGameMessageUpdateGeneration(gameAddress);
     const latestGeneration = this.gameMessageUpdateGenerations.get(gameAddress) ?? 0;
-    if (generation > latestGeneration) {
-      this.gameMessageUpdateGenerations.set(gameAddress, generation);
-    }
+    this.gameMessageUpdateGenerations.set(gameAddress, Math.max(generation, latestGeneration));
 
     const request = updateRequest ?? {
       status,
@@ -5091,8 +5086,10 @@ export class GameManager {
         error: userFriendlyError,
       };
     } finally {
-      if (foregroundGameAddress) this.foregroundCreationGames.delete(foregroundGameAddress);
-      if (requestKey) this.activeCreationRequestKeys.delete(requestKey);
+      // Stryker disable next-line StringLiteral: the text stands for "no address", and it is never in the set.
+      this.foregroundCreationGames.delete(foregroundGameAddress ?? "");
+      // Stryker disable next-line StringLiteral: the text stands for "no request key", and it is never in the set.
+      this.activeCreationRequestKeys.delete(requestKey ?? "");
       this.decrementInFlightCreations(telegramIdStr);
       this.clearPendingCreationRequest(telegramIdStr, pendingRequestTimestamp);
     }
@@ -5511,9 +5508,7 @@ export class GameManager {
       const telegramIdStr = telegramId.toString();
       // A blank name trims to "", which counts as no name below.
       const normalizedDisplayName = typeof displayName === "string" ? displayName.trim() : "";
-      if (normalizedDisplayName) {
-        this.rememberTelegramUsername(telegramIdStr, normalizedDisplayName);
-      }
+      this.rememberTelegramUsername(telegramIdStr, normalizedDisplayName);
       const playerPubkey = playerKp.publicKey.toBase58();
       let joinTx: string | undefined;
 
@@ -7353,8 +7348,7 @@ export class GameManager {
     try {
       return await flight;
     } finally {
-      if (this.recoveryFlights.get(pending.game_address) === flight)
-        this.recoveryFlights.delete(pending.game_address);
+      this.recoveryFlights.delete(pending.game_address);
     }
   }
 
@@ -7756,14 +7750,9 @@ export class GameManager {
       game_type: accountGameType || pending.game_type,
       token_mint: accountTokenMint || pending.token_mint,
       token_ticker: hydratedGameData?.token_ticker || pending.token_ticker,
-      max_players:
-        Number.isFinite(accountMaxPlayers) && accountMaxPlayers > 0
-          ? accountMaxPlayers
-          : pending.max_players,
-      min_players:
-        Number.isFinite(accountMinPlayers) && accountMinPlayers > 0
-          ? accountMinPlayers
-          : pending.min_players,
+      // An account limit that is missing (NaN) or below one keeps the limit of the pending record.
+      max_players: Math.max(accountMaxPlayers, 0) || pending.max_players,
+      min_players: Math.max(accountMinPlayers, 0) || pending.min_players,
       timeout_seconds: timeoutSeconds,
       expires_at: authoritativeExpiresAtMs,
     };
@@ -8497,9 +8486,6 @@ export class GameManager {
     // A PublicKey and key-like values convert with toBase58. Strings and other
     // values convert with toString. A missing or failing conversion is no mint.
     const resolvePublicKeyString = (value: any): string | null => {
-      if (!value) {
-        return null;
-      }
       try {
         return value.toBase58();
       } catch {
