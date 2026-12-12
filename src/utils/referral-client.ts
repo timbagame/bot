@@ -87,7 +87,12 @@ function createAdminTokenAccountInstruction(input: {
       { pubkey: input.project, isSigner: false, isWritable: false },
       { pubkey: input.projectAuthority, isSigner: false, isWritable: true },
       { pubkey: input.admin, isSigner: false, isWritable: false },
-      { pubkey: input.projectAdminTokenAccount, isSigner: false, isWritable: true },
+      {
+        pubkey: input.projectAdminTokenAccount,
+        isSigner: false,
+        // Stryker disable next-line BooleanLiteral: a compiled message keeps one writable flag per account, and the claim instruction of the same transaction marks this account writable too.
+        isWritable: true,
+      },
       { pubkey: input.mint, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
       { pubkey: input.tokenProgram, isSigner: false, isWritable: false },
@@ -112,14 +117,25 @@ function claimV2Instruction(input: {
   return new TransactionInstruction({
     programId: REFERRAL_PROGRAM_ID,
     keys: [
+      // Stryker disable next-line BooleanLiteral: the payer is the fee payer of the transaction, and a compiled message always marks the fee payer as a writable signer.
       { pubkey: input.payer, isSigner: true, isWritable: true },
       { pubkey: input.project, isSigner: false, isWritable: false },
       { pubkey: input.admin, isSigner: false, isWritable: false },
-      { pubkey: input.projectAdminTokenAccount, isSigner: false, isWritable: true },
+      {
+        pubkey: input.projectAdminTokenAccount,
+        isSigner: false,
+        // Stryker disable next-line BooleanLiteral: a compiled message keeps one writable flag per account, and the create-admin-account instruction of the same transaction marks this account writable too.
+        isWritable: true,
+      },
       { pubkey: input.referralAccount, isSigner: false, isWritable: false },
       { pubkey: input.referralTokenAccount, isSigner: false, isWritable: true },
       { pubkey: input.partner, isSigner: false, isWritable: false },
-      { pubkey: input.partnerTokenAccount, isSigner: false, isWritable: true },
+      {
+        pubkey: input.partnerTokenAccount,
+        isSigner: false,
+        // Stryker disable next-line BooleanLiteral: a compiled message keeps one writable flag per account, and the instruction that creates this account in the same transaction marks it writable too.
+        isWritable: true,
+      },
       { pubkey: input.mint, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
       { pubkey: input.tokenProgram, isSigner: false, isWritable: false },
@@ -214,7 +230,10 @@ export class ReferralProvider {
     const lookupTable = await this.connection
       .getAddressLookupTable(REFERRAL_LOOKUP_TABLE)
       .then(({ value }) => value)
-      .catch(() => null);
+      .catch(
+        // Stryker disable next-line ArrowFunction: the table is only checked for presence below, so undefined means no table like null.
+        () => null,
+      );
     const transactions: VersionedTransaction[] = [];
 
     for (const [accounts, tokenProgram] of [
