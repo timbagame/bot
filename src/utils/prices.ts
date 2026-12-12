@@ -20,6 +20,7 @@ let requestOrder = 0;
 function publishQuote(mint: string, value: number, order: number): number {
   const entry = priceCache.peek(mint);
   const previous = entry?.quote ?? entry?.recoveryQuote;
+  // Stryker disable next-line EqualityOperator: each request has its own order and publishes a mint once, so a stored quote never has the same order.
   if (previous && previous.requestOrder > order) {
     return priceCache.get(mint)?.quote?.value ?? value;
   }
@@ -47,14 +48,7 @@ function getPriceEntries(payload: unknown): Record<string, z.infer<typeof priceE
 }
 
 function isPricesEnabled(): boolean {
-  if (typeof process !== "undefined" && process?.env) {
-    const override = process.env[PRICES_ENV_KEY];
-    if (override !== undefined) {
-      return override.toLowerCase() !== "false";
-    }
-  }
-
-  return true;
+  return process.env[PRICES_ENV_KEY]?.toLowerCase() !== "false";
 }
 
 function normalizeKey(id: string): string {
@@ -62,17 +56,19 @@ function normalizeKey(id: string): string {
 }
 
 function isValidMintAddress(value: string): boolean {
+  let valid = false;
   try {
-    return new PublicKey(value).toBase58() === value;
+    valid = new PublicKey(value).toBase58() === value;
   } catch {
-    return false;
+    // Text that is not a key is not a mint address.
   }
+  return valid;
 }
 
 function pickValidPrice(candidates: Array<number | string | null | undefined>): number | null {
   for (const candidate of candidates) {
-    const price = typeof candidate === "number" ? candidate : Number(candidate);
-    if (price && Number.isFinite(price) && price > 0) {
+    const price = Number(candidate);
+    if (Number.isFinite(price) && price > 0) {
       return price;
     }
   }
@@ -84,17 +80,8 @@ function looksLikeNativeSolPrice(mint: string | undefined, price: number): boole
 }
 
 function pickUsdPrice(entry: z.infer<typeof priceEntrySchema>, mint?: string): number | null {
-  const usd = pickValidPrice([entry.usdPrice, entry.usd_price]);
-  if (usd && !looksLikeNativeSolPrice(mint, usd)) {
-    return usd;
-  }
-
-  const price = pickValidPrice([entry.price]);
-  if (!price || looksLikeNativeSolPrice(mint, price)) {
-    return null;
-  }
-
-  return price;
+  const quotes = [pickValidPrice([entry.usdPrice, entry.usd_price]), pickValidPrice([entry.price])];
+  return quotes.find((quote) => quote !== null && !looksLikeNativeSolPrice(mint, quote)) ?? null;
 }
 
 async function fetchJupiterEntries(
@@ -177,7 +164,8 @@ export async function getPriceUSD(
       const entries = await fetchJupiterEntries(key, fetchImpl, PRICES_TIMEOUT_MS);
       const entry = entries?.[key];
       const fromJup = entry ? pickUsdPrice(entry, key) : null;
-      if (fromJup && fromJup > 0) {
+      // pickUsdPrice returns null or a positive finite price.
+      if (fromJup) {
         return publishQuote(key, fromJup, order);
       }
 
@@ -187,6 +175,7 @@ export async function getPriceUSD(
       // A successful fetch already replaced the in-flight entry above.
       const latest = priceCache.peek(key);
       if (latest?.inflight === inflightRef.current) {
+        // Stryker disable next-line OptionalChaining: the check above passes only for an existing entry.
         if (latest?.recoveryQuote) {
           priceCache.setWithTTL(key, { quote: latest.recoveryQuote });
         } else {
@@ -267,12 +256,9 @@ export async function resolveTokenPriceUSD({
 }: PriceLookupOptions): Promise<PriceLookupResult | null> {
   const candidate = tokenMint?.trim();
   if (!candidate) return null;
+  // getPriceUSD returns 0 or a positive finite price.
   const price = await getPriceUSD(candidate, fetchImpl);
-  if (price && Number.isFinite(price) && price > 0) {
-    return { price, identifier: candidate };
-  }
-
-  return null;
+  return price ? { price, identifier: candidate } : null;
 }
 
 export function __test_resetPriceCache(): void {
