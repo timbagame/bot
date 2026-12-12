@@ -81,6 +81,14 @@ const WALLET_PAGE_SNAPSHOT_MAX_ENTRIES = 5_000;
 /** Upper bound on tracked message activity entries used to guard background edits. */
 const MESSAGE_ACTIVITY_MAX_ENTRIES = 5_000;
 
+/** Drops the entry that was set first. */
+const evictOldest = (entries: Map<string, unknown>): void => {
+  for (const key of entries.keys()) {
+    entries.delete(key);
+    return;
+  }
+};
+
 type WalletSnapshotSeed = {
   solBalance: number;
   tokenBalances: Array<
@@ -165,30 +173,29 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
   // Last fetched wallet page per user/endpoint, served instantly on the next
   // open while a background fetch refreshes it (stale-while-revalidate).
   const walletPageSnapshots = new Map<string, { data: WalletPageData; fetchedAt: number }>();
-  // Sequence of the latest callback seen per message. A background wallet edit
-  // only lands while no newer button press has claimed the message.
-  const messageActivity = new Map<string, number>();
-  let messageActivitySeq = 0;
+  // The latest button press seen per message. A background wallet edit only
+  // lands while no newer button press has claimed the message.
+  const messageActivity = new Map<string, symbol>();
   const getMessageKey = (chatId: number | string, messageId: number) => `${chatId}:${messageId}`;
   const markMessageActivity = (chatId: number | string, messageId: number) => {
     const key = getMessageKey(chatId, messageId);
     messageActivity.delete(key);
-    messageActivity.set(key, ++messageActivitySeq);
-    if (messageActivity.size > MESSAGE_ACTIVITY_MAX_ENTRIES) {
-      const oldest = messageActivity.keys().next().value;
-      if (oldest !== undefined) messageActivity.delete(oldest);
-    }
+    messageActivity.set(key, Symbol());
+    if (messageActivity.size > MESSAGE_ACTIVITY_MAX_ENTRIES) evictOldest(messageActivity);
   };
   const captureMessageView = (chatId: number | string, messageId: number) => {
     const key = getMessageKey(chatId, messageId);
-    const seq = messageActivity.get(key);
-    return () => messageActivity.get(key) === seq;
+    const press = messageActivity.get(key);
+    return () => messageActivity.get(key) === press;
   };
 
   const testKnownTokenOverrides = new Map<string, WalletBalancesSnapshot["knownTokens"]>();
   const holdMarks = options.holdMarks ?? createHoldMarksDatabaseStore();
 
-  const pruneSoldHoldMarks = async (telegramId: bigint, census: WalletTokenCensus) => {
+  const pruneSoldHoldMarks = async (
+    telegramId: bigint,
+    census: Pick<WalletTokenCensus, "complete" | "heldMints"> & { scannedMints?: string[] },
+  ) => {
     try {
       const walletAddress = (await wallet.getKeyPair(telegramId)).publicKey.toBase58();
       pruneHoldMarks(walletAddress, census.heldMints, holdMarks, {
@@ -209,8 +216,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     }
   };
 
-  const normalizeTelegramId = (value: bigint | number | string): bigint =>
-    typeof value === "bigint" ? value : BigInt(value);
+  const normalizeTelegramId = (value: bigint | number | string): bigint => BigInt(value);
 
   const invalidateWalletSnapshot = (telegramId: bigint) => {
     const cacheKey = getCacheKey(telegramId);
@@ -236,7 +242,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
       try {
         lamports = BigInt(rawBalance);
       } catch {
-        lamports = BigInt(Math.max(0, Math.trunc(entry.balance ?? 0)));
+        lamports = BigInt(Math.max(0, Math.trunc(entry.balance)));
       }
 
       return {
@@ -246,9 +252,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
         decimals: entry.decimals,
         rawBalance,
         lamports,
-        formattedBalance: entry.formattedBalance ?? String(entry.balance ?? 0),
-        decimalBalance: entry.decimalBalance ?? Number(entry.balance ?? 0),
-        truncated: entry.truncated ?? false,
+        formattedBalance: entry.formattedBalance ?? String(entry.balance),
+        decimalBalance: entry.decimalBalance ?? entry.balance,
+        truncated: entry.truncated === true,
       };
     });
 
@@ -264,10 +270,11 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     }
   };
 
-  const getCacheKey = (telegramId: bigint) => {
-    const rpcEndpoint = wallet.getConnection()?.rpcEndpoint ?? "default";
-    return `${telegramId.toString()}:${rpcEndpoint}`;
-  };
+  const getCacheKey = (telegramId: bigint) =>
+    `${telegramId.toString()}:${wallet.getConnection().rpcEndpoint}`;
+
+  const getKnownTokens = (): WalletBalancesSnapshot["knownTokens"] =>
+    getTokenManager()?.getAllKnownTokensWithMetadata() ?? [];
 
   const getCachedWalletData = async (telegramId: bigint): Promise<WalletBalancesSnapshot> => {
     const cacheKey = getCacheKey(telegramId);
@@ -282,11 +289,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
       return pending;
     }
 
-    const tokenManager = getTokenManager();
-    const overrideKey = telegramId.toString();
-    const overrideKnownTokens = testKnownTokenOverrides.get(overrideKey);
-    const knownTokens =
-      overrideKnownTokens ?? (tokenManager ? tokenManager.getAllKnownTokensWithMetadata() : []);
+    const knownTokens = testKnownTokenOverrides.get(telegramId.toString()) ?? getKnownTokens();
 
     const staleNative = wallet.peekCachedNativeBalance(telegramId);
     const staleTokens = wallet.peekCachedWalletTokenBalances(telegramId);
@@ -423,12 +426,11 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     tokenPage: Awaited<ReturnType<WalletManager["getWalletTokenBalancePage"]>>,
     knownTokens: WalletBalancesSnapshot["knownTokens"],
   ) => {
-    const heldMints = tokenPage.heldMints ?? [];
     const knownMints = new Set(knownTokens.map((token) => token.token_mint));
     const coversWholeWallet =
-      tokenPage.complete === true &&
+      tokenPage.complete &&
       tokenPage.pageCount <= 1 &&
-      tokenPage.tokenBalances.length === heldMints.length &&
+      tokenPage.tokenBalances.length === tokenPage.heldMints.length &&
       tokenPage.tokenBalances.every((token) => knownMints.has(token.mint));
     if (!coversWholeWallet) {
       return;
@@ -477,8 +479,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     walletPageSnapshots.delete(key);
     walletPageSnapshots.set(key, { data, fetchedAt: data.fetchedAt });
     if (walletPageSnapshots.size > WALLET_PAGE_SNAPSHOT_MAX_ENTRIES) {
-      const oldest = walletPageSnapshots.keys().next().value;
-      if (oldest !== undefined) walletPageSnapshots.delete(oldest);
+      evictOldest(walletPageSnapshots);
     }
   };
 
@@ -490,17 +491,13 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     const cacheKey = getCacheKey(telegramId);
     const generation = cacheGenerations.get(cacheKey);
     enforceWalletBudget(telegramId);
-    const tokenManager = getTokenManager();
-    const knownTokens = tokenManager ? tokenManager.getAllKnownTokensWithMetadata() : [];
+    const knownTokens = getKnownTokens();
     const [solBalance, tokenPage] = await Promise.all([
       wallet.getBalance(telegramId, { allowStaleOnError: true }),
       wallet.getWalletTokenBalancePage(telegramId, knownTokens, page, pageSize),
     ]);
-    await pruneSoldHoldMarks(telegramId, {
-      complete: tokenPage.complete === true,
-      heldMints: tokenPage.heldMints ?? [],
-      scannedMints: tokenPage.heldMints ?? [],
-    });
+    // The page scan names every held mint, so only a complete scan can show a sale.
+    await pruneSoldHoldMarks(telegramId, tokenPage);
     seedSnapshotFromPage(cacheKey, generation, solBalance, tokenPage, knownTokens);
     const data: WalletPageData = { solBalance, ...tokenPage, fetchedAt: Date.now() };
     storeWalletPageSnapshot(cacheKey, page, pageSize, data, generation);
@@ -523,27 +520,18 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
     });
   };
 
-  const createWalletHandlerDeps = (): WalletHandlersDeps =>
-    Object.freeze({
-      showWalletUI: (c: any) => showWalletUI(c),
-      clearWalletCache: async (id: bigint | string | number) => {
-        await clearWalletCache(normalizeTelegramId(id));
-      },
-      createSettingsKeyboard: () => createWalletSettingsKeyboard(),
-    });
-
-  const walletHandlerDeps = createWalletHandlerDeps();
+  const walletHandlerDeps: WalletHandlersDeps = Object.freeze({
+    showWalletUI,
+    clearWalletCache: (id: bigint | string | number) => clearWalletCache(normalizeTelegramId(id)),
+    createSettingsKeyboard: createWalletSettingsKeyboard,
+  });
 
   const registerWalletMenuHandlers = () => {
-    if (typeof (bot as any).use === "function") {
-      bot.use(async (ctx, next) => {
-        const message = ctx.callbackQuery?.message;
-        if (message && typeof message.message_id === "number" && message.chat) {
-          markMessageActivity(message.chat.id, message.message_id);
-        }
-        await next();
-      });
-    }
+    bot.use(async (ctx, next) => {
+      const message = ctx.callbackQuery?.message;
+      if (message) markMessageActivity(message.chat.id, message.message_id);
+      await next();
+    });
 
     bot.callbackQuery("main_wallet", async (ctx) => {
       await onMainWallet(ctx as any, walletHandlerDeps);
@@ -572,14 +560,9 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
       getSwapsByWallet: (walletAddress: string) =>
         TransactionHistory.getInstance().getSwapsByWallet(walletAddress),
       fetchPricesUSD: getPricesUSD,
-      getKnownTokens: () => {
-        const tokenManager = getTokenManager();
-        return tokenManager ? tokenManager.getAllKnownTokensWithMetadata() : [];
-      },
+      getKnownTokens,
       createKeyboard: createPositionsKeyboard,
-      refreshCaches: async (telegramId: bigint) => {
-        await clearWalletCache(telegramId);
-      },
+      refreshCaches: clearWalletCache,
     };
 
     bot.callbackQuery("wallet_positions", async (ctx) => {
@@ -650,7 +633,7 @@ export const createWalletMenuModule = (options: WalletMenuModuleOptions): Wallet
   ) => {
     const normalizedId = normalizeTelegramId(telegramId);
     const nativeBalance = data.nativeSolBalance ?? data.solBalance;
-    const coercedTokenBalances = coerceWalletTokenBalances(data.tokenBalances ?? []);
+    const coercedTokenBalances = coerceWalletTokenBalances(data.tokenBalances);
 
     wallet.setCachedNativeBalance(normalizedId, nativeBalance, ttlOverrideMs);
     wallet.setCachedWalletTokenBalances(normalizedId, coercedTokenBalances, ttlOverrideMs);

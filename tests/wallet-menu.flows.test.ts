@@ -306,5 +306,5 @@ test("positions combine wallet holdings with recorded swaps", async () => {
   expect(edit.payload.text).toStartWith("📊 BONK");
   expect(edit.payload.text).toContain("Balance: <code>5</code>");
   expect(edit.payload.text).toContain("Spent: 1 SOL, 1 buy");
-  expect(walletAddresses).toHaveLength(1);
+  expect(walletAddresses).toEqual([(await wallet.getKeyPair(BigInt(USER))).publicKey.toBase58()]);
 });
