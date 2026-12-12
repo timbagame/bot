@@ -751,7 +751,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       const inputText = ctx.message.text.trim();
 
       if (userSession.waitingFor === "players_input") {
-        const players = parseDecimalInteger(inputText);
+        // Text that is not a whole number counts as zero players, which is below every minimum.
+        const players = parseDecimalInteger(inputText) ?? 0;
         const { min: minPlayers, max: maxPlayers } = playersRangeFor(
           userSession.gameType as "coinflip" | "giveaway",
           userSession,
@@ -761,7 +762,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
           `🔍 Custom players input: "${inputText}" -> ${players} (gameType: ${userSession.gameType}, min: ${minPlayers}, max: ${maxPlayers})`,
         );
 
-        if (players === null || players < minPlayers || players > maxPlayers) {
+        if (players < minPlayers || players > maxPlayers) {
           await retryAtPrompt(
             `❌ Invalid number of players. Please enter a number between ${minPlayers} and ${maxPlayers}.`,
           );
@@ -828,8 +829,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       const usdMatch =
         inputText.match(/^\$\s*([0-9]+(?:\.[0-9]+)?)$/) ??
         inputText.match(/^([0-9]+(?:\.[0-9]+)?)\s*USD$/i);
-      const usdAmount = usdMatch ? Number.parseFloat(usdMatch[1]!) : null;
-      const isUsdInput = usdAmount != null && Number.isFinite(usdAmount);
+      const usdAmount = usdMatch ? Number.parseFloat(usdMatch[1]!) : Number.NaN;
+      const isUsdInput = Number.isFinite(usdAmount);
       const digits = isUsdInput ? usdMatch![1]!.replace(/\D/g, "").length : 0;
 
       let resolvedAmount = amount;
@@ -837,23 +838,25 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
       let tokenPriceUSD: number | null = null;
 
       if (isUsdInput) {
-        if (digits > 18 || usdAmount! <= 0) {
+        if (digits > 18 || usdAmount <= 0) {
           await retryAtPrompt("❌ Invalid USD amount. Try something like <code>$10</code>.");
           return;
         }
 
-        tokenPriceUSD = await deps.fetchTokenPriceUSD({
-          tokenMint: userSession.tokenMint ?? DEFAULT_TOKEN_MINT,
-        });
+        // A missing price counts as zero, which is no usable price.
+        tokenPriceUSD =
+          (await deps.fetchTokenPriceUSD({
+            tokenMint: userSession.tokenMint ?? DEFAULT_TOKEN_MINT,
+          })) ?? 0;
 
-        if (tokenPriceUSD == null || !Number.isFinite(tokenPriceUSD) || tokenPriceUSD <= 0) {
+        if (!Number.isFinite(tokenPriceUSD) || tokenPriceUSD <= 0) {
           await retryAtPrompt(
             `❌ USD pricing unavailable for ${tokenTicker}. Please enter the amount in ${tokenTicker}.`,
           );
           return;
         }
 
-        const converted = usdAmount! / tokenPriceUSD;
+        const converted = usdAmount / tokenPriceUSD;
         const precision = Math.min(tokenDecimals, 6);
         const formatted = converted.toFixed(precision);
         resolvedAmount = Number.parseFloat(formatted);
@@ -962,7 +965,7 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
     }
 
     try {
-      const telegramId = await getRequiredTelegramIdForContext(ctx, "game callback");
+      const telegramId = await getRequiredTelegramIdForContext(ctx);
       if (telegramId == null) {
         await safeAnswerCallbackQuery(ctx, "Unable to identify user. Please try again.");
         return;
@@ -1639,7 +1642,8 @@ export const createGameCallbacksModule = (deps: GameCallbacksModuleDeps): GameCa
                   }
                   return;
                 }
-                const rawError = result.error || "❌ Failed to create game";
+                // Stryker disable next-line StringLiteral: a missing error matches none of the checks below, like any text without their words.
+                const rawError = result.error || "";
                 const hasBalanceInfo = containsBalanceInfo(rawError);
                 const isCreationRateLimit = /game creation rate limit/i.test(rawError);
                 const isActiveGameLimit = /active game limit/i.test(rawError);

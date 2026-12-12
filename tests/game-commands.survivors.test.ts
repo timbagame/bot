@@ -178,7 +178,7 @@ describe("game-commands survivors", () => {
     const { ctx } = makeCtx({ text: "/ga 5 TKN" });
 
     await module.handleGiveawayCommand(ctx);
-    expect(deps.getRequiredTelegramIdForContext).toHaveBeenCalledWith(ctx, "giveaway command");
+    expect(deps.getRequiredTelegramIdForContext).toHaveBeenCalledWith(ctx);
     expect(logSpy).toHaveBeenCalledWith("🎁 Command-based giveaway creation:", ["/ga", "5", "TKN"]);
     expect(gameManager.createGameMessage).toHaveBeenCalledWith(
       ctx,

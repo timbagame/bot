@@ -104,7 +104,7 @@ test("getRequiredTelegramIdForContext notifies when identity missing", async () 
     message: { message_id: 42 },
   } as any;
 
-  const result = await getRequiredTelegramIdForContext(ctx, "test command");
+  const result = await getRequiredTelegramIdForContext(ctx);
   expect(result).toBeNull();
   expect(replies).toEqual([MISSING_TELEGRAM_ID_MESSAGE]);
 });
@@ -120,7 +120,7 @@ test("getRequiredTelegramIdForContext uses onMissing handler when provided", asy
     message: { message_id: 10 },
   } as any;
 
-  const result = await getRequiredTelegramIdForContext(ctx, "custom handler", {
+  const result = await getRequiredTelegramIdForContext(ctx, {
     onMissing: async (message) => {
       handlerCalls.push(message);
     },

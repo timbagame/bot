@@ -36,7 +36,7 @@ export interface FaucetModuleDeps {
     minPlayers: number,
     maxPlayers: number,
   ) => InferPlayersResult;
-  getRequiredTelegramId: (ctx: Context, label: string) => Promise<bigint | null>;
+  getRequiredTelegramId: (ctx: Context) => Promise<bigint | null>;
   getBalance: (telegramId: bigint, parsed: ParsedAmount) => Promise<number>;
   getRecipientPublicKey: (telegramId: bigint) => PublicKey | Promise<PublicKey>;
   transfer: (
@@ -336,7 +336,7 @@ export const createFaucetModule = (deps: FaucetModuleDeps) => {
   };
 
   const handleCommand = async (ctx: Context): Promise<void> => {
-    const creatorId = await deps.getRequiredTelegramId(ctx, "faucet command");
+    const creatorId = await deps.getRequiredTelegramId(ctx);
     if (creatorId == null || !ctx.chat) return;
     const showUsage = () =>
       replyEphemeralToSender(

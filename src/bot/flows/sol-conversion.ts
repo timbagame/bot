@@ -181,7 +181,11 @@ export const createSolConversionUtilities = ({
     await handlers.onProcessing(formattedAmount);
 
     const { onError } = handlers;
-    const result = await runConversion({
+    // The wrap result has no amount text. A failed wrap has none to drop.
+    const { formattedAmount: _, ...result } = await runConversion<{
+      status: "unknown" | "error";
+      formattedAmount?: never;
+    }>({
       telegramId,
       perform: async () => ({
         signature: await wallet.wrapSol(telegramId, amountLamports),
@@ -191,11 +195,6 @@ export const createSolConversionUtilities = ({
       onFailure: (error) =>
         reportFailure(error, onError ? (failure) => onError(failure, formattedAmount) : undefined),
     });
-
-    if (result.status === "success") {
-      const { formattedAmount: _, ...confirmation } = result;
-      return confirmation;
-    }
     return result;
   };
 

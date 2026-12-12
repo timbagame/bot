@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { getMintEncoder as getSplMintEncoder } from "@solana-program/token";
 import { getMintEncoder as getMint2022Encoder } from "@solana-program/token-2022";
-import { PublicKey } from "../src/utils/solana";
+import { PublicKey, type Connection } from "../src/utils/solana";
 import {
   AccountLayout,
   AccountState,
@@ -19,6 +19,7 @@ import {
   unpackAccount,
   unpackMint,
 } from "../src/utils/token-kit";
+import { fake } from "./helpers/fakes";
 
 const key = (seed: number) => new PublicKey(new Uint8Array(32).fill(seed));
 const none = { __option: "None" } as const;
@@ -75,6 +76,11 @@ describe("unpackMint", () => {
     expect(getDefaultAccountState(mint)).toMatchObject({ state: AccountState.Frozen });
     expect(getTransferHook(mint)).toBeUndefined();
     expect(getTransferFeeConfig(mint)).toBeUndefined();
+  });
+
+  test("a mint value without an extension list has no extension", () => {
+    expect(getPermanentDelegate({})).toBeUndefined();
+    expect(getTransferHook({})).toBeUndefined();
   });
 
   test("a Token-2022 mint without extensions has an empty list", () => {
@@ -141,7 +147,67 @@ describe("token accounts", () => {
   test("getAccount reports a missing account", async () => {
     const connection = { getAccountInfo: async () => null } as any;
 
-    await expect(getAccount(connection, key(5))).rejects.toThrow(TokenAccountNotFoundError);
+    const failure = getAccount(connection, key(5));
+
+    await expect(failure).rejects.toThrow(TokenAccountNotFoundError);
+    await expect(failure).rejects.toThrow(`Token account ${key(5).toBase58()} was not found`);
+  });
+
+  test("getAccount reads at the confirmed commitment by default", async () => {
+    const commitments: unknown[] = [];
+    const connection = fake<Connection>({
+      getAccountInfo: async (_address: PublicKey, commitment?: unknown) => {
+        commitments.push(commitment);
+        return info(TOKEN_PROGRAM_ID, encoded());
+      },
+    });
+
+    await getAccount(connection, key(5));
+
+    expect(commitments).toEqual(["confirmed"]);
+  });
+
+  test("the layout writes every field at its offset, over the old bytes of the target", () => {
+    const data = new Uint8Array(AccountLayout.span).fill(0xff);
+
+    const written = AccountLayout.encode(
+      {
+        mint: key(1),
+        owner: key(2),
+        amount: 3n,
+        delegateOption: 1,
+        delegate: key(4),
+        state: AccountState.Frozen,
+        isNativeOption: 1,
+        isNative: 5n,
+        delegatedAmount: 6n,
+        closeAuthorityOption: 1,
+        closeAuthority: key(7),
+      },
+      data,
+    );
+
+    const bytes = Buffer.from(data);
+    expect(written).toBe(165);
+    expect([...bytes.subarray(0, 32)]).toEqual([...key(1).toBytes()]);
+    expect([...bytes.subarray(32, 64)]).toEqual([...key(2).toBytes()]);
+    expect(bytes.readBigUInt64LE(64)).toBe(3n);
+    expect(bytes.readUInt32LE(72)).toBe(1);
+    expect([...bytes.subarray(76, 108)]).toEqual([...key(4).toBytes()]);
+    expect(bytes.readUInt8(108)).toBe(2);
+    expect(bytes.readUInt32LE(109)).toBe(1);
+    expect(bytes.readBigUInt64LE(113)).toBe(5n);
+    expect(bytes.readBigUInt64LE(121)).toBe(6n);
+    expect(bytes.readUInt32LE(129)).toBe(1);
+    expect([...bytes.subarray(133, 165)]).toEqual([...key(7).toBytes()]);
+  });
+
+  test("the layout writes zero for every missing field, over the old bytes of the target", () => {
+    const data = new Uint8Array(AccountLayout.span).fill(0xff);
+
+    AccountLayout.encode({}, data);
+
+    expect([...data]).toEqual(Array.from({ length: 165 }, () => 0));
   });
 
   test("unpackAccount rejects a foreign owner", () => {

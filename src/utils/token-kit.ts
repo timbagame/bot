@@ -12,13 +12,8 @@ import {
 } from "@solana-program/token";
 import {
   TOKEN_2022_PROGRAM_ADDRESS,
-  getCloseAccountInstruction as getCloseAccount2022Instruction,
-  getCreateAssociatedTokenIdempotentInstruction as getCreateAssociatedToken2022IdempotentInstruction,
-  getCreateAssociatedTokenInstruction as getCreateAssociatedToken2022Instruction,
   getMintDecoder as getMint2022Decoder,
-  getSyncNativeInstruction as getSyncNative2022Instruction,
   getTokenDecoder as getToken2022Decoder,
-  getTransferCheckedInstruction as getTransferChecked2022Instruction,
   type Extension,
 } from "@solana-program/token-2022";
 import { unwrapOption, type Address } from "@solana/kit";
@@ -75,8 +70,8 @@ const ZERO_KEY = new PublicKey(new Uint8Array(32));
 export const AccountLayout = {
   span: 165,
   encode(value: Partial<TokenAccountFields>, target: Uint8Array): number {
+    // The fields below cover all 165 bytes, so every byte of the target is written.
     const bytes = Buffer.from(target.buffer, target.byteOffset, target.byteLength);
-    bytes.fill(0, 0, 165);
     Buffer.from((value.mint ?? ZERO_KEY).toBytes()).copy(bytes, 0);
     Buffer.from((value.owner ?? ZERO_KEY).toBytes()).copy(bytes, 32);
     bytes.writeBigUInt64LE(BigInt(value.amount ?? 0n), 64);
@@ -189,9 +184,8 @@ export async function getAssociatedTokenAddress(
   );
 }
 
-function token2022(programId: PublicKey): boolean {
-  return programId.equals(TOKEN_2022_PROGRAM_ID);
-}
+// Token-2022 keeps the instruction layout of the classic token program for the instructions
+// below. One builder serves both programs: the program address selects the program.
 
 export function createAssociatedTokenAccountInstruction(
   payer: PublicKey,
@@ -201,18 +195,15 @@ export function createAssociatedTokenAccountInstruction(
   programId: PublicKey = TOKEN_PROGRAM_ID,
   associatedTokenProgramId: PublicKey = ASSOCIATED_TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const builder = token2022(programId)
-    ? getCreateAssociatedToken2022Instruction
-    : getCreateAssociatedTokenInstruction;
   return toTransactionInstruction(
-    builder(
+    getCreateAssociatedTokenInstruction(
       {
         payer: addressOnlySigner(payer),
         ata: address(ata),
         owner: address(owner),
         mint: address(mint),
         tokenProgram: address(programId),
-      } as never,
+      },
       { programAddress: address(associatedTokenProgramId) },
     ),
   );
@@ -226,18 +217,15 @@ export function createAssociatedTokenAccountIdempotentInstruction(
   programId: PublicKey = TOKEN_PROGRAM_ID,
   associatedTokenProgramId: PublicKey = ASSOCIATED_TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const builder = token2022(programId)
-    ? getCreateAssociatedToken2022IdempotentInstruction
-    : getCreateAssociatedTokenIdempotentInstruction;
   return toTransactionInstruction(
-    builder(
+    getCreateAssociatedTokenIdempotentInstruction(
       {
         payer: addressOnlySigner(payer),
         ata: address(ata),
         owner: address(owner),
         mint: address(mint),
         tokenProgram: address(programId),
-      } as never,
+      },
       { programAddress: address(associatedTokenProgramId) },
     ),
   );
@@ -250,14 +238,11 @@ export function createTransferCheckedInstruction(
   owner: PublicKey,
   amount: number | bigint,
   decimals: number,
-  _multiSigners: readonly never[] = [],
+  _multiSigners?: readonly never[],
   programId: PublicKey = TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const builder = token2022(programId)
-    ? getTransferChecked2022Instruction
-    : getTransferCheckedInstruction;
   return toTransactionInstruction(
-    builder(
+    getTransferCheckedInstruction(
       {
         source: address(source),
         mint: address(mint),
@@ -265,7 +250,7 @@ export function createTransferCheckedInstruction(
         authority: addressOnlySigner(owner),
         amount: BigInt(amount),
         decimals,
-      } as never,
+      },
       { programAddress: address(programId) },
     ),
   );
@@ -275,9 +260,8 @@ export function createSyncNativeInstruction(
   account: PublicKey,
   programId: PublicKey = TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const builder = token2022(programId) ? getSyncNative2022Instruction : getSyncNativeInstruction;
   return toTransactionInstruction(
-    builder({ account: address(account) } as never, { programAddress: address(programId) }),
+    getSyncNativeInstruction({ account: address(account) }, { programAddress: address(programId) }),
   );
 }
 
@@ -285,19 +269,16 @@ export function createCloseAccountInstruction(
   account: PublicKey,
   destination: PublicKey,
   owner: PublicKey,
-  _multiSigners: readonly never[] = [],
+  _multiSigners?: readonly never[],
   programId: PublicKey = TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const builder = token2022(programId)
-    ? getCloseAccount2022Instruction
-    : getCloseAccountInstruction;
   return toTransactionInstruction(
-    builder(
+    getCloseAccountInstruction(
       {
         account: address(account),
         destination: address(destination),
         owner: addressOnlySigner(owner),
-      } as never,
+      },
       { programAddress: address(programId) },
     ),
   );

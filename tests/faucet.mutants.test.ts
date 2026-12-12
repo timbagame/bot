@@ -86,7 +86,7 @@ const createHarness = (overrides: Partial<FaucetModuleDeps> = {}) => {
   const state = { amount: tokenAmount, balance: 10_000, now: 1_000 };
   const parseCalls: Array<{ args: string[]; argIndex: number; chatId?: number; context?: string }> =
     [];
-  const labels: string[] = [];
+  const identityChecks: unknown[] = [];
   const balanceCalls: Array<{ telegramId: bigint; parsed: ParsedAmount }> = [];
   const transfers: Array<{ creatorId: bigint; parsed: object }> = [];
   const outcomeCalls: string[] = [];
@@ -100,8 +100,8 @@ const createHarness = (overrides: Partial<FaucetModuleDeps> = {}) => {
       return { success: true, data: state.amount };
     },
     inferMaxPlayers,
-    getRequiredTelegramId: async (_ctx, label) => {
-      labels.push(label);
+    getRequiredTelegramId: async (ctx) => {
+      identityChecks.push(ctx);
       return 10n;
     },
     getBalance: async (telegramId, parsed) => {
@@ -167,7 +167,7 @@ const createHarness = (overrides: Partial<FaucetModuleDeps> = {}) => {
     beforeReply,
     state,
     parseCalls,
-    labels,
+    identityChecks,
     balanceCalls,
     transfers,
     outcomeCalls,
@@ -213,7 +213,7 @@ describe("/faucet command", () => {
 
     await h.command("/faucet 1.234567 4");
 
-    expect(h.labels).toEqual(["faucet command"]);
+    expect(h.identityChecks).toHaveLength(1);
     expect(h.parseCalls).toEqual([
       { args: ["/faucet", "1.234567", "4"], argIndex: 1, chatId: -100, context: "tip" },
     ]);

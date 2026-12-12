@@ -43,7 +43,7 @@ export type CoinflipDeps = {
 export async function handleCoinflipCommand(ctx: Context, deps: CoinflipDeps) {
   // DM games are allowed but will be forced to public visibility
 
-  const telegramId = await getRequiredTelegramIdForContext(ctx, handleCoinflipCommand.name);
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
   }

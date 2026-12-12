@@ -1107,8 +1107,8 @@ export class SwapManager {
     const requiredFeeBps = integrator
       ? Math.max(MIN_JUPITER_SWAP_FEE_BPS, integrator.referralFee)
       : 0;
-    const appliedFeeCoversRequired =
-      typeof appliedFeeBps === "number" && appliedFeeBps >= requiredFeeBps;
+    // A missing applied fee is NaN, which covers no required fee.
+    const appliedFeeCoversRequired = Number(appliedFeeBps) >= requiredFeeBps;
     const requiredReferralApplied = !integrator || appliedFeeCoversRequired;
     quote.executionReferralApplied =
       swapResponse.order?.referralApplied === true || appliedFeeCoversRequired;
@@ -1441,8 +1441,9 @@ export class SwapManager {
     const signatureFeeLamports = order.signatureFeeLamports;
     const prioritizationFeeLamports = order.prioritizationFeeLamports ?? 0;
     const rentFeeLamports = order.rentFeeLamports ?? 0;
+    // Only a number is a safe integer.
     const isValidCost = (cost: unknown): cost is number =>
-      typeof cost === "number" && Number.isSafeInteger(cost) && cost >= 0;
+      Number.isSafeInteger(cost) && Number(cost) >= 0;
     if (
       !isValidCost(signatureFeeLamports) ||
       !isValidCost(prioritizationFeeLamports) ||

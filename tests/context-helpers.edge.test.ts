@@ -94,13 +94,11 @@ describe("missing identity notifications", () => {
       date: 1,
       text: "notice",
     });
-    expect(await getRequiredTelegramIdForContext(ctx, "withdrawal")).toBeNull();
+    expect(await getRequiredTelegramIdForContext(ctx)).toBeNull();
     expect(reply.mock.calls).toEqual([
       [71, MISSING_TELEGRAM_ID_MESSAGE, { reply_to_message_id: 25 }, undefined],
     ]);
-    expect(
-      await getRequiredTelegramIdForContext(undefined as unknown as typeof ctx, "retry"),
-    ).toBeNull();
+    expect(await getRequiredTelegramIdForContext(undefined as unknown as typeof ctx)).toBeNull();
     expect(reply).toHaveBeenCalledTimes(1);
     expect(errorSpy).not.toHaveBeenCalled();
   });
@@ -108,7 +106,7 @@ describe("missing identity notifications", () => {
     const sendMessage = mock(async () => ({}));
     const ctx = { chat: { id: -5 }, message: { message_id: 8 }, api: { sendMessage } } as any;
 
-    expect(await getRequiredTelegramIdForContext(ctx, "x")).toBeNull();
+    expect(await getRequiredTelegramIdForContext(ctx)).toBeNull();
     expect(sendMessage).toHaveBeenCalledWith(-5, MISSING_TELEGRAM_ID_MESSAGE, {
       reply_to_message_id: 8,
       link_preview_options: { is_disabled: true },
@@ -118,7 +116,7 @@ describe("missing identity notifications", () => {
   test("stays silent when there is no chat to notify", async () => {
     const sendMessage = mock(async () => ({}));
 
-    expect(await getRequiredTelegramIdForContext({ api: { sendMessage } } as any, "x")).toBeNull();
+    expect(await getRequiredTelegramIdForContext({ api: { sendMessage } } as any)).toBeNull();
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
@@ -129,12 +127,12 @@ describe("missing identity notifications", () => {
       },
     } as any;
 
-    expect(await getRequiredTelegramIdForContext(ctx, "x")).toBeNull();
+    expect(await getRequiredTelegramIdForContext(ctx)).toBeNull();
     expect(errorSpy.mock.calls[0]?.[0]).toBe("Failed to send missing-id notification:");
   });
 
   test("logs a failing onMissing handler instead of throwing", async () => {
-    const result = await getRequiredTelegramIdForContext({} as any, "x", {
+    const result = await getRequiredTelegramIdForContext({} as any, {
       onMissing: () => {
         throw new Error("handler broke");
       },
@@ -151,7 +149,7 @@ describe("missing identity notifications", () => {
       },
     } as any;
 
-    await expect(getRequiredTelegramIdForContext(ctx, "x")).rejects.toThrow("boom");
+    await expect(getRequiredTelegramIdForContext(ctx)).rejects.toThrow("boom");
   });
 
   test("resolveTelegramIdOrRespond answers the callback and logs the context", async () => {

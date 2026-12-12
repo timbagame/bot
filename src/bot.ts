@@ -3048,7 +3048,7 @@ const gameCommandsModule = createGameCommandsModule({
     startInteractiveGameSetup(ctx, telegramId, copy, tokenOverride),
   resolveCommandTokenOverride: (tokenInput, chatId) =>
     resolveGameCommandTokenOverride(tokenInput, chatId),
-  getRequiredTelegramIdForContext: (ctx, label) => getRequiredTelegramIdForContext(ctx, label),
+  getRequiredTelegramIdForContext: (ctx) => getRequiredTelegramIdForContext(ctx),
   gameSetupCopy: GAME_SETUP_COPY,
   getChatGameSettings: (chatId) => chatDb.getChatGameSettings(chatId),
   get usernames() {
@@ -3682,7 +3682,7 @@ const faucetModule = createFaucetModule({
   parseAmount: (args, index, chatId, context) =>
     tokenManager.parseAmount(args, index, chatId, context),
   inferMaxPlayers,
-  getRequiredTelegramId: getRequiredTelegramIdForContext,
+  getRequiredTelegramId: (ctx) => getRequiredTelegramIdForContext(ctx),
   getBalance: (telegramId, parsed) =>
     parsed.isSol
       ? wallet.getBalance(telegramId, { forceFresh: true })
@@ -3725,7 +3725,7 @@ registerCaseInsensitiveCommand(
   "Send tokens to another wallet",
 )(async (ctx: Context) => {
   // Stryker disable next-line StringLiteral: the label only names the action in an error message
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "withdraw command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
   }
@@ -3848,7 +3848,7 @@ const TIP_USAGE_MESSAGE =
 
 const handleTipCommand = async (ctx: Context): Promise<void> => {
   // Stryker disable next-line StringLiteral: the label only names the action in an error message
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "tip command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
   }
@@ -4101,7 +4101,7 @@ registerCaseInsensitiveCommand(
 
 const handleActiveCommand = async (ctx: Context) => {
   // Stryker disable next-line StringLiteral: the label only names the action in an error message
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "active command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
   }
@@ -4130,7 +4130,7 @@ registerCaseInsensitiveCommand("active", "Games in progress")(handleActiveComman
 
 const handlePublicCommand = async (ctx: Context) => {
   // Stryker disable next-line StringLiteral: the label only names the action in an error message
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "public command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
   }
@@ -4181,7 +4181,7 @@ registerCaseInsensitiveCommand(
   "Your recent games",
 )(async (ctx: Context) => {
   // Stryker disable next-line StringLiteral: the label only names the action in an error message
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "games command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
   }

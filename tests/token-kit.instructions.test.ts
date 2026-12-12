@@ -1,11 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { PublicKey } from "../src/utils/solana";
+import * as token2022 from "@solana-program/token-2022";
+import { address } from "@solana/kit";
+import {
+  PublicKey,
+  addressOnlySigner,
+  toTransactionInstruction,
+  type TransactionInstruction,
+} from "../src/utils/solana";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
   createAssociatedTokenAccountInstruction,
   createCloseAccountInstruction,
+  createSyncNativeInstruction,
+  createTransferCheckedInstruction,
   getAssociatedTokenAddress,
 } from "../src/utils/token-kit";
 
@@ -77,5 +87,141 @@ describe("createAssociatedTokenAccountInstruction", () => {
     );
     expect(ix.keys[4]?.pubkey.equals(new PublicKey("11111111111111111111111111111111"))).toBe(true);
     expect(ix.keys[5]?.pubkey.equals(expectedProgram)).toBe(true);
+  });
+});
+
+// The Token-2022 library is the reference here: one builder serves both token programs, so each
+// Token-2022 instruction must equal what the Token-2022 library builds for the same accounts.
+describe("Token-2022 instructions", () => {
+  const [payer, ata, owner, mint, source, destination] = [
+    key(41),
+    key(42),
+    key(43),
+    key(44),
+    key(45),
+    key(46),
+  ] as const;
+  const kitAddress = (publicKey: PublicKey) => address(publicKey.toBase58());
+  const ataAccounts = {
+    payer: addressOnlySigner(payer),
+    ata: kitAddress(ata),
+    owner: kitAddress(owner),
+    mint: kitAddress(mint),
+    tokenProgram: kitAddress(TOKEN_2022_PROGRAM_ID),
+  };
+  const shape = (instruction: TransactionInstruction) => ({
+    program: instruction.programId.toBase58(),
+    keys: instruction.keys.map(
+      (meta) => `${meta.pubkey.toBase58()}:${meta.isSigner}:${meta.isWritable}`,
+    ),
+    data: [...instruction.data],
+  });
+
+  test.each([
+    [
+      "create associated account",
+      () => createAssociatedTokenAccountInstruction(payer, ata, owner, mint, TOKEN_2022_PROGRAM_ID),
+      () => token2022.getCreateAssociatedTokenInstruction(ataAccounts),
+    ],
+    [
+      "create associated account if needed",
+      () =>
+        createAssociatedTokenAccountIdempotentInstruction(
+          payer,
+          ata,
+          owner,
+          mint,
+          TOKEN_2022_PROGRAM_ID,
+        ),
+      () => token2022.getCreateAssociatedTokenIdempotentInstruction(ataAccounts),
+    ],
+    [
+      "checked transfer",
+      () =>
+        createTransferCheckedInstruction(
+          source,
+          mint,
+          destination,
+          owner,
+          1_234_567n,
+          6,
+          [],
+          TOKEN_2022_PROGRAM_ID,
+        ),
+      () =>
+        token2022.getTransferCheckedInstruction({
+          source: kitAddress(source),
+          mint: kitAddress(mint),
+          destination: kitAddress(destination),
+          authority: addressOnlySigner(owner),
+          amount: 1_234_567n,
+          decimals: 6,
+        }),
+    ],
+    [
+      "sync native",
+      () => createSyncNativeInstruction(source, TOKEN_2022_PROGRAM_ID),
+      () => token2022.getSyncNativeInstruction({ account: kitAddress(source) }),
+    ],
+    [
+      "close account",
+      () => createCloseAccountInstruction(source, destination, owner, [], TOKEN_2022_PROGRAM_ID),
+      () =>
+        token2022.getCloseAccountInstruction({
+          account: kitAddress(source),
+          destination: kitAddress(destination),
+          owner: addressOnlySigner(owner),
+        }),
+    ],
+  ])("%s matches the Token-2022 library", (_name, build, reference) => {
+    const built = shape(build());
+
+    expect(built).toEqual(shape(toTransactionInstruction(reference())));
+    expect(built.data.length).toBeGreaterThan(0);
+    expect(built.keys.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the program of each instruction", () => {
+  const custom = key(77);
+  const [a, b, c, d] = [key(51), key(52), key(53), key(54)] as const;
+
+  test("a token instruction goes to the token program that the caller names", () => {
+    expect(createTransferCheckedInstruction(a, b, c, d, 5, 0, [], custom).programId).toEqual(
+      custom,
+    );
+    expect(createSyncNativeInstruction(a, custom).programId).toEqual(custom);
+    expect(createCloseAccountInstruction(a, b, c, [], custom).programId).toEqual(custom);
+  });
+
+  test("a token instruction goes to the classic token program by default", () => {
+    expect(createTransferCheckedInstruction(a, b, c, d, 5, 0).programId).toEqual(TOKEN_PROGRAM_ID);
+    expect(createSyncNativeInstruction(a).programId).toEqual(TOKEN_PROGRAM_ID);
+    expect(createCloseAccountInstruction(a, b, c).programId).toEqual(TOKEN_PROGRAM_ID);
+  });
+
+  test("an associated account instruction goes to the associated program that the caller names", () => {
+    expect(
+      createAssociatedTokenAccountInstruction(a, b, c, d, TOKEN_PROGRAM_ID, custom).programId,
+    ).toEqual(custom);
+    expect(
+      createAssociatedTokenAccountIdempotentInstruction(a, b, c, d, TOKEN_PROGRAM_ID, custom)
+        .programId,
+    ).toEqual(custom);
+    expect(createAssociatedTokenAccountIdempotentInstruction(a, b, c, d).programId).toEqual(
+      ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
+  });
+
+  test("a checked transfer carries the amount, the decimals and the owner as the only signer", () => {
+    const transfer = createTransferCheckedInstruction(a, b, c, d, 258, 9);
+
+    expect([...transfer.data]).toEqual([12, 2, 1, 0, 0, 0, 0, 0, 0, 9]);
+    expect(transfer.keys.map((meta) => [meta.pubkey.toBase58(), meta.isSigner])).toEqual([
+      [a.toBase58(), false],
+      [b.toBase58(), false],
+      [c.toBase58(), false],
+      [d.toBase58(), true],
+    ]);
   });
 });

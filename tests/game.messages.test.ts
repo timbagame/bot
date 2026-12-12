@@ -305,7 +305,9 @@ describe("updateGameMessageInternal", () => {
         { chatId: CHAT + 1, messageId: MSG + 1 },
       ]);
       await run();
-      expect(logSpy).toHaveBeenCalledWith(`♻️ Restored 2 message target(s) from DB for game ${GAME}`);
+      expect(logSpy).toHaveBeenCalledWith(
+        `♻️ Restored 2 message target(s) from DB for game ${GAME}`,
+      );
       expect([...gm.activeGameMessages.get(GAME).values()]).toEqual([
         { chatId: CHAT, messageId: MSG, usesVideo: true },
         { chatId: CHAT + 1, messageId: MSG + 1, usesVideo: true },

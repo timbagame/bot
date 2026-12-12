@@ -98,7 +98,7 @@ export type GameCommandsModuleDeps = {
     tokenInput: string,
     chatId?: number,
   ) => Promise<GameTokenOverride | null>;
-  getRequiredTelegramIdForContext: (ctx: Context, label: string) => Promise<bigint | null>;
+  getRequiredTelegramIdForContext: (ctx: Context) => Promise<bigint | null>;
   gameSetupCopy: Record<"coinflip" | "giveaway", GameSetupCopy>;
   getChatGameSettings?: (chatId: number) => ChatGameSettings | null;
   usernames: UsernameDirectory;
@@ -455,7 +455,7 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
     try {
       // DM games are allowed but will be forced to public visibility
 
-      const telegramId = await deps.getRequiredTelegramIdForContext(ctx, "giveaway command");
+      const telegramId = await deps.getRequiredTelegramIdForContext(ctx);
       if (telegramId == null) {
         return;
       }

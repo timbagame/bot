@@ -97,29 +97,29 @@ const notifyMissingTelegramId = async (
   }
 };
 
+/**
+ * The Telegram ID of the sender. Without one it tells the user (through `onMissing` when given)
+ * and returns null.
+ */
 export const getRequiredTelegramIdForContext = async (
   ctx: Context,
-  contextDescription: string,
   options: { onMissing?: MissingTelegramIdHandler } = {},
 ): Promise<bigint | null> => {
-  try {
-    return requireTelegramId(ctx, contextDescription);
-  } catch (error) {
-    if (error instanceof MissingTelegramIdError) {
-      const handler = options.onMissing;
-      if (handler) {
-        try {
-          await handler(MISSING_TELEGRAM_ID_MESSAGE);
-        } catch (handlerError) {
-          console.error("Missing Telegram ID handler failed:", handlerError);
-        }
-      } else {
-        await notifyMissingTelegramId(ctx, MISSING_TELEGRAM_ID_MESSAGE);
-      }
-      return null;
-    }
-    throw error;
+  const id = getTelegramId(ctx);
+  if (id !== 0n) {
+    return id;
   }
+  const handler = options.onMissing;
+  if (handler) {
+    try {
+      await handler(MISSING_TELEGRAM_ID_MESSAGE);
+    } catch (handlerError) {
+      console.error("Missing Telegram ID handler failed:", handlerError);
+    }
+  } else {
+    await notifyMissingTelegramId(ctx, MISSING_TELEGRAM_ID_MESSAGE);
+  }
+  return null;
 };
 
 export const requireTelegramId = (
@@ -554,9 +554,7 @@ export const resolveTelegramIdOrRespond = async (
   contextDescription: string,
   options: ResolveTelegramIdOptions = {},
 ): Promise<bigint | null> => {
-  const telegramId = await getRequiredTelegramIdForContext(ctx, contextDescription, {
-    onMissing: options.onMissing,
-  });
+  const telegramId = await getRequiredTelegramIdForContext(ctx, { onMissing: options.onMissing });
 
   if (telegramId == null) {
     await respondMissingIdentity(ctx, {

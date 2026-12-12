@@ -8,6 +8,7 @@ import {
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
+  type Connection,
 } from "#solana";
 import {
   AccountLayout,
@@ -15,6 +16,7 @@ import {
   TOKEN_PROGRAM_ID,
   getAssociatedTokenAddress,
 } from "#token";
+import type { TokenDatabase } from "../src/utils/token-database";
 import { TransactionOutcomeUnknownError, WalletManager } from "../src/utils/wallet";
 import {
   buildOracleSignableGameTransaction,
@@ -27,6 +29,7 @@ import {
   SIGNATURE_POLL_INTERVAL_MS,
   SIGNATURE_HISTORY_SEARCH_DELAY_MS,
 } from "../src/utils/constants";
+import { fake } from "./helpers/fakes";
 import { stubInstantTimers } from "./helpers/timers";
 import { useWalletConfirmationClock } from "./helpers/wallet-confirmation-clock";
 import { epochAt, FRESH_SLOT, stubLocalClusterFetch } from "./helpers/chain";
@@ -902,6 +905,38 @@ describe("confirmTransaction polling", () => {
       },
     );
 
+    test("a failed final read is not an empty status, even when the next reads find nothing", async () => {
+      const signature = "SIG_FINAL_READ_FAILED_ONCE";
+      let elapsed = () => 0;
+      let finalReadFailed = false;
+      const { wallet, clock } = lateStatus(null, {
+        getSignatureStatuses: async () => {
+          if (elapsed() >= CONFIRMATION_TIMEOUT_MS && !finalReadFailed) {
+            finalReadFailed = true;
+            throw new Error("RPC request timed out");
+          }
+          return { context: { slot: FRESH_SLOT }, value: [null] };
+        },
+        // The blockhash is expired after the window, as in the "expired" test above.
+        getEpochInfo: async () => epochAt(elapsed() >= CONFIRMATION_TIMEOUT_MS ? 200 : 50),
+      });
+      elapsed = clock.elapsed;
+      wallet["pendingSignatures"].set(signature, {
+        blockhash: "BH",
+        lastValidBlockHeight: 100,
+        recordedAt: Date.now(),
+      });
+      try {
+        // Without a final status, the bot cannot say "expired": the outcome stays unknown.
+        await expect(wallet.confirmTransaction(signature)).rejects.toBeInstanceOf(
+          TransactionOutcomeUnknownError,
+        );
+        expect(finalReadFailed).toBe(true);
+      } finally {
+        clock.restore();
+      }
+    });
+
     test("a non-transient error from the final provider read ends as an unknown outcome", async () => {
       const error = new TypeError("invalid provider result");
       let elapsed = () => 0;
@@ -1197,6 +1232,32 @@ describe("game transaction submission", () => {
     });
     return { tx, blockhash, signature: getSignatureFromTransaction(tx) };
   };
+
+  test("a host that only starts with the Helius domain gets no rebate address", async () => {
+    const previous = process.env.HELIUS_REBATE_ADDRESS;
+    process.env.HELIUS_REBATE_ADDRESS = "RebateWallet111";
+    try {
+      const { tx, blockhash, signature } = await finalizedGameTransaction();
+      const urls: string[] = [];
+      const wallet = WalletManager.createForTest(MNEMONIC, {
+        connection: fake<Connection>({
+          rpcEndpoint: "https://mainnet.helius-rpc.com.example.org/?api-key=test-key",
+        }),
+        tokenDb: fake<TokenDatabase>(),
+        sendGameTransaction: async (rpcUrl: string) => {
+          urls.push(rpcUrl);
+          return signature;
+        },
+      });
+
+      expect(await wallet.sendFullySignedGameTransaction(tx, blockhash)).toBe(signature);
+
+      expect(urls).toEqual(["https://mainnet.helius-rpc.com.example.org/?api-key=test-key"]);
+    } finally {
+      if (previous === undefined) delete process.env.HELIUS_REBATE_ADDRESS;
+      else process.env.HELIUS_REBATE_ADDRESS = previous;
+    }
+  });
 
   test("adds the Helius rebate address to Helius endpoints", async () => {
     const previous = process.env.HELIUS_REBATE_ADDRESS;

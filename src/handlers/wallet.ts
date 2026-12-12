@@ -204,7 +204,7 @@ export async function showWalletUI(ctx: any, deps: ShowWalletUIDeps) {
     showGroupSummary,
   } = deps;
 
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "wallet display", {
+  const telegramId = await getRequiredTelegramIdForContext(ctx, {
     onMissing: async (message) => {
       await respondWithMenu(ctx, {
         text: message,
@@ -563,7 +563,7 @@ export type BalanceDeps = {
 export async function onBalance(ctx: any, deps: BalanceDeps) {
   const { isPrivateChat, clearWalletCache, showWalletUI, handleCommandError } = deps;
 
-  const telegramId = await getRequiredTelegramIdForContext(ctx, "balance command");
+  const telegramId = await getRequiredTelegramIdForContext(ctx);
 
   if (telegramId == null) {
     return;
