@@ -30,6 +30,7 @@ test("the chat settings show the EVM network that the chat chose", async () => {
     user: { id: payload.user_id },
   }));
 
+  botModule.__test_setEvmRuntime(undefined);
   await sendText("/settings", group);
   expect(lastText()).not.toContain("Network:");
 

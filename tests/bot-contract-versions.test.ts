@@ -16,6 +16,7 @@ import {
 } from "./helpers/bot-harness";
 import { restoreContractVersion, withContractVersion } from "./helpers/contract-version";
 import { fake } from "./helpers/fakes";
+import { withinTestDeadline } from "./helpers/timers";
 
 // The other test files of the bot check the contract version of the test run. These tests
 // check the 0.2.0 branches in each run.
@@ -83,15 +84,20 @@ test("contract 0.2.0 reads the contract capital from the game token accounts, wi
     ),
     spyOn(console, "log").mockImplementation(() => {}),
   ];
-  const capitalSpy = spyOn(contractCapital, "getContractCapitalLamports").mockResolvedValue(
-    5_000_000n,
+  const capitalRead = Promise.withResolvers<void>();
+  const capitalSpy = spyOn(contractCapital, "getContractCapitalLamports").mockImplementation(
+    async () => {
+      capitalRead.resolve();
+      return 5_000_000n;
+    },
   );
   const policiesSpy = spyOn(OracleClient.prototype, "getTokenPolicies");
 
   try {
     await withContractVersion("0.2.0", async () => {
       await sendText("/finance", { userId: ADMIN });
-      await Bun.sleep(20);
+      // The report is built in the background. It reads the capital after the policy mints.
+      await withinTestDeadline(capitalRead.promise, "the capital read");
     });
 
     expect(capitalSpy.mock.calls.map((call) => call.slice(2))).toEqual([[[], true]]);

@@ -20,7 +20,7 @@ let requestOrder = 0;
 function publishQuote(mint: string, value: number, order: number): number {
   const entry = priceCache.peek(mint);
   const previous = entry?.quote ?? entry?.recoveryQuote;
-  // Stryker disable next-line EqualityOperator: each request has its own order and publishes a mint once, so a stored quote never has the same order.
+  // Each request has its own order and publishes a mint once, so a stored quote never has the same order.
   if (previous && previous.requestOrder > order) {
     return priceCache.get(mint)?.quote?.value ?? value;
   }

@@ -137,6 +137,19 @@ describe("transaction cache test hooks", () => {
     botModule.__test_setTransactionCacheEntry("hook-key", null);
     expect(botModule.__test_getTransactionCacheEntry("hook-key")).toBeUndefined();
   });
+
+  test("clearing the cache removes every entry", () => {
+    const first = { targetToken: "BONK", targetTokenAddress: "BonkMint", decimals: 5 };
+    const second = { targetToken: "WIF", targetTokenAddress: "WifMint", decimals: 6 };
+    botModule.__test_setTransactionCacheEntry("first-key", first);
+    botModule.__test_setTransactionCacheEntry("second-key", second);
+    expect(botModule.__test_getTransactionCacheEntry("second-key")).toEqual(second);
+
+    botModule.__test_clearTransactionCache();
+
+    expect(botModule.__test_getTransactionCacheEntry("first-key")).toBeUndefined();
+    expect(botModule.__test_getTransactionCacheEntry("second-key")).toBeUndefined();
+  });
 });
 
 describe("/withdraw argument edge cases", () => {

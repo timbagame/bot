@@ -17,6 +17,8 @@ import {
   getUsdPrice,
   rememberPriceLookup,
 } from "../src/utils/price-service";
+import type { Context } from "grammy";
+import { fake } from "./helpers/fakes";
 import { createTelegramContext } from "./helpers/fixtures";
 
 const extractCallbacks = (kb: any): string[] => {
@@ -219,6 +221,8 @@ describe("Bot helper utilities", () => {
 
     expect(botModule.__test_isPrivateChat(privateCtx)).toBe(true);
     expect(botModule.__test_isPrivateChat(groupCtx)).toBe(false);
+    // An update without a chat, for example a poll, is not a private chat.
+    expect(botModule.__test_isPrivateChat(fake<Context>({}))).toBe(false);
   });
 
   test("createApiContext routes replies through the API for its chat", async () => {

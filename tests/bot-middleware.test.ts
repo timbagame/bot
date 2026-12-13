@@ -21,6 +21,7 @@ import type { TimbaProgram } from "../src/utils/timba-program";
 import { FaucetDatabase } from "../src/utils/faucet-database";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { GameDatabase } from "../src/utils/game-database";
+import { TELEGRAM_API_ROOT } from "../src/utils/constants";
 import { outboundErrorGuard } from "../src/utils/outbound-error-guard";
 import { telegramRetry } from "../src/utils/telegram-retry";
 
@@ -86,8 +87,8 @@ describe("global error boundary", () => {
 });
 
 describe("bot wiring", () => {
-  test("the bot talks to the official Bot API server by default", () => {
-    expect(bot.api.options?.apiRoot).toBe("https://api.telegram.org");
+  test("the bot talks to the configured Bot API server", () => {
+    expect(bot.api.options?.apiRoot).toBe(TELEGRAM_API_ROOT);
   });
 
   test("every outbound call passes the error guard and then the retry", () => {

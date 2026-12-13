@@ -1674,7 +1674,7 @@ export const __test_shouldSkipSolFeeBuffer = shouldSkipSolFeeBuffer;
 const updateGameMessageSafely = async (
   gameAddress: string,
   _gameData: any,
-  status: string = "Completed",
+  status: string,
   winnerAddress?: string,
   totalPot?: number,
   winnerSignature?: string,
@@ -2716,7 +2716,7 @@ const bnLikeToNumber = (value: unknown): number | undefined => {
     return Number(value);
   }
 
-  if (typeof value !== "object" || value === null) {
+  if (typeof value !== "object") {
     return undefined;
   }
 
@@ -2724,6 +2724,7 @@ const bnLikeToNumber = (value: unknown): number | undefined => {
     return (value as { toNumber: () => number }).toNumber();
   } catch {
     // Without toNumber(), or with a number too large for it, read the text instead.
+    // The text of null is not a number.
   }
 
   const numericValue = Number(String(value));
@@ -3681,7 +3682,6 @@ registerCaseInsensitiveCommand(
   ["withdraw", "wh"],
   "Send tokens to another wallet",
 )(async (ctx: Context) => {
-  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
@@ -3797,7 +3797,6 @@ const TIP_USAGE_MESSAGE =
   "Usage: Reply to a user's message or use /tip @username &lt;amount&gt; [TOKEN|USD] (or use $ for USD, e.g. /tip @username $10 WBTC)";
 
 const handleTipCommand = async (ctx: Context): Promise<void> => {
-  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
@@ -4050,7 +4049,6 @@ registerCaseInsensitiveCommand(
 });
 
 const handleActiveCommand = async (ctx: Context) => {
-  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
@@ -4079,7 +4077,6 @@ const handleActiveCommand = async (ctx: Context) => {
 registerCaseInsensitiveCommand("active", "Games in progress")(handleActiveCommand);
 
 const handlePublicCommand = async (ctx: Context) => {
-  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
@@ -4130,7 +4127,6 @@ registerCaseInsensitiveCommand(
   "games",
   "Your recent games",
 )(async (ctx: Context) => {
-  // Stryker disable next-line StringLiteral: the label only names the action in an error message
   const telegramId = await getRequiredTelegramIdForContext(ctx);
   if (telegramId == null) {
     return;
