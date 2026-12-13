@@ -142,6 +142,9 @@ const documentMessage = {
   document: { file_id: "doc-file", file_unique_id: "d", file_name: "a.mp4" },
 };
 
+/** The button under an input error. */
+const BACK_TO_WALLET = [{ text: "← Back to Wallet", data: "main_wallet" }];
+
 /** The hint that a refused settings reply ends with. */
 const RETRY_HINT = "\n\nReply to the prompt to try again.";
 const INVALID_FILE_ID = "Bad Request: invalid file_id";
@@ -323,7 +326,58 @@ describe("media replies for chat defaults", () => {
     await sendMedia(video, { from: null });
 
     expect(texts()).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeDefined();
+  });
+
+  test("media without a sender is ignored, also as a reply to a media prompt", async () => {
+    prompt("video_coinflip");
+
+    await sendMedia(video, { from: null, replyTo: PROMPT });
+
+    expect(callsTo("sendMessage")).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toBeNull();
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeDefined();
+  });
+
+  test("media that replies to another kind of prompt goes to the open media prompt", async () => {
+    prompt("video_giveaway");
+    setInputSession(`${CHAT}_${PROMPT + 1}`, {
+      type: "send_address",
+      chatId: CHAT,
+      messageId: PROMPT + 1,
+      initiatorId: String(ADMIN),
+    });
+
+    await sendMedia(photo, { replyTo: PROMPT + 1 });
+
+    expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toMatchObject({
+      giveaway_video_id: "large-photo",
+    });
+    expect(getInputSession(`${CHAT}_${PROMPT + 1}`)).toBeDefined();
+  });
+
+  test("media that replies to nothing goes only to the sender's own prompt in this chat", async () => {
+    // The same admin has a media prompt in another chat.
+    setInputSession(`${CHAT - 500_000}_${PROMPT}`, {
+      type: "chat_defaults",
+      setting: "video_giveaway",
+      chatId: CHAT - 500_000,
+      messageId: PROMPT,
+      initiatorId: String(ADMIN),
+    });
+    // Another admin has a media prompt in this chat.
+    prompt("video_coinflip", "9999");
+
+    await sendMedia(photo);
+
+    const chatDb = botModule.__test_getChatDatabase();
+    expect(chatDb.getChatGameSettings(CHAT)).toBeNull();
+    expect(chatDb.getChatGameSettings(CHAT - 500_000)).toBeNull();
+    expect(callsTo("sendMessage")).toEqual([]);
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeDefined();
+    expect(getInputSession(`${CHAT - 500_000}_${PROMPT}`)).toBeDefined();
   });
 
   test("a prompt already being processed is left alone", async () => {
@@ -333,6 +387,7 @@ describe("media replies for chat defaults", () => {
     await sendMedia(video, { replyTo: PROMPT });
 
     expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)).toBeNull();
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ processingBy: "someone-else" });
   });
 
   test("a failure while saving closes the prompt with an error", async () => {
@@ -348,6 +403,10 @@ describe("media replies for chat defaults", () => {
     }
 
     expectSenderOnly("❌ <b>Error processing media</b>\n\nPlease try again.");
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Error handling media input for chat defaults:",
+      expect.any(Error),
+    );
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
   });
 });
@@ -1460,6 +1519,8 @@ describe("typed replies to chat default prompts", () => {
 
     expect(errorSpy).toHaveBeenCalledWith("Error handling user input:", expect.any(Error));
     expect(texts().at(-1)).toContain("❌ <b>Error processing input</b>");
+    expect(lastMessage()?.payload).toMatchObject({ parse_mode: "HTML" });
+    expect(buttons(lastMessage())).toEqual(BACK_TO_WALLET);
     expect(getInputSession(`${CHAT}_${PROMPT}`)).toBeUndefined();
   });
 
@@ -1475,6 +1536,8 @@ describe("typed replies to chat default prompts", () => {
     const last = messageCalls().at(-1)!;
     expect(last.method).toBe("sendMessage");
     expect(last.payload.text).toContain("❌ <b>Error processing input</b>");
+    expect(last.payload).toMatchObject({ parse_mode: "HTML" });
+    expect(buttons(last)).toEqual(BACK_TO_WALLET);
   });
 });
 

@@ -6,6 +6,8 @@ import {
   __test_refreshSolWrapRentReserveLamports,
 } from "../src/bot";
 import { AccountLayout, getMinimumBalanceForRentExemptAccount } from "#token";
+import type { Connection } from "@solana/web3.js";
+import { fake } from "./helpers/fakes";
 
 const originalReserve = __test_getSolWrapRentReserveLamports();
 afterEach(() => {
@@ -60,9 +62,9 @@ describe("wrap rent reserve refresh", () => {
 
   test("a known reserve is used for five minutes, and a reserve of zero is never used", async () => {
     const getRent = vi.fn().mockResolvedValue(2_039_280);
-    vi.spyOn(wallet, "getConnection").mockReturnValue({
-      getMinimumBalanceForRentExemption: getRent,
-    } as any);
+    vi.spyOn(wallet, "getConnection").mockReturnValue(
+      fake<Connection>({ getMinimumBalanceForRentExemption: getRent }),
+    );
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 
     __test_setSolWrapRentReserveLamports(0);

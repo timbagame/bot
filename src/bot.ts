@@ -12,7 +12,7 @@ import {
 import "./utils/logging";
 import { Bot, Context, InlineKeyboard } from "grammy";
 import type { AbortSignal } from "abort-controller";
-import type { NextFunction } from "grammy";
+import type { Filter, NextFunction } from "grammy";
 import type { InlineKeyboardButton, Update, User } from "grammy/types";
 import { run, sequentialize, type RunnerHandle, type RunOptions } from "@grammyjs/runner";
 import {
@@ -212,7 +212,7 @@ import { refreshDynamicFeeBudgets } from "./utils/fee-budget-refresh";
 import { SlidingWindowRateLimiter } from "./utils/rate-limiter";
 import { sweepFees } from "./services/fee-sweeper";
 import { formatDuration } from "./utils/format-time";
-import { getVerifiedTokenMints } from "./utils/verified-token-registry";
+import { required } from "./utils/required";
 import { OracleClient } from "./utils/oracle";
 import { getRetryAfterSeconds, isMessageNotModified, isRateLimited } from "./utils/telegram-errors";
 import { FaucetDatabase } from "./utils/faucet-database";
@@ -771,37 +771,27 @@ const resolveFormattedBalance = (
 
 export const __test_resolveFormattedBalance = resolveFormattedBalance;
 
+/** A token that the user picked in the swap menu, kept under a short id for callback data. */
 interface TokenSelectionCacheEntry {
   targetToken: string;
   targetTokenAddress: string;
-  paymentToken: string;
-  tokenMetadata?: {
-    symbol: string;
-    decimals: number;
-    verified: boolean;
-  };
-  timestamp?: number;
+  decimals: number;
 }
 
 const createTokenLookupId = (): string => Math.random().toString(36).substring(2, 15);
 
 type TransactionCacheEntry = TokenSelectionCacheEntry;
 
-const isTokenSelectionCacheEntry = (
-  entry: TransactionCacheEntry | undefined,
-): entry is TokenSelectionCacheEntry =>
-  Boolean(entry && "targetToken" in entry && "targetTokenAddress" in entry);
-
 const resolveCachedTokenIdentifier = (identifier: string) => {
   const cached = transactionCache.get(identifier);
-  if (!isTokenSelectionCacheEntry(cached)) {
+  if (!cached) {
     return { identifier, ticker: identifier, mint: undefined, decimals: undefined };
   }
   return {
     identifier,
-    ticker: cached.tokenMetadata?.symbol ?? cached.targetToken,
+    ticker: cached.targetToken,
     mint: cached.targetTokenAddress,
-    decimals: cached.tokenMetadata?.decimals,
+    decimals: cached.decimals,
   };
 };
 
@@ -5276,7 +5266,6 @@ bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
 
 registerWalletActionMenuHandler({
   callback: "cmd_swap",
-  logLabel: "cmd_swap",
   errorAck: "❌ Error loading swap menu",
   resolve: async () => ({
     menuOptions: {
@@ -5297,9 +5286,7 @@ registerWalletActionMenuHandler({
           const rawValue =
             token.rawBalance !== undefined
               ? Number.parseFloat(String(token.rawBalance))
-              : token.balance > 0
-                ? token.balance
-                : 0;
+              : token.balance;
           return Number.isFinite(rawValue) && rawValue > 0;
         },
         tokenCallback: (token) => {
@@ -5307,12 +5294,7 @@ registerWalletActionMenuHandler({
           transactionCache.setWithTTL(tokenId, {
             targetToken: token.ticker,
             targetTokenAddress: token.mint,
-            paymentToken: token.ticker,
-            tokenMetadata: {
-              symbol: token.ticker,
-              decimals: token.decimals,
-              verified: getVerifiedTokenMints().has(token.mint),
-            },
+            decimals: token.decimals,
           });
           return `swap_from_${tokenId}`;
         },
@@ -5604,8 +5586,8 @@ registerCallbackPrefixHandler(
       }
 
       const cachedEntry = transactionCache.get(toToken);
-      if (isTokenSelectionCacheEntry(cachedEntry)) {
-        const displayToken = cachedEntry.tokenMetadata?.symbol ?? cachedEntry.targetToken;
+      if (cachedEntry) {
+        const displayToken = cachedEntry.targetToken;
         await showSwapAmountSelection(ctx, fromToken, displayToken, {
           toTokenIdentifier: toToken,
         });
@@ -5652,25 +5634,23 @@ registerCallbackPrefixHandler(
     );
 
     try {
-      const cachedTarget = transactionCache.get(toTokenIdentifier);
-      const selection = isTokenSelectionCacheEntry(cachedTarget) ? cachedTarget : undefined;
-      const displayToToken = selection
-        ? (selection.tokenMetadata?.symbol ?? selection.targetToken)
-        : toTokenIdentifier.toUpperCase();
+      const selection = transactionCache.get(toTokenIdentifier);
+      const displayToToken = selection?.targetToken ?? toTokenIdentifier.toUpperCase();
 
       // A token picked by lookup or from a buy alert quotes its own mint and decimals.
       const quoteOverrides = {
         toMint: selection?.targetTokenAddress,
-        toDecimals: selection?.tokenMetadata?.decimals,
+        toDecimals: selection?.decimals,
       };
 
-      if (amount === "CUSTOM") {
-        const userId = getTelegramIdString(ctx);
-        if (!userId) return;
+      // Stryker disable next-line StringLiteral: the label only names the action in a log line
+      const telegramId = await resolveTelegramIdOrRespond(ctx, "swap amount selection");
+      if (telegramId == null) return;
 
+      if (amount === "CUSTOM") {
         await showCustomAmountPrompt({
           ctx,
-          userId,
+          userId: telegramId.toString(),
           title: "✏️ <b>Custom Amount</b>",
           tokenLines: [`<b>Swap:</b> ${escapeHtml(source.ticker)} → ${escapeHtml(displayToToken)}`],
           instructions: [
@@ -5691,10 +5671,6 @@ registerCallbackPrefixHandler(
         await safeAnswerCallbackQuery(ctx, "Send amount as message");
         return;
       }
-
-      // Stryker disable next-line StringLiteral: the label only names the action in a log line
-      const telegramId = await resolveTelegramIdOrRespond(ctx, "swap amount selection");
-      if (telegramId == null) return;
 
       // The quote screen shows its own progress; the toast only covers slow starts.
       await answerCallbackWithGrace(
@@ -5771,12 +5747,7 @@ const openBuyAlertSwapUi = async (
   transactionCache.setWithTTL(tokenCacheId, {
     targetToken: tokenSymbol,
     targetTokenAddress: args.mint,
-    paymentToken: "SOL",
-    tokenMetadata: {
-      symbol: tokenSymbol,
-      decimals: args.decimals,
-      verified: true,
-    },
+    decimals: args.decimals,
   });
 
   await showSwapAmountSelection(ctx, "SOL", escapeHtml(tokenSymbol), {
@@ -5793,7 +5764,6 @@ bot.callbackQuery(
         openPrivateSwap: async ({ userId, ...args }) => {
           const dmCtx = {
             from: { id: userId },
-            chat: { id: userId, type: "private" as const },
             api: bot.api,
             reply: (text: string, extra?: Record<string, unknown>) =>
               bot.api.sendMessage(userId, text, extra as never),
@@ -5818,7 +5788,7 @@ const showSwapQuoteAndConfirmation = async (
   fromTokenIdentifier: string,
   toToken: string,
   amount: string,
-  telegramId: bigint | undefined,
+  userId: bigint,
   overrides: {
     fromMint?: string;
     fromDecimals?: number;
@@ -5831,7 +5801,6 @@ const showSwapQuoteAndConfirmation = async (
   const fromToken = source.ticker;
   overrides.fromMint = overrides.fromMint ?? source.mint;
   overrides.fromDecimals = overrides.fromDecimals ?? source.decimals;
-  const userId = telegramId || getTelegramId(ctx);
   const cancelCallback = `swap_to_${fromTokenIdentifier}_${toToken}`;
   const retryOverrides = { ...overrides };
 
@@ -5858,17 +5827,14 @@ const showSwapQuoteAndConfirmation = async (
       telegramId: userId,
       amountInput: amount,
       inputFactory: async ({ tokenBalances }) => {
-        const inputMint =
-          overrides.fromMint ?? (await tokenManager.resolveMintForTicker(fromToken));
-        if (!inputMint) {
-          throw new Error(`Unsupported token pair: ${fromToken} → ${toToken}`);
-        }
+        const inputMint = required(
+          overrides.fromMint ?? (await tokenManager.resolveMintForTicker(fromToken)),
+          `Unsupported token pair: ${fromToken} → ${toToken}`,
+        );
 
-        const balanceEntry =
-          fromToken === "SOL"
-            ? undefined
-            : // Match the resolved mint only. Two tokens can share a ticker.
-              tokenBalances.find((token) => token.mint === inputMint);
+        // Match the resolved mint only. Two tokens can share a ticker. A SOL amount uses
+        // the native balance, also when the wallet has a wrapped SOL account.
+        const balanceEntry = tokenBalances.find((token) => token.mint === inputMint);
         const decimals =
           overrides.fromDecimals ??
           (fromToken === "SOL"
@@ -5883,10 +5849,10 @@ const showSwapQuoteAndConfirmation = async (
         };
       },
       outputFactory: async () => {
-        const outputMint = overrides.toMint ?? (await tokenManager.resolveMintForTicker(toToken));
-        if (!outputMint) {
-          throw new Error(`Unsupported token pair: ${fromToken} → ${toToken}`);
-        }
+        const outputMint = required(
+          overrides.toMint ?? (await tokenManager.resolveMintForTicker(toToken)),
+          `Unsupported token pair: ${fromToken} → ${toToken}`,
+        );
         const decimals =
           overrides.toDecimals ??
           (toToken === "SOL" ? 9 : (await getCachedTokenMetadata(outputMint)).decimals);
@@ -6003,6 +5969,19 @@ const answerRefusedPromptReply = async (
   return true;
 };
 
+/**
+ * Takes a prompt for one message. Returns the lock id, or undefined when another message
+ * is filling the prompt.
+ */
+const lockInputSession = (
+  sessionKey: string,
+  userId: string,
+  messageId: number,
+): string | undefined => {
+  const lockerId = `${userId}:${messageId}`;
+  return markInputSessionProcessing(sessionKey, lockerId) ? lockerId : undefined;
+};
+
 // Handle text messages when user is in input state
 bot.on("message:text", async (ctx, next) => {
   const userId = getTelegramIdString(ctx);
@@ -6010,16 +5989,9 @@ bot.on("message:text", async (ctx, next) => {
     return await next();
   }
 
-  // Check if the message is a reply to a prompting message
-  const replyToMessageId = ctx.message?.reply_to_message?.message_id;
-  if (!replyToMessageId) {
-    return await next();
-  }
-
-  // Construct session key from chat and message ID
-  const sessionKey = `${ctx.chat?.id || 0}_${replyToMessageId}`;
-
-  // Check for input session
+  // A prompt is stored under its chat and its message. A message that replies to nothing
+  // gives a key that no prompt has.
+  const sessionKey = `${ctx.chat.id}_${ctx.message.reply_to_message?.message_id}`;
   const inputSession = getInputSession(sessionKey);
   if (!inputSession) {
     return await next(); // Not waiting for input, continue to other handlers
@@ -6040,11 +6012,8 @@ bot.on("message:text", async (ctx, next) => {
     return;
   }
 
-  const lockerSuffix = ctx.message?.message_id ?? ctx.update?.update_id ?? Date.now();
-  const lockerId = `${userId}:${lockerSuffix}`;
-  const locked = markInputSessionProcessing(sessionKey, lockerId);
-
-  if (!locked) {
+  const lockerId = lockInputSession(sessionKey, userId, ctx.message.message_id);
+  if (!lockerId) {
     return;
   }
 
@@ -6061,7 +6030,9 @@ bot.on("message:text", async (ctx, next) => {
       await handleSwapToTokenInput(ctx, inputSession, userMessage);
     } else if (inputSession.type === "swap_custom_amount") {
       await handleSwapCustomAmountInput(ctx, inputSession, userMessage);
-    } else if (inputSession.type === "chat_defaults") {
+    } else {
+      // The Lightning handler runs before this one and takes its own prompts, so only a
+      // chat defaults prompt is left.
       await chatDefaultsModule.handleSettingsInput(ctx, inputSession, userMessage, {
         key: sessionKey,
         lockerId,
@@ -6095,23 +6066,22 @@ bot.on("message:text", async (ctx, next) => {
 
 // Handle media messages (video, photo, animation) for chat defaults video ID settings
 const handleMediaForChatDefaults = async (
-  ctx: Context,
-  mediaType: "video" | "photo" | "animation" | "document",
+  ctx: Filter<Context, "message">,
+  sentAsDocument = false,
 ) => {
   const userId = getTelegramIdString(ctx);
   if (!userId) {
     return;
   }
 
-  const replyToMessageId = ctx.message?.reply_to_message?.message_id;
-  const chatId = typeof ctx.chat?.id === "number" ? ctx.chat.id : 0;
-  let sessionKey = replyToMessageId ? `${chatId}_${replyToMessageId}` : "";
-  let inputSession = sessionKey ? getInputSession(sessionKey) : undefined;
+  const chatId = ctx.chat.id;
+  let sessionKey = `${chatId}_${ctx.message.reply_to_message?.message_id}`;
+  let inputSession = getInputSession(sessionKey);
 
-  if (!inputSession || inputSession.type !== "chat_defaults") {
+  if (inputSession?.type !== "chat_defaults") {
+    // Only a chat defaults prompt has a media setting.
     const fallback = findInputSession(
       (_key, session) =>
-        session.type === "chat_defaults" &&
         session.chatId === chatId &&
         session.initiatorId === userId &&
         // A prompt that refused a reply takes only a direct reply, not any later media.
@@ -6145,17 +6115,13 @@ const handleMediaForChatDefaults = async (
     return;
   }
 
-  const lockerSuffix = ctx.message?.message_id ?? ctx.update?.update_id ?? Date.now();
-  const lockerId = `${userId}:${lockerSuffix}`;
-  const locked = markInputSessionProcessing(sessionKey, lockerId);
-
-  if (!locked) {
+  const lockerId = lockInputSession(sessionKey, userId, ctx.message.message_id);
+  if (!lockerId) {
     return;
   }
 
   try {
-    // Each handler is registered for its own media type, so the media is present.
-    if (mediaType === "document") {
+    if (sentAsDocument) {
       // The prompt stays open for a direct reply. Mark it before awaiting Telegram.
       markInputSessionReplyOnly(sessionKey);
       await replyEphemeralToSender(
@@ -6189,22 +6155,22 @@ const handleMediaForChatDefaults = async (
 };
 
 bot.on("message:video", async (ctx, next) => {
-  await handleMediaForChatDefaults(ctx, "video");
+  await handleMediaForChatDefaults(ctx);
   await next();
 });
 
 bot.on("message:photo", async (ctx, next) => {
-  await handleMediaForChatDefaults(ctx, "photo");
+  await handleMediaForChatDefaults(ctx);
   await next();
 });
 
 bot.on("message:animation", async (ctx, next) => {
-  await handleMediaForChatDefaults(ctx, "animation");
+  await handleMediaForChatDefaults(ctx);
   await next();
 });
 
 bot.on("message:document", async (ctx, next) => {
-  await handleMediaForChatDefaults(ctx, "document");
+  await handleMediaForChatDefaults(ctx, true);
   await next();
 });
 
@@ -6241,11 +6207,11 @@ const handleSwapToTokenInput = async (ctx: any, userState: any, tokenInput: stri
   });
 
   try {
-    const resolved = await tokenManager.resolveSwapToken(trimmedInput);
-    if (!resolved) {
+    const resolved = required(
+      await tokenManager.resolveSwapToken(trimmedInput),
       // Stryker disable next-line StringLiteral: this error only goes to the log
-      throw new Error(`Token "${trimmedInput}" not found. Try using the contract address.`);
-    }
+      `Token "${trimmedInput}" not found. Try using the contract address.`,
+    );
 
     const decimals = Number(resolved.decimals);
     if (!Number.isFinite(decimals) || decimals < 0) {
@@ -6254,24 +6220,15 @@ const handleSwapToTokenInput = async (ctx: any, userState: any, tokenInput: stri
 
     const tokenSymbol = resolved.isNativeSol ? "SOL" : resolved.token_ticker.toUpperCase();
 
-    const metadata: SwapTokenMetadata = {
-      symbol: tokenSymbol,
-      address: resolved.token_mint,
-      decimals,
-      // Stryker disable next-line BooleanLiteral: nothing reads tokenMetadata.verified
-      verified: !resolved.newlyDiscovered,
-    };
-
     const tokenCacheId = createTokenLookupId();
     transactionCache.setWithTTL(tokenCacheId, {
-      targetToken: metadata.symbol,
-      targetTokenAddress: metadata.address,
-      paymentToken: fromToken,
-      tokenMetadata: metadata,
+      targetToken: tokenSymbol,
+      targetTokenAddress: resolved.token_mint,
+      decimals,
     });
 
     // The text handler ends the prompt after this returns.
-    await showSwapAmountSelection(ctx, fromToken, metadata.symbol, {
+    await showSwapAmountSelection(ctx, fromToken, tokenSymbol, {
       toTokenIdentifier: tokenCacheId,
     });
   } catch (error) {
@@ -6315,8 +6272,8 @@ export const __test_handleSwapToTokenInput = handleSwapToTokenInput;
  * Handle swap custom amount input
  */
 const handleSwapCustomAmountInput = async (ctx: any, userState: any, amount: string) => {
-  const fromToken = typeof userState.fromToken === "string" ? userState.fromToken : undefined;
-  const toTokenIdentifier = typeof userState.toToken === "string" ? userState.toToken : undefined;
+  const fromToken: string | undefined = userState.fromToken;
+  const toTokenIdentifier: string | undefined = userState.toToken;
 
   if (!fromToken || !toTokenIdentifier) {
     await respondWithMenu(ctx, {
@@ -6329,61 +6286,13 @@ const handleSwapCustomAmountInput = async (ctx: any, userState: any, amount: str
 
   const telegramId = requireTelegramId(ctx, "swap custom amount");
 
-  const normalizedAmount = amount.trim();
+  // The prompt stored the name, the mint and the decimals of the token that it showed.
+  const displayToToken: string = userState.toTokenDisplay;
 
-  console.log(
-    `💱 Custom swap amount received: ${normalizedAmount} ${fromToken} → ${toTokenIdentifier}`,
-  );
-
-  const quoteOverrides: {
-    toMint?: string;
-    toDecimals?: number;
-  } = {};
-
-  if (typeof userState.toMintOverride === "string" && userState.toMintOverride.length > 0) {
-    quoteOverrides.toMint = userState.toMintOverride;
-  }
-
-  if (typeof userState.toDecimalsOverride === "number") {
-    quoteOverrides.toDecimals = userState.toDecimalsOverride;
-  }
-
-  let displayToToken =
-    typeof userState.toTokenDisplay === "string" && userState.toTokenDisplay.length > 0
-      ? userState.toTokenDisplay
-      : toTokenIdentifier.toUpperCase();
-
-  if (!quoteOverrides.toMint || quoteOverrides.toDecimals === undefined) {
-    const cachedTarget = transactionCache.get(toTokenIdentifier);
-    if (isTokenSelectionCacheEntry(cachedTarget)) {
-      displayToToken = cachedTarget.tokenMetadata?.symbol ?? cachedTarget.targetToken;
-      quoteOverrides.toMint = quoteOverrides.toMint ?? cachedTarget.targetTokenAddress;
-      if (quoteOverrides.toDecimals === undefined) {
-        const cachedDecimals = cachedTarget.tokenMetadata?.decimals;
-        if (typeof cachedDecimals === "number" && Number.isFinite(cachedDecimals)) {
-          quoteOverrides.toDecimals = cachedDecimals;
-        }
-      }
-    }
-  }
-
-  if (displayToToken !== toTokenIdentifier.toUpperCase() && !quoteOverrides.toMint) {
-    await respondWithMenu(ctx, {
-      text: "❌ <b>Swap session expired</b>\n\nPlease reselect the token to continue.",
-      parseMode: "HTML",
-      keyboard: createCancelKeyboard("cmd_swap"),
-    });
-    return;
-  }
-
-  console.log(`💱 Normalized swap amount: ${normalizedAmount} ${fromToken} → ${displayToToken}`);
+  console.log(`💱 Custom swap amount received: ${amount} ${fromToken} → ${displayToToken}`);
 
   // Show quote and confirmation
-  const walletCtx = createMessageEditAdapter(
-    ctx,
-    userState.messageId,
-    userState.chatId ?? ctx.chat?.id,
-  );
+  const walletCtx = createMessageEditAdapter(ctx, userState.messageId, userState.chatId);
 
   // An amount the swap refuses keeps the prompt open, so the user can reply again.
   let refusal: PromptInputError | undefined;
@@ -6391,9 +6300,9 @@ const handleSwapCustomAmountInput = async (ctx: any, userState: any, amount: str
     walletCtx,
     fromToken,
     displayToToken,
-    normalizedAmount,
+    amount,
     telegramId,
-    quoteOverrides,
+    { toMint: userState.toMintOverride, toDecimals: userState.toDecimalsOverride },
     {
       onInvalidAmount: (error) => {
         refusal = refuseAmountReply(
@@ -6404,13 +6313,6 @@ const handleSwapCustomAmountInput = async (ctx: any, userState: any, amount: str
     },
   );
   if (refusal) throw refusal;
-};
-
-type SwapTokenMetadata = {
-  symbol: string;
-  address: string;
-  decimals: number;
-  verified: boolean;
 };
 
 export const __test_handleCustomAmountInput = handleCustomAmountInput;

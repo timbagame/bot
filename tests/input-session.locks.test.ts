@@ -107,6 +107,10 @@ test("rejects replies from non-initiators", async () => {
 
   expect(sendMessagePayloads).toHaveLength(1);
   expect(sendMessagePayloads[0]?.text ?? "").toContain("prompt is no longer active");
+  expect(sendMessagePayloads[0].parse_mode).toBe("HTML");
+  expect(sendMessagePayloads[0].reply_markup.inline_keyboard.flat()).toEqual([
+    { text: "← Back to Wallet", callback_data: "main_wallet" },
+  ]);
 
   const sessions = __test_listInputSessions();
   const storedSession = sessions.find(([key]) => key === `${chatId}_${promptMessageId}`)?.[1];

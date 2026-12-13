@@ -65,6 +65,7 @@ const runCustomAmountQuote = async (amount: string) => {
       type: "swap_custom_amount",
       fromToken: "SOL",
       toToken: "USDC",
+      toTokenDisplay: "USDC",
       messageId: 111,
       chatId: 12345,
     },

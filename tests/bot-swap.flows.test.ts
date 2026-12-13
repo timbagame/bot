@@ -44,8 +44,12 @@ import { ZERO_PERCENTAGE_TEXT } from "../src/utils/errors/formatter";
 import {
   __test_listInputSessions,
   clearAllInputSessions,
+  getInputSession,
+  markInputSessionProcessing,
+  setInputSession,
   storePendingTransaction,
 } from "../src/utils/user-state";
+import { reached } from "./helpers/timers";
 import type { CachedPriceLookup } from "../src/utils/price-service";
 import type { SwapManager } from "../src/utils/swap-manager";
 import type { SwapService } from "../src/utils/swap/service";
@@ -154,6 +158,13 @@ const callbackStarting = (prefix: string) =>
     ),
     (button) => button.data.startsWith(prefix),
   ).data;
+/** The messages of the errors that the quote step logged. */
+const quoteErrors = () => {
+  const calls: unknown[][] = errorSpy.mock.calls;
+  return calls
+    .filter((call) => call[0] === "Error getting swap quote:")
+    .map((call) => (call[1] instanceof Error ? call[1].message : call[1]));
+};
 const replyToPrompt = async (text: string) => {
   const prompt = itemAt(
     messageCalls().filter((call) =>
@@ -250,7 +261,47 @@ describe("quoting and confirming a swap", () => {
       inputMint: BONK,
       amount: "500000",
       inputDecimals: 5,
+      outputMint: WSOL_MINT,
+      outputDecimals: 9,
     });
+  });
+
+  test("a SOL percentage uses the native balance, not a wrapped SOL account", async () => {
+    stub(wallet, "getAllWalletTokenBalances", async () => [
+      { mint: WSOL_MINT, ticker: "WSOL", balance: 40 * LAMPORTS, decimals: 9 },
+    ]);
+
+    await at("swap_amount_SOL_USDC_50%");
+
+    // Half of the 5 SOL that can be spent after the fee buffer.
+    expect(itemAt(prepareSwap.mock.calls, 0)[0].amount).toBe("2495000000");
+  });
+
+  test("a held token takes its decimals from the wallet and needs no metadata", async () => {
+    stub(wallet, "getAllWalletTokenBalances", async () => [
+      { mint: BONK, ticker: "BONK", balance: 1_000_000, decimals: 3 },
+    ]);
+    const metadata = mock(async (mint: string) => {
+      if (mint === BONK) throw new Error("metadata is down");
+      return { decimals: 6 };
+    });
+    stub(wallet, "getTokenMetadata", metadata);
+
+    await at("swap_amount_BONK_USDC_50%");
+
+    expect(itemAt(prepareSwap.mock.calls, 0)[0]).toMatchObject({
+      inputMint: BONK,
+      inputDecimals: 3,
+      amount: "500000",
+    });
+    expect(metadata.mock.calls.map((call) => call[0])).not.toContain(BONK);
+  });
+
+  test("a token that the wallet does not hold is refused for its balance", async () => {
+    await at("swap_amount_BONK_USDC_50%");
+
+    expect(prepareSwap).not.toHaveBeenCalled();
+    expect(quoteErrors()).toEqual(["No BONK balance found"]);
   });
 
   test("a failed execution explains the error", async () => {
@@ -425,6 +476,44 @@ describe("custom swap inputs", () => {
     await replyToPrompt("nothing");
 
     expect(lastText()).toContain("❌ <b>Token Not Found</b>");
+  });
+
+  test("the custom amount prompt names the pair, gives examples and can be cancelled", async () => {
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    expect(lastText()).toBe(
+      [
+        "✏️ <b>Custom Amount</b>",
+        "",
+        "<b>Swap:</b> SOL → USDC",
+        "",
+        "Reply to this message with the amount of SOL to swap.",
+        "",
+        "<b>Examples:</b>",
+        "• <code>10</code>",
+        "• <code>0.5</code>",
+        "• <code>max</code> (all balance)",
+        "",
+        "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>",
+      ].join("\n"),
+    );
+    expect(buttons(lastMessage())).toEqual([{ text: "❌ Cancel", data: "swap_to_SOL_USDC" }]);
+    expect(logSpy.mock.calls).toContainEqual(["🔔 Swap amount selected: CUSTOM SOL → USDC"]);
+  });
+
+  test("the steps of a swap are logged", async () => {
+    await at("swap_from_SOL");
+    await at("swap_to_SOL_USDC");
+    await at("swap_to_SOL_OTHER");
+    await replyToPrompt("bonk");
+
+    const calls: unknown[][] = logSpy.mock.calls;
+    expect(calls.filter((call) => /^(🔔|🔍)/.test(String(call[0])))).toEqual([
+      ["🔔 Swap FROM token selected:", "SOL"],
+      ["🔔 Swap pair selected: SOL → USDC"],
+      ["🔔 Swap pair selected: SOL → OTHER"],
+      ["🔍 Token input received for swap from SOL: bonk"],
+    ]);
   });
 
   test("a custom amount is quoted", async () => {
@@ -750,6 +839,17 @@ describe("swap menu", () => {
     ]);
   });
 
+  test("a wallet that cannot be read is acknowledged as a menu error", async () => {
+    stub(wallet, "getKeyPair", async () => {
+      throw new Error("keys are down");
+    });
+
+    await at("cmd_swap");
+
+    expect(errorSpy).toHaveBeenCalledWith("Error in cmd_swap:", expect.any(Error));
+    expect(answers().at(-1)).toBe("❌ Error loading swap menu");
+  });
+
   test("an empty wallet has nothing to swap", async () => {
     stub(wallet, "getBalance", async () => 0);
     stub(wallet, "getAllWalletTokenBalances", async () => []);
@@ -980,6 +1080,19 @@ describe("buy alert Buy button", () => {
     expect(callsTo("sendMessage")).toHaveLength(0);
   });
 
+  test("an answer that Telegram refuses is logged and tried again as an error", async () => {
+    failApiMethod("answerCallbackQuery", "Bad Request: query is too old");
+
+    await buy(BONK);
+
+    expect(errorSpy).toHaveBeenCalledWith("Error in buy alert swap:", expect.anything());
+    expect(callsTo("answerCallbackQuery").map((call) => call.payload.text)).toEqual([
+      "Swap opened in your private chat.",
+      "Couldn't open Swap. Try Wallet → Swap.",
+      "Couldn't open Swap",
+    ]);
+  });
+
   test("users who never started the bot are told to open it first", async () => {
     failApiMethod("sendMessage", "Forbidden: bot can't initiate conversation with a user", 403);
 
@@ -1041,10 +1154,14 @@ describe("swap selection edge cases", () => {
   test("tokens the bot cannot resolve are reported when quoting", async () => {
     await at("swap_amount_SOL_FAKE_50%");
     expect(prepareSwap).not.toHaveBeenCalled();
-    expect(lastText()).not.toContain("Confirm this swap?");
+    expect(quoteErrors()).toEqual(["Unsupported token pair: SOL → FAKE"]);
 
     await at("swap_amount_FAKE_USDC_50%");
     expect(prepareSwap).not.toHaveBeenCalled();
+    expect(quoteErrors()).toEqual([
+      "Unsupported token pair: SOL → FAKE",
+      "Unsupported token pair: FAKE → USDC",
+    ]);
   });
 });
 
@@ -1082,19 +1199,103 @@ describe("swapping into a token picked from a buy alert", () => {
     expect(lastText()).toContain("BONK");
   });
 
-  test("a custom amount after the token selection expired asks to reselect", async () => {
+  test("a typed amount quotes the picked token, also after the selection expired", async () => {
     const cacheId = await openFromAlert();
     await at(`swap_amount_SOL_${cacheId}_CUSTOM`);
     botModule.__test_clearTransactionCache();
 
-    await botModule.__test_handleSwapCustomAmountInput(
-      directCtx(),
-      { fromToken: "SOL", toToken: cacheId, toTokenDisplay: "BONK", messageId: 1, chatId: USER },
-      "1",
-    );
+    await replyToPrompt("  0.5  ");
 
-    expect(lastText()).toContain("❌ <b>Swap session expired</b>\n\nPlease reselect the token");
+    expect(itemAt(prepareSwap.mock.calls, 0)[0]).toMatchObject({
+      outputMint: BONK,
+      outputDecimals: 5,
+      outputTicker: "BONK",
+      amount: String(LAMPORTS / 2),
+    });
+    expect(logSpy.mock.calls).toContainEqual(["💱 Custom swap amount received: 0.5 SOL → BONK"]);
+  });
+});
+
+describe("retrying a slow quote", () => {
+  test("a retry that cannot be shown is acknowledged as an error", async () => {
+    prepareSwap.mockImplementation(async () => {
+      throw new Error("Failed to request Jupiter order: The operation timed out.", {
+        cause: Object.assign(new Error("timed out"), { name: "TimeoutError" }),
+      });
+    });
+    await at("swap_amount_SOL_USDC_50%");
+    const retry = callbackStarting("swap_retry_");
+    failApiMethod("editMessageText", "Bad Request: message to edit not found");
+    failApiMethod("sendMessage", "Forbidden: bot was blocked by the user", 403);
+
+    await at(retry);
+
+    expect(errorSpy).toHaveBeenCalledWith("Error in swap_retry:", expect.anything());
+    expect(answers().at(-1)).toBe("❌ Error retrying quote");
+  });
+});
+
+describe("replies to a swap prompt", () => {
+  const GROUP = -7_700_000;
+  const PROMPT_ID = 77;
+  const openGroupPrompt = () => {
+    const key = `${GROUP - USER}_${PROMPT_ID}`;
+    // A prompt without an owner takes a reply from each member of the chat.
+    setInputSession(key, {
+      type: "swap_custom_amount",
+      fromToken: "SOL",
+      toToken: "USDC",
+      toTokenDisplay: "USDC",
+      messageId: PROMPT_ID,
+      chatId: GROUP - USER,
+    });
+    return key;
+  };
+  const replyInGroup = (userId: number, messageId: number) =>
+    sendText("0.5", { userId, chatId: GROUP - USER, replyTo: PROMPT_ID, messageId });
+
+  test("a reply while another message fills the prompt is ignored", async () => {
+    const key = openGroupPrompt();
+    markInputSessionProcessing(key, "another-message");
+
+    await replyInGroup(USER, 9_001);
+
     expect(prepareSwap).not.toHaveBeenCalled();
+    expect(getInputSession(key)).toMatchObject({ processingBy: "another-message" });
+  });
+
+  test("a reply to a message that is not a prompt is passed on without an error", async () => {
+    await sendText("0.5", { userId: USER, replyTo: 4_242 });
+
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(prepareSwap).not.toHaveBeenCalled();
+  });
+
+  test("a reply that ends late leaves the prompt that another member took meanwhile", async () => {
+    const key = openGroupPrompt();
+    const gates = [Promise.withResolvers<SwapQuote>(), Promise.withResolvers<SwapQuote>()];
+    const started = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    prepareSwap.mockImplementation(async () => {
+      const call = prepareSwap.mock.calls.length - 1;
+      itemAt(started, call).resolve();
+      return await itemAt(gates, call).promise;
+    });
+
+    const first = replyInGroup(USER, 9_101);
+    await reached(itemAt(started, 0).promise, first, "the first quote request");
+    // The prompt is shown again under the same message, and another member replies to it.
+    openGroupPrompt();
+    const second = replyInGroup(USER + 500_000, 9_102);
+    await reached(itemAt(started, 1).promise, second, "the second quote request");
+
+    itemAt(gates, 0).resolve(quote());
+    await first;
+
+    expect(getInputSession(key)).toMatchObject({ processingBy: `${USER + 500_000}:9102` });
+
+    itemAt(gates, 1).resolve(quote());
+    await second;
+    expect(getInputSession(key)).toBeUndefined();
   });
 });
 
@@ -1104,6 +1305,16 @@ describe("typed swap input guards", () => {
   test("a custom amount without a swap pair asks to restart", async () => {
     await botModule.__test_handleSwapCustomAmountInput(ctx(), { fromToken: "SOL" }, "1");
     expect(lastText()).toContain("❌ <b>Swap session expired</b>\n\nPlease restart the swap flow.");
+    expect(lastMessage()?.payload).toMatchObject({ parse_mode: "HTML" });
+  });
+
+  test("a custom amount without a sender names the step in its error", async () => {
+    const anonymous = fake<Context>({ chat: { id: USER, type: "private" } });
+    const state = { fromToken: "SOL", toToken: "USDC", toTokenDisplay: "USDC" };
+
+    await expect(
+      botModule.__test_handleSwapCustomAmountInput(anonymous, state, "1"),
+    ).rejects.toThrow("Missing Telegram user id for swap custom amount");
   });
 
   test("an empty token lookup asks for a symbol or address", async () => {
@@ -1293,33 +1504,25 @@ describe("swap pair and amount buttons", () => {
     expect(answers()).toEqual([]);
   });
 
-  test.each([
-    ["with its own symbol", { symbol: "ALT", decimals: 3, verified: false }, "ALT"],
-    ["without metadata", undefined, "ZED"],
-  ])(
-    "a cached token selection %s keeps its id in the amount buttons",
-    async (_name, tokenMetadata, shown) => {
-      botModule.__test_setTransactionCacheEntry("pick1", {
-        targetToken: "ZED",
-        targetTokenAddress: ALT_MINT,
-        paymentToken: "SOL",
-        ...(tokenMetadata ? { tokenMetadata } : {}),
-      });
+  test("a cached token selection keeps its id in the amount buttons", async () => {
+    botModule.__test_setTransactionCacheEntry("pick1", {
+      targetToken: "ZED",
+      targetTokenAddress: ALT_MINT,
+      decimals: 3,
+    });
 
-      await at("swap_to_SOL_pick1");
+    await at("swap_to_SOL_pick1");
 
-      expect(answers()).toEqual([`SOL → ${shown}`]);
-      expect(lastText()).toContain(`<b>To:</b> ${shown}`);
-      expect(buttons(lastMessage()).at(0)?.data).toStartWith("swap_amount_SOL_pick1_");
-    },
-  );
+    expect(answers()).toEqual(["SOL → ZED"]);
+    expect(lastText()).toContain("<b>To:</b> ZED");
+    expect(buttons(lastMessage()).at(0)?.data).toStartWith("swap_amount_SOL_pick1_");
+  });
 
   test("a cached token named like a known token quotes its own mint and decimals", async () => {
     botModule.__test_setTransactionCacheEntry("pick2", {
-      targetToken: "ZED",
+      targetToken: "USDC",
       targetTokenAddress: ALT_MINT,
-      paymentToken: "SOL",
-      tokenMetadata: { symbol: "USDC", decimals: 3, verified: false },
+      decimals: 3,
     });
 
     await at("swap_amount_SOL_pick2_25%");
@@ -1331,24 +1534,9 @@ describe("swap pair and amount buttons", () => {
     });
   });
 
-  test("a cached token without metadata still quotes its own mint", async () => {
-    botModule.__test_setTransactionCacheEntry("pick3", {
-      targetToken: "ZED",
-      targetTokenAddress: ALT_MINT,
-      paymentToken: "SOL",
-    });
-
-    await at("swap_amount_SOL_pick3_25%");
-
-    expect(itemAt(prepareSwap.mock.calls, 0)[0]).toMatchObject({
-      outputMint: ALT_MINT,
-      outputTicker: "ZED",
-    });
-  });
-
   test("a cached token selection lasts five minutes", async () => {
     const FIVE_MINUTES = 5 * 60 * 1000;
-    const selection = { targetToken: "ZED", targetTokenAddress: ALT_MINT, paymentToken: "SOL" };
+    const selection = { targetToken: "ZED", targetTokenAddress: ALT_MINT, decimals: 3 };
     const pickAt = (key: string, age: number) => {
       // Store the selection as if it was picked `age` ms ago.
       setSystemTime(Date.now() - age);
