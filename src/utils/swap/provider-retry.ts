@@ -42,20 +42,18 @@ export const isSwapProviderUnavailableError = (
   error: unknown,
   seen: Set<unknown> = new Set(),
 ): boolean => {
-  if (error === null || error === undefined || seen.has(error)) {
+  if (error == null || seen.has(error)) {
     return false;
   }
   seen.add(error);
 
-  if (typeof error === "object") {
-    const name = String((error as { name?: unknown }).name ?? "").toLowerCase();
-    if (PROVIDER_ERROR_NAMES.has(name)) {
-      return true;
-    }
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && /^(etimedout|econn|und_err)/i.test(code)) {
-      return true;
-    }
+  // A value that is not an object has none of these fields.
+  const { name, code, cause } = error as { name?: unknown; code?: unknown; cause?: unknown };
+  if (PROVIDER_ERROR_NAMES.has(String(name).toLowerCase())) {
+    return true;
+  }
+  if (typeof code === "string" && /^(etimedout|econn|und_err)/i.test(code)) {
+    return true;
   }
 
   const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
@@ -66,10 +64,7 @@ export const isSwapProviderUnavailableError = (
     return true;
   }
 
-  return (
-    typeof error === "object" &&
-    isSwapProviderUnavailableError((error as { cause?: unknown }).cause, seen)
-  );
+  return isSwapProviderUnavailableError(cause, seen);
 };
 
 export type SwapQuoteRetryRequest = {

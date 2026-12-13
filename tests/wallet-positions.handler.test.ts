@@ -123,6 +123,7 @@ test("onWalletPositions renders tracked tokens on one page when there are few", 
   expect(menus[0]?.text).toContain("MAGAIBA");
   expect(menus[0]?.text).toContain("Avg entry");
   expect(menus[0]?.options?.reply_markup?.inline_keyboard?.[0]?.[0]?.text).toBe("1/1");
+  expect(menus[0]?.options?.parse_mode).toBe("HTML");
 });
 
 test("onWalletPositions shows the second page of four tracked tokens", async () => {

@@ -52,6 +52,25 @@ describe("handleTransactionError", () => {
     expect((editMessageText.mock.calls[0] as any[])[2]).toContain("Something went wrong");
   });
 
+  test.each([[null], [undefined], [0], [""]])(
+    "shows the general card for an error that is %p",
+    async (error) => {
+      const { ctx, editMessageText } = makeCtx();
+
+      await handleTransactionError(ctx, error, 7);
+
+      const calls: unknown[][] = editMessageText.mock.calls;
+      expect(calls).toEqual([
+        [
+          -100,
+          7,
+          "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+          { parse_mode: "HTML" },
+        ],
+      ]);
+    },
+  );
+
   test("propagates edit failures without marking the error notified", async () => {
     const { ctx, editMessageText } = makeCtx();
     editMessageText.mockImplementation(async () => {

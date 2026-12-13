@@ -120,9 +120,9 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
     nowMs: number = Date.now(),
   ): boolean => {
     const key = telegramId.toString();
-    const lastNotice = gameCreationRateLimitNotices.get(key);
+    const lastNotice = gameCreationRateLimitNotices.get(key) ?? Number.NEGATIVE_INFINITY;
 
-    if (lastNotice != null && nowMs - lastNotice < GAME_CREATION_RATE_LIMIT_WINDOW_MS) {
+    if (nowMs - lastNotice < GAME_CREATION_RATE_LIMIT_WINDOW_MS) {
       return false;
     }
 
@@ -367,7 +367,8 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
           }
           return;
         }
-        const finalError = gameResult.error ?? "❌ Failed to create game";
+        // A result without an error text gives "undefined", which matches no check below.
+        const finalError = String(gameResult.error);
         const isCreationRateLimit = /game creation rate limit/i.test(finalError);
 
         if (isCreationRateLimit && !shouldSendGameCreationRateLimitNotice(telegramId)) {

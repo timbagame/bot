@@ -30,7 +30,8 @@ const EMPTY_TEXT = [
 const parsePositionsView = (
   callbackData: string | undefined,
 ): { page: number; refresh: boolean } => {
-  const raw = String(callbackData ?? "");
+  // Without callback data the text is "undefined", which matches no pattern below.
+  const raw = String(callbackData);
   const refreshMatch = raw.match(/^wallet_pos_r_(\d+)$/);
   if (refreshMatch) {
     return { page: Number(refreshMatch[1]), refresh: true };

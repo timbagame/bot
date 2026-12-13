@@ -887,6 +887,40 @@ test("a reviewed token does not submit if its decimals no longer match the check
   expect(movements).toEqual([]);
 });
 
+test("a percent of SOL sends the exact lamports that the amount step pinned", async () => {
+  await press("send_amount_native-sol_33%", { userId });
+  expect(lastText()).toContain("Enter destination address");
+  await reply(RECIPIENT);
+  expect(lastText()).toContain("<b>Amount:</b> 33% (~1.6499868 SOL)");
+  const confirmation = button(/Confirm Send/);
+
+  const sent: number[] = [];
+  stub(wallet, "transferSol", async (_id: bigint, _address: PublicKey, amount: number) => {
+    sent.push(amount);
+    return "native-fixture";
+  });
+  await tap(confirmation);
+  expect(sent).toEqual([1_649_986_800]);
+});
+
+test("a percent of a token sends the exact units that the amount step pinned", async () => {
+  seed([holding(MINT, "COIN", 123_456_789_123, 6)]);
+  await press(`send_amount_${MINT}_33%`, { userId });
+  await reply(RECIPIENT);
+  expect(lastText()).toContain("<b>Amount:</b> 40740.74041 COIN");
+  const confirmation = button(/Confirm Send/);
+
+  const sent: unknown[][] = [];
+  stub(wallet, "transferToken", async (...args: unknown[]) => {
+    sent.push(args);
+    return "token-fixture";
+  });
+  await tap(confirmation);
+  expect(sent.map((args) => args.slice(2))).toEqual([
+    [40_740_740_410, MINT, undefined, { expectedDecimals: 6 }],
+  ]);
+});
+
 test("a token send does not show a confirmation if its pinned amount exceeds the current balance", async () => {
   seed([holding(MINT, "COIN", 2_500_000, 6)]);
   await press(`send_amount_${MINT}_50%`, { userId });

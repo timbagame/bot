@@ -166,9 +166,12 @@ describe("network detector utilities", () => {
       label: "Tx: ",
       fallbackToSignature: true,
     });
-    expect(result.solscanUrl).toBeNull();
-    expect(result.message).toBe("Tx: sig123");
-    expect(result.displaySignature).toBe("sig123");
+    expect(result).toEqual({
+      message: "Tx: sig123",
+      solscanUrl: null,
+      previewDisabled: false,
+      displaySignature: "sig123",
+    });
   });
 
   test("resolveNetworkInput handles URLs and aliases (property)", async () => {
@@ -334,7 +337,32 @@ describe("network detector edge cases", () => {
         signature: "sig",
         networkOverride: "localnet",
         fallbackToSignature: true,
-      }).message,
-    ).toBe("sig");
+      }),
+    ).toEqual({
+      message: "sig",
+      solscanUrl: null,
+      previewDisabled: false,
+      displaySignature: "sig",
+    });
+  });
+
+  test("a network name of only spaces is no network", () => {
+    expect(NetworkDetector.resolveNetworkInput("   ")).toBeUndefined();
+    expect(NetworkDetector.resolveNetworkInput("")).toBeUndefined();
+    expect(NetworkDetector.resolveNetworkInput(null)).toBeUndefined();
+    expect(NetworkDetector.resolveNetworkInput(undefined)).toBeUndefined();
+    expect(NetworkDetector.resolveNetworkInput("  DevNet ")).toBe("devnet");
+  });
+
+  test("each Solscan link keeps its value inside one path part", () => {
+    expect(NetworkDetector.buildSolscanTxUrl("a/b?c", "mainnet")).toBe(
+      "https://solscan.io/tx/a%2Fb%3Fc",
+    );
+    expect(NetworkDetector.buildSolscanTokenUrl("a/b?c", "devnet")).toBe(
+      "https://solscan.io/token/a%2Fb%3Fc?cluster=devnet",
+    );
+    expect(NetworkDetector.buildSolscanAccountUrl("a/b?c", "testnet")).toBe(
+      "https://solscan.io/account/a%2Fb%3Fc?cluster=testnet",
+    );
   });
 });

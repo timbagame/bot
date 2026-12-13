@@ -200,6 +200,35 @@ describe("GameDatabase query edge cases", () => {
     ).toEqual(["at-cutoff", "undated-older"]);
   });
 
+  test("reads the games without an expiry only when the expiring games leave room", () => {
+    const save = (address: string, expires?: number) =>
+      db.saveGame(address, "1", 5, "coinflip", undefined, undefined, 2, 2, -99, undefined, expires);
+    save("expiring-1", 5);
+    save("expiring-2", 6);
+    save("undated");
+    const prepare = raw.prepare.bind(raw);
+    const statements: string[] = [];
+    const spy = spyOn(raw, "prepare").mockImplementation(((sql: string) => {
+      statements.push(sql);
+      return prepare(sql);
+    }) as Database["prepare"]);
+    try {
+      const full = db.getGamesExpiringBefore(10, 2);
+      expect(full.map(({ game_address }) => game_address)).toEqual(["expiring-1", "expiring-2"]);
+      expect(statements.filter((sql) => sql.includes("expires_at IS NULL"))).toEqual([]);
+
+      const withRoom = db.getGamesExpiringBefore(10, 3);
+      expect(withRoom.map(({ game_address }) => game_address)).toEqual([
+        "expiring-1",
+        "expiring-2",
+        "undated",
+      ]);
+      expect(statements.filter((sql) => sql.includes("expires_at IS NULL"))).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test("cleanup reports zero changes and keeps rows at the exact cutoff", () => {
     const clock = spyOn(Date, "now").mockReturnValue(30 * 86_400_000);
     try {

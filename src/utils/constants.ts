@@ -189,7 +189,7 @@ export { WSOL_MINT };
 export const DEFAULT_TOKEN_MINT = DEFAULT_TOKEN.mint;
 export const DEFAULT_TOKEN_TICKER = DEFAULT_TOKEN.ticker;
 
-export const TOKENS_LIST = buildTokenList({ defaultToken: DEFAULT_TOKEN });
+export const TOKENS_LIST = buildTokenList();
 
 // ================================
 // COMMON UI COPY

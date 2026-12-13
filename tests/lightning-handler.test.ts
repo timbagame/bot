@@ -551,6 +551,25 @@ describe("status polling", () => {
     });
   });
 
+  test("a sent card without a message id is not remembered as the deposit card", async () => {
+    await withHarness({}, async (h) => {
+      const deposit = await activeDeposit(h);
+      const store = h.store;
+      if (!store) throw new Error("the harness has no deposit store");
+      expect(store.get(deposit.id)?.messageId).toBe(10);
+      h.answerNext("sendMessage", true);
+
+      // A card that is a reply is replaced by a new message, not edited.
+      await h.click("wallet_lightning", privateChat, {
+        message_id: 55,
+        reply_to_message: { message_id: 1, date: 0, chat: privateChat },
+      });
+
+      expect(h.calls.map((call) => call.method)).toContain("sendMessage");
+      expect(store.get(deposit.id)?.messageId).toBe(10);
+    });
+  });
+
   test("a card that moved elsewhere is not edited", async () => {
     await withHarness({}, async (h) => {
       const deposit = await activeDeposit(h);

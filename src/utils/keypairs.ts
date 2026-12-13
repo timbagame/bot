@@ -14,7 +14,8 @@ const resolvePath = (filePath: string): string =>
   path.isAbsolute(filePath) ? filePath : path.resolve(process.cwd(), filePath);
 
 const readSecretKey = (resolvedPath: string): Uint8Array => {
-  const raw = JSON.parse(fs.readFileSync(resolvedPath, "utf-8"));
+  // The file bytes print as UTF-8 text.
+  const raw = JSON.parse(String(fs.readFileSync(resolvedPath)));
   return Uint8Array.from(raw);
 };
 

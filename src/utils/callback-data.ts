@@ -53,10 +53,9 @@ const encodeSigned = (value: number): string | null => {
 };
 
 const decodeUnsigned = (value: string | undefined): number | null => {
-  const parsed = decodeSigned(value);
-  // TypeScript needs the null check. Its false mutant is equivalent (null < 0 is false, so
-  // null is returned on both paths) and stays a listed survivor.
-  return parsed === null || parsed < 0 ? null : parsed;
+  // A value that cannot be read counts as negative, which is refused too.
+  const parsed = decodeSigned(value) ?? -1;
+  return parsed < 0 ? null : parsed;
 };
 
 const decodeSigned = (value: string | undefined): number | null => {
@@ -66,7 +65,6 @@ const decodeSigned = (value: string | undefined): number | null => {
 };
 
 const normalizeAmount = (amount: string): { digits: bigint; scale: number } | null => {
-  if (typeof amount !== "string") return null;
   const trimmed = amount.trim();
   if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const decimalPoint = trimmed.indexOf(".");

@@ -44,6 +44,6 @@ const wrapReplyMethod = (
 export function patchReplyBehavior(ctx: Context): void {
   const replyId = ctx.message?.message_id ?? ctx.callbackQuery?.message?.message_id;
 
-  wrapReplyMethod(ctx, "reply", (ctx as any).reply?.bind(ctx), replyId);
+  wrapReplyMethod(ctx, "reply", ctx.reply.bind(ctx), replyId);
   wrapReplyMethod(ctx, "replyWithVideo", (ctx as any).replyWithVideo?.bind(ctx), replyId);
 }

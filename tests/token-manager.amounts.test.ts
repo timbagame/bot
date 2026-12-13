@@ -322,22 +322,9 @@ describe("formatParseAmountError", () => {
   const failed = (
     error: Failure["error"],
     extra: Partial<Omit<Failure, "success" | "error">> = {},
-  ): ParseAmountResult => ({ success: false, error, ...extra });
+  ): Failure => ({ success: false, error, ...extra });
 
-  test("returns the fallback for successful or unrecognised results", () => {
-    const ok: ParseAmountResult = {
-      success: true,
-      data: {
-        amount: 1,
-        isSol: false,
-        formattedAmount: "1 TOK",
-        tokenMint: "MINT",
-        tokenTicker: "TOK",
-        decimals: 0,
-        tokenWasSpecified: false,
-      },
-    };
-    expect(formatParseAmountError(ok, "fallback")).toBe("fallback");
+  test("returns the fallback for an unrecognised error", () => {
     expect(formatParseAmountError(failed("something_else" as never), "fallback")).toBe("fallback");
   });
 

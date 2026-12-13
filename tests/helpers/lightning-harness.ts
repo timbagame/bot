@@ -106,6 +106,7 @@ export function createHarness(
   const provider: ProviderOptions = { ...options.provider };
   const calls: { method: string; payload: any }[] = [];
   const failures = new Map<string, Array<() => Error>>();
+  const results = new Map<string, unknown[]>();
   const holds = new Map<string, Promise<void>>();
   const providerCalls: string[] = [];
   const parsedTransactionCalls: unknown[][] = [];
@@ -117,6 +118,8 @@ export function createHarness(
     await holds.get(method);
     const failure = failures.get(method)?.shift();
     if (failure) throw failure();
+    const given = results.get(method);
+    if (given?.length) return { ok: true, result: given.shift() } as never;
     if (method === "answerCallbackQuery" || method === "deleteMessage")
       return { ok: true, result: true } as never;
     return {
@@ -203,6 +206,10 @@ export function createHarness(
         method,
         Array.from({ length: times }, () => error),
       );
+    },
+    /** Makes the next call to `method` return this result in place of a message. */
+    answerNext: (method: string, result: unknown) => {
+      results.set(method, [...(results.get(method) ?? []), result]);
     },
     /** Presses a button. `message` replaces fields of the card, or is null for no card. */
     async click(data: string, chat: object = privateChat, message: object | null = {}) {

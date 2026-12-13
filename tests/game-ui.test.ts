@@ -34,6 +34,10 @@ test("buildProgressBar scales large games to ten segments", () => {
   expect(buildProgressBar(50, 100)).toBe("▰▰▰▰▰▱▱▱▱▱");
   expect(buildProgressBar(100, 100)).toBe("▰▰▰▰▰▰▰▰▰▰");
   expect(buildProgressBar(3, 0)).toBe("▱");
+  expect(buildProgressBar(0, 0)).toBe("▱");
+  expect(buildProgressBar(3, -2)).toBe("▱");
+  expect(buildProgressBar(-3, 5)).toBe("▱▱▱▱▱");
+  expect(buildProgressBar(9, 5)).toBe("▰▰▰▰▰");
 });
 
 test("buildGameHeader formats header line", () => {

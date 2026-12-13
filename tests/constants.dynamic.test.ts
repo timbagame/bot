@@ -14,7 +14,12 @@ import {
   getCoinflipVideoId,
   getGiveawayVideoId,
   parseEnableFeeSweeperFlag,
+  JUPITER_PRICE_URL,
+  TOKENS_LIST,
+  DEFAULT_TOKEN_MINT,
+  DEFAULT_TOKEN_TICKER,
 } from "../src/utils/constants";
+import { FeeBudgetManager } from "../src/utils/fee-budget";
 import { refreshDynamicFeeBudgets } from "../src/utils/fee-budget-refresh";
 
 const originalMinSolForTx = MIN_SOL_FOR_TX;
@@ -29,6 +34,25 @@ afterEach(() => {
     jitSwapBufferLamports: originalJitBuffer,
   });
   applyOracleBufferTime(originalOracleBuffer);
+});
+
+describe("constants at start", () => {
+  test("the minimum SOL for a transaction is the default fee of one transaction", () => {
+    expect(originalMinSolForTx).toBe(
+      FeeBudgetManager.getDefaultSingleTransactionLamports() / 1_000_000_000,
+    );
+    expect(originalMinSolForTx).toBeLessThan(1);
+  });
+
+  test("prices come from the Jupiter price API", () => {
+    expect(JUPITER_PRICE_URL).toBe("https://api.jup.ag/price/v3");
+  });
+
+  test("the token list has the default token once", () => {
+    const defaults = TOKENS_LIST.filter((token) => token.mint === DEFAULT_TOKEN_MINT);
+
+    expect(defaults).toEqual([{ mint: DEFAULT_TOKEN_MINT, ticker: DEFAULT_TOKEN_TICKER }]);
+  });
 });
 
 describe("dynamic constants", () => {
@@ -209,6 +233,56 @@ describe("environment number parsers", () => {
     }
   });
 
+  test("each parser names the key, the bad value and the value it uses", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      process.env[key] = "abc";
+      expect(parsePositiveDuration(key, 6)).toBe(6);
+      expect(parsePositiveInteger(key, 7)).toBe(7);
+      expect(parseNonNegativeFloat(key, 0.5)).toBe(0.5);
+      process.env[key] = "0";
+      expect(parsePositiveDuration(key, 6)).toBe(6);
+      expect(parsePositiveDuration(key, 0.5)).toBe(1);
+      expect(warn.mock.calls).toEqual([
+        [`[Config] ${key} must be a positive number. Received 'abc', using fallback 6.`],
+        [`[Config] ${key} must be a positive integer. Received 'abc', using fallback 7.`],
+        [`[Config] ${key} must be a non-negative number. Received 'abc', using fallback 0.5.`],
+        [`[Config] ${key} must be > 0. Received 0, clamping to 6.`],
+        [`[Config] ${key} must be > 0. Received 0, clamping to 1.`],
+      ]);
+    } finally {
+      delete process.env[key];
+      warn.mockRestore();
+    }
+  });
+
+  test("zero is a valid non-negative number, without a warning", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      process.env[key] = "0";
+      expect(parseNonNegativeFloat(key, 0.5)).toBe(0);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      delete process.env[key];
+      warn.mockRestore();
+    }
+  });
+
+  test("an oracle buffer that is not a number is refused with a warning", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      applyOracleBufferTime(90);
+      expect(applyOracleBufferTime(Number.POSITIVE_INFINITY)).toBe(90);
+      expect(warn.mock.calls).toEqual([
+        [
+          "[Config] Oracle buffer time must be a finite number. Received 'Infinity'. Keeping current value 90.",
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("does not warn when an environment override was not supplied", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -280,6 +354,21 @@ test("reads the supported runtime keys and pins the timing and fee defaults", as
       if (value === undefined) Reflect.deleteProperty(process.env, name);
       else process.env[name] = value;
     }
+  }
+});
+
+test("reads the price API address from its environment key", async () => {
+  const original = process.env["JUPITER_PRICE_URL"];
+  const modulePath = "../src/utils/constants.ts";
+  try {
+    process.env["JUPITER_PRICE_URL"] = "https://prices.test/v9";
+    const configured: typeof import("../src/utils/constants") = await import(
+      `${modulePath}?price-url`
+    );
+    expect(configured.JUPITER_PRICE_URL).toBe("https://prices.test/v9");
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(process.env, "JUPITER_PRICE_URL");
+    else process.env["JUPITER_PRICE_URL"] = original;
   }
 });
 

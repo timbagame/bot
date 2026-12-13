@@ -411,7 +411,7 @@ export class FinanceLedgerService {
       signature: entry.signature,
       account: address,
       mint: delta.mint,
-      amountRaw: (delta.delta < 0n ? -delta.delta : delta.delta).toString(),
+      amountRaw: (kind === "earned" ? delta.delta : -delta.delta).toString(),
       networkFeeLamports: kind === "claimed" ? this.networkFee(transaction) : null,
       timestamp:
         Number(transaction.blockTime ?? entry.blockTime ?? Math.floor(this.now() / 1_000)) * 1_000,

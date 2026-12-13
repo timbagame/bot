@@ -50,7 +50,7 @@ export const buildProcessingStatus = (
   const waitLine = options.plain ? config.waitText : config.waitHtml;
 
   const message = [heading, "", action, "", waitLine].join("\n");
-  const keyboard = options.keyboard ?? config.defaultKeyboard?.();
+  const keyboard = options.keyboard ?? config.defaultKeyboard();
 
   return { message, keyboard };
 };

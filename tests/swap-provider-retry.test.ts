@@ -29,6 +29,8 @@ describe("isSwapProviderUnavailableError", () => {
       }),
     ],
     ["plain string", "socket hang up"],
+    ["a name in another case, without a message", { name: "ABORTERROR" }],
+    ["a cause that is a text", { cause: "ETIMEDOUT while connecting" }],
   ])("detects %s", (_label, error) => {
     expect(isSwapProviderUnavailableError(error)).toBe(true);
   });
@@ -46,6 +48,10 @@ describe("isSwapProviderUnavailableError", () => {
     ],
     ["null", null],
     ["undefined", undefined],
+    ["a number", 503],
+    ["a text without a provider problem", "No routes found"],
+    ["an object without a name, a code or a cause", {}],
+    ["a name that only contains a provider name", { name: "NotTimeoutError" }],
   ])("ignores %s", (_label, error) => {
     expect(isSwapProviderUnavailableError(error)).toBe(false);
   });
@@ -111,9 +117,11 @@ describe("provider slow copy", () => {
       fromTicker: "SOL",
       toTicker: "<b>X</b>",
     });
-    expect(text).toContain("🐢 <b>Provider is slow right now</b>");
-    expect(text).toContain("0.5 SOL → &lt;b&gt;X&lt;/b&gt;");
-    expect(text).not.toMatch(/[—·]/);
+    expect(text).toBe(
+      "🐢 <b>Provider is slow right now</b>\n\n" +
+        "The swap provider didn't answer in time for 0.5 SOL → &lt;b&gt;X&lt;/b&gt;.\n" +
+        "Nothing was swapped. Tap <b>Retry</b> to ask again with the same amount.",
+    );
   });
 
   test("keyboard offers Retry then a way back", () => {

@@ -32,7 +32,8 @@ const PROGRESS_SEGMENTS = 10;
 /** Render ticket progress as a fixed-width bar, e.g. "▰▰▰▱▱▱▱▱▱▱". */
 export function buildProgressBar(current: number, max: number): string {
   const segments = Math.min(PROGRESS_SEGMENTS, Math.max(1, max));
-  const ratio = max > 0 ? Math.min(1, Math.max(0, current / max)) : 0;
+  // Without a positive maximum the ratio is not used: no segment is filled below.
+  const ratio = Math.min(1, Math.max(0, current / max));
   const filled = current > 0 && max > 0 ? Math.max(1, Math.round(ratio * segments)) : 0;
   return "▰".repeat(filled) + "▱".repeat(segments - filled);
 }

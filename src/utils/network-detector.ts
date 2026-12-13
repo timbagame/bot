@@ -124,8 +124,7 @@ export class NetworkDetector {
       return null;
     }
 
-    const encodedValue = resource === "account" ? encodeURIComponent(value) : value;
-    const baseUrl = `https://solscan.io/${resource}/${encodedValue}`;
+    const baseUrl = `https://solscan.io/${resource}/${encodeURIComponent(value)}`;
 
     if (network === "mainnet") {
       return baseUrl;
@@ -140,9 +139,6 @@ export class NetworkDetector {
     }
 
     const normalized = input.trim().toLowerCase();
-    if (!normalized) {
-      return undefined;
-    }
 
     if (normalized.startsWith("http://") || normalized.startsWith("https://")) {
       return this.detectNetwork(normalized);
@@ -188,7 +184,7 @@ export function buildTransactionLinkMessage({
   networkOverride,
   label,
   linkText,
-  format = "html",
+  format,
   fallbackToSignature = false,
 }: TransactionLinkOptions): TransactionLinkResult {
   if (!signature) {

@@ -1057,12 +1057,10 @@ export class TokenManager {
   }
 }
 
-export function formatParseAmountError(result: ParseAmountResult, fallbackMessage: string): string {
-  // Stryker disable next-line BlockStatement: a success result has no error, so the switch below returns fallbackMessage from its default case too.
-  if (result.success) {
-    return fallbackMessage;
-  }
-
+export function formatParseAmountError(
+  result: Exclude<ParseAmountResult, { success: true }>,
+  fallbackMessage: string,
+): string {
   switch (result.error) {
     case "invalid_amount": {
       if (result.reason === "fiat_pricing_unavailable") {

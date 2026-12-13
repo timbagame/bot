@@ -1306,6 +1306,52 @@ describe("input handlers guard their sessions", () => {
     },
   );
 
+  test("a legacy token send without a pinned amount reads the amount text", async () => {
+    await botModule.__test_handleAddressInput(
+      ctxFor(USER),
+      { initiatorId: "", token: TOKEN_MINT, amount: "1.25", chatId: USER, messageId: 42 },
+      recipient,
+    );
+
+    expect(lastText()).toContain("<b>Amount:</b> 1.25 USDT");
+    expect(transfers).toEqual([]);
+  });
+
+  test("a token send uses the pinned amount, not the amount text", async () => {
+    await botModule.__test_handleAddressInput(
+      ctxFor(USER),
+      {
+        initiatorId: "",
+        token: TOKEN_MINT,
+        amount: "1.25",
+        rawAmount: 1_500_000,
+        chatId: USER,
+        messageId: 42,
+      },
+      recipient,
+    );
+
+    expect(lastText()).toContain("<b>Amount:</b> 1.5 USDT");
+  });
+
+  test("a SOL send uses the pinned amount, not the amount text", async () => {
+    await botModule.__test_handleAddressInput(
+      ctxFor(USER),
+      {
+        initiatorId: "",
+        token: "SOL",
+        amount: "0.125",
+        rawAmount: LAMPORTS / 5,
+        chatId: USER,
+        messageId: 42,
+      },
+      recipient,
+    );
+    await press(confirmButton("confirm_send_"), { userId: USER, messageId: 42 });
+
+    expect(transfers.find((entry) => entry.kind === "sol")?.args[2]).toBe(LAMPORTS / 5);
+  });
+
   test("the confirmation targets the current chat when the session has no chat id", async () => {
     const sent: Array<{ chatId: unknown; text: string }> = [];
     const ctx = {

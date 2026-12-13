@@ -6,7 +6,7 @@ import {
 } from "../utils/game-challenge";
 import { replaceCommandWord } from "../utils/user-mention";
 import { registerEvmSetup } from "./setup";
-import { inferMaxPlayers } from "../utils/arg-parsing";
+import { required } from "../utils/required";
 import { buildWalletCaption } from "../utils/wallet-ui";
 import { createWalletKeyboard } from "../utils/keyboards";
 import { respondWithMenu } from "../utils/menu-response";
@@ -261,11 +261,11 @@ export function registerEvmBot(
       const metadata = await service.metadata();
       const chosen = ctx.match[1];
       if (chosen) {
-        const token = metadata.tokens.find(
+        const listed = metadata.tokens.find(
           (token) => token.address.toLowerCase() === chosen.toLowerCase(),
         );
-        // Stryker disable next-line CallExpression,StringLiteral: without this throw, token.address throws in the same try, and the catch gives the same answer.
-        if (!token) throw new Error("Unsupported token");
+        // Stryker disable next-line StringLiteral: the catch gives the same answer for every error.
+        const token = required(listed, "Unsupported token");
         store.setToken(String(ctx.chat.id), token.address);
         store.setNetwork(String(ctx.chat.id), "evm");
       }
@@ -284,11 +284,8 @@ export function registerEvmBot(
   let busy = false;
   let stopped = false;
   let lastWarning = 0;
-  const user = (ctx: Context) => {
-    // Stryker disable next-line CallExpression,StringLiteral: without this throw, ctx.from.id throws on the next line, and every caller handles both errors the same way.
-    if (!ctx.from) throw new Error("Missing user");
-    return String(ctx.from.id);
-  };
+  // Stryker disable next-line StringLiteral: no caller reads the text of this error.
+  const user = (ctx: Context) => String(required(ctx.from, "Missing user").id);
   const queue = (
     ctx: Context,
     kind: EvmAction["kind"],
@@ -475,20 +472,8 @@ export function registerEvmBot(
           );
           return;
         }
-        const inferred = inferMaxPlayers(
-          // args never holds an empty string, so dropping undefined drops exactly the missing parts.
-          [command, amountText, symbol, playersText].filter(
-            (arg): arg is string => arg !== undefined,
-          ),
-          1,
-          Boolean(symbol),
-          settings.maxPlayers,
-          gameType === 0 ? 2 : 1,
-          100,
-        );
-        // Stryker disable next-line CallExpression: validateGameDraft refuses a missing player count too, and the catch sends the same usage.
-        if (!inferred.ok) throw new Error(inferred.error);
-        const players = inferred.value;
+        // validateGameDraft refuses a player count that the game type does not allow.
+        const players = playersText === undefined ? settings.maxPlayers : Number(playersText);
         const minPlayers = Math.min(settings.minPlayers, players);
         const isPrivate = visibility ? visibility === "private" : settings.isPrivate;
         const amount = validateGameDraft(
@@ -573,11 +558,8 @@ export function registerEvmBot(
         // Stryker disable next-line OptionalChaining: see above.
         (token) => token.symbol.toLowerCase() === symbol?.toLowerCase(),
       );
-      // Stryker disable next-line OptionalChaining: an unknown token throws here too, in the same try.
-      const decimals = native ? 18 : token?.decimals;
-      // parseTokenAmount refuses a missing decimals count too. This check narrows the type.
-      // Stryker disable next-line CallExpression,StringLiteral: see above.
-      if (decimals === undefined) throw new Error("Unknown token");
+      // Stryker disable next-line OptionalChaining,StringLiteral: an unknown token throws in this try either way, and the catch sends the same usage for every error.
+      const decimals = required(native ? 18 : token?.decimals, "Unknown token");
       // parseTokenAmount also takes ".5" and "1.", which this command refuses.
       // Stryker disable next-line StringLiteral: the catch sends the same usage for every error.
       if (!/^\d+(\.\d+)?$/.test(amountText)) throw new Error("Invalid amount format");
@@ -662,7 +644,7 @@ export function registerEvmBot(
         const cleanup =
           operation === "c" &&
           actions.creator &&
-          data.gameType === 0 &&
+          // A giveaway that its first player can refund can already be closed by its creator.
           data.participants[0] &&
           evmGameActions(
             data,

@@ -1,5 +1,3 @@
-import { NetworkDetector, type SolanaNetwork } from "./network-detector";
-
 export type TokenConfig = { mint: string; ticker: string };
 
 export type BuiltinTokenMetadata = TokenConfig & {
@@ -24,8 +22,13 @@ const TOKEN_MINT_ALIASES: Readonly<Record<string, string>> = {
   BONK: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
 };
 
+/** The ticker without outer spaces and in upper case, the form of every ticker key in this file. */
+function normalizeTicker(ticker: string): string {
+  return ticker.trim().toUpperCase();
+}
+
 export function getTokenMintAlias(ticker: string): string | undefined {
-  return TOKEN_MINT_ALIASES[ticker.trim().toUpperCase()];
+  return TOKEN_MINT_ALIASES[normalizeTicker(ticker)];
 }
 
 const BUILTIN_TOKEN_METADATA: BuiltinTokenMetadata[] = [
@@ -62,8 +65,7 @@ const BUILTIN_TOKEN_METADATA_BY_TICKER = new Map<string, BuiltinTokenMetadata>()
 const BUILTIN_TOKEN_METADATA_BY_MINT = new Map<string, BuiltinTokenMetadata>();
 
 for (const token of BUILTIN_TOKEN_METADATA) {
-  const tickerKey = token.ticker.trim().toUpperCase();
-  BUILTIN_TOKEN_METADATA_BY_TICKER.set(tickerKey, token);
+  BUILTIN_TOKEN_METADATA_BY_TICKER.set(token.ticker, token);
 
   const existingByMint = BUILTIN_TOKEN_METADATA_BY_MINT.get(token.mint);
   if (!existingByMint || token.isNativeSol) {
@@ -93,12 +95,7 @@ const REGISTERED_TOKENS: TokenConfig[] = [
   },
 ];
 
-const NETWORK_DEFAULT_TICKERS: Partial<Record<SolanaNetwork, string>> = {
-  mainnet: TIMBA_MAINNET_TOKEN.ticker,
-};
-
 export type TokenRegistryOptions = {
-  network?: SolanaNetwork;
   includeDefault?: boolean;
   defaultToken?: TokenConfig;
 };
@@ -112,10 +109,10 @@ function dedupeTokens(tokens: TokenConfig[]): TokenConfig[] {
   });
 }
 
+/** The configured default token. Without a configured mint it is TIMBA, on every network. */
 export function resolveDefaultToken(options?: {
   mint?: string | null;
   ticker?: string | null;
-  network?: SolanaNetwork;
 }): TokenConfig {
   const mintOverride = options?.mint ?? process.env["DEFAULT_TOKEN_MINT"]?.trim();
   const tickerOverride = options?.ticker ?? process.env["DEFAULT_TOKEN_TICKER"]?.trim();
@@ -127,22 +124,12 @@ export function resolveDefaultToken(options?: {
     };
   }
 
-  const network = options?.network ?? NetworkDetector.getCurrentNetwork();
-  const defaultTicker = NETWORK_DEFAULT_TICKERS[network] ?? TIMBA_MAINNET_TOKEN.ticker;
-
-  return (
-    REGISTERED_TOKENS.find(
-      (token) => normalizeTicker(token.ticker) === normalizeTicker(defaultTicker),
-    ) ?? TIMBA_MAINNET_TOKEN
-  );
+  return TIMBA_MAINNET_TOKEN;
 }
 
 export function buildTokenList(options: TokenRegistryOptions = {}): TokenConfig[] {
-  const network = options.network ?? NetworkDetector.getCurrentNetwork();
   const includeDefault = options.includeDefault ?? true;
-  const defaultToken = includeDefault
-    ? (options.defaultToken ?? resolveDefaultToken({ network }))
-    : null;
+  const defaultToken = includeDefault ? (options.defaultToken ?? resolveDefaultToken()) : null;
 
   const tokens = [...REGISTERED_TOKENS];
 
@@ -158,17 +145,11 @@ export function getSupportedTokens(options: TokenRegistryOptions = {}): TokenCon
 }
 
 export function getBuiltinTokenMetadataByTicker(ticker: string): BuiltinTokenMetadata | undefined {
-  if (!ticker) return undefined;
-  return BUILTIN_TOKEN_METADATA_BY_TICKER.get(ticker.trim().toUpperCase());
+  return BUILTIN_TOKEN_METADATA_BY_TICKER.get(normalizeTicker(ticker));
 }
 
 export function getBuiltinTokenMetadataByMint(mint: string): BuiltinTokenMetadata | undefined {
-  if (!mint) return undefined;
   return BUILTIN_TOKEN_METADATA_BY_MINT.get(mint.trim());
-}
-
-function normalizeTicker(ticker: string): string {
-  return ticker.trim().toUpperCase();
 }
 
 export function getTokenByTicker(

@@ -17,7 +17,8 @@ export async function handleTransactionError(
   await ctx.api.editMessageText(ctx.chat!.id, processingMessageId, userFriendlyError, {
     parse_mode: "HTML",
   });
-  if (error && typeof error === "object") {
+  // A value that is not an object keeps no flag, and the assignment does nothing for it.
+  if (error) {
     Object.assign(error, { __alreadyNotified: true });
   }
 }

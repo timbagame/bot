@@ -434,24 +434,26 @@ export class GameDatabase extends BaseDatabase {
   }
 
   public getGameParticipantAddresses(gameAddress: string): string[] {
-    const game = this.get<{ participant_addresses: string | null }>(
+    // The address is the key of the table, so there is at most one row.
+    const games = this.all<{ participant_addresses: string | null }>(
       "SELECT participant_addresses FROM games WHERE game_address = ?",
       [gameAddress],
       "getting game participant addresses",
     );
 
-    if (!game?.participant_addresses) {
-      return [];
-    }
-
-    try {
-      const addresses = JSON.parse(game.participant_addresses);
-      return Array.isArray(addresses)
-        ? addresses.filter((address): address is string => typeof address === "string" && !!address)
-        : [];
-    } catch {
-      return [];
-    }
+    return games.flatMap((game) => {
+      try {
+        // A game without stored addresses gives the text "null", which is not a list.
+        const addresses: unknown = JSON.parse(String(game.participant_addresses));
+        return Array.isArray(addresses)
+          ? addresses.filter(
+              (address): address is string => typeof address === "string" && !!address,
+            )
+          : [];
+      } catch {
+        return [];
+      }
+    });
   }
 
   public saveGameParticipantAddresses(gameAddress: string, addresses: string[]): void {

@@ -133,7 +133,7 @@ export function registerEvmSetup(
       s.done ||
       s.user !== String(ctx.from.id) ||
       s.chat !== ctx.chat?.id ||
-      s.message !== ctx.callbackQuery.message?.message_id ||
+      s.message !== ctx.msgId ||
       (s.generation !== Number(ctx.match[2]) &&
         s.pendingPreviousGeneration !== Number(ctx.match[2]))
     ) {
