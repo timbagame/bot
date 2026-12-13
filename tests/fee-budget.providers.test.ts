@@ -122,6 +122,7 @@ test.each([
   ["missing base fee keeps valid priority fee", null, [2_001], 77],
   ["base fee without priority samples", 1_250, [], 2_195],
   ["the priority fee ceiling applies to a single outlier", 1_250, [999_999_999], 502_195],
+  ["two samples use the higher one", 1_250, [1_000, 3_001], 2_202],
 ] as const)("%s", async (_scenario, fee, samples, total) => {
   const { connection, calls } = feeRpc({
     getFeeForMessage: feeReply(fee),

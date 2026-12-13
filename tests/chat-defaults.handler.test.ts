@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Bot, GrammyError, type InlineKeyboard } from "grammy";
+import { Bot, GrammyError, type Context, type InlineKeyboard } from "grammy";
 import {
   createChatDefaultsModule,
   isChatDefaultsMediaSetting,
@@ -8,6 +8,8 @@ import {
 } from "../src/handlers/chat-defaults";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { GameDatabase } from "../src/utils/game-database";
+import type { GameManager } from "../src/utils/game";
+import { fake } from "./helpers/fakes";
 import { INPUT_TIMEOUT_HINT } from "../src/utils/constants";
 import { resetTestDatabase } from "./helpers/database";
 import { PromptInputError } from "../src/utils/errors/prompt-input";
@@ -2901,5 +2903,80 @@ describe("/default command", () => {
     expect(senderOnly[0]).toContain('❌ Token "NOPE" not found.');
     expect(replies).toEqual(senderOnly);
     expect(tokenManager.getChatDefaultToken(77)).toBeNull();
+  });
+});
+
+describe("a typed setting on a context that lacks a chat or a message", () => {
+  const setup = () => {
+    resetTestDatabase("chat-settings.sqlite");
+    resetTestDatabase("games.sqlite");
+    ChatDatabase.resetForTesting();
+    GameDatabase.resetForTesting();
+    const chatDb = ChatDatabase.getInstance();
+    const replies: string[] = [];
+    const menus: string[] = [];
+    const module = createChatDefaultsModule({
+      bot,
+      chatDb,
+      gameDb: GameDatabase.getInstance(),
+      getTokenManager: () => baseTokenManager(),
+      getGameManager: () => fake<GameManager>({ getUsernameFromTelegramId: async () => null }),
+      wrapCallbackHandler: (handler) => async (ctx, next) => await handler(ctx, next),
+      getOracleMaxPlayers: () => 25,
+      isUserGroupAdmin: async () => true,
+      replyToMessage: async (_ctx, text) => {
+        replies.push(text);
+      },
+      replyErrorToMessage: async (_ctx, text) => {
+        replies.push(text);
+      },
+    });
+    const reply = async (text: string) => {
+      menus.push(text);
+      return { message_id: 12, chat: { id: 99 } };
+    };
+    return { chatDb, module, replies, menus, reply };
+  };
+  const session = (setting: string) =>
+    fake<InputSessionState>({ type: "chat_defaults", chatId: 99, messageId: 11, setting });
+
+  test.each([
+    ["coinflip", "8"],
+    ["coinflip", "clear"],
+    ["timeout", "7200"],
+    ["timeout", "clear"],
+  ])("a %s input of %s without a chat saves nothing and shows no menu", async (setting, input) => {
+    const { chatDb, module, replies, menus, reply } = setup();
+    const upsert = spyOn(chatDb, "upsertChatGameSettings");
+    const ctx = fake<Context>({ from: fake<Context["from"]>({ id: 123 }), reply: fake(reply) });
+
+    expect(await module.handleSettingsInput(ctx, session(setting), input)).toBe(true);
+
+    expect(upsert).not.toHaveBeenCalled();
+    expect(replies).toEqual([]);
+    expect(menus).toEqual([]);
+  });
+
+  test("a typed reset of the giveaway media needs no message on the context", async () => {
+    const { chatDb, module, replies, menus, reply } = setup();
+    chatDb.upsertChatGameSettings(99, {
+      giveaway_video_id: "previous",
+      giveaway_media_type: "video",
+      set_by_telegram_id: "1",
+    });
+    const ctx = fake<Context>({
+      chat: fake<Context["chat"]>({ id: 99, type: "supergroup" }),
+      from: fake<Context["from"]>({ id: 123 }),
+      reply: fake(reply),
+    });
+
+    expect(await module.handleSettingsInput(ctx, session("video_giveaway"), "clear")).toBe(true);
+
+    expect(chatDb.getChatGameSettings(99)).toMatchObject({
+      giveaway_video_id: "",
+      giveaway_media_type: null,
+    });
+    expect(replies).toEqual(["✅ Reset to bot default."]);
+    expect(menus).toHaveLength(1);
   });
 });

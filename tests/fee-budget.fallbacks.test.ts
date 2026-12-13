@@ -87,22 +87,6 @@ describe("fee budget", () => {
   });
 
   describe("estimatePriorityFee", () => {
-    test("returns zero in the test environment without touching the connection", async () => {
-      process.env.NODE_ENV = "test";
-      let calls = 0;
-      const manager: any = FeeBudgetManager.createForTest(
-        connectionWith({
-          getRecentPrioritizationFees: async () => {
-            calls += 1;
-            return [{ prioritizationFee: 9_999_999 }];
-          },
-        }),
-      );
-
-      expect(await manager.estimatePriorityFee()).toBe(0);
-      expect(calls).toBe(0);
-    });
-
     test("returns zero when the computed lamports are not positive", async () => {
       process.env.NODE_ENV = "production";
       const manager: any = FeeBudgetManager.createForTest(

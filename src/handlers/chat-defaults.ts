@@ -171,6 +171,7 @@ const buildSettingsSummary = (chatId: number, deps: ChatDefaultsModuleDeps): str
   );
   const giveawayPlayers = resolveChatDefaultPlayers(
     chatSettings,
+    // Stryker disable next-line StringLiteral: every game type other than "coinflip" reads the giveaway setting.
     "giveaway",
     DEFAULT_GIVEAWAY_MAX_PLAYERS,
     deps.getOracleMaxPlayers(),
@@ -350,7 +351,7 @@ const buildGameSettingsMenu = (
     deps.getOracleMaxPlayers(),
   );
   const privacy = isCoinflip
-    ? settings?.coinflip_default_privacy || "public"
+    ? settings?.coinflip_default_privacy
     : settings?.giveaway_default_privacy || "private";
   const media = formatMediaSummary(
     isCoinflip ? settings?.coinflip_video_id : settings?.giveaway_video_id,
@@ -784,8 +785,6 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
         | "video_coinflip"
         | "video_giveaway"
         | "video_buy_alerts";
-      if (!target) return;
-
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
       const chatId = ctx.chat.id;
@@ -828,10 +827,8 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     /^chat_defaults_(token|coinflip|giveaway|timeout|privacy_coinflip|privacy_giveaway|video_coinflip|video_giveaway|join_notifications|public_game_feed|buy_alerts)$/,
     deps.wrapCallbackHandler(async (ctx) => {
       if (!ctx.chat) return;
-      const action = ctx.match?.[1] as
-        SettingsTarget | "join_notifications" | "public_game_feed" | "buy_alerts" | undefined;
-      if (!action) return;
-
+      const action = ctx.match[1] as
+        SettingsTarget | "join_notifications" | "public_game_feed" | "buy_alerts";
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
       if (action === "privacy_coinflip") {
@@ -1027,8 +1024,6 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     deps.wrapCallbackHandler(async (ctx) => {
       if (!ctx.chat) return;
       const target = ctx.match?.[1] as MediaSetting;
-      if (!target) return;
-
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
       await promptForSetting(ctx, deps, target);
@@ -1041,8 +1036,6 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
     deps.wrapCallbackHandler(async (ctx) => {
       if (!ctx.chat) return;
       const target = ctx.match?.[1] as MediaSetting;
-      if (!target) return;
-
       const allowed = await ensureAdmin(ctx, deps);
       if (!allowed) {
         await safeAnswerCallbackQuery(ctx, "Only admins can change chat defaults");
@@ -1129,8 +1122,7 @@ export const createChatDefaultsModule = (deps: ChatDefaultsModuleDeps): ChatDefa
 
       if (!(await checkCallbackAdmin(ctx, deps))) return;
 
-      const rateString = ctx.match?.[1] ?? "5";
-      const rate = parseInt(rateString, 10);
+      const rate = Number(ctx.match[1]);
       const telegramId = getTelegramId(ctx);
 
       deps.chatDb.upsertChatGameSettings(ctx.chat.id, {

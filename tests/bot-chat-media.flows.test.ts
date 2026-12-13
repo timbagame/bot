@@ -28,6 +28,7 @@ import {
   setInputSession,
 } from "../src/utils/user-state";
 import * as pricesModule from "../src/utils/prices";
+import { reached } from "./helpers/timers";
 
 useBotHarness();
 
@@ -588,8 +589,8 @@ describe("typed replies to chat default prompts", () => {
         cleanup.signal,
       );
       const pending = sendReply(PASTED_VIDEO_ID);
-      await started.promise;
       try {
+        await reached(started.promise, pending, "the first preview request");
         await press("chat_defaults_clear_video_giveaway", otherAdminMenu());
       } finally {
         finish.resolve();
@@ -884,6 +885,10 @@ describe("typed replies to chat default prompts", () => {
       expect(botModule.__test_getChatDatabase().getChatGameSettings(CHAT)?.giveaway_video_id).toBe(
         "",
       );
+      expect(warnSpy).toHaveBeenCalledWith(
+        "Could not send media setting confirmation to Telegram:",
+        expect.objectContaining({ message: "The media setting prompt was superseded" }),
+      );
     },
   );
 
@@ -1093,7 +1098,7 @@ describe("typed replies to chat default prompts", () => {
     const guard = setTimeout(() => cleanup.abort(), 6_500);
     try {
       const refused = sendReply(PASTED_VIDEO_ID);
-      await firstAttempt.promise;
+      await reached(firstAttempt.promise, refused, "the first preview request");
       const following = sendMedia(gif, { replyTo: PROMPT });
       expect(chatDb.getChatGameSettings(CHAT)).toEqual(original);
 

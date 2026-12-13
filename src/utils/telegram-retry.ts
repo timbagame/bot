@@ -23,7 +23,7 @@ export const telegramRetry: Transformer = (prev, method, payload, signal) => {
       const result = await prev(...args);
       // autoRetry reads retry_after before error_code. Only a rate-limit
       // response confirms that Telegram refused this send without publishing it.
-      if (!result.ok && result.error_code !== 429 && result.parameters?.retry_after !== undefined) {
+      if (!result.ok && result.error_code !== 429) {
         const parameters = { ...result.parameters };
         delete parameters.retry_after;
         return { ...result, parameters };

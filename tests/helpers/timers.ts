@@ -23,6 +23,25 @@ export async function withinTestDeadline<T>(result: Promise<T>, action: string):
 }
 
 /**
+ * Waits for a step inside a pending action. Fails at once when the action ends before the step,
+ * so a mutation that skips the step does not leave the test waiting.
+ */
+export async function reached(
+  step: Promise<unknown>,
+  action: Promise<unknown>,
+  name: string,
+): Promise<void> {
+  let stepDone = false;
+  const ended = action.then(() => {
+    if (!stepDone) throw new Error(`The action ended before ${name}`);
+  });
+  // The test awaits the action itself, so a later failure of the action is reported there.
+  ended.catch(() => {});
+  await withinTestDeadline(Promise.race([step, ended]), name);
+  stepDone = true;
+}
+
+/**
  * Collapses every `setTimeout` delay to 0ms so retry/backoff/poll sleeps in the
  * code under test do not burn wall-clock time. Callbacks still run
  * asynchronously (on a real 0ms timer), so ordering relative to promises is

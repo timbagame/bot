@@ -70,22 +70,35 @@ test("reads each fee setting from its own supported environment variable", () =>
   });
 });
 
-test("warns exactly when the cache TTL is below its minimum", () => {
+test("a usable value is taken without a warning", () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
     expect(loadFeeBudgetConfigFromEnv({ FEE_CACHE_TTL_MS: "1" }).cacheTtlMs).toBe(1);
     expect(
       loadFeeBudgetConfigFromEnv({ FEE_SINGLE_TX_EXTRA_LAMPORTS: "0" }).singleTxExtraLamports,
     ).toBe(0);
+    expect(loadFeeBudgetConfigFromEnv({ FEE_SINGLE_TX_MULTIPLIER: " " }).singleTxMultiplier).toBe(
+      2,
+    );
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("each bad value is replaced and named in a warning", () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
     expect(
       loadFeeBudgetConfigFromEnv({ FEE_GAME_BUFFER_MULTIPLIER: "oops" }).gameBufferMultiplier,
     ).toBe(3);
     expect(
       loadFeeBudgetConfigFromEnv({ FEE_JIT_BUFFER_EXTRA_LAMPORTS: "-1" }).jitBufferExtraLamports,
     ).toBe(120_000);
-    expect(warn).not.toHaveBeenCalled();
     expect(loadFeeBudgetConfigFromEnv({ FEE_CACHE_TTL_MS: "0" }).cacheTtlMs).toBe(1);
     expect(warn.mock.calls).toEqual([
+      ["[FeeBudget] FEE_GAME_BUFFER_MULTIPLIER must be numeric. Received 'oops', using 3."],
+      ["[FeeBudget] FEE_JIT_BUFFER_EXTRA_LAMPORTS cannot be negative. Received -1, using 120000."],
       ["[FeeBudget] FEE_CACHE_TTL_MS must be >= 1. Received 0, clamping to 1."],
     ]);
   } finally {

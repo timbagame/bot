@@ -45,39 +45,29 @@ type FeeBudgetConfig = {
   computeUnitLimit: number;
 };
 
+/** Reads a number that is zero or more from the environment. A bad value is logged and replaced. */
 const parseEnvNumber = (
-  value: string | undefined,
+  env: Record<string, string | undefined>,
+  name: string,
   fallback: number,
-  options: { min?: number; label?: string } = {},
+  min = 0,
 ): number => {
+  const value = env[name];
   if (!value?.trim()) return fallback;
   const parsed = Number(value);
-
   if (!Number.isFinite(parsed)) {
-    if (options.label) {
-      console.warn(
-        `[FeeBudget] ${options.label} must be numeric. Received '${value}', using ${fallback}.`,
-      );
-    }
+    console.warn(`[FeeBudget] ${name} must be numeric. Received '${value}', using ${fallback}.`);
     return fallback;
   }
 
   if (parsed < 0) {
-    if (options.label) {
-      console.warn(
-        `[FeeBudget] ${options.label} cannot be negative. Received ${parsed}, using ${fallback}.`,
-      );
-    }
+    console.warn(`[FeeBudget] ${name} cannot be negative. Received ${parsed}, using ${fallback}.`);
     return fallback;
   }
 
-  if (options.min !== undefined && parsed < options.min) {
-    if (options.label) {
-      console.warn(
-        `[FeeBudget] ${options.label} must be >= ${options.min}. Received ${parsed}, clamping to ${options.min}.`,
-      );
-    }
-    return options.min;
+  if (parsed < min) {
+    console.warn(`[FeeBudget] ${name} must be >= ${min}. Received ${parsed}, clamping to ${min}.`);
+    return min;
   }
 
   return parsed;
@@ -95,23 +85,20 @@ const normalizeCacheTtlMs = (value: number, source: string, fallback: number): n
 export const loadFeeBudgetConfigFromEnv = (
   env: Record<string, string | undefined> = process.env,
 ): FeeBudgetConfig => ({
-  cacheTtlMs: parseEnvNumber(env["FEE_CACHE_TTL_MS"], 30_000, {
-    min: 1,
-    label: "FEE_CACHE_TTL_MS",
-  }),
-  fallbackSingleTxLamports: parseEnvNumber(env["FEE_FALLBACK_SINGLE_TX_LAMPORTS"], 10_000),
-  singleTxMultiplier: parseEnvNumber(env["FEE_SINGLE_TX_MULTIPLIER"], 2),
-  singleTxExtraLamports: parseEnvNumber(env["FEE_SINGLE_TX_EXTRA_LAMPORTS"], 20_000),
-  wrapBufferMultiplier: parseEnvNumber(env["FEE_WRAP_BUFFER_MULTIPLIER"], 1),
-  wrapBufferExtraLamports: parseEnvNumber(env["FEE_WRAP_BUFFER_EXTRA_LAMPORTS"], 25_000),
-  wrapBufferMinLamports: parseEnvNumber(env["FEE_WRAP_BUFFER_MIN_LAMPORTS"], 25_000),
-  jitBufferMultiplier: parseEnvNumber(env["FEE_JIT_BUFFER_MULTIPLIER"], 1.5),
-  jitBufferExtraLamports: parseEnvNumber(env["FEE_JIT_BUFFER_EXTRA_LAMPORTS"], 120_000),
-  jitBufferMinLamports: parseEnvNumber(env["FEE_JIT_BUFFER_MIN_LAMPORTS"], 200_000),
-  gameBufferMultiplier: parseEnvNumber(env["FEE_GAME_BUFFER_MULTIPLIER"], 3),
-  gameBufferExtraLamports: parseEnvNumber(env["FEE_GAME_BUFFER_EXTRA_LAMPORTS"], 220_000),
-  gameBufferMinLamports: parseEnvNumber(env["FEE_GAME_BUFFER_MIN_LAMPORTS"], 400_000),
-  computeUnitLimit: parseEnvNumber(env["FEE_COMPUTE_UNIT_LIMIT"], 200_000),
+  cacheTtlMs: parseEnvNumber(env, "FEE_CACHE_TTL_MS", 30_000, 1),
+  fallbackSingleTxLamports: parseEnvNumber(env, "FEE_FALLBACK_SINGLE_TX_LAMPORTS", 10_000),
+  singleTxMultiplier: parseEnvNumber(env, "FEE_SINGLE_TX_MULTIPLIER", 2),
+  singleTxExtraLamports: parseEnvNumber(env, "FEE_SINGLE_TX_EXTRA_LAMPORTS", 20_000),
+  wrapBufferMultiplier: parseEnvNumber(env, "FEE_WRAP_BUFFER_MULTIPLIER", 1),
+  wrapBufferExtraLamports: parseEnvNumber(env, "FEE_WRAP_BUFFER_EXTRA_LAMPORTS", 25_000),
+  wrapBufferMinLamports: parseEnvNumber(env, "FEE_WRAP_BUFFER_MIN_LAMPORTS", 25_000),
+  jitBufferMultiplier: parseEnvNumber(env, "FEE_JIT_BUFFER_MULTIPLIER", 1.5),
+  jitBufferExtraLamports: parseEnvNumber(env, "FEE_JIT_BUFFER_EXTRA_LAMPORTS", 120_000),
+  jitBufferMinLamports: parseEnvNumber(env, "FEE_JIT_BUFFER_MIN_LAMPORTS", 200_000),
+  gameBufferMultiplier: parseEnvNumber(env, "FEE_GAME_BUFFER_MULTIPLIER", 3),
+  gameBufferExtraLamports: parseEnvNumber(env, "FEE_GAME_BUFFER_EXTRA_LAMPORTS", 220_000),
+  gameBufferMinLamports: parseEnvNumber(env, "FEE_GAME_BUFFER_MIN_LAMPORTS", 400_000),
+  computeUnitLimit: parseEnvNumber(env, "FEE_COMPUTE_UNIT_LIMIT", 200_000),
 });
 
 const DEFAULT_CONFIG: FeeBudgetConfig = loadFeeBudgetConfigFromEnv();
@@ -142,7 +129,7 @@ export class FeeBudgetManager implements FeeBudgetProvider {
     connection: Connection,
     config?: Partial<FeeBudgetConfig>,
   ): FeeBudgetManager {
-    const key = connection.rpcEndpoint ?? "default";
+    const key = connection.rpcEndpoint;
     const existing = globalInstances.get(key);
     if (existing) {
       return existing;
@@ -298,8 +285,6 @@ export class FeeBudgetManager implements FeeBudgetProvider {
 
   private getFallbackForKey(key: CacheKey): number {
     switch (key) {
-      case "single":
-        return this.config.fallbackSingleTxLamports;
       case "wrap":
         return Math.max(
           this.config.wrapBufferMinLamports,
@@ -347,9 +332,6 @@ export class FeeBudgetManager implements FeeBudgetProvider {
   }
 
   private async estimateFee(instructions: TransactionInstruction[]): Promise<number> {
-    if (process.env.NODE_ENV === "test") {
-      return this.config.fallbackSingleTxLamports;
-    }
     try {
       const latestBlockhash = await this.connection.getLatestBlockhash("confirmed");
       const message = new TransactionMessage({
@@ -372,12 +354,9 @@ export class FeeBudgetManager implements FeeBudgetProvider {
   }
 
   private async estimatePriorityFee(): Promise<number> {
-    if (process.env.NODE_ENV === "test") {
-      return 0;
-    }
     try {
       const recent = await this.connection.getRecentPrioritizationFees();
-      if (!recent || recent.length === 0) {
+      if (!recent) {
         return 0;
       }
 
@@ -385,29 +364,27 @@ export class FeeBudgetManager implements FeeBudgetProvider {
         .map((entry) => Number(entry.prioritizationFee ?? 0))
         .filter((value) => Number.isFinite(value) && value > 0);
 
-      if (microLamports.length === 0) {
-        return 0;
-      }
-
       microLamports.sort((a, b) => a - b);
 
-      const desiredPercentileIndex = Math.ceil(microLamports.length * PRIORITY_FEE_PERCENTILE) - 1;
-      const highestAllowedIndex =
-        microLamports.length > 2 ? microLamports.length - 2 : microLamports.length - 1;
-      const percentileIndex = Math.max(0, Math.min(highestAllowedIndex, desiredPercentileIndex));
+      const percentileIndex = Math.ceil(microLamports.length * PRIORITY_FEE_PERCENTILE) - 1;
+      // With more than two samples the highest one is left out as an outlier.
+      const selectedIndex =
+        microLamports.length > 2
+          ? Math.min(microLamports.length - 2, percentileIndex)
+          : percentileIndex;
 
-      // percentileIndex is clamped into the non-empty array above.
-      const selectedMicroLamports = microLamports[percentileIndex]!;
+      // Without a sample this is NaN, which the finite check turns into no priority fee.
+      const selectedMicroLamports = Number(microLamports[selectedIndex]);
 
       const lamports = Math.ceil(
         (selectedMicroLamports / MICRO_LAMPORTS_PER_LAMPORT) * this.config.computeUnitLimit,
       );
 
-      if (!Number.isFinite(lamports) || lamports <= 0) {
+      if (!Number.isFinite(lamports)) {
         return 0;
       }
 
-      return Math.min(lamports, PRIORITY_FEE_LAMPORT_CEILING);
+      return Math.max(0, Math.min(lamports, PRIORITY_FEE_LAMPORT_CEILING));
     } catch (error) {
       console.warn("Failed to estimate priority fee:", error);
       return 0;

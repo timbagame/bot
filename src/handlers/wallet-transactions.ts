@@ -961,7 +961,7 @@ export const createWalletTransactionsModule = (
               keyboard: createConfirmUnwrapKeyboard(hasBalance ? approval.callback : undefined),
             },
             backButton: { label: "← Back to Settings", callback: "wallet_settings" },
-            // Stryker disable next-line ArrayDeclaration: the unwrap button reads no token balance.
+            // Stryker disable next-line ObjectLiteral,ArrayDeclaration: the unwrap menu reads no balance from this result, which only stops a second balance read.
             getBalances: () => ({ solBalance, tokenBalances: [] }),
           },
           successAck: hasBalance ? "🧼 Ready to unwrap WSOL" : "ℹ️ No WSOL balance found",
