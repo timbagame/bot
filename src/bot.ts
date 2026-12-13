@@ -1015,16 +1015,19 @@ const prepareTradeQuote = async ({
       parseMode,
       keyboard: confirmKeyboard,
     });
-
-    return { txId, quote, summary };
   } catch (error) {
     console.error("Error getting swap quote:", error);
     await onError(error);
-    return null;
   }
 };
 
 type WalletCacheSnapshot = WalletCacheSnapshotData;
+
+/** How a spend amount shows SOL and token values. */
+const spendAmountFormatters = {
+  formatSol: (lamports: number) => wallet.formatSolBalance(lamports),
+  formatToken: (value: number, decimals: number) => wallet.formatTokenBalance(value, decimals),
+};
 
 type TradeAssetFactoryContext = WalletCacheSnapshot & {
   telegramId: bigint;
@@ -1101,7 +1104,7 @@ const prepareTokenTradeQuote = async ({
   const referralConfig = getReferralConfig();
 
   // Only a SOL input keeps a fee buffer. If an admin payer will cover gas (either registry says so or user picked MAX which we will force to admin payer), drop the buffer.
-  let shouldApplySolFeeBuffer =
+  const shouldApplySolFeeBuffer =
     inputIsSol &&
     !shouldSkipSolFeeBuffer(inputAsset, outputAsset.ticker, amountInput, referralConfig);
 
@@ -1133,8 +1136,7 @@ const prepareTokenTradeQuote = async ({
         decimals: inputAsset.decimals,
         solBalance: snapshot.solBalance,
         tokenBalance: inputAsset.tokenBalance,
-        formatSol: (lamports) => wallet.formatSolBalance(lamports),
-        formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
+        ...spendAmountFormatters,
         applySolFeeBuffer: false,
         userSolBufferLamports: USER_SOL_MAX_BUFFER_LAMPORTS,
         // With no SOL at all, a percentage or max is refused here, before the main path.
@@ -1157,12 +1159,12 @@ const prepareTokenTradeQuote = async ({
         console.warn("Failed to fetch SOL price for gasless eligibility check:", priceError);
       }
 
+      // Without a price the value is 0 USD, which is under the minimum.
       const meetsUsdThreshold =
-        solPriceUsd > 0 &&
         (probe.rawAmount / LAMPORTS_PER_SOL) * solPriceUsd >= JUPITER_GASLESS_MIN_TRADE_USD;
 
       if (meetsUsdThreshold) {
-        shouldApplySolFeeBuffer = false;
+        // The probe amount is used as it is, without the fee buffer.
         gaslessOverride = probe;
       } else {
         gaslessInsufficientMessage = buildGaslessFeeRequirementMessage();
@@ -1180,10 +1182,9 @@ const prepareTokenTradeQuote = async ({
         decimals: inputAsset.decimals,
         solBalance: snapshot.solBalance,
         tokenBalance: inputAsset.tokenBalance,
-        formatSol: (lamports) => wallet.formatSolBalance(lamports),
-        formatToken: (value, decimals) => wallet.formatTokenBalance(value, decimals),
+        ...spendAmountFormatters,
         applySolFeeBuffer: shouldApplySolFeeBuffer,
-        ...(solFeeBufferLamports !== undefined ? { solFeeBufferLamports } : {}),
+        solFeeBufferLamports,
         userSolBufferLamports: USER_SOL_MAX_BUFFER_LAMPORTS,
         insufficientSolForFeesMessage: gaslessInsufficientMessage ?? SWAP_SOL_FEES_MESSAGE,
         insufficientSolBalanceMessage,
@@ -1432,7 +1433,7 @@ const buildActiveGamesKeyboard = (
 
     inlineKeyboard.push([titleButton]);
 
-    filterActiveGameKeyboardRows(game.keyboard ?? []).forEach((row) => {
+    filterActiveGameKeyboardRows(game.keyboard).forEach((row) => {
       inlineKeyboard.push(rewriteJoinButtons(cloneInlineKeyboardRow(row), game));
     });
   });
@@ -1472,7 +1473,7 @@ const buildActiveGamesKeyboard = (
 const normalizeActiveListings = (games: ActiveGameListing[]): ActiveGameListing[] =>
   games.map((game) => ({
     ...game,
-    keyboard: cloneInlineKeyboard(game.keyboard ?? []),
+    keyboard: cloneInlineKeyboard(game.keyboard),
   }));
 
 // /public filters: `/public coinflip`, `/public giveaway`, `/public TIMBA`, or both.
@@ -1495,10 +1496,9 @@ const PUBLIC_PAGE_CALLBACK_PATTERN =
 /** Parse /public arguments. Returns undefined for no filter and null for invalid input. */
 const parsePublicGamesFilter = (args: string[]): PublicGamesFilter | undefined | null => {
   if (args.length === 0) return undefined;
-  if (args.length > 2) return null;
+  // A third argument repeats a game type or a ticker, so it is refused below.
   const filter: PublicGamesFilter = {};
-  for (const rawArg of args) {
-    const arg = rawArg.trim();
+  for (const arg of args) {
     const gameType = PUBLIC_FILTER_GAME_TYPES[arg.toLowerCase()];
     if (gameType) {
       if (filter.gameType) return null;
@@ -1570,7 +1570,7 @@ const replyWithActiveGamesMenu = async (
 
   const normalizedGames = games.map((game) => ({
     ...game,
-    keyboard: cloneInlineKeyboard(game.keyboard ?? []),
+    keyboard: cloneInlineKeyboard(game.keyboard),
   }));
   const totalGames = normalizedGames.length;
   const totalPages = Math.ceil(totalGames / ACTIVE_GAMES_PER_PAGE);
@@ -4302,7 +4302,7 @@ const handleActivePageCallback = async (ctx: Context) => {
       : await gameManager.getUserActiveGames(ctx, BigInt(ctx.from.id));
     const normalizedGames: ActiveGameListing[] = activeGames.map((game) => ({
       ...game,
-      keyboard: cloneInlineKeyboard(game.keyboard ?? []),
+      keyboard: cloneInlineKeyboard(game.keyboard),
     }));
 
     const totalGames = normalizedGames.length;

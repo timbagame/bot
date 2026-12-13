@@ -203,7 +203,12 @@ describe("/active", () => {
 
     expect(manager.getChatActiveGames.mock.calls[0]?.[1]).toBe(GROUP);
     expect(lastText()).toBe("🎮 Active games (6) • Page 1/2");
-    expect(buttons(lastMessage()).map((button) => button.data)).toContain("active_page:1");
+    // The first page has five games. The sixth one is on the next page.
+    expect(
+      buttons(lastMessage())
+        .map((button) => button.data)
+        .filter((data) => !data.startsWith("active_list")),
+    ).toEqual(["join_1", "join_2", "join_3", "join_4", "join_5", "active_page:1"]);
   });
 
   test("in a group without games says so", async () => {
@@ -212,9 +217,7 @@ describe("/active", () => {
   });
 
   test("in private lists the user's own games", async () => {
-    manager.getUserActiveGames.mockImplementation(async () => [
-      fake<ActiveGameListRow>({ ...listing(1), keyboard: undefined }),
-    ]);
+    manager.getUserActiveGames.mockImplementation(async () => [listing(1)]);
 
     await sendText("/active", { userId: USER });
 
@@ -289,6 +292,28 @@ describe("/public", () => {
     expect(buttons(lastMessage()).map((button) => button.data)).toContain(
       "public_page:1:coinflip:*",
     );
+  });
+
+  test.each([
+    ["coinflip", "coinflip"],
+    ["flip", "coinflip"],
+    ["cf", "coinflip"],
+    ["giveaway", "giveaway"],
+    ["give", "giveaway"],
+    ["ga", "giveaway"],
+  ] as const)("the word %s filters by %s games", async (word, gameType) => {
+    await sendText(`/public ${word}`, { userId: USER });
+
+    expect(manager.getActivePublicGamesPage.mock.calls.map((call) => call[1].filter)).toEqual([
+      { gameType },
+    ]);
+  });
+
+  test("a third filter word is refused with the usage", async () => {
+    await sendText("/public cf TIMBA BONK", { userId: USER });
+
+    expect(lastText()).toContain("Usage: <code>/public [coinflip|giveaway] [TICKER]</code>");
+    expect(manager.getActivePublicGamesPage).not.toHaveBeenCalled();
   });
 
   test("extra spaces around the filter are ignored", async () => {
@@ -509,9 +534,7 @@ describe("active and public page callbacks", () => {
     ).toEqual(["join_6", "join_7"]);
     expect(answers().at(-1)).toBe("Page 2");
 
-    manager.getUserActiveGames.mockImplementation(async () => [
-      fake<ActiveGameListRow>({ ...listing(1), keyboard: undefined }),
-    ]);
+    manager.getUserActiveGames.mockImplementation(async () => [listing(1)]);
     await press("active_page:0", { userId: USER });
     expect(lastText()).toBe("🎮 <b>Active games (1)</b>");
   });
@@ -614,6 +637,14 @@ describe("active and public page callbacks", () => {
     expect(itemAt(callsTo("editMessageText"), -1).payload.parse_mode).toBe("HTML");
   });
 
+  test("page data with text before or after it is not a public page", async () => {
+    await press("public_page:0:coinflip:*zz", { userId: USER });
+    await press("xpublic_page:0", { userId: USER });
+
+    expect(manager.getActivePublicGamesPage).not.toHaveBeenCalled();
+    expect(texts()).toEqual([]);
+  });
+
   test("an emptied public list says so, with or without a filter", async () => {
     await press("public_page:0", { userId: USER });
     expect(lastText()).toBe("No active public games found.");
@@ -667,14 +698,18 @@ describe("active and public page callbacks", () => {
     ).toBe(true);
   });
 
-  test("the public page handler rejects malformed data", async () => {
-    const answer = mock(async () => true);
-    await botModule.__test_handlePublicPageCallback(
-      fake<Context>({
-        callbackQuery: { id: "cb", data: "public_page:x" },
-        api: { answerCallbackQuery: answer },
-      }),
-    );
-    expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid page request.");
-  });
+  test.each(["public_page:x", "xpublic_page:0", "public_page:0:coinflip"])(
+    "the public page handler rejects the malformed data %s",
+    async (data) => {
+      const answer = mock(async () => true);
+      await botModule.__test_handlePublicPageCallback(
+        fake<Context>({
+          callbackQuery: { id: "cb", data },
+          api: { answerCallbackQuery: answer },
+        }),
+      );
+      expect(JSON.stringify(answer.mock.calls[0])).toContain("Invalid page request.");
+      expect(manager.getActivePublicGamesPage).not.toHaveBeenCalled();
+    },
+  );
 });

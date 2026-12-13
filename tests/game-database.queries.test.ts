@@ -271,7 +271,7 @@ describe("GameDatabase query edge cases", () => {
       expect(db.getGameParticipantAddresses("G_P")).toEqual([]);
 
       raw.exec(`UPDATE games SET participant_addresses = '[broken'`);
-      expect(db.getGameParticipantAddresses("G_P")).toEqual([]);
+      expect(db.getGameParticipantAddresses("G_P")).toHaveLength(0);
 
       raw.exec(`UPDATE games SET participant_addresses = '["A", 5, "", "B", null]'`);
       expect(db.getGameParticipantAddresses("G_P")).toEqual(["A", "B"]);

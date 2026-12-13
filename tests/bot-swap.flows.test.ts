@@ -228,8 +228,15 @@ describe("quoting and confirming a swap", () => {
 
     expect(texts().some((text) => text.includes("⏳ <b>Getting a quote…</b>"))).toBe(true);
     expect(lastText()).toContain("Confirm this swap?");
-    const request = itemAt(prepareSwap.mock.calls, 0)[0];
+    const [request, integrator] = itemAt(prepareSwap.mock.calls, 0);
     expect(request).toMatchObject({ inputMint: WSOL_MINT, outputMint: USDC, outputDecimals: 6 });
+    // The user pays the fees from their own wallet.
+    const address = (await wallet.getKeyPair(BigInt(USER))).publicKey.toBase58();
+    expect(integrator).toMatchObject({
+      payer: address,
+      closeAuthority: address,
+      payerKind: "user",
+    });
 
     await at(callbackStarting("confirm_swap_"));
 
@@ -264,6 +271,30 @@ describe("quoting and confirming a swap", () => {
       outputMint: WSOL_MINT,
       outputDecimals: 9,
     });
+  });
+
+  test("the fee setup is resolved from the trade and the wallet", async () => {
+    const resolve = spyOn(integratorFees, "resolveIntegratorSwapParams");
+    try {
+      await at("swap_amount_USDC_SOL_50%");
+
+      expect(resolve.mock.calls).toEqual([
+        [
+          {
+            inputMint: USDC,
+            outputMint: WSOL_MINT,
+            inputTicker: "USDC",
+            inputDecimals: 6,
+            inputAmountRaw: 10_000_000,
+            userPublicKey: (await wallet.getKeyPair(BigInt(USER))).publicKey.toBase58(),
+            availableSolLamports: 5 * LAMPORTS,
+            solFeeBufferLamports: 10_000_000,
+          },
+        ],
+      ]);
+    } finally {
+      resolve.mockRestore();
+    }
   });
 
   test("a SOL percentage uses the native balance, not a wrapped SOL account", async () => {
@@ -574,6 +605,45 @@ describe("custom SOL swap amounts inside the fee buffer", () => {
 
     await replyToPrompt("0.02");
     expect(lastText()).toContain("Confirm this swap?");
+  });
+
+  test("a percentage that leaves exactly the Jupiter minimum is quoted with the fee buffer", async () => {
+    // Half of the balance leaves exactly 0.01 SOL.
+    stub(wallet, "getBalance", async () => 20_000_000);
+    // At this price the trade is large enough to go gasless, if it left less than the minimum.
+    priceSpy.mockResolvedValue(fake<CachedPriceLookup>({ price: 2_000 }));
+
+    await at("swap_amount_SOL_USDC_50%");
+
+    expect(prepareSwap.mock.calls.map((call) => call[0].amount)).toEqual(["5000000"]);
+    expect(lastText()).toContain("Confirm this swap?");
+  });
+
+  test("a trade worth exactly the gasless minimum may spend into the fee buffer", async () => {
+    stub(wallet, "getBalance", async () => 0.105 * LAMPORTS);
+    priceSpy.mockResolvedValue(fake<CachedPriceLookup>({ price: 100 }));
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    // 0.1 SOL at 100 USD is 10 USD.
+    await replyToPrompt("0.1");
+
+    expect(itemAt(prepareSwap.mock.calls, 0)[0].amount).toBe(String(0.1 * LAMPORTS));
+    expect(lastText()).toContain("Confirm this swap?");
+  });
+
+  test("without a SOL price the swap is held to the gasless minimum, with no warning", async () => {
+    stub(wallet, "getBalance", async () => 0.009 * LAMPORTS);
+    priceSpy.mockResolvedValue(null);
+    await at("swap_amount_SOL_USDC_CUSTOM");
+
+    await replyToPrompt("50%");
+
+    expect(lastText()).toStartWith("❌ Swaps under ~");
+    expect(warnSpy).not.toHaveBeenCalledWith(
+      "Failed to fetch SOL price for gasless eligibility check:",
+      expect.anything(),
+    );
+    expect(prepareSwap).not.toHaveBeenCalled();
   });
 
   test("a percentage under the gasless minimum gives the gasless reason without a second hint", async () => {
