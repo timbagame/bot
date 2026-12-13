@@ -31,11 +31,6 @@ export interface CallbackAnswerEntry {
   timestamp: number;
 }
 
-export interface RateLimitState {
-  retryAfterMs: number;
-  blockedUntil: number;
-}
-
 // ================================
 // Callback Answer Queue
 // ================================
@@ -106,7 +101,7 @@ export class CallbackAnswerQueue {
   }
 
   private async processQueue(): Promise<void> {
-    if (this.processing || this.queue.length === 0) {
+    if (this.processing) {
       return;
     }
 
@@ -131,10 +126,8 @@ export class CallbackAnswerQueue {
           await this.answerFn(entry.callbackQueryId, entry.text, entry.showAlert);
           this.lastAnswerTime = Date.now();
         } catch (error) {
-          // Log but don't rethrow - callback answers are best-effort
-          if (isCallbackExpiredError(error)) {
-            // Callback queries expire after ~30s, this is expected
-          } else {
+          // Callback answers are best-effort. A query expires after about 30 s, which is expected.
+          if (!isCallbackExpiredError(error)) {
             console.warn("Callback answer failed:", error);
           }
         }
@@ -154,54 +147,25 @@ export class CallbackAnswerQueue {
  * Tracks retry-after delays and enforces waiting periods.
  */
 export class TelegramRateLimiter {
-  private readonly chatStates = new Map<number, RateLimitState>();
-  private readonly globalState: RateLimitState = {
-    retryAfterMs: 0,
-    blockedUntil: 0,
-  };
+  /** The time each chat is blocked until. The key `undefined` holds the limit for every chat. */
+  private readonly blockedUntil = new Map<number | undefined, number>();
 
   /**
    * Check if a chat is currently rate limited.
    */
   isLimited(chatId?: number): boolean {
-    const now = Date.now();
-
-    // Check global limit first
-    if (this.globalState.blockedUntil > now) {
-      return true;
-    }
-
-    // Check per-chat limit
-    if (chatId !== undefined) {
-      const state = this.chatStates.get(chatId);
-      if (state && state.blockedUntil > now) {
-        return true;
-      }
-    }
-
-    return false;
+    return this.getWaitTimeMs(chatId) > 0;
   }
 
   /**
    * Get the remaining wait time for a chat in milliseconds.
    */
   getWaitTimeMs(chatId?: number): number {
-    const now = Date.now();
-
-    // Check global limit first
-    if (this.globalState.blockedUntil > now) {
-      return this.globalState.blockedUntil - now;
-    }
-
-    // Check per-chat limit
-    if (chatId !== undefined) {
-      const state = this.chatStates.get(chatId);
-      if (state && state.blockedUntil > now) {
-        return state.blockedUntil - now;
-      }
-    }
-
-    return 0;
+    const until = Math.max(
+      this.blockedUntil.get(undefined) ?? 0,
+      this.blockedUntil.get(chatId) ?? 0,
+    );
+    return Math.max(0, until - Date.now());
   }
 
   /**
@@ -216,34 +180,21 @@ export class TelegramRateLimiter {
     const blockedUntil = Date.now() + retryAfterMs;
     if (!Number.isSafeInteger(Math.ceil(blockedUntil))) return;
 
-    if (chatId !== undefined) {
-      this.chatStates.set(chatId, { retryAfterMs, blockedUntil });
-    } else {
-      // Global rate limit
-      this.globalState.retryAfterMs = retryAfterMs;
-      this.globalState.blockedUntil = blockedUntil;
-    }
+    this.blockedUntil.set(chatId, blockedUntil);
   }
 
   /**
    * Clear rate limit state for a chat.
    */
   clearLimit(chatId?: number): void {
-    if (chatId !== undefined) {
-      this.chatStates.delete(chatId);
-    } else {
-      this.globalState.retryAfterMs = 0;
-      this.globalState.blockedUntil = 0;
-    }
+    this.blockedUntil.delete(chatId);
   }
 
   /**
    * Clear all rate limit states (for cleanup/testing).
    */
   clearAll(): void {
-    this.chatStates.clear();
-    this.globalState.retryAfterMs = 0;
-    this.globalState.blockedUntil = 0;
+    this.blockedUntil.clear();
   }
 
   /**
@@ -416,6 +367,9 @@ export const isCallbackExpiredError = (error: unknown): boolean => {
   );
 };
 
+/** Number.isFinite is false for every value that is not a number. */
+const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
+
 /**
  * Extract retry-after seconds from a rate limit error.
  */
@@ -425,16 +379,9 @@ export const extractRetryAfter = (error: unknown): number | null => {
   }
 
   // Check for GrammyError pattern
-  if ("parameters" in error) {
-    const params = (error as any).parameters;
-    const seconds = params?.retry_after;
-    if (
-      // Number.isFinite is false for every non-number.
-      Number.isFinite(seconds) &&
-      retrySecondsToMilliseconds(Math.max(0, seconds)) !== null
-    ) {
-      return seconds;
-    }
+  const hint = (error as { parameters?: { retry_after?: unknown } }).parameters?.retry_after;
+  if (isFiniteNumber(hint) && retrySecondsToMilliseconds(Math.max(0, hint)) !== null) {
+    return hint;
   }
 
   // Try to parse from message
@@ -458,11 +405,7 @@ export const isRateLimitError = (error: unknown): boolean => {
   }
 
   // Check for GrammyError error_code
-  if ("error_code" in error && (error as any).error_code === 429) {
-    return true;
-  }
-
-  return false;
+  return (error as { error_code?: unknown }).error_code === 429;
 };
 
 // ================================

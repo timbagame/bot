@@ -579,3 +579,166 @@ describe("parseRpcEndpointList edge cases", () => {
     expect(() => parseRpcEndpointList(" , ")).toThrow("SOLANA_NETWORK resolved to an empty list");
   });
 });
+
+describe("RpcEndpointManager routing and recovery details", () => {
+  const first = "https://rpc-primary.example";
+  const second = "https://rpc-secondary.example";
+  const third = "https://rpc-third.example";
+
+  test("a text status code is not a server failure", () => {
+    expect(isRetryableRpcError({ code: "600", message: "refused" })).toBe(false);
+  });
+
+  test("a listener that returns nothing causes no error log", async () => {
+    const error = mock((..._args: unknown[]) => {});
+    const info = mock((..._args: unknown[]) => {});
+    const manager = new RpcEndpointManager([first, second], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          getSlot: async () => {
+            if (endpoint === first) throw resetError();
+            return 7n;
+          },
+        }),
+      logger: { error, info },
+    });
+    manager.onActiveEndpointChange(() => undefined);
+
+    expect(await manager.getConnection().getSlot()).toBe(7n);
+
+    expect(error).not.toHaveBeenCalled();
+    expect(info.mock.calls).toEqual([
+      ["Switched Solana RPC endpoint to https://rpc-secondary.example (commitment=confirmed)"],
+    ]);
+  });
+
+  test("a second switch reports the endpoint it left", async () => {
+    const down = new Set([first]);
+    const manager = new RpcEndpointManager([first, second, third], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          getSlot: async () => {
+            if (down.has(endpoint)) throw resetError();
+            return 7n;
+          },
+        }),
+    });
+    const changes: unknown[] = [];
+    manager.onActiveEndpointChange((change) => {
+      changes.push(change);
+    });
+
+    expect(await manager.getConnection().getSlot()).toBe(7n);
+    down.add(second);
+    expect(await manager.getConnection().getSlot()).toBe(7n);
+
+    expect(changes).toEqual([
+      { endpoint: second, index: 1, previousEndpoint: first, previousIndex: 0 },
+      { endpoint: third, index: 2, previousEndpoint: second, previousIndex: 1 },
+    ]);
+  });
+
+  test("a read whose name only contains a subscription word still fails over", async () => {
+    const manager = new RpcEndpointManager([first, second], {
+      connectionFactory: (endpoint) =>
+        asConnection({
+          getTransactionCount: async () => {
+            if (endpoint === first) throw resetError();
+            return 9n;
+          },
+        }),
+    });
+
+    expect(await manager.getConnection().getTransactionCount()).toBe(9n);
+    expect(manager.getActiveEndpoint()).toBe(second);
+  });
+
+  test("a write whose name only contains a read word is not limited in time", async () => {
+    const timeoutSpy = spyOn(globalThis, "setTimeout");
+    try {
+      const registerValidator = mock(async () => "signature-2");
+      const manager = new RpcEndpointManager([first], {
+        connectionFactory: () => asConnection({ registerValidator }),
+      });
+      const connection = manager.getConnection() as unknown as {
+        registerValidator: () => Promise<string>;
+      };
+
+      expect(await connection.registerValidator()).toBe("signature-2");
+      expect(timeoutSpy).not.toHaveBeenCalled();
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  test.each([
+    ["the primary cannot report its cluster", { primaryGenesis: false, fallbackRead: true }],
+    ["the verified fallback lacks the method", { primaryGenesis: true, fallbackRead: false }],
+  ] as const)("the primary is read again when %s", async (_label, has) => {
+    const primaryRead = mock(async () => 19n).mockRejectedValueOnce(resetError());
+    const fallbackRead = mock(async () => 28n);
+    const manager = new RpcEndpointManager([first], {
+      fallbackEndpoint: second,
+      connectionFactory: (endpoint) =>
+        asConnection(
+          endpoint === first
+            ? {
+                getSlot: primaryRead,
+                getGenesisHash: has.primaryGenesis ? async () => "same-cluster" : undefined,
+              }
+            : {
+                getSlot: has.fallbackRead ? fallbackRead : undefined,
+                getGenesisHash: async () => "same-cluster",
+              },
+        ),
+    });
+
+    expect(await manager.getConnection().getSlot()).toBe(19n);
+    expect(primaryRead).toHaveBeenCalledTimes(2);
+    expect(fallbackRead).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["the verified fallback", "same-cluster", 28n],
+    ["the primary again", "other-cluster", 19n],
+  ] as const)(
+    "each step of a read that recovers through %s is limited to the time left",
+    async (_label, fallbackGenesis, expected) => {
+      const timeoutSpy = spyOn(globalThis, "setTimeout");
+      try {
+        const manager = new RpcEndpointManager([first], {
+          readTimeoutMs: 400,
+          fallbackEndpoint: second,
+          connectionFactory: (endpoint) =>
+            asConnection(
+              endpoint === first
+                ? {
+                    getSlot: mock(async () => 19n).mockRejectedValueOnce(resetError()),
+                    getGenesisHash: async () => "same-cluster",
+                  }
+                : { getSlot: async () => 28n, getGenesisHash: async () => fallbackGenesis },
+            ),
+        });
+
+        expect(await manager.getConnection().getSlot()).toBe(expected);
+
+        const delays = timeoutSpy.mock.calls.map(([, delay]) => Number(delay));
+        // The failed read, the cluster check and the read that recovers.
+        expect(delays).toHaveLength(3);
+        for (const delay of delays) {
+          expect(delay).toBeGreaterThan(300);
+          expect(delay).toBeLessThanOrEqual(400);
+        }
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+    },
+  );
+
+  test.each([
+    ["http://a.example,http://[::1]:8899/path]", ["http://a.example", "http://[::1]:8899/path]"]],
+    ["[::1]:8899,http://b.example", ["[::1]:8899", "http://b.example"]],
+  ])("a comma list with a bracket at one end only is not read as JSON: %s", (value, expected) => {
+    expect(parseRpcEndpointList(value)).toEqual(expected);
+  });
+});

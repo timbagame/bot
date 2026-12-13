@@ -162,6 +162,60 @@ describe("createRebateAwareFetch", () => {
   });
 });
 
+describe("createRebateAwareFetch host and request settings", () => {
+  const send = async (url: string) => {
+    const { fetch: spyFetch, calls } = createSpyFetch();
+    const rebateFetch = createRebateAwareFetch(spyFetch, "RebateAddr");
+    await rebateFetch(url, { method: "POST", body: JSON.stringify({ method: "sendTransaction" }) });
+    return calls.map((call) => call.input);
+  };
+
+  test("the bare Helius host gets the rebate address", async () => {
+    expect(await send("https://helius-rpc.com/?api-key=k")).toEqual([
+      "https://helius-rpc.com/?api-key=k&rebate-address=RebateAddr",
+    ]);
+  });
+
+  test.each([
+    "https://mainnet.helius-rpc.com.example.org/?api-key=k",
+    "https://nothelius-rpc.com/?api-key=k",
+  ])("a host that only looks like Helius gets no rebate address: %s", async (url) => {
+    expect(await send(url)).toEqual([url]);
+  });
+
+  test("a rewritten Request keeps its cache and mode settings", async () => {
+    const { fetch: spyFetch, calls } = createSpyFetch();
+    const rebateFetch = createRebateAwareFetch(spyFetch, "RebateAddr");
+
+    await rebateFetch(
+      new Request("https://mainnet.helius-rpc.com/", {
+        method: "POST",
+        body: JSON.stringify({ method: "sendTransaction" }),
+        cache: "no-store",
+        mode: "same-origin",
+      }),
+    );
+
+    expect(calls.map((call) => call.input)).toEqual([
+      "https://mainnet.helius-rpc.com/?rebate-address=RebateAddr",
+    ]);
+    expect(calls[0]?.request?.cache).toBe("no-store");
+    expect(calls[0]?.request?.mode).toBe("same-origin");
+  });
+
+  test.each(["null", "5", '"sendTransaction"', "[]"])(
+    "a JSON body that is not a call object is forwarded untouched: %s",
+    async (body) => {
+      const { fetch: spyFetch, calls } = createSpyFetch();
+      const rebateFetch = createRebateAwareFetch(spyFetch, "RebateAddr");
+
+      await rebateFetch("https://mainnet.helius-rpc.com/", { method: "POST", body });
+
+      expect(calls.map((call) => call.input)).toEqual(["https://mainnet.helius-rpc.com/"]);
+    },
+  );
+});
+
 describe("createRebateAwareFetch binary bodies and request overrides", () => {
   const HELIUS = "https://mainnet.helius-rpc.com/?api-key=k";
   const sendTx = JSON.stringify({ method: "sendTransaction" });

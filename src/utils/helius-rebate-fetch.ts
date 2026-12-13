@@ -25,38 +25,25 @@ function isHeliusHostname(hostname: string): boolean {
   return HELIUS_HOSTNAME_PATTERN.test(hostname);
 }
 
-function normalizeBody(body: unknown): string | undefined {
+function bodyText(body: unknown): string {
   if (typeof body === "string") {
     return body;
   }
 
-  if (body instanceof Uint8Array) {
-    return BODY_DECODER.decode(body);
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return BODY_DECODER.decode(new Uint8Array(body));
-  }
-
-  return undefined;
+  // Any other body type decodes to an empty text, which is not an RPC call.
+  return BODY_DECODER.decode(
+    body instanceof Uint8Array || body instanceof ArrayBuffer ? body : undefined,
+  );
 }
 
-function extractRpcMethod(body: unknown): string | undefined {
-  const normalized = normalizeBody(body);
-  if (!normalized) {
+/** The `method` field of a JSON-RPC body, or undefined when the body is not such a call. */
+function extractRpcMethod(body: unknown): unknown {
+  try {
+    // JSON null throws on the property read, like invalid JSON.
+    return JSON.parse(bodyText(body)).method;
+  } catch {
     return undefined;
   }
-
-  try {
-    const parsed = JSON.parse(normalized);
-    if (parsed && typeof parsed === "object" && typeof parsed.method === "string") {
-      return parsed.method;
-    }
-  } catch {
-    // Ignore invalid JSON
-  }
-
-  return undefined;
 }
 
 export function createRebateAwareFetch(
@@ -114,23 +101,10 @@ function cloneRequestWithUpdatedUrl(request: Request, url: URL, overrideInit?: F
     referrer: request.referrer,
     referrerPolicy: request.referrerPolicy,
     signal: request.signal,
+    // Of the other request settings, Bun keeps only these two.
+    cache: request.cache,
+    mode: request.mode,
   };
-
-  const requestAsAny = request as unknown as Record<string, unknown>;
-  for (const key of [
-    "cache",
-    "credentials",
-    "integrity",
-    "keepalive",
-    "mode",
-    "priority",
-    "window",
-  ]) {
-    const value = requestAsAny[key];
-    if (value !== undefined) {
-      mergedInit[key] = value;
-    }
-  }
 
   if (overrideInit) {
     const overrideAsAny = overrideInit as Record<string, unknown>;

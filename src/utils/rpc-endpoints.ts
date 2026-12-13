@@ -95,8 +95,7 @@ export function isRetryableRpcError(error: unknown, seen = new Set<unknown>()): 
   }
 
   seen.add(error);
-  if (typeof error === "object" && isRetryableRpcError((error as { cause?: unknown }).cause, seen))
-    return true;
+  if (isRetryableRpcError((error as { cause?: unknown }).cause, seen)) return true;
   const code = (error as { code?: string | number }).code;
   if (typeof code === "string") {
     const normalized = code.toLowerCase();
@@ -351,26 +350,25 @@ export class RpcEndpointManager {
       }
     }
 
-    if (isRead && isRetryableRpcError(lastError) && Date.now() < deadline) {
+    // Only a read with a failed connection, or one at its deadline, leaves the loop without a result.
+    if (Date.now() < deadline) {
       // Verify cluster identity before using an independent read provider.
       // Cache a successful verification, but never infer mainnet from a URL.
       try {
         if (!this.verifiedFallback && !this.endpoints.includes(this.fallbackEndpoint)) {
           const fallback = this.connectionFactory(this.fallbackEndpoint, this.commitment);
-          const [primaryGenesis, fallbackGenesis] =
+          const primary = this.ensureConnection(startIndex);
+          if (
             typeof fallback.getGenesisHash === "function" &&
-            typeof this.ensureConnection(startIndex).getGenesisHash === "function"
-              ? await boundedRpc(
-                  () =>
-                    Promise.all([
-                      this.ensureConnection(startIndex).getGenesisHash(),
-                      fallback.getGenesisHash(),
-                    ]),
-                  Math.min(1_000, deadline - Date.now()),
-                )
-              : [null, null];
-          if (primaryGenesis && primaryGenesis === fallbackGenesis)
-            this.verifiedFallback = fallback;
+            typeof primary.getGenesisHash === "function"
+          ) {
+            const [primaryGenesis, fallbackGenesis] = await boundedRpc(
+              () => Promise.all([primary.getGenesisHash(), fallback.getGenesisHash()]),
+              Math.min(1_000, deadline - Date.now()),
+            );
+            if (primaryGenesis && primaryGenesis === fallbackGenesis)
+              this.verifiedFallback = fallback;
+          }
         }
         if (this.verifiedFallback && Date.now() < deadline) {
           const fallback = this.verifiedFallback;
