@@ -3577,7 +3577,11 @@ export const __test_evmGameDefaults = evmGameDefaults;
 export const __test_resolveEvmSolanaToken = resolveEvmSolanaToken;
 export const __test_dispatchSolanaGameCommand = dispatchSolanaGameCommand;
 
-const evmRuntime = createEvmRuntime(bot);
+let evmRuntime = createEvmRuntime(bot);
+
+export const __test_setEvmRuntime = (runtime: ReturnType<typeof createEvmRuntime>): void => {
+  evmRuntime = runtime;
+};
 
 bot.use(caseInsensitiveCommands);
 

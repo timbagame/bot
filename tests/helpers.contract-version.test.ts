@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as contractIdl from "../src/utils/contract-idl";
-import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
+import {
+  restoreContractVersion,
+  withContractVersion,
+  withOtherContractVersion,
+} from "./helpers/contract-version";
 
 afterEach(restoreContractVersion);
 
@@ -37,6 +41,19 @@ describe("withOtherContractVersion", () => {
         throw new Error("body failed");
       }),
     ).rejects.toThrow("body failed");
+    expect(contractIdl.contractVersion).toBe(own);
+  });
+});
+
+describe("withContractVersion", () => {
+  test.each(["0.2.0", "0.3.0"] as const)("the body runs with version %s", async (version) => {
+    const own = contractIdl.contractVersion;
+    const seen: string[] = [];
+    await withContractVersion(version, async () => {
+      seen.push(contractIdl.contractVersion);
+    });
+
+    expect(seen).toEqual([version]);
     expect(contractIdl.contractVersion).toBe(own);
   });
 });

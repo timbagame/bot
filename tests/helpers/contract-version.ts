@@ -48,3 +48,14 @@ export const withOtherContractVersion = async (body: () => Promise<void>): Promi
     if (restore === mine) restoreContractVersion();
   }
 };
+
+/**
+ * Runs `body` with the given contract version: at once when the test run has that version,
+ * else through `withOtherContractVersion`.
+ */
+export const withContractVersion = async (
+  version: typeof contractIdl.contractVersion,
+  body: () => Promise<void>,
+): Promise<void> => {
+  await (contractIdl.contractVersion === version ? body() : withOtherContractVersion(body));
+};

@@ -12,7 +12,8 @@ import {
 } from "./helpers/bot-harness";
 import { FaucetDatabase, type FaucetRecord } from "../src/utils/faucet-database";
 import { fake } from "./helpers/fakes";
-import { contractVersion } from "../src/utils/contract-idl";
+import { contractCapabilities, contractVersion } from "../src/utils/contract-idl";
+import { restoreContractVersion, withOtherContractVersion } from "./helpers/contract-version";
 import {
   DEFAULT_TOKEN_MINT,
   DEFAULT_TOKEN_TICKER,
@@ -476,6 +477,7 @@ describe("program setup", () => {
     };
   });
   afterEach(() => {
+    restoreContractVersion();
     botModule.__test_setTokenManager(saved.tokenManager);
     botModule.__test_setSwapManagers(saved.swaps);
     applyOracleBufferTime(saved.oracleBuffer);
@@ -564,7 +566,7 @@ describe("program setup", () => {
     expect(logged(logSpy, "token minimum:")).toBe(true);
   });
 
-  test("each step of the setup is logged", async () => {
+  const checkSetupLogs = async (): Promise<void> => {
     await setup({ oracle: { maxTickets: 40n, oracleBufferTime: 30 } });
 
     expect(lines(logSpy)).toEqual([
@@ -579,9 +581,25 @@ describe("program setup", () => {
       "Oracle found, operator: 11111111111111111111111111111113",
       "Oracle max tickets set to 40",
       "Oracle buffer time set to 30 seconds (~30s)",
-      `✅ Oracle token-policy minimum for ${DEFAULT_TOKEN_MINT}: 3 (revision 4)`,
-      `${contractVersion} token minimum: 3 ${DEFAULT_TOKEN_TICKER}`,
+      // Contract 0.2.0 reads the minimum from the game token account. Contract 0.3.0 reads it
+      // from the Oracle token policy.
+      ...(contractCapabilities.gameTokenAccount
+        ? [`${contractVersion} token minimum: 2 ${DEFAULT_TOKEN_TICKER}`]
+        : [
+            `✅ Oracle token-policy minimum for ${DEFAULT_TOKEN_MINT}: 3 (revision 4)`,
+            `${contractVersion} token minimum: 3 ${DEFAULT_TOKEN_TICKER}`,
+          ]),
     ]);
+  };
+
+  test("each step of the setup is logged", checkSetupLogs);
+
+  test("each step of the setup is logged on the other contract version", async () => {
+    const ownVersion = contractVersion;
+    await withOtherContractVersion(async () => {
+      expect(contractVersion).not.toBe(ownVersion);
+      await checkSetupLogs();
+    });
   });
 
   test("keeps previous oracle limits when the values are unreadable", async () => {
@@ -742,6 +760,28 @@ describe("startBot services", () => {
     await Bun.sleep(5);
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(env.exits).toEqual([0]);
+  });
+
+  test("shutdown stops the EVM runtime", async () => {
+    const stop = mock(() => {});
+    botModule.__test_setEvmRuntime(
+      fake<NonNullable<ReturnType<typeof botModule.createEvmRuntime>>>({ stop }),
+    );
+    const env = createRuntime();
+
+    try {
+      await botModule.startBot(env.runtime);
+      expect(stop).not.toHaveBeenCalled();
+
+      const sigterm = env.signals.get("SIGTERM");
+      if (!sigterm) throw new Error("expected SIGTERM handler");
+      sigterm();
+      await Bun.sleep(5);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(env.exits).toEqual([0]);
+    } finally {
+      botModule.__test_setEvmRuntime(undefined);
+    }
   });
 
   test("shutdown still succeeds when the RPC failover listener could not be attached", async () => {

@@ -90,6 +90,9 @@ describe("mutants", () => {
     const git = (...args: string[]) => readGit(args, repo);
     const commit = (message: string) =>
       git(
+        // The hooks of the machine do not apply to the fixture repository.
+        "-c",
+        "core.hooksPath=/dev/null",
         "-c",
         "user.name=test",
         "-c",

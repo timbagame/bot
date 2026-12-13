@@ -568,7 +568,15 @@ describe("EVM integration hooks", () => {
       expect(runtime.network(-1).name).toBe("Anvil");
       runtime.stop();
       runtime.service.store.close();
+
+      // With no file argument, the configuration file comes from the environment.
+      process.env["EVM_BOT_CONFIG_FILE"] = join(folder, "config.json");
+      const fromEnvironment = botModule.createEvmRuntime(new Bot("1:x"))!;
+      expect(fromEnvironment.network(-1).name).toBe("Anvil");
+      fromEnvironment.stop();
+      fromEnvironment.service.store.close();
     } finally {
+      delete process.env["EVM_BOT_CONFIG_FILE"];
       intervalSpy.mockRestore();
       rmSync(folder, { recursive: true, force: true });
     }
