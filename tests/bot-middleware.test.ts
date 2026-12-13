@@ -6,6 +6,8 @@ import { BotError } from "grammy";
 import {
   bot,
   botModule,
+  overrideApiMethod,
+  press,
   resetCalls,
   restoreStubs,
   sendText,
@@ -134,6 +136,22 @@ describe("bot wiring", () => {
     } finally {
       botModule.__test_setTokenManager(savedTokenManager);
     }
+  });
+
+  test("a failing button without an action name is logged under its callback data", async () => {
+    overrideApiMethod("getChatMember", (payload: { user_id: number }) => ({
+      status: "administrator",
+      user: { id: payload.user_id },
+    }));
+    stub(botModule.__test_getChatDatabase(), "upsertChatBuyAlerts", () => {
+      throw new Error("db locked");
+    });
+
+    await press("chat_defaults_set_buy_alerts_on", { userId: 71_001, chatId: -71_000 });
+
+    expect(errorSpy.mock.calls).toEqual([
+      ["Error in callback chat_defaults_set_buy_alerts_on:", new Error("db locked")],
+    ]);
   });
 
   test("the program reset hook removes the program", () => {
@@ -288,6 +306,38 @@ describe("username priming", () => {
     const calls: unknown[][] = primeUsernameCache.mock.calls;
     expect(calls.map((call) => call.slice(1))).toEqual([["4245", handle, true]]);
     expect(clearTelegramUsernames).not.toHaveBeenCalled();
+  });
+
+  test("before the game manager exists, a sender with a username is no warning", async () => {
+    expect(botModule.gameManager).toBeUndefined();
+
+    await sendText("hello", { userId: 4246, username: "carol" });
+    await sendText("hello", { userId: 4247 });
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("an update without a sender changes no username", async () => {
+    const clearTelegramUsernames = mock((_telegramId: string) => {});
+    const primeUsernameCache = mock(() => {});
+    botModule.__test_setGameManager(
+      fake<GameManager>({ clearTelegramUsernames, primeUsernameCache }),
+    );
+
+    await bot.handleUpdate({
+      update_id: 900_100,
+      channel_post: {
+        message_id: 1,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: -100_900, type: "channel", title: "News" },
+        text: "hello",
+      },
+    });
+
+    expect(clearTelegramUsernames).not.toHaveBeenCalled();
+    expect(primeUsernameCache).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("skips handles that are only @ signs", async () => {

@@ -283,21 +283,23 @@ bot.use(async (ctx, next) => {
 
 bot.use(async (ctx, next) => {
   const from = ctx.from;
-  // The username without outer spaces. It is empty when the sender has none.
-  const username = from?.username?.trim() ?? "";
-  if (gameManager && from && !username) {
-    try {
-      gameManager.clearTelegramUsernames?.(String(from.id));
-    } catch (error) {
-      console.warn("Failed to clear old usernames:", error);
+  if (gameManager && from) {
+    // The username without outer spaces. It is empty when the sender has none.
+    const username = from.username?.trim() ?? "";
+    if (!username) {
+      try {
+        gameManager.clearTelegramUsernames?.(String(from.id));
+      } catch (error) {
+        console.warn("Failed to clear old usernames:", error);
+      }
     }
-  }
-  const handle = username.replace(/^@+/, "");
-  if (gameManager && from && handle.length > 0) {
-    try {
-      gameManager.primeUsernameCache(ctx, String(from.id), `@${handle}`, true);
-    } catch (error) {
-      console.warn("Failed to prime username cache:", error);
+    const handle = username.replace(/^@+/, "");
+    if (handle.length > 0) {
+      try {
+        gameManager.primeUsernameCache(ctx, String(from.id), `@${handle}`, true);
+      } catch (error) {
+        console.warn("Failed to prime username cache:", error);
+      }
     }
   }
 
@@ -505,7 +507,8 @@ const wrapCallbackHandler = <TCtx extends Context>(
     try {
       await handler(ctx, next);
     } catch (error) {
-      const actionLabel = options.action ?? ctx.callbackQuery?.data ?? "callback handler";
+      // Stryker disable next-line OptionalChaining: only callback query handlers are wrapped, so the context has a callback query
+      const actionLabel = options.action ?? String(ctx.callbackQuery?.data);
       if (options.errorAck) {
         console.error(`Error in ${actionLabel}:`, error);
         await safeAnswerCallbackQuery(ctx, options.errorAck);
