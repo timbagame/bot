@@ -1,7 +1,7 @@
 /**
  * Tests for safeAnswerCallbackQuery rate limiting and throttling integration
  */
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { safeAnswerCallbackQuery } from "../src/utils/context-helpers";
 import {
   __test_resetGlobals,
@@ -96,6 +96,73 @@ describe("safeAnswerCallbackQuery with rate limiting", () => {
       await safeAnswerCallbackQuery(ctx, "Normal message");
 
       expect(answerCalls).toEqual(["Normal message"]);
+    });
+  });
+
+  describe("rate limit log lines", () => {
+    const captureWarnings = async (run: () => Promise<void>): Promise<string[]> => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await run();
+        return warn.mock.calls.map((args) => args.join(" "));
+      } finally {
+        warn.mockRestore();
+      }
+    };
+
+    test("a skipped answer logs the seconds that remain", async () => {
+      getRateLimiter().recordRateLimit(30, 4242);
+      const ctx = { chat: { id: 4242 }, callbackQuery: { id: "cb" } };
+
+      const warnings = await captureWarnings(() => safeAnswerCallbackQuery(ctx, "hi"));
+
+      expect(warnings).toEqual([
+        "⏳ Chat 4242 is rate limited, skipping callback answer (30s remaining)",
+      ]);
+    });
+
+    test("a rate limit without a wait time is not recorded or logged", async () => {
+      const ctx = {
+        chat: { id: 4343 },
+        callbackQuery: { id: "cb" },
+        answerCallbackQuery: async () => {
+          throw new Error("Too Many Requests");
+        },
+      };
+
+      const warnings = await captureWarnings(() => safeAnswerCallbackQuery(ctx, "hi"));
+
+      expect(warnings).toEqual([]);
+      expect(getRateLimiter().isLimited(4343)).toBe(false);
+    });
+
+    test("a rate limit outside a chat is not recorded or logged", async () => {
+      const ctx = {
+        callbackQuery: { id: "cb" },
+        answerCallbackQuery: async () => {
+          throw new Error("Too Many Requests: retry after 25");
+        },
+      };
+
+      const warnings = await captureWarnings(() => safeAnswerCallbackQuery(ctx, "hi"));
+
+      expect(warnings).toEqual([]);
+      expect(getRateLimiter().isLimited()).toBe(false);
+    });
+
+    test("a rate limit in a chat is recorded with its wait time", async () => {
+      const ctx = {
+        chat: { id: 4444 },
+        callbackQuery: { id: "cb" },
+        answerCallbackQuery: async () => {
+          throw new Error("Too Many Requests: retry after 25");
+        },
+      };
+
+      const warnings = await captureWarnings(() => safeAnswerCallbackQuery(ctx, "hi"));
+
+      expect(warnings).toEqual(["🚫 Chat 4444 rate limited for 25s on callback answer"]);
+      expect(getRateLimiter().isLimited(4444)).toBe(true);
     });
   });
 

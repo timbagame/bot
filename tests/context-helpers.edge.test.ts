@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { Context } from "grammy";
 import {
   MissingTelegramIdError,
   MISSING_TELEGRAM_ID_MESSAGE,
@@ -9,11 +10,14 @@ import {
   getTelegramId,
   getTelegramIdString,
   handleCallbackErrorSafe,
+  isGroupChat,
   requireTelegramId,
   resolveTelegramIdOrRespond,
+  respondMissingIdentity,
   safeAnswerCallbackQuery,
 } from "../src/utils/context-helpers";
 import { __test_resetGlobals } from "../src/utils/telegram-rate-limiter";
+import { fake } from "./helpers/fakes";
 import { makeTestTelegramContext } from "./helpers/grammy";
 
 let warnSpy: ReturnType<typeof spyOn>;
@@ -118,6 +122,38 @@ describe("missing identity notifications", () => {
 
     expect(await getRequiredTelegramIdForContext({ api: { sendMessage } } as any)).toBeNull();
     expect(sendMessage).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("notifies the chat without a reply target when no message started it", async () => {
+    const sendMessage = mock(async (_chatId: number, _text: string, _other: object) => ({}));
+    const ctx = fake<Context>({
+      chat: fake<Context["chat"]>({ id: -5 }),
+      api: fake({ sendMessage }),
+    });
+
+    expect(await getRequiredTelegramIdForContext(ctx)).toBeNull();
+    expect(sendMessage.mock.calls).toEqual([
+      [
+        -5,
+        MISSING_TELEGRAM_ID_MESSAGE,
+        { reply_to_message_id: undefined, link_preview_options: { is_disabled: true } },
+      ],
+    ]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("a missing identity without a log message answers the button and logs nothing", async () => {
+    const answerCallbackQuery = mock(async (_text: string) => true);
+
+    await respondMissingIdentity({ answerCallbackQuery });
+
+    expect(answerCallbackQuery.mock.calls).toEqual([["❌ Unable to resolve Telegram identity"]]);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("a context without a chat is not a group chat", () => {
+    expect(isGroupChat(fake<Context>({}))).toBe(false);
   });
 
   test("logs a failed notification instead of throwing", async () => {
@@ -305,6 +341,28 @@ describe("safeAnswerCallbackQuery error handling", () => {
     expect(errorSpy).toHaveBeenCalledWith("Failed to answer callback query:", error);
   });
 
+  test("logs a failure that carries no error value", async () => {
+    await safeAnswerCallbackQuery(failing(undefined), "hi");
+
+    expect(errorSpy.mock.calls).toEqual([["Failed to answer callback query:", undefined]]);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["no text", undefined, ""],
+    ["a short text", "Joined", "Joined"],
+    ["a text at the limit", "x".repeat(50), "x".repeat(50)],
+    ["a longer text", "x".repeat(51), `${"x".repeat(50)}...`],
+  ])(
+    "an expired query raised as an error logs the preview for %s",
+    async (_label, input, preview) => {
+      await safeAnswerCallbackQuery(failing(new Error("Bad Request: query is too old")), input);
+
+      expect(warnSpy.mock.calls).toEqual([[`⚠️ Callback query timeout: ${preview}`]]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    },
+  );
+
   test("warns when the context cannot answer at all", async () => {
     await safeAnswerCallbackQuery({ callbackQuery: { id: "cb" } }, "hi");
 
@@ -332,5 +390,31 @@ describe("safeAnswerCallbackQuery error handling", () => {
   ])("logs the expected preview for %s", async (_label, description, input, preview) => {
     await safeAnswerCallbackQuery(failing({ error_code: 400, description }), input);
     expect(warnSpy.mock.calls).toEqual([[`⚠️ Callback query timeout: ${preview}`]]);
+  });
+});
+
+describe("handleCallbackErrorSafe message length", () => {
+  const answerFor = async (maxLength: number) => {
+    const answerCallbackQuery = mock(async (_text: string) => true);
+    await handleCallbackErrorSafe({ answerCallbackQuery }, new Error("unknown failure"), "join", {
+      maxLength,
+    });
+    return answerCallbackQuery.mock.calls;
+  };
+
+  test("keeps the whole message when it fits", async () => {
+    expect(await answerFor(108)).toEqual([
+      [
+        "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.",
+      ],
+    ]);
+  });
+
+  test("cuts a long message after its first sentence", async () => {
+    expect(await answerFor(60)).toEqual([["❌ Something went wrong\nThat didn't go through."]]);
+  });
+
+  test("cuts at a word when the first sentence does not fit", async () => {
+    expect(await answerFor(40)).toEqual([["❌ Something went wrong\nThat didn't..."]]);
   });
 });

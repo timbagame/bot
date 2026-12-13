@@ -73,6 +73,47 @@ describe("answerCallbackWithGrace", () => {
     expect(answers).toEqual(["✅ Joined! (2/4)"]);
   });
 
+  test("work that answers and then runs past the grace period gets no second answer", async () => {
+    const { ctx, answers } = makeCtx();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const running = answerCallbackWithGrace(
+      ctx,
+      async () => {
+        await safeAnswerCallbackQuery(ctx, "✅ Joined! (2/4)");
+        await promise;
+      },
+      { graceMs: 50, pendingText: "⏳ Joining…" },
+    );
+    await Promise.resolve();
+    vi.advanceTimersByTime(80);
+    resolve();
+    await running;
+    expect(answers).toEqual(["✅ Joined! (2/4)"]);
+  });
+
+  test("a silent answer that is slow to send is not sent again at the deadline", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const answers: Array<string | undefined> = [];
+    const ctx = {
+      callbackQuery: { id: "cb" },
+      answerCallbackQuery: async (text?: string) => {
+        answers.push(text);
+        await promise;
+      },
+    };
+    const running = answerCallbackWithGrace(ctx, async () => {}, {
+      graceMs: 50,
+      pendingText: "⏳ Joining…",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(answers).toEqual([undefined]);
+    vi.advanceTimersByTime(80);
+    resolve();
+    await running;
+    expect(answers).toEqual([undefined]);
+  });
+
   test("fast work that never answers gets a silent answer", async () => {
     const { ctx, answers } = makeCtx();
     await answerCallbackWithGrace(ctx, async () => {}, { graceMs: 50 });
@@ -204,6 +245,14 @@ describe("replyToCallbackMessage", () => {
     expect(replies).toStrictEqual([
       ["This game is no longer active!", { disable_notification: true, reply_to_message_id: 77 }],
     ]);
+  });
+
+  test("a button of an inline message, which has no message, gets a reply without a target", async () => {
+    const { ctx, replies } = makeCtx();
+    ctx.chat = { id: 9031, type: "private" };
+    ctx.callbackQuery = { id: "cb" };
+    await replyToCallbackMessage(ctx, "hi");
+    expect(replies).toStrictEqual([["hi", { disable_notification: true }]]);
   });
 
   test("stays ephemeral without a callback message", async () => {

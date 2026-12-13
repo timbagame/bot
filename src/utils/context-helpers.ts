@@ -35,10 +35,6 @@ export const getTelegramId = (
 ): bigint => {
   const rawId = ctx?.from?.id;
 
-  if (typeof rawId === "bigint") {
-    return rawId;
-  }
-
   if (typeof rawId === "number") {
     return Number.isFinite(rawId) ? BigInt(Math.trunc(rawId)) : fallback;
   }
@@ -48,10 +44,7 @@ export const getTelegramId = (
     return /^[+-]?\d+$/.test(trimmed) ? BigInt(trimmed) : fallback;
   }
 
-  if (rawId == null) {
-    return fallback;
-  }
-
+  // BigInt keeps a bigint and refuses a missing ID.
   try {
     return BigInt(rawId as any);
   } catch {
@@ -139,7 +132,7 @@ export const getTelegramIdString = (ctx: TelegramContextLike): string | undefine
 };
 
 export const containsBalanceInfo = (text: string): boolean => {
-  if (typeof text !== "string" || text.length === 0) {
+  if (typeof text !== "string") {
     return false;
   }
   const normalized = text.toLowerCase();
@@ -224,7 +217,8 @@ export const categorizeError = (error: unknown): CallbackError => {
 /** How long a callback may run before Telegram's button spinner is answered early. */
 export const CALLBACK_ANSWER_GRACE_MS = 350;
 
-const CALLBACK_GRACE_KEY = "__callbackAnswerGrace";
+/** A symbol, so a copy of the context made with spread keeps the state and no other code can name it. */
+const CALLBACK_GRACE_KEY = Symbol();
 
 type CallbackGraceState = {
   answered: boolean;
@@ -232,10 +226,8 @@ type CallbackGraceState = {
   onLateAnswer?: (text: string) => Promise<unknown> | unknown;
 };
 
-const getCallbackGraceState = (ctx: any): CallbackGraceState | undefined => {
-  const state = ctx?.[CALLBACK_GRACE_KEY];
-  return state && typeof state === "object" ? (state as CallbackGraceState) : undefined;
-};
+const getCallbackGraceState = (ctx: any): CallbackGraceState | undefined =>
+  ctx?.[CALLBACK_GRACE_KEY];
 
 export type AnswerCallbackWithGraceOptions = {
   /** Delay before answering early. Defaults to {@link CALLBACK_ANSWER_GRACE_MS}. */
@@ -288,7 +280,6 @@ export const answerCallbackWithGrace = async <T>(
 
   try {
     const result = await work();
-    clearTimeout(timer);
     if (!state.answered) {
       state.answered = true;
       await answerCallbackQueryNow(ctx);
@@ -318,8 +309,8 @@ export const isGroupChat = (ctx: Context): boolean => {
  * retried without it, and then as a regular reply in the chat.
  */
 export const replyToCallbackMessage = async (ctx: any, text: string): Promise<void> => {
-  if (typeof ctx?.reply !== "function") return;
-  const messageId = ctx?.callbackQuery?.message?.message_id;
+  if (typeof ctx.reply !== "function") return;
+  const messageId = ctx.callbackQuery?.message?.message_id;
   const send = (extra: object) =>
     ctx.reply(text, {
       disable_notification: true,
@@ -332,7 +323,7 @@ export const replyToCallbackMessage = async (ctx: any, text: string): Promise<vo
   }
   const userId = getEphemeralReceiver(ctx);
   if (userId === undefined) return;
-  const callbackQueryId = ctx?.callbackQuery?.id;
+  const callbackQueryId = ctx.callbackQuery?.id;
   if (typeof callbackQueryId === "string") {
     try {
       await send({
@@ -510,15 +501,9 @@ const answerCallbackQueryNow = async (
     }
 
     // Handle expired callback queries gracefully
-    if (isCallbackExpiredError(error)) {
-      const rawText = text ?? "";
-      const preview = rawText.length > 50 ? `${rawText.substring(0, 50)}...` : rawText;
-      console.warn(`⚠️ Callback query timeout: ${preview}`);
-      return;
-    }
-
-    const description = String(error?.description ?? "");
+    const description = String(error?.description);
     if (
+      isCallbackExpiredError(error) ||
       description.includes("query is too old") ||
       description.includes("query ID is invalid") ||
       error?.error_code === 400
