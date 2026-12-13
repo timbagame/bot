@@ -166,6 +166,79 @@ describe("token metadata cache", () => {
     }
   });
 
+  test("an entry is used until its expiry time, and not at that time", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const fetch = spyOn(wallet, "getTokenMetadata").mockResolvedValue({ decimals: 6 });
+    try {
+      __test_setTokenMetadataCacheTtlMs(500);
+      await __test_getCachedTokenMetadata("Edge-Mint");
+
+      clock.mockReturnValue(1_000_499);
+      await __test_getCachedTokenMetadata("Edge-Mint");
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      clock.mockReturnValue(1_000_500);
+      await __test_getCachedTokenMetadata("Edge-Mint");
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      fetch.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  test("an expired entry that is fetched again counts as the most recent one", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const fetch = spyOn(wallet, "getTokenMetadata").mockResolvedValue({ decimals: 6 });
+    try {
+      __test_setTokenMetadataCacheMaxEntries(2);
+      __test_setTokenMetadataCacheTtlMs(500);
+      await __test_getCachedTokenMetadata("Old-A");
+      clock.mockReturnValue(1_000_400);
+      await __test_getCachedTokenMetadata("Old-B");
+
+      // Old-A is expired and Old-B is not. The new fetch makes Old-A the newest entry.
+      clock.mockReturnValue(1_000_600);
+      await __test_getCachedTokenMetadata("Old-A");
+      await __test_getCachedTokenMetadata("Old-C");
+      expect(fetch).toHaveBeenCalledTimes(4);
+
+      await __test_getCachedTokenMetadata("Old-A");
+      expect(fetch).toHaveBeenCalledTimes(4);
+      await __test_getCachedTokenMetadata("Old-B");
+      expect(fetch).toHaveBeenCalledTimes(5);
+    } finally {
+      fetch.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  test("clearing the cache also drops a fetch that never ends", async () => {
+    const fetch = spyOn(wallet, "getTokenMetadata").mockReturnValue(new Promise(() => {}));
+    try {
+      void __test_getCachedTokenMetadata("Stuck-Mint");
+      __test_clearTokenMetadataCache();
+      fetch.mockResolvedValue({ decimals: 4 });
+
+      expect((await __test_getCachedTokenMetadata("Stuck-Mint")).decimals).toBe(4);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  test("keeps the first error as the cause", async () => {
+    const down = new Error("network down");
+    const fetch = spyOn(wallet, "getTokenMetadata").mockRejectedValue(down);
+    try {
+      const failure: unknown = await __test_getCachedTokenMetadata("Cause-Mint").catch(
+        (error: unknown) => error,
+      );
+
+      expect(failure).toHaveProperty("cause", down);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   test("wraps metadata errors with context", async () => {
     const mint = "ErrorMint99999999999999999999999999999999";
     const originalGetTokenMetadata = wallet.getTokenMetadata;

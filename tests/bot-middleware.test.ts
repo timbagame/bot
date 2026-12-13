@@ -12,6 +12,10 @@ import {
   useBotHarness,
 } from "./helpers/bot-harness";
 import { FaucetDatabase } from "../src/utils/faucet-database";
+import { ChatDatabase } from "../src/utils/chat-database";
+import { GameDatabase } from "../src/utils/game-database";
+import { outboundErrorGuard } from "../src/utils/outbound-error-guard";
+import { telegramRetry } from "../src/utils/telegram-retry";
 
 useBotHarness();
 
@@ -48,6 +52,17 @@ describe("global error boundary", () => {
     expect(errorSpy).toHaveBeenCalledWith(`Bot error while handling ${path}:`, expect.any(Error));
   });
 
+  test("a report without a context is logged as an update", async () => {
+    const report: BotError = Reflect.construct(BotError, [
+      new Error("handler exploded"),
+      undefined,
+    ]);
+
+    await bot.errorHandler(report);
+
+    expect(errorSpy.mock.calls).toEqual([["Bot error while handling update:", report.error]]);
+  });
+
   test("logs the error the handler threw, or the whole report when it threw nothing", async () => {
     const thrown = new Error("handler exploded");
     const withError = new BotError(thrown, fake<Context>({ update: { message: {} } }));
@@ -60,6 +75,39 @@ describe("global error boundary", () => {
       ["Bot error while handling message:", thrown],
       ["Bot error while handling message:", withoutError],
     ]);
+  });
+});
+
+describe("bot wiring", () => {
+  test("the bot talks to the official Bot API server by default", () => {
+    expect(bot.api.options?.apiRoot).toBe("https://api.telegram.org");
+  });
+
+  test("every outbound call passes the error guard and then the retry", () => {
+    const installed = bot.api.config.installedTransformers();
+
+    expect(installed.indexOf(outboundErrorGuard)).toBeGreaterThanOrEqual(0);
+    expect(installed.indexOf(telegramRetry)).toBeGreaterThan(installed.indexOf(outboundErrorGuard));
+  });
+
+  test("the reset hooks give back the shared databases", () => {
+    botModule.__test_setChatDatabase(fake<ChatDatabase>({}));
+    botModule.__test_setGameDatabase(fake<GameDatabase>({}));
+
+    botModule.__test_resetChatDatabase();
+    botModule.__test_resetGameDatabase();
+
+    expect(botModule.__test_getChatDatabase()).toBe(ChatDatabase.getInstance());
+    expect(botModule.__test_getGameDatabase()).toBe(GameDatabase.getInstance());
+  });
+
+  test("reading a user state through the test hook keeps the state", () => {
+    botModule.__test_setUserState("wiring-user", { step: "amount" });
+
+    expect(botModule.__test_getUserState("wiring-user")).toMatchObject({ step: "amount" });
+    expect(botModule.__test_getUserState("wiring-user")).toMatchObject({ step: "amount" });
+    botModule.__test_clearUserState("wiring-user");
+    expect(botModule.__test_getUserState("wiring-user")).toBeUndefined();
   });
 });
 
@@ -90,6 +138,9 @@ describe("group to supergroup migration", () => {
       await migrate(-10, -1_000_000_010);
 
       expect(moved).toEqual(["chat", "game", "faucet"]);
+      expect(logSpy.mock.calls).toContainEqual([
+        "🔁 Migrated Telegram chat state -10 → -1000000010",
+      ]);
       expect((spies[0]!.mock.calls[0] as unknown[]).slice(0, 2)).toEqual([-10, -1_000_000_010]);
     } finally {
       for (const spy of spies) spy.mockRestore();
@@ -165,6 +216,24 @@ describe("username priming", () => {
     expect(
       warnSpy.mock.calls.some((call: unknown[]) => call[0] === "Failed to prime username cache:"),
     ).toBe(true);
+  });
+
+  test.each([
+    ["  bob  ", "@bob"],
+    ["bob@x", "@bob@x"],
+    ["@ bob", "@ bob"],
+  ])("primes the handle of the username %p as %p", async (username, handle) => {
+    const clearTelegramUsernames = mock((_telegramId: string) => {});
+    const primeUsernameCache = mock(() => {});
+    botModule.__test_setGameManager(
+      fake<GameManager>({ clearTelegramUsernames, primeUsernameCache }),
+    );
+
+    await sendText("hello", { userId: 4245, username });
+
+    const calls: unknown[][] = primeUsernameCache.mock.calls;
+    expect(calls.map((call) => call.slice(1))).toEqual([["4245", handle, true]]);
+    expect(clearTelegramUsernames).not.toHaveBeenCalled();
   });
 
   test("skips handles that are only @ signs", async () => {

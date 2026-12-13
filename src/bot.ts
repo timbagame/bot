@@ -68,7 +68,7 @@ import {
   FEE_SWEEP_INTERVAL_MS,
   DEFAULT_JOIN_NOTIFICATIONS_EXTERNAL,
   DEFAULT_JOIN_NOTIFICATIONS_PER_MINUTE,
-  OFFICIAL_TELEGRAM_API_ROOT,
+  TELEGRAM_API_ROOT,
 } from "./utils/constants";
 import { FeeBudgetManager } from "./utils/fee-budget";
 import {
@@ -228,11 +228,9 @@ export type { CreateGameViaCommandOptions } from "./handlers/game-commands";
 // GLOBAL INSTANCES
 // ================================
 
-const telegramApiRoot = process.env["TELEGRAM_API_ROOT"] || OFFICIAL_TELEGRAM_API_ROOT;
-
 // Module-level exports for use by utility modules
 export const bot = new Bot(process.env.TELEGRAM_TOKEN!, {
-  client: { apiRoot: telegramApiRoot },
+  client: { apiRoot: TELEGRAM_API_ROOT },
 });
 
 // Last-resort boundary protection: never expose exception, validator, HTTP, or
@@ -284,27 +282,21 @@ bot.use(async (ctx, next) => {
 
 bot.use(async (ctx, next) => {
   const from = ctx.from;
-  if (gameManager && from && !from.username?.trim()) {
+  // The username without outer spaces. It is empty when the sender has none.
+  const username = from?.username?.trim() ?? "";
+  if (gameManager && from && !username) {
     try {
       gameManager.clearTelegramUsernames?.(String(from.id));
     } catch (error) {
       console.warn("Failed to clear old usernames:", error);
     }
   }
-  if (
-    gameManager &&
-    from &&
-    from.id !== undefined &&
-    typeof from.username === "string" &&
-    from.username.trim().length > 0
-  ) {
-    const handle = from.username.trim().replace(/^@+/, "");
-    if (handle.length > 0) {
-      try {
-        gameManager.primeUsernameCache(ctx, String(from.id), `@${handle}`, true);
-      } catch (error) {
-        console.warn("Failed to prime username cache:", error);
-      }
+  const handle = username.replace(/^@+/, "");
+  if (gameManager && from && handle.length > 0) {
+    try {
+      gameManager.primeUsernameCache(ctx, String(from.id), `@${handle}`, true);
+    } catch (error) {
+      console.warn("Failed to prime username cache:", error);
     }
   }
 
@@ -339,19 +331,19 @@ export const __test_setSolFeeBufferLamports = (value: number): void => {
 export const __test_getSolWrapRentReserveLamports = (): number => SOL_WRAP_RENT_RESERVE_LAMPORTS;
 export const __test_setSolWrapRentReserveLamports = (value: number): void => {
   SOL_WRAP_RENT_RESERVE_LAMPORTS = value;
-  solWrapRentReserveLastFetched = value > 0 ? Date.now() : 0;
+  solWrapRentReserveLastFetched = Date.now();
 };
 
 // SwapService only charges wrap rent when getAccount cannot load a valid WSOL
 // token account, so the quote uses the same check. Probe failures reserve rent.
 const hasWsolTokenAccount = async (owner: PublicKey): Promise<boolean> => {
+  let found = false;
   try {
     const wsolAta = await getAssociatedTokenAddress(new PublicKey(WSOL_MINT), owner);
     await getAccount(wallet.getConnection(), wsolAta);
-    return true;
-  } catch {
-    return false;
-  }
+    found = true;
+  } catch {}
+  return found;
 };
 
 const resolveSolInputFeeBufferLamports = async (
@@ -371,7 +363,6 @@ export const __test_resolveSolInputFeeBufferLamports = resolveSolInputFeeBufferL
 const getSolWrapRentReserveLamports = async (): Promise<number> => {
   const now = Date.now();
   const isCached =
-    Number.isFinite(SOL_WRAP_RENT_RESERVE_LAMPORTS) &&
     SOL_WRAP_RENT_RESERVE_LAMPORTS > 0 &&
     now - solWrapRentReserveLastFetched < SOL_WRAP_RENT_RESERVE_REFRESH_INTERVAL_MS;
 
@@ -400,15 +391,6 @@ const getSolWrapRentReserveLamports = async (): Promise<number> => {
 
 export const __test_refreshSolWrapRentReserveLamports = getSolWrapRentReserveLamports;
 
-const pruneExpiredTokenMetadata = (now: number): void => {
-  for (const [mint, entry] of cachedTokenMetadata.entries()) {
-    if (entry.expiresAt > now) {
-      continue;
-    }
-    cachedTokenMetadata.delete(mint);
-  }
-};
-
 const setTokenMetadataCacheEntry = (mint: string, entry: CachedTokenMetadata): void => {
   cachedTokenMetadata.delete(mint);
   cachedTokenMetadata.set(mint, entry);
@@ -422,14 +404,13 @@ const setTokenMetadataCacheEntry = (mint: string, entry: CachedTokenMetadata): v
 };
 
 const getCachedTokenMetadata = async (mint: string) => {
-  const normalizedMint = mint?.trim();
+  const normalizedMint = mint.trim();
   if (!normalizedMint) {
     throw new Error("token mint is required");
   }
 
+  // An expired entry stays until a fetch replaces it or the size limit drops it.
   const now = Date.now();
-  pruneExpiredTokenMetadata(now);
-
   const cached = cachedTokenMetadata.get(normalizedMint);
   if (cached && cached.expiresAt > now) {
     cachedTokenMetadata.delete(normalizedMint);
@@ -523,8 +504,7 @@ const wrapCallbackHandler = <TCtx extends Context>(
     try {
       await handler(ctx, next);
     } catch (error) {
-      const fallbackAction = handler.name || "callback handler";
-      const actionLabel = options.action ?? ctx.callbackQuery?.data ?? fallbackAction;
+      const actionLabel = options.action ?? ctx.callbackQuery?.data ?? "callback handler";
       if (options.errorAck) {
         console.error(`Error in ${actionLabel}:`, error);
         await safeAnswerCallbackQuery(ctx, options.errorAck);
@@ -537,7 +517,7 @@ const wrapCallbackHandler = <TCtx extends Context>(
 
 const walletMenuModule = createWalletMenuModule({
   bot,
-  telegramApiRoot,
+  telegramApiRoot: TELEGRAM_API_ROOT,
   wallet,
   getTokenManager: () => tokenManager,
   wrapCallbackHandler,
@@ -710,7 +690,7 @@ export const __test_resetGameDatabase = () => {
 
 // Test-only proxies for user-state helpers
 export const __test_setUserState = (userId: string, state: any) => setUserState(userId, state);
-export const __test_getUserState = (userId: string) => getUserState(userId, false);
+export const __test_getUserState = (userId: string) => getUserState(userId);
 export const __test_clearUserState = (userId: string) => {
   getUserState(userId, true);
 };
@@ -741,14 +721,12 @@ const createSwapAmountKeyboard = ({
 export const __test_createSwapAmountKeyboard = createSwapAmountKeyboard;
 
 const formatUsdThresholdLabel = (value: number): string => {
-  if (!Number.isFinite(value) || value <= 0) {
-    return "$0";
-  }
-
-  const needsCents = !Number.isInteger(value) && value < 1_000;
+  // A value that is not a number, or is below zero, shows as zero.
+  const amount = Number.isFinite(value) ? Math.max(value, 0) : 0;
+  const needsCents = !Number.isInteger(amount) && Math.floor(amount) < 1_000;
   const formatted = needsCents
-    ? value.toFixed(2)
-    : value.toLocaleString("en-US", { maximumFractionDigits: 0 });
+    ? amount.toFixed(2)
+    : amount.toLocaleString("en-US", { maximumFractionDigits: 0 });
   return `$${formatted}`;
 };
 
@@ -779,7 +757,7 @@ const resolveFormattedBalance = (
     };
   }
 
-  const entry = tokenBalances.find((token) => token?.mint === ticker || token?.ticker === ticker);
+  const entry = tokenBalances.find((token) => token.mint === ticker || token.ticker === ticker);
   if (!entry) {
     return { decimalBalance: 0, formattedBalance: "0" };
   }

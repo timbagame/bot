@@ -40,17 +40,41 @@ describe("wrap rent reserve refresh", () => {
 
   test("failed lookups cannot seed the cache and a subsequent request retries", async () => {
     __test_setSolWrapRentReserveLamports(0);
-    const getRent = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("RPC unavailable"))
-      .mockResolvedValue(2_039_280);
+    const down = new Error("RPC unavailable");
+    const getRent = vi.fn().mockRejectedValueOnce(down).mockResolvedValue(2_039_280);
     vi.spyOn(wallet, "getConnection").mockReturnValue({
       getMinimumBalanceForRentExemption: getRent,
     } as any);
-    await expect(__test_refreshSolWrapRentReserveLamports()).rejects.toThrow(
-      /rent reserve unavailable/,
+    const failure: unknown = await __test_refreshSolWrapRentReserveLamports().catch(
+      (error: unknown) => error,
     );
+    expect(failure).toHaveProperty(
+      "message",
+      "Wrap rent reserve unavailable; retry when RPC is available.",
+    );
+    expect(failure).toHaveProperty("cause", down);
     expect(__test_getSolWrapRentReserveLamports()).toBe(0);
+    expect(await __test_refreshSolWrapRentReserveLamports()).toBe(2_039_280);
+    expect(getRent).toHaveBeenCalledTimes(2);
+  });
+
+  test("a known reserve is used for five minutes, and a reserve of zero is never used", async () => {
+    const getRent = vi.fn().mockResolvedValue(2_039_280);
+    vi.spyOn(wallet, "getConnection").mockReturnValue({
+      getMinimumBalanceForRentExemption: getRent,
+    } as any);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+
+    __test_setSolWrapRentReserveLamports(0);
+    expect(await __test_refreshSolWrapRentReserveLamports()).toBe(2_039_280);
+    expect(getRent).toHaveBeenCalledTimes(1);
+
+    __test_setSolWrapRentReserveLamports(5_000);
+    clock.mockReturnValue(1_000_000 + 5 * 60_000 - 1);
+    expect(await __test_refreshSolWrapRentReserveLamports()).toBe(5_000);
+    expect(getRent).toHaveBeenCalledTimes(1);
+
+    clock.mockReturnValue(1_000_000 + 5 * 60_000);
     expect(await __test_refreshSolWrapRentReserveLamports()).toBe(2_039_280);
     expect(getRent).toHaveBeenCalledTimes(2);
   });

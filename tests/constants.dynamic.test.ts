@@ -372,6 +372,28 @@ test("reads the price API address from its environment key", async () => {
   }
 });
 
+test("reads the Bot API server from its environment key, with the official server as default", async () => {
+  const original = process.env["TELEGRAM_API_ROOT"];
+  const modulePath = "../src/utils/constants.ts";
+  try {
+    Reflect.deleteProperty(process.env, "TELEGRAM_API_ROOT");
+    const defaults: typeof import("../src/utils/constants") = await import(
+      `${modulePath}?api-root-default`
+    );
+    expect(defaults.TELEGRAM_API_ROOT).toBe("https://api.telegram.org");
+    expect(defaults.OFFICIAL_TELEGRAM_API_ROOT).toBe("https://api.telegram.org");
+
+    process.env["TELEGRAM_API_ROOT"] = "http://localhost:8081";
+    const configured: typeof import("../src/utils/constants") = await import(
+      `${modulePath}?api-root-local`
+    );
+    expect(configured.TELEGRAM_API_ROOT).toBe("http://localhost:8081");
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(process.env, "TELEGRAM_API_ROOT");
+    else process.env["TELEGRAM_API_ROOT"] = original;
+  }
+});
+
 test("media ids are Telegram file ids", () => {
   for (const id of [getStartVideoId(), getCoinflipVideoId(), getGiveawayVideoId()]) {
     expect(id).toMatch(/^[A-Za-z0-9_-]{20,}$/);

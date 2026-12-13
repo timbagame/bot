@@ -184,7 +184,16 @@ describe("formatUsdThresholdLabel", () => {
   test("non-positive or invalid thresholds show $0", () => {
     expect(format(0)).toBe("$0");
     expect(format(-3)).toBe("$0");
+    expect(format(-0.5)).toBe("$0");
     expect(format(Number.NaN)).toBe("$0");
+    expect(format(Number.POSITIVE_INFINITY)).toBe("$0");
+  });
+
+  test("shows cents below one thousand dollars only", () => {
+    expect(format(0.5)).toBe("$0.50");
+    expect(format(999.4)).toBe("$999.40");
+    expect(format(1_000)).toBe("$1,000");
+    expect(format(1_000.4)).toBe("$1,000");
   });
 });
 
