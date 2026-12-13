@@ -53,6 +53,61 @@ describe("outbound Telegram error guard", () => {
     expect(guardOutboundText(text)).toBe(text);
   });
 
+  test("the replacement message tells the user what to do", () => {
+    expect(GENERIC_USER_ERROR_MESSAGE).toBe(
+      "❌ Something went wrong. Please try again in a moment. If this keeps happening, contact an admin.",
+    );
+  });
+
+  test.each([
+    ["error name without a type", "Error while saving"],
+    ["validator field without a space", 'Got "received":5'],
+    ["validator field with a space before the colon", 'Got "path" : 5'],
+    ["HTTP status without a version", "HTTP 503"],
+    ["HTTP status after two spaces", "HTTP  503"],
+    ["status code after a colon", "status:503"],
+    ["status code without a linking word", "status 503"],
+    ["request failure with words between", "The request has failed"],
+    ["JSON with spaces around it", '  {"message":"hello"}  '],
+    ["JSON cause", '{"cause":"x"}'],
+    ["JSON error message", '{"errorMessage":"x"}'],
+    ["JSON message", '{"message":"x"}'],
+    ["JSON stack", '{"stack":"x"}'],
+    ["JSON status text", '{"status":"ok"}'],
+    ["JSON diagnostic next to other keys", '{"title":"x","message":"y"}'],
+    ["JSON diagnostic next to other values", '{"a":1,"b":{"message":"x"}}'],
+  ] as const)("replaces a %s", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
+  });
+
+  test.each([
+    ["an empty JSON object", "{}"],
+    ["a JSON number", "503"],
+    ["a JSON string", '"hello"'],
+  ] as const)("does not replace %s", (_case, text) => {
+    expect(guardOutboundText(text)).toBe(text);
+  });
+
+  test("passes missing values through and guards an object without a prototype", async () => {
+    const prev = vi.fn(async (_method, payload) => ({ ok: true, result: payload })) as any;
+    const bare = Object.assign(Object.create(null), { text: "TypeError: broken" });
+
+    await outboundErrorGuard(
+      prev,
+      "sendMessage",
+      { chat_id: 1, text: "ok", reply_markup: null, entities: undefined, bare } as any,
+      undefined,
+    );
+
+    expect(prev.mock.calls[0]?.[1]).toEqual({
+      chat_id: 1,
+      text: "ok",
+      reply_markup: null,
+      entities: undefined,
+      bare: { text: GENERIC_USER_ERROR_MESSAGE },
+    });
+  });
+
   test("continues searching for a diagnostic after null and primitive values", () => {
     const text = JSON.stringify([null, false, 2, "plain", { outer: { statusText: "Busy" } }]);
     expect(guardOutboundText(text)).toBe(GENERIC_USER_ERROR_MESSAGE);
