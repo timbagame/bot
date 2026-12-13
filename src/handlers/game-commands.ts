@@ -54,7 +54,6 @@ type CreateGameViaCommandDeps = {
     getTokenMetadata: (mint: string) => Promise<{ decimals: number }>;
     formatTokenBalance: (amount: number, decimals: number) => string;
     getBalance: (telegramId: bigint) => Promise<number>;
-    formatSolBalance: (lamports: number) => string;
   };
   getTokenPolicyMinimumAmount: (
     tokenMint?: string,
@@ -352,9 +351,9 @@ export const createGameCommandsModule = (deps: GameCommandsModuleDeps) => {
           ) {
             creationMessageInfo = null; // Only hand off a durably attached placeholder.
           }
-          if (deps.gameManager.recoverPendingGameCreationByAddress && ctx.chat?.id != null) {
+          if (createDeps.gameManager.recoverPendingGameCreationByAddress && ctx.chat?.id != null) {
             try {
-              await deps.gameManager.recoverPendingGameCreationByAddress(
+              await createDeps.gameManager.recoverPendingGameCreationByAddress(
                 ctx,
                 gameResult.gameAddress,
               );

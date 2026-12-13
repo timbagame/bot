@@ -106,7 +106,6 @@ describe("Chat defaults video settings handlers", () => {
           getDefaultToken: () => ({ tokenTicker: "TIMBA", tokenMint: "mock_mint" }),
           getSupportedGameTokens: () => [],
         }) as unknown as TokenManager,
-      getGameManager: () => ({}) as any,
       wrapCallbackHandler: ((fn: any) => fn) as any,
       getOracleMaxPlayers: () => 20,
       isUserGroupAdmin: async () => true,

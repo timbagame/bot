@@ -314,15 +314,11 @@ describe("network detector edge cases", () => {
     });
   });
 
-  test("buildTransactionLinkMessage renders Markdown with custom link text", () => {
+  test("buildTransactionLinkMessage renders custom link text on devnet", () => {
     expect(
-      buildTransactionLinkMessage({
-        signature: "sig",
-        networkOverride: "devnet",
-        linkText: "View",
-        format: "markdown",
-      }).message,
-    ).toBe("[View](https://solscan.io/tx/sig?cluster=devnet)");
+      buildTransactionLinkMessage({ signature: "sig", networkOverride: "devnet", linkText: "View" })
+        .message,
+    ).toBe('<a href="https://solscan.io/tx/sig?cluster=devnet">View</a>');
   });
 
   test("buildTransactionLinkMessage omits the message on localnet unless asked to fall back", () => {

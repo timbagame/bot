@@ -611,6 +611,7 @@ describe("completion history reads", () => {
   let gameAddress: string;
 
   const TX_OPTIONS = { commitment: "confirmed", maxSupportedTransactionVersion: 0 };
+  const PROGRAM_ID = "32Jr4JnXWvqq9GqPQynkooHsszaucUUvZfNLh2hdX2L5";
 
   /** A chain where each signature maps to its transaction (null when not found). */
   const useHistory = (transactions: Record<string, { meta: unknown } | null>) => {
@@ -624,6 +625,23 @@ describe("completion history reads", () => {
       fake<Connection>({ getSignaturesForAddress, getTransaction }),
     );
     return { getSignaturesForAddress, getTransaction };
+  };
+
+  /** The log lines of a transaction in which the program completed the game. */
+  const completionLogs = (game: string, winner: PublicKey) => {
+    const payload = Buffer.alloc(100);
+    Buffer.from([103, 26, 106, 108, 240, 191, 179, 120]).copy(payload, 0);
+    new PublicKey(game).toBuffer().copy(payload, 8);
+    winner.toBuffer().copy(payload, 40);
+    payload.writeUInt32LE(1, 72);
+    payload.writeBigUInt64LE(24_000n, 76);
+    payload.writeBigUInt64LE(240n, 84);
+    payload.writeBigUInt64LE(100n, 92);
+    return [
+      `Program ${PROGRAM_ID} invoke [1]`,
+      `Program data: ${payload.toString("base64")}`,
+      `Program ${PROGRAM_ID} success`,
+    ];
   };
 
   /** Finds the completion only in logs that contain "completed". */
@@ -641,11 +659,7 @@ describe("completion history reads", () => {
 
   beforeEach(async () => {
     gameAddress = await createTestGameAddress();
-    botModule.__test_setProgram(
-      fake<TimbaProgram>({
-        programId: new PublicKey("32Jr4JnXWvqq9GqPQynkooHsszaucUUvZfNLh2hdX2L5"),
-      }),
-    );
+    botModule.__test_setProgram(fake<TimbaProgram>({ programId: new PublicKey(PROGRAM_ID) }));
     useParser();
   });
 
@@ -684,6 +698,131 @@ describe("completion history reads", () => {
       ["s2", TX_OPTIONS],
       ["s3", TX_OPTIONS],
     ]);
+  });
+
+  test("after a reset, the parser reads the real program logs", async () => {
+    const winner = (await Keypair.generate()).publicKey;
+    useHistory({
+      fake: { meta: { logMessages: ["completed"] } },
+      done: { meta: { logMessages: completionLogs(gameAddress, winner), fee: 5_000 } },
+    });
+
+    botModule.__test_resetCompletionEventParserFactory();
+
+    expect(await botModule.__test_fetchCompletionDetailsFromHistory(gameAddress)).toEqual({
+      winnerAddress: winner.toBase58(),
+      totalPot: 24_240,
+      winnerAmount: 24_000,
+      feeAmountRaw: "240",
+      signature: "done",
+      networkFeeLamports: 5_000,
+    });
+  });
+
+  describe("cleanup of a game that is gone from the chain", () => {
+    let completeGame: ReturnType<typeof spyOn>;
+    let logSpy: ReturnType<typeof spyOn>;
+
+    /** The log lines about this game, in order. */
+    const gameLogs = () =>
+      logSpy.mock.calls
+        .map((call: unknown[]) => String(call[0]))
+        .filter((line: string) => line.includes(gameAddress));
+
+    beforeEach(() => {
+      const gameDb = botModule.__test_getGameDatabase();
+      spyOn(gameDb, "getGame").mockReturnValue(
+        fake<GameData>({ game_address: gameAddress, status: "active" }),
+      );
+      completeGame = spyOn(gameDb, "completeGame").mockImplementation(() => {});
+      logSpy = spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      botModule.__test_resetCompletionHistoryFetcher();
+      botModule.__test_resetProcessGameCompletionHandler();
+      botModule.__test_resetCompletionJobs();
+    });
+
+    test("without a completion in the history, the game is cancelled", async () => {
+      const history = useHistory({});
+      botModule.__test_setCompletionHistoryFetcher(async () => {
+        throw new Error("the replaced history fetcher was used");
+      });
+      botModule.__test_resetCompletionHistoryFetcher();
+
+      await botModule.__test_cleanupOrphanedGame(gameAddress);
+
+      expect(history.getSignaturesForAddress).toHaveBeenCalledTimes(1);
+      expect(completeGame.mock.calls).toEqual([[gameAddress, "cancelled", expect.any(Number)]]);
+      expect(gameLogs()).toEqual([
+        `🧹 Cleaning up orphaned game ${gameAddress}`,
+        `✅ Successfully cleaned up orphaned game ${gameAddress}`,
+      ]);
+    });
+
+    test("a completion found in the history is processed in place of the cancel", async () => {
+      const processed: unknown[][] = [];
+      botModule.__test_setCompletionHistoryFetcher(async () => ({
+        winnerAddress: "RecoveredWinner",
+        totalPot: 42_000,
+        signature: "sig123",
+        feeAmountRaw: "240",
+        networkFeeLamports: 5_000,
+        winnerAmount: 41_760,
+      }));
+      botModule.__test_setProcessGameCompletionHandler(async (...args) => {
+        processed.push(args);
+      });
+
+      await botModule.__test_cleanupOrphanedGame(gameAddress);
+
+      expect(processed).toEqual([[gameAddress, "RecoveredWinner", 42_000, "sig123", 41_760]]);
+      expect(completeGame).not.toHaveBeenCalled();
+      expect(gameLogs()).toEqual([
+        `🧹 Cleaning up orphaned game ${gameAddress}`,
+        `♻️ Reconstructed completion for ${gameAddress} from transaction history`,
+      ]);
+    });
+
+    test("a completion that already runs is not replayed", async () => {
+      let release = () => {};
+      const running = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const processed: string[] = [];
+      botModule.__test_setCompletionHistoryFetcher(async () => ({
+        winnerAddress: "RecoveredWinner",
+        totalPot: 42_000,
+        signature: "sig123",
+      }));
+      botModule.__test_setProcessGameCompletionHandler(async (address) => {
+        processed.push(address);
+        await running;
+      });
+      const inFlight = botModule.__test_runProcessGameCompletion(
+        gameAddress,
+        "RecoveredWinner",
+        42_000,
+        "sig123",
+      );
+
+      try {
+        await botModule.__test_cleanupOrphanedGame(gameAddress);
+      } finally {
+        release();
+        await inFlight;
+      }
+
+      expect(processed).toEqual([gameAddress]);
+      expect(completeGame).not.toHaveBeenCalled();
+      expect(gameLogs()).toEqual([
+        `🧹 Cleaning up orphaned game ${gameAddress}`,
+        `♻️ Reconstructed completion for ${gameAddress} from transaction history`,
+        `⏳ Skipping duplicate completion processing for ${gameAddress}; job already in-flight`,
+        `⏳ Skipping orphaned cleanup replay for ${gameAddress}; completion already running`,
+      ]);
+    });
   });
 
   test("a blank signature, a missing transaction and a transaction without meta are skipped", async () => {

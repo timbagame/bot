@@ -51,7 +51,6 @@ import {
 } from "../utils/user-state";
 import type { ChatDatabase } from "../utils/chat-database";
 import type { TokenManager } from "../utils/token-manager";
-import type { GameManager } from "../utils/game";
 import type { WrapCallbackHandler } from "../utils/callback-registry";
 import { PromptInputError } from "../utils/errors/prompt-input";
 
@@ -104,7 +103,6 @@ type ChatDefaultsModuleDeps = {
   chatDb: ChatDatabase;
   gameDb: GameDatabase;
   getTokenManager: () => TokenManager;
-  getGameManager: () => GameManager;
   wrapCallbackHandler: WrapCallbackHandler;
   getOracleMaxPlayers: () => number;
   isUserGroupAdmin: (ctx: Context, userId: number) => Promise<boolean>;

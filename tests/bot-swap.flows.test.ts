@@ -1250,6 +1250,12 @@ describe("swapping into a token picked from a buy alert", () => {
     return cacheId;
   };
 
+  test("the id of the picked token is short and has only letters and digits", async () => {
+    const ids = await Promise.all(Array.from({ length: 20 }, openFromAlert));
+
+    for (const id of ids) expect(id).toMatch(/^[a-z0-9]{1,13}$/);
+  });
+
   test("amount buttons quote against the cached mint and decimals", async () => {
     const cacheId = await openFromAlert();
 

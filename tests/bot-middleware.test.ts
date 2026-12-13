@@ -9,8 +9,12 @@ import {
   resetCalls,
   restoreStubs,
   sendText,
+  stub,
+  texts,
   useBotHarness,
+  wallet,
 } from "./helpers/bot-harness";
+import type { TokenManager } from "../src/utils/token-manager";
 import { FaucetDatabase } from "../src/utils/faucet-database";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { GameDatabase } from "../src/utils/game-database";
@@ -88,6 +92,47 @@ describe("bot wiring", () => {
 
     expect(installed.indexOf(outboundErrorGuard)).toBeGreaterThanOrEqual(0);
     expect(installed.indexOf(telegramRetry)).toBeGreaterThan(installed.indexOf(outboundErrorGuard));
+  });
+
+  test("a message older than one minute gets no answer", async () => {
+    const help = (messageId: number, ageSeconds: number) =>
+      bot.handleUpdate({
+        update_id: 900_000 + messageId,
+        message: {
+          message_id: messageId,
+          date: Math.floor(Date.now() / 1000) - ageSeconds,
+          chat: { id: 1001, type: "private", first_name: "Old" },
+          from: { id: 1001, is_bot: false, first_name: "Old" },
+          text: "/help",
+          entities: [{ type: "bot_command", offset: 0, length: 5 }],
+        },
+      });
+
+    await help(1, 120);
+    expect(texts()).toHaveLength(0);
+
+    await help(2, 0);
+    expect(texts()).toHaveLength(1);
+  });
+
+  test("the wallet reads the balances of the tokens that the token manager knows", async () => {
+    const known = [{ token_mint: "KnownMint", token_ticker: "KNOWN", decimals: 6 }];
+    const savedTokenManager = botModule.__test_getTokenManager();
+    botModule.__test_setTokenManager(
+      fake<TokenManager>({ getAllKnownTokensWithMetadata: () => known }),
+    );
+    const readTokens = mock(async (..._args: unknown[]) => []);
+    stub(wallet, "getBalance", async () => 0);
+    stub(wallet, "getAllWalletTokenBalances", readTokens);
+
+    try {
+      const snapshot = await botModule.__test_getCachedWalletData(880_001n);
+
+      expect(snapshot.knownTokens).toBe(known);
+      expect(readTokens.mock.calls[0]?.slice(0, 2)).toEqual([880_001n, known]);
+    } finally {
+      botModule.__test_setTokenManager(savedTokenManager);
+    }
   });
 
   test("the reset hooks give back the shared databases", () => {

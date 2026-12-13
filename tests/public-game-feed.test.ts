@@ -78,6 +78,7 @@ describe("global public game feed", async () => {
     } as any);
 
     expect(publishedChatIds).toEqual([-1002]);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   test("does not publish private games", async () => {

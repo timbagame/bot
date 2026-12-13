@@ -13,6 +13,11 @@ import {
 } from "../src/utils/user-state";
 import * as botModule from "../src/bot";
 import * as prices from "../src/utils/prices";
+import * as priceService from "../src/utils/price-service";
+import { WSOL_MINT } from "../src/utils/constants";
+import type { Context } from "grammy";
+import type { GameManager } from "../src/utils/game";
+import { fake } from "./helpers/fakes";
 
 const TELEGRAM_USER_ID = 4242;
 const CHAT_ID = 998_001;
@@ -116,9 +121,12 @@ const createMockCtx = (text: string, options: MockCtxOptions = {}): MockCtx => {
 describe("game setup typed input handling", () => {
   let metadataSpy: ReturnType<typeof spyOn>;
   let respondSpy: ReturnType<typeof spyOn>;
+  let originalGameManager: GameManager;
 
   beforeEach(() => {
     clearAllGameSetupSessions();
+    originalGameManager = botModule.gameManager;
+    botModule.__test_setGameManager(fake<GameManager>({ hasGameCreationRequest: () => false }));
     metadataSpy = spyOn(wallet, "getTokenMetadata").mockResolvedValue({
       symbol: "SOL",
       decimals: 9,
@@ -127,6 +135,7 @@ describe("game setup typed input handling", () => {
   });
 
   afterEach(() => {
+    botModule.__test_setGameManager(originalGameManager);
     metadataSpy.mockRestore();
     respondSpy.mockRestore();
     clearAllGameSetupSessions();
@@ -502,6 +511,36 @@ describe("game setup typed input handling", () => {
       expect(session.tokenDecimals).toBe(6);
     } finally {
       balanceSpy.mockRestore();
+      minSpy.mockRestore();
+      priceSpy.mockRestore();
+    }
+  });
+
+  test.each([
+    ["SOL", WSOL_MINT],
+    ["OverrideMint111", "OverrideMint111"],
+  ])("the setup reads the price of the token %s for the mint %s", async (tokenMint, pricedMint) => {
+    const balanceSpy = spyOn(wallet, "getTokenBalance").mockResolvedValue(2_500_000);
+    const solBalanceSpy = spyOn(wallet, "getBalance").mockResolvedValue(2_500_000);
+    const minSpy = spyOn(botModule, "getTokenPolicyMinimumAmount").mockResolvedValue({
+      formatted: 0.2,
+      raw: 200_000,
+      decimals: 6,
+    });
+    const priceSpy = spyOn(priceService, "getUsdPrice").mockResolvedValue(null);
+
+    try {
+      await __test_startInteractiveGameSetup(
+        fake<Context>(createMockCtx("/cf")),
+        BigInt(TELEGRAM_USER_ID),
+        { gameType: "coinflip", heading: "Test", amountPrompt: "Prompt", logPrefix: "🪙" },
+        { tokenMint, tokenTicker: "TKN", tokenDecimals: 6 },
+      );
+
+      expect(priceSpy.mock.calls).toEqual([[{ tokenMint: pricedMint }]]);
+    } finally {
+      balanceSpy.mockRestore();
+      solBalanceSpy.mockRestore();
       minSpy.mockRestore();
       priceSpy.mockRestore();
     }

@@ -161,14 +161,11 @@ export class NetworkDetector {
   }
 }
 
-export type TransactionLinkFormat = "html" | "markdown";
-
 export interface TransactionLinkOptions {
   signature?: string | null;
   networkOverride?: string | null;
   label?: string;
   linkText?: string;
-  format?: TransactionLinkFormat;
   fallbackToSignature?: boolean;
 }
 
@@ -184,7 +181,6 @@ export function buildTransactionLinkMessage({
   networkOverride,
   label,
   linkText,
-  format,
   fallbackToSignature = false,
 }: TransactionLinkOptions): TransactionLinkResult {
   if (!signature) {
@@ -201,10 +197,7 @@ export function buildTransactionLinkMessage({
 
   if (solscanUrl) {
     const anchorText = linkText ?? signature;
-    const message =
-      format === "markdown"
-        ? `${normalizedLabel}[${anchorText}](${solscanUrl})`
-        : `${normalizedLabel}<a href="${solscanUrl}">${anchorText}</a>`;
+    const message = `${normalizedLabel}<a href="${solscanUrl}">${anchorText}</a>`;
 
     return {
       message,

@@ -1618,7 +1618,6 @@ let gameCreatedListenerId: number | null = null;
 let playerJoinedListenerId: number | null = null;
 let playerRefundedListenerId: number | null = null;
 let rpcEndpointListenerCleanup: (() => void) | null = null;
-let programEventListenersReady = false;
 
 export const __test_setProgram = (nextProgram: TimbaProgram | undefined) => {
   program = nextProgram as TimbaProgram;
@@ -2042,8 +2041,9 @@ const processPlayerEvent = async (
   const eventTimestamp = Number(event.timestamp);
   const lastSlotInfo = gameDb.getGameLastSlotWithTimestamp(gameAddress);
 
-  // A timestamp that is not a number never compares as older.
-  if (lastSlotInfo.timestamp !== null && eventTimestamp < lastSlotInfo.timestamp) {
+  // A timestamp that is not a number never compares as older. A game without a recorded
+  // timestamp gives 0, and no event is older than 0.
+  if (eventTimestamp < Number(lastSlotInfo.timestamp)) {
     console.log(
       `⏭️ Skipping stale ${eventName} event for ${gameAddress} (event ${eventTimestamp}, recorded ${lastSlotInfo.timestamp})`,
     );
@@ -2302,8 +2302,8 @@ const COMPLETION_JOB_STALE_MS = 2 * 60 * 1000;
 const inFlightCompletionJobs = new Map<string, number>();
 
 const pruneStaleCompletionJob = (gameAddress: string, now: number): void => {
-  const startedAt = inFlightCompletionJobs.get(gameAddress);
-  if (startedAt !== undefined && now - startedAt > COMPLETION_JOB_STALE_MS) {
+  // A game without a job gives NaN, which is never over the limit.
+  if (now - Number(inFlightCompletionJobs.get(gameAddress)) > COMPLETION_JOB_STALE_MS) {
     inFlightCompletionJobs.delete(gameAddress);
   }
 };
@@ -2429,13 +2429,12 @@ const handleGameCreatedProgramEvent = async (event: GameCreatedEvent): Promise<v
     const gameData = await gameManager.ensureGameDataFromChain(gameAddress);
     if (!gameData || gameData.status.toLowerCase() !== "active") return;
 
-    const existingChats = new Set(gameDb.getGameMessages(gameAddress).map(({ chatId }) => chatId));
-    if (typeof gameData.chat_id === "number") {
-      existingChats.add(gameData.chat_id);
-    }
-
+    // The chat of the game and the chats that already show the game get no copy.
+    const existingChats = new Set([
+      gameData.chat_id,
+      ...gameDb.getGameMessages(gameAddress).map(({ chatId }) => chatId),
+    ]);
     const targetChatIds = subscribedChatIds.filter((chatId) => !existingChats.has(chatId));
-    if (targetChatIds.length === 0) return;
 
     const creatorAddress = event.creator.toString();
     const results = await Promise.allSettled(
@@ -2603,7 +2602,6 @@ const unregisterProgramEventListeners = async (): Promise<boolean> => {
     );
   }
 
-  programEventListenersReady = false;
   return allListenersRemoved;
 };
 
@@ -2630,7 +2628,6 @@ const registerProgramEventListeners = async (): Promise<void> => {
     }
 
     console.log("Program event listeners set up successfully");
-    programEventListenersReady = true;
   } catch (error) {
     console.error("❌ Failed to register program event listeners:", error);
     await unregisterProgramEventListeners();
@@ -2642,8 +2639,8 @@ const attachRpcEndpointFailoverHandler = (): void => {
   rpcEndpointListenerCleanup?.();
   try {
     rpcEndpointListenerCleanup = wallet.onRpcEndpointChange(({ endpoint, previousEndpoint }) => {
-      const hasActiveListeners = hasActiveProgramEventListenerHandles();
-      if ((!programEventListenersReady && !hasActiveListeners) || !program) {
+      // A handle that could not be removed also counts: the restart tries to remove it again.
+      if (!hasActiveProgramEventListenerHandles() || !program) {
         return;
       }
 
@@ -2678,13 +2675,11 @@ export const __test_getProgramEventListenerState = () => ({
   gameCompletedListenerId,
   playerJoinedListenerId,
   playerRefundedListenerId,
-  programEventListenersReady,
 });
 export const __test_resetProgramEventState = async (): Promise<void> => {
   await unregisterProgramEventListeners();
   rpcEndpointListenerCleanup?.();
   rpcEndpointListenerCleanup = null;
-  programEventListenersReady = false;
   sleep = defaultSleep;
 };
 
@@ -2700,10 +2695,6 @@ type CompletionDetails = {
 };
 
 const toBase58String = (value: unknown): string => {
-  if (typeof value === "string") {
-    return value;
-  }
-
   const candidate = value as { toBase58?: () => string } | null | undefined;
   if (typeof candidate?.toBase58 === "function") {
     return candidate.toBase58();
@@ -2725,13 +2716,10 @@ const bnLikeToNumber = (value: unknown): number | undefined => {
     return undefined;
   }
 
-  const candidate = value as { toNumber?: () => number };
-  if (typeof candidate.toNumber === "function") {
-    try {
-      return candidate.toNumber();
-    } catch {
-      // Fall through to string parsing if the number is too large
-    }
+  try {
+    return (value as { toNumber: () => number }).toNumber();
+  } catch {
+    // Without toNumber(), or with a number too large for it, read the text instead.
   }
 
   const numericValue = Number(String(value));
@@ -2840,11 +2828,11 @@ let completionHistoryFetcher: (gameAddress: string) => Promise<CompletionDetails
   fetchCompletionDetailsFromHistory;
 
 // Only used by fetchCompletionDetailsFromHistory, which returns early without a program.
-const getDefaultCompletionEventParserFactory = () => () => ({
-  parseLogs: (logs: string[]) => parseProgramEventLogs(program.programId, logs),
+const defaultCompletionEventParserFactory = (): EventParserLike => ({
+  parseLogs: (logs) => parseProgramEventLogs(program.programId, logs),
 });
 
-let completionEventParserFactory: () => EventParserLike = getDefaultCompletionEventParserFactory();
+let completionEventParserFactory: () => EventParserLike = defaultCompletionEventParserFactory;
 
 export const __test_setCompletionHistoryFetcher = (fetcher: typeof completionHistoryFetcher) => {
   completionHistoryFetcher = fetcher;
@@ -2861,7 +2849,7 @@ export const __test_setCompletionEventParserFactory = (
 };
 
 export const __test_resetCompletionEventParserFactory = () => {
-  completionEventParserFactory = getDefaultCompletionEventParserFactory();
+  completionEventParserFactory = defaultCompletionEventParserFactory;
 };
 
 export const __test_parseCompletionEventFromLogs = (
@@ -2899,7 +2887,6 @@ const cleanupOrphanedGame = async (gameAddress: string): Promise<void> => {
       completionDetails.winnerAmount,
     );
 
-    // Stryker disable next-line ConditionalExpression,BooleanLiteral,BlockStatement: this only chooses whether to log
     if (!processed) {
       console.log(
         `⏳ Skipping orphaned cleanup replay for ${gameAddress}; completion already running`,
@@ -2960,7 +2947,7 @@ const fetchTokenPriceUSD = async ({ tokenMint }: { tokenMint: string }): Promise
 };
 
 const gameSetupModule = createGameSetupModule({
-  hasGameCreationRequest: (...args) => gameManager?.hasGameCreationRequest?.(...args) ?? false,
+  hasGameCreationRequest: (...args) => gameManager.hasGameCreationRequest(...args),
   wallet,
   getTokenManager: () => tokenManager,
   getDefaultTokenMetadata,
@@ -2996,7 +2983,6 @@ const gameCommandsModule = createGameCommandsModule({
     getTokenMetadata: (mint) => wallet.getTokenMetadata(mint),
     formatTokenBalance: (amount, decimals) => wallet.formatTokenBalance(amount, decimals),
     getBalance: (telegramId) => wallet.getBalance(telegramId),
-    formatSolBalance: (lamports) => wallet.formatSolBalance(lamports),
   },
   getTokenPolicyMinimumAmount: (tokenMint, decimalsHint) =>
     getTokenPolicyMinimumAmount(tokenMint, decimalsHint),
@@ -3004,9 +2990,9 @@ const gameCommandsModule = createGameCommandsModule({
     createGame: (...args) => gameManager.createGame(...args),
     createGameMessage: (...args) => gameManager.createGameMessage(...args),
     recoverPendingGameCreationByAddress: (...args) =>
-      gameManager?.recoverPendingGameCreationByAddress?.(...args) ?? Promise.resolve(false),
-    clearPendingGameCreation: (gameAddress) => gameManager?.clearPendingGameCreation?.(gameAddress),
-    hasGameCreationRequest: (...args) => gameManager?.hasGameCreationRequest?.(...args) ?? false,
+      gameManager.recoverPendingGameCreationByAddress(...args),
+    clearPendingGameCreation: (gameAddress) => gameManager.clearPendingGameCreation(gameAddress),
+    hasGameCreationRequest: (...args) => gameManager.hasGameCreationRequest(...args),
     ownsPendingCreationMessage: (gameAddress, chatId, messageId) =>
       gameManager.ownsPendingCreationMessage(gameAddress, chatId, messageId),
   },
@@ -3069,13 +3055,8 @@ const isUserGroupAdmin = async (ctx: Context, userId: number): Promise<boolean> 
   }
 };
 
-const replyToMessage = async (
-  ctx: Context,
-  text: string,
-  parseMode: "HTML" | "MarkdownV2" = "HTML",
-  signal?: AbortSignal,
-): Promise<void> => {
-  await ctx.reply(text, { parse_mode: parseMode }, signal);
+const replyToMessage = async (ctx: Context, text: string, signal?: AbortSignal): Promise<void> => {
+  await ctx.reply(text, { parse_mode: "HTML" }, signal);
 };
 
 export const __test_getBuyAlertBotUsername = (
@@ -3133,11 +3114,10 @@ const chatDefaultsModule = createChatDefaultsModule({
     return gameDb;
   },
   getTokenManager: () => tokenManager,
-  getGameManager: () => gameManager,
   wrapCallbackHandler,
   getOracleMaxPlayers,
   isUserGroupAdmin,
-  replyToMessage: (ctx, text, signal) => replyToMessage(ctx, text, "HTML", signal),
+  replyToMessage,
   replyErrorToMessage,
   buyAlerts: buyAlertService,
   network: (chatId) => evmRuntime?.network(chatId),
@@ -3232,7 +3212,6 @@ const validateAndProcessTransaction = async (
           signature: txString,
           networkOverride: process.env["RPC_URL"],
           linkText: "🔗 View transaction",
-          format: "html",
         });
 
         // The link and its URL are always given together.
@@ -3243,12 +3222,12 @@ const validateAndProcessTransaction = async (
         }
       }
 
-      const chatId = ctx.chat?.id;
-      if (chatId === undefined) throw new Error("Missing chat for confirmation delivery");
-      await ctx.api.editMessageText(chatId, processingMsg.message_id, successMessage, {
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: disablePreview },
-      });
+      await ctx.api.editMessageText(
+        processingMsg.chat.id,
+        processingMsg.message_id,
+        successMessage,
+        { parse_mode: "HTML", link_preview_options: { is_disabled: disablePreview } },
+      );
     },
   );
   if (!delivered) {
@@ -5231,7 +5210,6 @@ bot.callbackQuery(/^confirm_swap_/, async (ctx) => {
         networkOverride: process.env["RPC_URL"],
         label: "Jupiter: ",
         linkText: "🔗 View transaction",
-        format: "html",
       });
       if (jupiterLink) {
         linkLines.push(jupiterLink);

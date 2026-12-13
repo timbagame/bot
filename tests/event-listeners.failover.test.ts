@@ -60,7 +60,6 @@ describe("program event listener management", () => {
     expect(state.gameCompletedListenerId).toBe(2);
     expect(state.playerJoinedListenerId).toBe(3);
     expect(state.playerRefundedListenerId).toBe(4);
-    expect(state.programEventListenersReady).toBe(true);
 
     await __test_unregisterProgramEventListeners();
     expect(removeCalls).toEqual([1, 2, 3, 4]);
@@ -68,7 +67,6 @@ describe("program event listener management", () => {
     expect(after.gameCompletedListenerId).toBeNull();
     expect(after.playerJoinedListenerId).toBeNull();
     expect(after.playerRefundedListenerId).toBeNull();
-    expect(after.programEventListenersReady).toBe(false);
   });
 
   test("cleans up listeners when registration fails", async () => {
@@ -95,8 +93,12 @@ describe("program event listener management", () => {
 
     expect(addCalls).toEqual(["gameCreated", "gameCompleted", "playerJoined"]);
     expect(removeCalls).toEqual([1, 2]);
-    const state = __test_getProgramEventListenerState();
-    expect(state.programEventListenersReady).toBe(false);
+    expect(__test_getProgramEventListenerState()).toEqual({
+      gameCreatedListenerId: null,
+      gameCompletedListenerId: null,
+      playerJoinedListenerId: null,
+      playerRefundedListenerId: null,
+    });
   });
 
   test("retries removal and retains failed listener handles", async () => {
@@ -128,7 +130,6 @@ describe("program event listener management", () => {
     expect(state.gameCompletedListenerId).toBeNull();
     expect(state.playerJoinedListenerId).toBeNull();
     expect(state.playerRefundedListenerId).toBeNull();
-    expect(state.programEventListenersReady).toBe(false);
   });
 
   test("retries failover restart when cleanup previously failed", async () => {
@@ -182,7 +183,6 @@ describe("program event listener management", () => {
     expect(removeCalls).toEqual([1, 1, 1, 2, 3, 4]);
     expect(addCalls).toEqual([]);
     const afterFailedRestart = __test_getProgramEventListenerState();
-    expect(afterFailedRestart.programEventListenersReady).toBe(false);
     expect(afterFailedRestart.gameCreatedListenerId).toBe(1);
     expect(afterFailedRestart.gameCompletedListenerId).toBeNull();
     expect(afterFailedRestart.playerJoinedListenerId).toBeNull();
@@ -198,7 +198,6 @@ describe("program event listener management", () => {
     expect(afterRecovery.gameCompletedListenerId).toBe(6);
     expect(afterRecovery.playerJoinedListenerId).toBe(7);
     expect(afterRecovery.playerRefundedListenerId).toBe(8);
-    expect(afterRecovery.programEventListenersReady).toBe(true);
   });
 
   test("restarts listeners when RPC endpoint changes", async () => {
@@ -246,7 +245,6 @@ describe("program event listener management", () => {
     expect(state.gameCompletedListenerId).toBe(6);
     expect(state.playerJoinedListenerId).toBe(7);
     expect(state.playerRefundedListenerId).toBe(8);
-    expect(state.programEventListenersReady).toBe(true);
   });
 
   const captureRpcListener = () => {
@@ -282,7 +280,6 @@ describe("program event listener management", () => {
     expect(__test_getProgramEventListenerState()).toMatchObject({
       gameCreatedListenerId: 1,
       playerRefundedListenerId: 4,
-      programEventListenersReady: true,
     });
   });
 
@@ -308,8 +305,21 @@ describe("program event listener management", () => {
       expect(await __test_unregisterProgramEventListeners()).toBe(false);
 
       expect(delays).toEqual([200, 400]);
-      expect(warnSpy.mock.calls.at(-1)).toEqual([
-        "⚠️ One or more program event listeners could not be removed; aborting re-registration to prevent duplicate subscriptions.",
+      const failure = new Error("remove failed");
+      expect(warnSpy.mock.calls).toEqual([
+        ["⚠️ Failed to remove GameCreated event listener (id=1) on attempt 1/3:", failure],
+        ["⏳ Retrying GameCreated event listener removal in 200ms (id=1)"],
+        ["⚠️ Failed to remove GameCreated event listener (id=1) on attempt 2/3:", failure],
+        ["⏳ Retrying GameCreated event listener removal in 400ms (id=1)"],
+        ["⚠️ Failed to remove GameCreated event listener (id=1) on attempt 3/3:", failure],
+        [
+          "⚠️ One or more program event listeners could not be removed; aborting re-registration to prevent duplicate subscriptions.",
+        ],
+      ]);
+      expect(errorSpy.mock.calls).toEqual([
+        [
+          "❌ Exhausted retries removing GameCreated event listener (id=1); retaining listener handle to avoid duplicate subscriptions.",
+        ],
       ]);
       failing = false;
     } finally {
@@ -328,6 +338,68 @@ describe("program event listener management", () => {
       expect(warnSpy).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
+    }
+  });
+
+  test("each step of the setup and of the removal is logged with the event name", async () => {
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await __test_registerProgramEventListeners();
+      await __test_unregisterProgramEventListeners();
+
+      const names = ["GameCreated", "GameCompleted", "PlayerJoined", "PlayerRefunded"];
+      expect(logSpy.mock.calls).toEqual([
+        ...names.flatMap((name) => [
+          [`Setting up ${name} event listener...`],
+          [`${name} event listener set up successfully`],
+        ]),
+        ["Program event listeners set up successfully"],
+        ...names.map((name) => [`🔌 Removed ${name} event listener`]),
+      ]);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  test("a setup that fails is logged, and an endpoint change is logged with its restart", async () => {
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const callbacks = captureRpcListener();
+      await __test_registerProgramEventListeners();
+      __test_attachRpcEndpointFailoverHandler();
+      logSpy.mockClear();
+
+      callbacks[0]!(change);
+      await Bun.sleep(0);
+
+      expect(warnSpy.mock.calls).toEqual([
+        [
+          "RPC endpoint changed from https://rpc-primary to https://rpc-secondary; restarting program event listeners.",
+        ],
+      ]);
+      expect(logSpy.mock.calls.at(-1)).toEqual([
+        "🔁 Re-subscribed event listeners on https://rpc-secondary",
+      ]);
+
+      const closed = new Error("websocket closed");
+      __test_setProgram(
+        fake<TimbaProgram>({
+          addEventListener: async () => {
+            throw closed;
+          },
+          removeEventListener: async () => undefined,
+        }),
+      );
+      await expect(__test_registerProgramEventListeners()).rejects.toBe(closed);
+      expect(errorSpy.mock.calls).toEqual([
+        ["❌ Failed to register program event listeners:", closed],
+      ]);
+    } finally {
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
     }
   });
 
@@ -367,7 +439,12 @@ describe("program event listener management", () => {
           ),
         ),
       ).toBe(true);
-      expect(__test_getProgramEventListenerState().programEventListenersReady).toBe(false);
+      expect(__test_getProgramEventListenerState()).toEqual({
+        gameCreatedListenerId: null,
+        gameCompletedListenerId: null,
+        playerJoinedListenerId: null,
+        playerRefundedListenerId: null,
+      });
     } finally {
       errorSpy.mockRestore();
       warnSpy.mockRestore();
@@ -478,8 +555,11 @@ describe("GameCompleted program events", () => {
       "completion-sig",
       9_500,
     );
-    expect(logged("🔗 Completion signature: completion-sig")).toBe(true);
-    expect(logged("✅ Successfully processed GameCompleted event")).toBe(true);
+    expect(logSpy.mock.calls.slice(-3)).toEqual([
+      [`🎉 GameCompleted event received for game: ${event.gameKey} (slot 77)`],
+      ["🔗 Completion signature: completion-sig"],
+      [`✅ Successfully processed GameCompleted event for game ${event.gameKey}`],
+    ]);
   });
 
   test("a duplicate event while the first is processing is skipped", async () => {
@@ -496,6 +576,9 @@ describe("GameCompleted program events", () => {
     expect(processed).toHaveBeenCalledTimes(1);
     expect(logged("Skipping duplicate completion processing")).toBe(true);
     expect(logged("🔗 Completion signature")).toBe(false);
+    // Only the first event did the work, so only one success line is logged.
+    const lines: unknown[][] = logSpy.mock.calls;
+    expect(lines.filter((call) => String(call[0]).startsWith("✅ Successfully"))).toHaveLength(1);
   });
 
   test("processing failures are logged", async () => {

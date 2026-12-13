@@ -15,6 +15,7 @@ import {
   wallet,
 } from "./helpers/bot-harness";
 import { OracleClient } from "../src/utils/oracle";
+import { WSOL_MINT } from "../src/utils/constants";
 
 useBotHarness();
 
@@ -130,6 +131,104 @@ describe("/coinflip through the bot", () => {
 
     expect(lastText()).toBe("❌ Amount below current minimum of 1 BONK.");
     expect(manager.createGame).not.toHaveBeenCalled();
+  });
+
+  test("a repeated request for the same message creates nothing", async () => {
+    manager.hasGameCreationRequest = mock(() => true);
+
+    await sendText("/cf 5 BONK 2", { userId: USER, chatId: GROUP, messageId: 4401 });
+
+    expect(manager.hasGameCreationRequest.mock.calls).toEqual([[BigInt(USER), GROUP, 4401]]);
+    expect(manager.createGame).not.toHaveBeenCalled();
+    expect(texts()).toHaveLength(0);
+  });
+
+  test("a repeated request for the setup menu opens nothing", async () => {
+    manager.hasGameCreationRequest = mock(() => true);
+
+    await sendText("/cf", { userId: USER, chatId: GROUP, messageId: 4402 });
+
+    expect(manager.hasGameCreationRequest.mock.calls).toEqual([[BigInt(USER), GROUP, 4402]]);
+    expect(texts()).toHaveLength(0);
+  });
+
+  test("a created game gets its card, and the pending creation is cleared", async () => {
+    manager.createGame = mock(async () => ({ success: true, gameAddress: "NewGame" }));
+    manager.createGameMessage = mock(async () => 77);
+
+    await sendText("/cf 5 BONK 2", { userId: USER, chatId: GROUP });
+
+    const [, address, label, amount, creator, ticker, status] = manager.createGameMessage.mock
+      .calls[0] as unknown[];
+    expect([address, label, amount, creator, ticker, status]).toEqual([
+      "NewGame",
+      "Coinflip",
+      500_000,
+      "Tester",
+      "BONK",
+      "Active",
+    ]);
+    expect(manager.clearPendingGameCreation.mock.calls).toEqual([["NewGame"]]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test("a SOL game needs SOL or wrapped SOL for the whole stake", async () => {
+    botModule.__test_setTokenManager({
+      parseAmount: async () => ({
+        success: true,
+        data: {
+          amount: 500_000,
+          isSol: true,
+          requestedNativeSol: true,
+          formattedAmount: "0.0005 SOL",
+          tokenMint: WSOL_MINT,
+          tokenTicker: "SOL",
+          decimals: 9,
+          tokenWasSpecified: true,
+        },
+      }),
+    } as any);
+    stub(wallet, "getTokenBalance", async () => 200_000);
+    const getBalance = mock(async (_telegramId: bigint) => 299_999);
+    stub(wallet, "getBalance", getBalance);
+
+    await sendText("/cf 0.0005 SOL 2", { userId: USER, chatId: GROUP });
+
+    expect(getBalance.mock.calls).toEqual([[BigInt(USER)]]);
+    expect(lastText()).toBe(
+      "❌ Not enough SOL or wrapped SOL. Add more SOL or wrapped SOL and try again.",
+    );
+    expect(manager.createGame).not.toHaveBeenCalled();
+
+    getBalance.mockImplementation(async () => 300_000);
+    await sendText("/cf 0.0005 SOL 2", { userId: USER, chatId: GROUP });
+
+    expect(manager.createGame).toHaveBeenCalledTimes(1);
+  });
+
+  test("without a player count, the game takes the player count of the chat", async () => {
+    botModule.__test_getChatDatabase().upsertChatGameSettings(GROUP, { coinflip_max_players: 7 });
+
+    await sendText("/cf 5 BONK", { userId: USER, chatId: GROUP });
+
+    expect((manager.createGame.mock.calls[0] as unknown[])[2]).toBe(7);
+  });
+
+  test("a known token opens the setup menu for that token", async () => {
+    const resolveGameTokenContext = mock(async (..._args: unknown[]) => ({
+      success: true,
+      tokenMint: BONK,
+      tokenTicker: "BONK",
+      decimals: 5,
+    }));
+    botModule.__test_setTokenManager({ resolveGameTokenContext } as any);
+
+    await sendText("/cf bonk", { userId: USER, chatId: GROUP });
+
+    expect(resolveGameTokenContext.mock.calls).toEqual([[GROUP, "bonk", "game"]]);
+    expect(lastText()).toBe(
+      "🪙 <b>Create Coinflip</b>\n\nToken: <b>BONK</b>\n\nSelect stake per player:",
+    );
   });
 
   test("an unknown token for the setup menu is reported", async () => {

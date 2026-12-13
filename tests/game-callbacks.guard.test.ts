@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { Bot } from "grammy";
+import { fake } from "./helpers/fakes";
 
 let botModule: typeof import("../src/bot");
 const originalEnv = {
@@ -83,5 +84,14 @@ describe("Game callback guard", () => {
 
     expect(uninitializedBot.isInited()).toBe(false);
     expect(botModule.__test_getBuyAlertBotUsername(uninitializedBot)).toBeUndefined();
+  });
+
+  test("reads the buy-alert bot username of a started bot", () => {
+    const startedBot = fake<Pick<Bot, "isInited" | "botInfo">>({
+      isInited: () => true,
+      botInfo: { username: "timba_bot" },
+    });
+
+    expect(botModule.__test_getBuyAlertBotUsername(startedBot)).toBe("timba_bot");
   });
 });

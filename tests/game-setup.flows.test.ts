@@ -22,7 +22,7 @@ import {
 import { OracleClient } from "../src/utils/oracle";
 import { clearAllGameSetupSessions, getGameSetupSession } from "../src/utils/user-state";
 import * as prices from "../src/utils/prices";
-import { PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import {
   encodeGameConfirmPayload,
   encodeMinPlayersChangePayload,
@@ -441,6 +441,18 @@ describe("game creation outcomes", () => {
     return setupId;
   };
 
+  test("the confirm card starts with the privacy that the chat chose", async () => {
+    botModule
+      .__test_getChatDatabase()
+      .upsertChatGameSettings(CHAT, { coinflip_default_privacy: "private" });
+    try {
+      await reachConfirm();
+      expect(messageText(lastMessage())).toContain("Visibility: <b>Private</b>");
+    } finally {
+      botModule.__test_getChatDatabase().clearChatGameSettings(CHAT);
+    }
+  });
+
   test("balance errors restore the confirm card with a clear notice", async () => {
     createResult = { success: false, error: "Insufficient funds: your balance is too low" };
     const setupId = await reachConfirm();
@@ -472,6 +484,7 @@ describe("game creation outcomes", () => {
   test("a confirmed transaction without delivery is recovered in the background", async () => {
     const recovered: string[] = [];
     botModule.__test_setGameManager({
+      hasGameCreationRequest: () => false,
       createGame: async () => ({
         success: false,
         confirmedSignature: "sig",
@@ -581,6 +594,7 @@ describe("game creation edge cases", () => {
   test("a confirmed game is recovered even when recovery and cleanup fail", async () => {
     const recovered: string[] = [];
     botModule.__test_setGameManager({
+      hasGameCreationRequest: () => false,
       createGame: async () => ({
         success: false,
         confirmedSignature: "sig",
@@ -628,6 +642,7 @@ describe("game creation edge cases", () => {
   test("a failed card refresh after auto-join is only logged", async () => {
     createResult = { success: true, gameAddress: "G2", autoJoinResult: { success: true } };
     botModule.__test_setGameManager({
+      hasGameCreationRequest: () => false,
       createGame: async () => createResult,
       createGameMessage: async () => 4242,
       clearPendingGameCreation: () => {},
@@ -646,6 +661,7 @@ describe("game creation edge cases", () => {
   test("a delivery failure after creation hands the game to recovery", async () => {
     const recovered: string[] = [];
     botModule.__test_setGameManager({
+      hasGameCreationRequest: () => false,
       createGame: async () => ({ success: true, gameAddress: "G3" }),
       createGameMessage: async () => {
         throw new Error("chat not found");
@@ -857,6 +873,39 @@ describe("game card buttons", () => {
     saveCompletedGame("DoneGame2", "cancelled");
     await press("refresh_DoneGame2", group());
     expect(answers().at(-1)).toBe("Game cancelled - message updated!");
+  });
+
+  test("the refresh button redraws an active game from its chain account", async () => {
+    const address = (await Keypair.generate()).publicKey.toBase58();
+    botModule
+      .__test_getGameDatabase()
+      .saveGame(address, String(CREATOR), 1_000_000, "coinflip", "SOL", "SOL", 2, 2, CHAT);
+    const gameAccount = { ticketsCount: 1 };
+    const fetched: string[] = [];
+    botModule.__test_setProgram({
+      account: {
+        game: {
+          fetch: async (pda: PublicKey) => {
+            fetched.push(pda.toBase58());
+            return gameAccount;
+          },
+        },
+      },
+    } as any);
+    const updates: unknown[][] = [];
+    botModule.__test_setGameManager({
+      updateGameMessageFromData: async (_ctx: unknown, ...args: unknown[]) => {
+        updates.push(args);
+      },
+    } as any);
+
+    await press(`refresh_${address}`, group());
+
+    expect(fetched).toEqual([address]);
+    expect(updates).toEqual([
+      [address, "Active", undefined, undefined, undefined, { gameAccount }],
+    ]);
+    expect(answers().at(-1)).toBe("Game status refreshed!");
   });
 
   test("failures while refreshing a finished game are acknowledged", async () => {

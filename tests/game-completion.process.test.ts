@@ -33,6 +33,8 @@ type Row =
 let savedGameDb: GameDatabase;
 let savedGameManager: GameManager;
 let errorSpy: ReturnType<typeof spyOn>;
+let logSpy: ReturnType<typeof spyOn>;
+let warnSpy: ReturnType<typeof spyOn>;
 
 /** A game database whose row changes from `before` to `after` when the game completes. */
 const useGameDb = (options: {
@@ -79,8 +81,8 @@ const announcements = () =>
 
 beforeEach(() => {
   resetCalls();
-  spyOn(console, "log").mockImplementation(() => {});
-  spyOn(console, "warn").mockImplementation(() => {});
+  logSpy = spyOn(console, "log").mockImplementation(() => {});
+  warnSpy = spyOn(console, "warn").mockImplementation(() => {});
   errorSpy = spyOn(console, "error").mockImplementation(() => {});
   savedGameDb = botModule.__test_getGameDatabase();
   savedGameManager = botModule.__test_getGameManager();
@@ -105,6 +107,20 @@ describe("completing a game", () => {
     expect(await botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG")).toBe(true);
 
     expect(db.completeGame.mock.calls).toEqual([[GAME, WINNER, 123_000, 1_000]]);
+    expect(logSpy.mock.calls.at(-1)).toEqual([
+      `✅ Processed game completion: ${GAME} with prize: 1000`,
+    ]);
+  });
+
+  test("a game with no message anywhere is completed without a warning", async () => {
+    const db = useGameDb({ before: { status: "active" }, after: undefined, messages: [] });
+    const manager = useGameManager();
+
+    expect(await botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG")).toBe(true);
+
+    expect(db.completeGame).toHaveBeenCalledTimes(1);
+    expect(manager.updateGameMessageFromData).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   test("a game with no stored row is still announced, without a prize", async () => {
@@ -226,6 +242,9 @@ describe("a game that is already completed", () => {
     expect(db.completeGame).not.toHaveBeenCalled();
     expect(manager.updateGameMessageFromData).not.toHaveBeenCalled();
     expect(announcements()).toEqual([]);
+    expect(logSpy.mock.calls).toEqual([
+      [`Game ${GAME} already completed; skipping duplicate processing`],
+    ]);
   });
 
   test("a late signature updates the message with the stored winner", async () => {
@@ -243,6 +262,10 @@ describe("a game that is already completed", () => {
       [GAME, "Completed", WINNER, 1_000, "SIG_B"],
     ]);
     expect(announcements()).toEqual([]);
+    expect(logSpy.mock.calls.slice(0, 2)).toEqual([
+      [`Enriched completed game ${GAME} with its completion signature`],
+      [`Game ${GAME} already completed; skipping duplicate processing`],
+    ]);
   });
 });
 
@@ -317,6 +340,45 @@ describe("one completion job per game", () => {
     held.releaseAll();
     expect(await first).toBe(true);
     expect(botModule.__test_isCompletionJobActive(GAME)).toBe(false);
+  });
+
+  test("the test hooks give back the real completion and forget the jobs", async () => {
+    const db = useGameDb({ before: { status: "active" }, after: { status: "completed" } });
+    useGameManager();
+    const held = holdCompletions();
+    const stuck = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
+    expect(botModule.__test_isCompletionJobActive(GAME)).toBe(true);
+
+    botModule.__test_resetCompletionJobs();
+    botModule.__test_resetProcessGameCompletionHandler();
+
+    expect(botModule.__test_isCompletionJobActive(GAME)).toBe(false);
+    const next = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
+    try {
+      await Bun.sleep(0);
+      // The held fake got only the first job. A second call means that the reset did nothing.
+      expect(held.handler).toHaveBeenCalledTimes(1);
+      expect(await next).toBe(true);
+      expect(db.completeGame).toHaveBeenCalledTimes(1);
+    } finally {
+      held.releaseAll();
+    }
+    await stuck;
+  });
+
+  test("a job is active for two minutes, and not after that", async () => {
+    useGameDb({ before: { status: "active" } });
+    const held = holdCompletions();
+    const now = spyOn(Date, "now").mockReturnValue(1_000_000);
+    const stuck = botModule.__test_runProcessGameCompletion(GAME, WINNER, 1_000, "SIG", "1", 1);
+
+    now.mockReturnValue(1_000_000 + STALE_MS);
+    expect(botModule.__test_isCompletionJobActive(GAME)).toBe(true);
+    now.mockReturnValue(1_000_000 + STALE_MS + 1);
+    expect(botModule.__test_isCompletionJobActive(GAME)).toBe(false);
+
+    held.releaseAll();
+    await stuck;
   });
 
   test("a job stuck for over two minutes no longer blocks a new one", async () => {

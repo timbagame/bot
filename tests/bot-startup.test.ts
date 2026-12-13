@@ -124,7 +124,9 @@ describe("startBot", () => {
     ]);
     expect(env.served[0]!.port).toBe(4555);
     expect(env.served[0]!.fetch).toBe(botModule.handleInternalApiRequest);
-    expect(botModule.__test_getProgramEventListenerState().programEventListenersReady).toBe(true);
+    expect(
+      Object.values(botModule.__test_getProgramEventListenerState()).every((id) => id !== null),
+    ).toBe(true);
     expect([...env.signals.keys()]).toEqual(["SIGINT", "SIGTERM"]);
 
     env.resolveTask();

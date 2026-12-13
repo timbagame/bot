@@ -509,6 +509,7 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
     };
 
     const edits: string[] = [];
+    const editTargets: number[][] = [];
     const ctx: any = {
       chat: { id: 88, type: "group" },
       from: { id: 444, is_bot: false, first_name: "<Sender & Friend>" },
@@ -519,11 +520,12 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
           from: { id: 555, is_bot: false, first_name: "Recipient" },
         },
       },
-      reply: async () => ({ message_id: 901 }),
+      reply: async () => ({ message_id: 901, chat: { id: 88 } }),
       api: {
-        editMessageText: async (_chatId: number, _messageId: number, text: string) => {
+        editMessageText: async (chatId: number, messageId: number, text: string) => {
           events.push("edit");
           edits.push(text);
+          editTargets.push([chatId, messageId]);
         },
       },
     };
@@ -531,6 +533,7 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
     await botModule.__test_handleTipCommand(ctx);
 
     expect(events).toEqual(["transfer", "edit", "dm"]);
+    expect(editTargets).toEqual([[88, 901]]);
     expect(edits[0]).toContain("sent");
     expect(directMessages).toEqual([
       expect.objectContaining({
