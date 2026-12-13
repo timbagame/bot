@@ -32,17 +32,8 @@ const formatSolAmount = (lamports: number, walletManager?: WalletManager): strin
   return walletManager.formatSolBalance(0);
 };
 
-const sanitizeSentence = (text?: string): string | null => {
-  if (!text) {
-    return null;
-  }
-  const trimmed = text.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-
-  return trimmed.replace(/[.?!]+$/u, "");
-};
+/** The text without outer spaces and without its last punctuation. It is empty when there is no text. */
+const sanitizeSentence = (text = ""): string => text.trim().replace(/[.?!]+$/u, "");
 
 export interface FriendlyShortfallOptions {
   missingLamports: number;
@@ -102,11 +93,11 @@ export const ZERO_PERCENTAGE_TEXT =
 
 interface ErrorContext {
   lowerMessage: string;
-  recommendedMinimum?: string;
-  minimumSolForFees?: string;
+  recommendedMinimum: string;
+  minimumSolForFees: string;
 }
 
-type ErrorHandler = (ctx: ErrorContext) => string | null;
+type ErrorHandler = (ctx: ErrorContext) => string;
 
 const NOT_ENOUGH_TOKENS_TEXT =
   `💰 Not enough tokens\n` + `Check your balance with /balance and top up before trying again.`;
@@ -127,13 +118,9 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
   {
     matcher: (ctx) =>
       RENT_INSUFFICIENT_FUNDS_PATTERNS.some((pattern) => ctx.lowerMessage.includes(pattern)),
-    handler: (ctx) => {
-      const minimum = ctx.recommendedMinimum ?? "the required amount";
-      return (
-        `💰 Not enough SOL\n` +
-        `Opening a token account needs a small deposit. Keep at least ${minimum} SOL in your wallet and try again.`
-      );
-    },
+    handler: (ctx) =>
+      `💰 Not enough SOL\n` +
+      `Opening a token account needs a small deposit. Keep at least ${ctx.recommendedMinimum} SOL in your wallet and try again.`,
   },
   {
     matcher: (ctx) => ctx.lowerMessage.includes("insufficient token balance"),
@@ -144,13 +131,9 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
       ctx.lowerMessage.includes("insufficient") ||
       ctx.lowerMessage.startsWith("not enough sol to cover the transaction fee.") ||
       ctx.lowerMessage === "no sol available to withdraw.",
-    handler: (ctx) => {
-      const minimum = ctx.minimumSolForFees ?? "enough";
-      return (
-        `💰 Not enough SOL for fees\n` +
-        `Keep at least ${minimum} SOL in your wallet, or top up with /deposit.`
-      );
-    },
+    handler: (ctx) =>
+      `💰 Not enough SOL for fees\n` +
+      `Keep at least ${ctx.minimumSolForFees} SOL in your wallet, or top up with /deposit.`,
   },
   {
     matcher: (ctx) => ctx.lowerMessage.includes("percentage results in zero amount"),
@@ -160,13 +143,9 @@ const errorHandlers: Array<{ matcher: (ctx: ErrorContext) => boolean; handler: E
     matcher: (ctx) =>
       ctx.lowerMessage.includes("account does not exist") ||
       ctx.lowerMessage.includes("could not find account"),
-    handler: (ctx) => {
-      const minimum = ctx.minimumSolForFees ?? "enough";
-      return (
-        `🏗️ Account setup needed\n` +
-        `Keep at least ${minimum} SOL in your wallet to cover the setup fee.`
-      );
-    },
+    handler: (ctx) =>
+      `🏗️ Account setup needed\n` +
+      `Keep at least ${ctx.minimumSolForFees} SOL in your wallet to cover the setup fee.`,
   },
   {
     matcher: (ctx) => ctx.lowerMessage.includes("instruction does not support non-native tokens"),
@@ -285,10 +264,11 @@ export const parseTransactionError = async (
     return handleTransactionExpiredError(errorMessage);
   }
 
+  const rpc = connection ?? walletManager?.getConnection?.();
+
   // Check for specific lamports info (insufficient funds with details)
   const lamportsInfo =
-    extractLamportsInfo(errorMessage) ||
-    (await extractLamportsInfoFromError(error, connection ?? walletManager?.getConnection?.()));
+    extractLamportsInfo(errorMessage) || (await extractLamportsInfoFromError(error, rpc));
   if (lamportsInfo) {
     return formatInsufficientFundsError(lamportsInfo.current, lamportsInfo.needed, walletManager);
   }
@@ -296,9 +276,8 @@ export const parseTransactionError = async (
   // Resolve fee budget for common error messages
   let feeBudget: FeeBudgetManager | null = null;
   try {
-    const connection = walletManager?.getConnection?.();
-    if (connection) {
-      feeBudget = FeeBudgetManager.getInstance(connection);
+    if (rpc) {
+      feeBudget = FeeBudgetManager.getInstance(rpc);
     }
   } catch (budgetError) {
     console.warn("Failed to resolve fee budget manager for error formatting:", budgetError);
@@ -323,8 +302,7 @@ export const parseTransactionError = async (
 
   for (const { matcher, handler } of errorHandlers) {
     if (matcher(errorContext)) {
-      const result = handler(errorContext);
-      if (result) return result;
+      return handler(errorContext);
     }
   }
 
@@ -335,17 +313,7 @@ export const parseTransactionError = async (
   );
 };
 
-export const formatUserFriendlyError = async (
-  error: unknown,
-  walletManager?: WalletManager,
-  connection?: Connection,
-): Promise<string> => {
-  return parseTransactionError(
-    error,
-    walletManager,
-    connection ?? walletManager?.getConnection?.(),
-  );
-};
+export const formatUserFriendlyError = parseTransactionError;
 
 export interface TruncateOptions {
   maxLength?: number;
@@ -376,7 +344,8 @@ export const truncateMessage = (message: string, options: TruncateOptions = {}):
     if (hasImportantPrefix) {
       // Find the first sentence or important part
       const sentenceEnd = message.indexOf(". ");
-      if (sentenceEnd > 0 && sentenceEnd < maxLength - 3) {
+      // The message starts with a prefix, so a sentence end is never at its start.
+      if (sentenceEnd !== -1 && sentenceEnd < maxLength - 3) {
         return message.substring(0, sentenceEnd + 1);
       }
     }

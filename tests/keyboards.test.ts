@@ -605,7 +605,6 @@ describe("keyboards: callback overflow protection", () => {
       expect(warnSpy).toHaveBeenCalledWith(
         "Refusing to render confirm keyboard due to callback overflow",
         `amount_coinflip_30_${overflowCreator}`,
-        null,
       );
     } finally {
       warnSpy.mockRestore();

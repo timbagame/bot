@@ -62,53 +62,53 @@ export type MentionedUser =
   | { kind: "self" }
   | { kind: "bot" };
 
+/**
+ * An entity as it arrives. A field can be missing or have a wrong type, and
+ * Number() makes each such offset or length NaN, which covers no text.
+ */
 type LooseEntity = { type?: unknown; offset?: unknown; length?: unknown; user?: User };
 
-/** Which command words an entity covers: the first one and how many. */
-const entityWords = (
-  entity: LooseEntity,
-  text: string,
-): { index: number | null; length: number | null } => {
-  if (typeof entity.offset !== "number" || entity.offset < 0) {
-    return { index: null, length: null };
-  }
+type Span = { start: number; end: number };
 
-  const trimmedBefore = text.slice(0, entity.offset).trim();
-  const index = trimmedBefore.length === 0 ? 0 : trimmedBefore.split(/\s+/).length;
+const wordSpans = (text: string): Span[] =>
+  [...text.matchAll(/\S+/g)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
 
-  if (typeof entity.length !== "number" || entity.length <= 0) {
-    return { index, length: null };
-  }
-
-  const words = text
-    .slice(entity.offset, entity.offset + entity.length)
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
-
-  return { index, length: words.length > 0 ? words.length : null };
+/**
+ * The command words an entity covers. The command word itself is never removed.
+ * An offset that is negative or not a number puts the entity before the text.
+ */
+const entityPositions = (entity: LooseEntity, text: string): number[] => {
+  const offset = Number(entity.offset);
+  const start = wordSpans(text.slice(0, Math.max(offset, 0))).length;
+  // An entity over no word still covers the word where it starts.
+  const covered = wordSpans(text.slice(offset, offset + Number(entity.length))).length || 1;
+  return Array.from({ length: start === 0 ? 0 : covered }, (_value, index) => start + index);
 };
 
-const entityText = (entity: LooseEntity, text: string): string | null =>
-  typeof entity.offset === "number" && typeof entity.length === "number"
-    ? text.slice(entity.offset, entity.offset + entity.length)
-    : null;
+/** The text an entity covers. It is empty when the entity has no usable place. */
+const entityText = (entity: LooseEntity, text: string): string => {
+  const offset = Number(entity.offset);
+  return text.slice(offset, offset + Number(entity.length));
+};
 
 /** Someone a command names, without the command's words. */
 type NamedPerson = NamedIdentity & { label: string | null };
 
-/** Who a mention entity names, or null for any other entity. */
+/** Who a mention entity names, or null for any other entity. Only a picked user comes with a user. */
 const entityPerson = (entity: LooseEntity, text: string): NamedPerson | null => {
   const slice = entityText(entity, text);
-  if (entity.type === "text_mention" && entity.user) {
+  if (entity.user) {
     return {
       user: entity.user,
       username: entity.user.username
         ? `@${entity.user.username}`
-        : slice?.startsWith("@")
+        : slice.startsWith("@")
           ? slice
           : null,
-      label: slice && slice.trim().length > 0 ? slice : (entity.user.first_name ?? null),
+      label: slice.trim() ? slice : (entity.user.first_name ?? null),
     };
   }
   return entity.type === "mention" && slice ? { user: null, username: slice, label: slice } : null;
@@ -117,31 +117,22 @@ const entityPerson = (entity: LooseEntity, text: string): NamedPerson | null => 
 const isTypedName = (word: string, position: number): boolean =>
   position > 0 && word.startsWith("@") && word.length > 1;
 
-/** The command words a name covers. The command word itself is never removed. */
-const coveredPositions = ({
-  index,
-  length,
-}: {
-  index: number | null;
-  length: number | null;
-}): number[] => {
-  const start = index ?? 0;
-  const count = start >= 1 ? (length ?? 1) : 0;
-  return Array.from({ length: count }, (_value, offset) => start + offset);
-};
-
 const commandWords = (message: Pick<Message, "text" | "entities"> | undefined) => {
   const text = message?.text ?? "";
-  const words = text.trim().length > 0 ? text.trim().split(/\s+/) : [];
-  const entities: LooseEntity[] = Array.isArray(message?.entities) ? message.entities : [];
-  return { text, words, entities };
+  const spans = wordSpans(text);
+  const words = spans.map((span) => text.slice(span.start, span.end));
+  // Stryker disable next-line ArrayDeclaration: an entity that is not an object names no one.
+  const listed: (LooseEntity | null)[] = Array.isArray(message?.entities) ? message.entities : [];
+  // A list of entities that is not well formed can hold an empty entry.
+  const entities = listed.filter((entity) => entity != null);
+  return { text, words, spans, entities };
 };
 
 const remainingWords = (words: string[], removed: ReadonlySet<number>) => {
-  const positions = words
-    .map((_word, position) => position)
-    .filter((position) => !removed.has(position));
-  return { args: positions.map((position) => words[position]!), positions };
+  const kept = words
+    .map((word, position) => ({ word, position }))
+    .filter(({ position }) => !removed.has(position));
+  return { args: kept.map(({ word }) => word), positions: kept.map(({ position }) => position) };
 };
 
 /**
@@ -154,53 +145,41 @@ export const findNamedUser = (
 ): NamedUser | null => {
   const { text, words, entities } = commandWords(message);
 
-  let person: NamedPerson | null = null;
-  let covered: { index: number | null; length: number | null } = { index: null, length: null };
-
   for (const entity of entities) {
-    if (!entity || typeof entity.type !== "string") {
-      continue;
-    }
-    person = entityPerson(entity, text);
+    const person = entityPerson(entity, text);
     if (person) {
-      covered = entityWords(entity, text);
-      break;
+      return { ...person, ...remainingWords(words, new Set(entityPositions(entity, text))) };
     }
   }
 
-  if (!person) {
-    const index = words.findIndex(isTypedName);
-    if (index !== -1) {
-      person = { user: null, username: words[index]!, label: null };
-      covered = { index, length: 1 };
-    }
-  }
-
-  if (!person) {
+  const index = words.findIndex(isTypedName);
+  const username = words[index];
+  if (username === undefined) {
     return null;
   }
-
-  return { ...person, ...remainingWords(words, new Set(coveredPositions(covered))) };
+  return { user: null, username, label: null, ...remainingWords(words, new Set([index])) };
 };
 
 /** Everyone a command names, in the order they appear, and the words left. */
 export type NamedUsers = Pick<NamedUser, "args" | "positions"> & { users: NamedPerson[] };
-
-type Span = { start: number; end: number };
 
 /**
  * The characters an entity covers, or null when it cannot be placed. Without a
  * usable length it covers the word it starts in.
  */
 const entityRange = (entity: LooseEntity, words: readonly Span[]): Span | null => {
-  if (typeof entity.offset !== "number" || entity.offset < 0) {
+  const start = Number(entity.offset);
+  // An offset that is negative or not a number has no place in the text.
+  if (!(start >= 0)) {
     return null;
   }
-  const start = entity.offset;
-  if (typeof entity.length === "number" && entity.length > 0) {
-    return { start, end: start + entity.length };
+  const length = Number(entity.length);
+  if (length > 0) {
+    return { start, end: start + length };
   }
-  const word = words.find((span) => span.start <= start && start < span.end);
+  // The last word that starts at or before the entity. An entity that starts after the end
+  // of that word gets an empty range, which covers no word.
+  const word = words.findLast((span) => span.start <= start);
   return word ? { start, end: word.end } : null;
 };
 
@@ -215,11 +194,7 @@ const entityRange = (entity: LooseEntity, words: readonly Span[]): Span | null =
 export const findNamedUsers = (
   message: Pick<Message, "text" | "entities"> | undefined,
 ): NamedUsers | null => {
-  const { text, words, entities } = commandWords(message);
-  const spans = [...text.matchAll(/\S+/g)].map((match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
-  }));
+  const { text, words, spans, entities } = commandWords(message);
   const found: { person: NamedPerson; position: number }[] = [];
   // The UTF-16 units that Telegram's entities cover. A range with a fractional or
   // infinite start covers no whole unit, so it is not kept.
@@ -228,7 +203,7 @@ export const findNamedUsers = (
     markedRanges.values().some((range) => index >= range.start && index < range.end);
 
   for (const entity of entities) {
-    const person = entity && typeof entity.type === "string" ? entityPerson(entity, text) : null;
+    const person = entityPerson(entity, text);
     if (!person) {
       continue;
     }
@@ -245,10 +220,9 @@ export const findNamedUsers = (
 
   const removed = new Set<number>();
   spans.forEach((span, position) => {
-    const word = words[position]!;
+    const word = text.slice(span.start, span.end);
     // split("") gives UTF-16 units, the same units as Telegram's offsets.
-    const unmarked = text
-      .slice(span.start, span.end)
+    const unmarked = word
       .split("")
       .map((unit, offset) => (isMarked(span.start + offset) ? " " : unit))
       .join("");
@@ -256,8 +230,9 @@ export const findNamedUsers = (
     if (position === 0 || (!mentioned && !isTypedName(word, position))) {
       return;
     }
+    // Empty pieces between two separators are dropped below.
     const rest = unmarked
-      .split(/[^\p{L}\p{N}_@]+/u)
+      .split(/[^\p{L}\p{N}_@]/u)
       .filter((piece) => piece !== "" && piece !== "@");
     const typed = rest.every((piece) => piece.startsWith("@")) ? rest : [word];
     for (const username of typed) {
@@ -302,9 +277,10 @@ export const resolveNamedUser = async (
     resolvedId = found;
   }
 
+  // Stored data can hold an id that is not text. The pattern allows no sign, so only zero is not positive.
   if (typeof resolvedId !== "string" || !/^\d+$/.test(resolvedId)) return { kind: "unusable_id" };
   const telegramId = BigInt(resolvedId);
-  if (telegramId <= 0n) return { kind: "unusable_id" };
+  if (telegramId === 0n) return { kind: "unusable_id" };
 
   if (telegramId === senderId) {
     return { kind: "self" };
@@ -313,11 +289,11 @@ export const resolveNamedUser = async (
   let isBot = named.user?.is_bot === true;
   let member: User | null = null;
   const chatId = ctx.chat?.id;
-  if (!isBot && chatId && typeof ctx.api?.getChatMember === "function") {
+  if (!isBot && chatId) {
     const candidate = Number(resolvedId);
     if (Number.isSafeInteger(candidate)) {
       try {
-        member = (await ctx.api.getChatMember(chatId, candidate))?.user ?? null;
+        member = (await ctx.api.getChatMember(chatId, candidate)).user ?? null;
       } catch {
         // A picked user carries a Telegram ID; a typed username must be verified below.
       }
@@ -331,7 +307,7 @@ export const resolveNamedUser = async (
   }
 
   if (!named.user) {
-    const username = named.username!;
+    const username = named.username;
     if (!member || String(member.id) !== resolvedId) {
       return { kind: "verification_failed", username };
     }
@@ -357,6 +333,7 @@ export const replaceCommandWord = <T extends Pick<Message, "text" | "entities">>
   index: number,
   value: string,
 ): T => {
+  // Stryker disable next-line StringLiteral: a message without text has no word to replace, so the next line throws for any text given here.
   const text = message.text ?? "";
   const word = [...text.matchAll(/\S+/g)][index]!;
   const end = word.index + word[0].length;

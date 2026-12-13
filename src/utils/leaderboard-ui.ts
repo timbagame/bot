@@ -133,8 +133,8 @@ const formatDisplayName = (value: string): string => {
 };
 
 const formatLeaderboardRow = (player: LeaderboardPlayerDisplay, position: number): string => {
-  const rank = `${position + 1}.`.padStart(3, " ");
-  const medal = MEDALS[position] ?? "";
+  const rank = `${position + 1}.`;
+  const medal = MEDALS[position];
   const displayName = formatDisplayName(player.displayName);
   const netUsdFormatted = formatNetUsd(player.netWonUsd);
 
@@ -148,7 +148,7 @@ const formatLeaderboardRow = (player: LeaderboardPlayerDisplay, position: number
   const detailLine = detailSegments.join(" • ");
 
   const medalPart = medal ? `${medal} ` : "";
-  const headerLine = `${rank} ${medalPart}${displayName}`.trim();
+  const headerLine = `${rank} ${medalPart}${displayName}`;
 
   return `${headerLine}\n${detailLine}`;
 };
@@ -194,11 +194,8 @@ const buildLeaderboardHighlights = (
 };
 
 const formatWinRate = (value: number): string => {
-  if (!Number.isFinite(value) || value <= 0) {
-    return "0";
-  }
-
-  const rounded = Number(value.toFixed(1));
+  // A rate that is negative or not a finite number shows as zero.
+  const rounded = Number.isFinite(value) ? Number(Math.max(value, 0).toFixed(1)) : 0;
   return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
 };
 
@@ -225,5 +222,5 @@ export const formatNetUsd = (value: number): string => {
         ? `$${absValue.toFixed(2)}`
         : `$${absValue.toFixed(4)}`;
 
-  return value > 0 ? `+${formatted}` : `-${formatted}`;
+  return `${Math.sign(value) === 1 ? "+" : "-"}${formatted}`;
 };

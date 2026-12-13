@@ -7,18 +7,9 @@ import {
   getRetryAfterSeconds,
   hasRetryAfterHint,
   isMessageNotModified,
+  isRateLimited,
 } from "./telegram-errors";
 import { MAX_TIMER_DELAY_MS } from "./retry-delay";
-
-const isTooManyRequestsError = (error: any): boolean => {
-  if (!error || typeof error !== "object") return false;
-  if ((error as any).error_code === 429) {
-    return true;
-  }
-
-  const description = getErrorDescription(error);
-  return description.toLowerCase().includes("too many requests");
-};
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
@@ -94,7 +85,7 @@ export const awaitTelegramRetry = async <T>(
     try {
       return await operation();
     } catch (error) {
-      if (!isTooManyRequestsError(error) || attempt >= maxAttempts) {
+      if (!isRateLimited(error) || attempt >= maxAttempts) {
         throw error;
       }
 
@@ -109,11 +100,9 @@ export const awaitTelegramRetry = async <T>(
   }
 };
 
-export const isRecoverableMediaError = (error: any): boolean => {
-  if (!error) return false;
-  const description = getErrorDescription(error);
-  if (!description) return false;
-  const normalized = description.toLowerCase();
+export const isRecoverableMediaError = (error: unknown): boolean => {
+  // An error without a description gives an empty text, which matches nothing below.
+  const normalized = getErrorDescription(error).toLowerCase();
 
   if (normalized.includes("message is not modified")) {
     return false;
@@ -211,16 +200,6 @@ export type SendMediaWithFallbackResult<Primary, Fallback = Primary> = {
   skippedEdit: boolean;
 };
 
-const buildSendMediaResult = <Primary, Fallback>(
-  result: Primary | Fallback | null,
-  options: { usedVideo: boolean; usedFallback: boolean; skippedEdit: boolean },
-): SendMediaWithFallbackResult<Primary, Fallback> => ({
-  result,
-  usedVideo: options.usedVideo,
-  usedFallback: options.usedFallback,
-  skippedEdit: options.skippedEdit,
-});
-
 export async function sendMediaWithFallback<Primary, Fallback = Primary>({
   videoFileId,
   logLabel = "media",
@@ -232,11 +211,7 @@ export async function sendMediaWithFallback<Primary, Fallback = Primary>({
 > {
   if (!videoFileId) {
     const result = await sendText();
-    return buildSendMediaResult<Primary, Fallback>(result as Primary | Fallback, {
-      usedVideo: false,
-      usedFallback: true,
-      skippedEdit: false,
-    });
+    return { result, usedVideo: false, usedFallback: true, skippedEdit: false };
   }
 
   if (editMessage) {
@@ -247,25 +222,13 @@ export async function sendMediaWithFallback<Primary, Fallback = Primary>({
         logLabel: `${logLabel} edit`,
       });
 
-      if (editResult.skipped) {
-        return buildSendMediaResult<Primary, Fallback>(
-          editResult.result as Primary | Fallback | null,
-          {
-            usedVideo: false,
-            usedFallback: editResult.usedFallback,
-            skippedEdit: true,
-          },
-        );
-      }
-
-      return buildSendMediaResult<Primary, Fallback>(
-        editResult.result as Primary | Fallback | null,
-        {
-          usedVideo: !editResult.usedFallback,
-          usedFallback: editResult.usedFallback,
-          skippedEdit: false,
-        },
-      );
+      // A skipped edit used no fallback, and it also showed no new video.
+      return {
+        result: editResult.result,
+        usedVideo: !editResult.skipped && !editResult.usedFallback,
+        usedFallback: editResult.usedFallback,
+        skippedEdit: editResult.skipped,
+      };
     } catch (error) {
       console.warn(`${logLabel} edit failed, attempting send`, error);
     }
@@ -273,11 +236,7 @@ export async function sendMediaWithFallback<Primary, Fallback = Primary>({
 
   if (!sendVideo) {
     const result = await sendText();
-    return buildSendMediaResult<Primary, Fallback>(result as Primary | Fallback, {
-      usedVideo: false,
-      usedFallback: true,
-      skippedEdit: false,
-    });
+    return { result, usedVideo: false, usedFallback: true, skippedEdit: false };
   }
 
   const { result, usedFallback } = await trySendVideoWithFallback<Primary, Fallback>(
@@ -286,9 +245,5 @@ export async function sendMediaWithFallback<Primary, Fallback = Primary>({
     { logLabel: `${logLabel} send` },
   );
 
-  return buildSendMediaResult<Primary, Fallback>(result as Primary | Fallback | null, {
-    usedVideo: !usedFallback,
-    usedFallback,
-    skippedEdit: false,
-  });
+  return { result, usedVideo: !usedFallback, usedFallback, skippedEdit: false };
 }

@@ -2,15 +2,11 @@ import { InlineKeyboard } from "grammy";
 import {
   DEFAULT_GAME_TIMEOUT,
   DEFAULT_TOKEN_TICKER,
-  MAX_GAME_TIMEOUT,
   MIN_COINFLIP_PLAYERS,
-  MIN_GAME_TIMEOUT,
   MIN_GIVEAWAY_PLAYERS,
 } from "./constants";
 import { clampMinPlayers, clampTimeoutSeconds } from "./game-settings";
 import {
-  CALLBACK_DATA_LIMIT,
-  decodeGameConfirmPayload,
   encodeCustomPlayersPayload,
   encodeAmountSelectionPayload,
   encodeGameConfirmPayload,
@@ -162,18 +158,29 @@ const roundStakeAmount = (value: number): number => {
 const withCreatorSuffix = (base: string, creatorId?: string): string =>
   creatorId ? `${base}_${creatorId}` : base;
 
+/**
+ * The compact callback of a setup step. An encoder gives null without a creator, or for a
+ * value that it cannot pack. The plain callback then takes its place.
+ */
+const creatorCallback = (
+  base: string,
+  creatorId: string | undefined,
+  encode: (creatorId: string) => string | null,
+): string => encode(creatorId ?? "") ?? withCreatorSuffix(base, creatorId);
+
+/** Number.isFinite is false for every value that is not a number. */
+const isPositiveFinite = (value: number | undefined): value is number =>
+  Number.isFinite(value) && Number(value) > 0;
+
 const createOverflowKeyboard = (message = "⚠️ Unable to render options") => {
   return new InlineKeyboard().text(message, "noop").row();
 };
 
 const createCallbackGuard = () => {
   let overflowDetected = false;
-  const guard = (callback: string | null | undefined): string => {
-    if (callback === "noop") return callback;
-    if (!callback || !isCallbackSafeLength(callback)) {
-      overflowDetected = true;
-      return "noop";
-    }
+  // The caller shows the overflow keyboard in place of a keyboard with a callback that is too long.
+  const guard = (callback: string): string => {
+    if (!isCallbackSafeLength(callback)) overflowDetected = true;
     return callback;
   };
   return { guard, hasOverflow: () => overflowDetected };
@@ -229,10 +236,7 @@ export const getSuggestedStakeAmounts = (
 ): StakeSuggestion[] => {
   const min = Math.max(contractMinimum, 0);
 
-  const hasValidPrice =
-    typeof tokenPriceUSD === "number" && Number.isFinite(tokenPriceUSD) && tokenPriceUSD > 0;
-
-  const suggestions = hasValidPrice
+  const suggestions = isPositiveFinite(tokenPriceUSD)
     ? USD_STAKE_TARGETS.map((usdTarget) => ({
         amount: roundStakeAmount(usdTarget / tokenPriceUSD),
         usdTarget,
@@ -284,76 +288,35 @@ export const createAmountSelectionKeyboard = (
 ): InlineKeyboard => {
   const typedGameType = gameType as GameType;
   const { guard, hasOverflow } = createCallbackGuard();
+  const decimals = options?.decimals;
+  const price = options?.tokenPriceUSD;
+  const tokenPriceUSD = isPositiveFinite(price) ? price : undefined;
 
-  const balance =
-    typeof userBalance === "number" && Number.isFinite(userBalance)
-      ? Math.max(userBalance, 0)
-      : undefined;
-  const decimals =
-    typeof options?.decimals === "number" && Number.isFinite(options.decimals)
-      ? options.decimals
-      : undefined;
-  const tokenPriceUSD =
-    typeof options?.tokenPriceUSD === "number" &&
-    Number.isFinite(options.tokenPriceUSD) &&
-    options.tokenPriceUSD > 0
-      ? options.tokenPriceUSD
-      : undefined;
+  // The contract minimum comes first. A priced suggestion always has its USD target.
+  const stakes = [
+    {
+      amount: contractMinimum,
+      usd: tokenPriceUSD === undefined ? undefined : contractMinimum * tokenPriceUSD,
+    },
+    ...getSuggestedStakeAmounts(contractMinimum, userBalance, tokenPriceUSD)
+      .filter(({ amount }) => Math.abs(amount - contractMinimum) >= 1e-6)
+      .map(({ amount, usdTarget }) => ({ amount, usd: usdTarget })),
+  ];
 
-  const amounts = getSuggestedStakeAmounts(contractMinimum, balance, tokenPriceUSD);
-
-  const minUsdText =
-    tokenPriceUSD !== undefined
-      ? ` ($${formatUsdValue(contractMinimum * tokenPriceUSD, {
-          minimumFractionDigits: 0,
-          maximumFractionDigits: 2,
-        })})`
-      : "";
-
-  const amountButtons: { text: string; callback: string }[] = [];
-
-  const minDisplay = formatCompactTokenDisplay(formatTokenDisplay(contractMinimum, { decimals }));
-
-  amountButtons.push({
-    text: `${minDisplay}${minUsdText}`,
+  const amountButtons = stakes.map(({ amount, usd }) => ({
+    text: `${formatCompactTokenDisplay(formatTokenDisplay(amount, { decimals }))}${
+      usd === undefined ? "" : ` ($${formatUsdValue(usd)})`
+    }`,
     callback: guard(
-      creatorId != null
-        ? (encodeAmountSelectionPayload({
-            gameType: typedGameType,
-            amount: String(contractMinimum),
-            creatorId,
-          }) ?? withCreatorSuffix(`amount_${gameType}_${contractMinimum}`, creatorId))
-        : `amount_${gameType}_${contractMinimum}`,
+      creatorCallback(`amount_${gameType}_${amount}`, creatorId, (id) =>
+        encodeAmountSelectionPayload({
+          gameType: typedGameType,
+          amount: String(amount),
+          creatorId: id,
+        }),
+      ),
     ),
-  });
-
-  const filteredAmounts = amounts.filter(
-    ({ amount }) => Math.abs(amount - contractMinimum) >= 1e-6,
-  );
-
-  filteredAmounts.forEach(({ amount, usdTarget }) => {
-    const callbackData =
-      creatorId != null
-        ? (encodeAmountSelectionPayload({
-            gameType: typedGameType,
-            amount: String(amount),
-            creatorId,
-          }) ?? withCreatorSuffix(`amount_${gameType}_${amount}`, creatorId))
-        : `amount_${gameType}_${amount}`;
-    const fullDisplay = formatTokenDisplay(amount, { decimals });
-    const display = formatCompactTokenDisplay(fullDisplay);
-    const usdValue =
-      usdTarget ?? (tokenPriceUSD !== undefined ? amount * tokenPriceUSD : undefined);
-    const usdText =
-      usdValue !== undefined
-        ? ` ($${formatUsdValue(usdValue, { minimumFractionDigits: 0, maximumFractionDigits: 2 })})`
-        : "";
-
-    amountButtons.push({
-      text: `${display}${usdText}`,
-      callback: guard(callbackData),
-    });
-  });
+  }));
 
   const result = createAmountMenuKeyboard(
     amountButtons,
@@ -402,14 +365,14 @@ export const createPlayerSelectionKeyboard = (
       keyboard.text(
         `👥 ${count}`,
         guard(
-          creatorId != null
-            ? (encodePlayersSelectionPayload({
-                gameType: typedGameType,
-                amount,
-                players: count,
-                creatorId,
-              }) ?? withCreatorSuffix(`players_${gameType}_${amount}_${count}`, creatorId))
-            : `players_${gameType}_${amount}_${count}`,
+          creatorCallback(`players_${gameType}_${amount}_${count}`, creatorId, (id) =>
+            encodePlayersSelectionPayload({
+              gameType: typedGameType,
+              amount,
+              players: count,
+              creatorId: id,
+            }),
+          ),
         ),
       );
     }
@@ -421,13 +384,9 @@ export const createPlayerSelectionKeyboard = (
     .text(
       "📊 Custom Players",
       guard(
-        creatorId != null
-          ? (encodeCustomPlayersPayload({
-              gameType: typedGameType,
-              amount,
-              creatorId,
-            }) ?? withCreatorSuffix(`custom_players_${gameType}_${amount}`, creatorId))
-          : `custom_players_${gameType}_${amount}`,
+        creatorCallback(`custom_players_${gameType}_${amount}`, creatorId, (id) =>
+          encodeCustomPlayersPayload({ gameType: typedGameType, amount, creatorId: id }),
+        ),
       ),
     )
     .row()
@@ -447,12 +406,7 @@ type GameAdvancedOptions = {
   isPrivate: boolean;
 };
 
-const visibilityLabel = (isPrivate: boolean): string => (isPrivate ? "🔒 Private" : "🌐 Public");
-
-const formatTimeoutLabel = (timeoutSeconds: number): string => {
-  return formatDuration(timeoutSeconds);
-};
-
+// Every step is inside the allowed timeout range, from MIN_GAME_TIMEOUT to MAX_GAME_TIMEOUT.
 const TIMEOUT_SNAP_LADDER_SECONDS = [
   // Minutes
   5 * 60,
@@ -474,26 +428,12 @@ const TIMEOUT_SNAP_LADDER_SECONDS = [
   24 * 60 * 60,
 ] as const;
 
+/** The step nearest to the timeout. Between two steps at the same distance, the longer one. */
 const snapTimeoutSeconds = (candidateSeconds: number): number => {
   const clamped = clampTimeoutSeconds(candidateSeconds);
-  const ladder = TIMEOUT_SNAP_LADDER_SECONDS.filter(
-    (seconds) => seconds >= MIN_GAME_TIMEOUT && seconds <= MAX_GAME_TIMEOUT,
+  return TIMEOUT_SNAP_LADDER_SECONDS.reduce((best, seconds) =>
+    Math.abs(clamped - seconds) <= Math.abs(clamped - best) ? seconds : best,
   );
-
-  if (ladder.length === 0) return clamped;
-
-  let best = ladder[0]!;
-  let bestDiff = Math.abs(clamped - best);
-
-  for (const seconds of ladder) {
-    const diff = Math.abs(clamped - seconds);
-    if (diff < bestDiff || (diff === bestDiff && seconds > best)) {
-      best = seconds;
-      bestDiff = diff;
-    }
-  }
-
-  return best;
 };
 
 export const createGameConfirmKeyboard = (
@@ -504,189 +444,107 @@ export const createGameConfirmKeyboard = (
   options?: Partial<GameAdvancedOptions>,
   ui?: { lockVisibilityToPublic?: boolean },
 ): InlineKeyboard => {
-  const fallbackMinPlayers = gameType === "coinflip" ? MIN_COINFLIP_PLAYERS : MIN_GIVEAWAY_PLAYERS;
-  const advanced: GameAdvancedOptions = {
-    timeoutSeconds: options?.timeoutSeconds ?? DEFAULT_GAME_TIMEOUT,
-    minPlayers: options?.minPlayers ?? fallbackMinPlayers,
-    isPrivate: options?.isPrivate ?? true,
-  };
-
+  const typedGameType = gameType as GameType;
+  // No payload can be encoded without a creator, so every control is then inert.
+  const creator = creatorId ?? "";
+  const timeoutSeconds = options?.timeoutSeconds ?? DEFAULT_GAME_TIMEOUT;
   const lockVisibilityToPublic = ui?.lockVisibilityToPublic === true;
-  const effectiveIsPrivate = lockVisibilityToPublic ? false : advanced.isPrivate;
+  const isPrivate = lockVisibilityToPublic ? false : (options?.isPrivate ?? true);
 
-  const timeoutDeltaCallback = (deltaMinutes: number): string => {
-    if (!creatorId) return "noop";
-    const nextTimeout = clampTimeoutSeconds(advanced.timeoutSeconds + deltaMinutes * 60);
-    if (nextTimeout === advanced.timeoutSeconds || deltaMinutes === 0) {
-      return "noop";
-    }
+  const minPlayersFloor = gameType === "coinflip" ? MIN_COINFLIP_PLAYERS : MIN_GIVEAWAY_PLAYERS;
+  const playersCount = Number.parseInt(players, 10);
+  const maxPlayers = Number.isFinite(playersCount)
+    ? Math.max(playersCount, minPlayersFloor)
+    : minPlayersFloor;
+  // A missing minimum becomes the floor of the game type.
+  const currentMinPlayers = clampMinPlayers(typedGameType, options?.minPlayers, maxPlayers);
+
+  const timeoutCallback = (targetSeconds: number): string => {
+    const deltaMinutes = Math.round((snapTimeoutSeconds(targetSeconds) - timeoutSeconds) / 60);
+    // A change of zero minutes has no effect, so its button is inert.
+    if (deltaMinutes === 0) return "noop";
     return (
       encodeTimeoutChangePayload({
         gameType: typedGameType,
         amount,
-        players: maxPlayersForMinPlayers,
+        players: maxPlayers,
         deltaMinutes,
-        creatorId,
+        creatorId: creator,
       }) ?? "noop"
     );
   };
 
-  const timeoutMultiplierCallback = (multiplier: number): string => {
-    if (!Number.isFinite(multiplier) || multiplier <= 0) return "noop";
-    const targetTimeoutSeconds = snapTimeoutSeconds(advanced.timeoutSeconds * multiplier);
-    const deltaMinutes = Math.round((targetTimeoutSeconds - advanced.timeoutSeconds) / 60);
-    return timeoutDeltaCallback(deltaMinutes);
-  };
-
-  const timeoutPresetCallback = (targetSeconds: number): string => {
-    const snapped = snapTimeoutSeconds(targetSeconds);
-    const deltaMinutes = Math.round((snapped - advanced.timeoutSeconds) / 60);
-    return timeoutDeltaCallback(deltaMinutes);
-  };
-
-  const minPlayersFloor = gameType === "coinflip" ? MIN_COINFLIP_PLAYERS : MIN_GIVEAWAY_PLAYERS;
-  const playersCount = Number.parseInt(players, 10);
-  const typedGameType = gameType as GameType;
-  const maxPlayersForMinPlayers = Number.isFinite(playersCount)
-    ? Math.max(playersCount, minPlayersFloor)
-    : minPlayersFloor;
-
-  const currentMinPlayers = clampMinPlayers(
-    typedGameType,
-    advanced.minPlayers,
-    maxPlayersForMinPlayers,
-    maxPlayersForMinPlayers,
-  );
-
-  const minPlayersDeltaCallback = (deltaPlayers: number): string => {
-    if (!creatorId) return "noop";
-    if (!Number.isFinite(deltaPlayers) || deltaPlayers === 0) return "noop";
+  const minPlayersCallback = (candidate: number): string => {
+    const deltaPlayers = clampMinPlayers(typedGameType, candidate, maxPlayers) - currentMinPlayers;
+    if (deltaPlayers === 0) return "noop";
     return (
       encodeMinPlayersChangePayload({
         gameType: typedGameType,
         amount,
-        players: maxPlayersForMinPlayers,
+        players: maxPlayers,
         deltaPlayers,
-        creatorId,
+        creatorId: creator,
       }) ?? "noop"
     );
   };
 
-  const minPlayersTargetCallback = (candidate: number): string => {
-    if (!creatorId) return "noop";
-    const target = clampMinPlayers(
-      typedGameType,
-      candidate,
-      maxPlayersForMinPlayers,
-      maxPlayersForMinPlayers,
-    );
-    const delta = target - currentMinPlayers;
-    if (delta === 0) return "noop";
-    return minPlayersDeltaCallback(delta);
-  };
+  const confirmCallback =
+    encodeGameConfirmPayload({
+      gameType: typedGameType,
+      amount,
+      players: maxPlayers,
+      timeoutSeconds,
+      minPlayers: currentMinPlayers,
+      isPrivate,
+      creatorId: creator,
+    }) ?? "noop";
 
-  const confirmCallback = creatorId
-    ? (encodeGameConfirmPayload({
+  const visibilityCallback = lockVisibilityToPublic
+    ? "noop"
+    : (encodeVisibilityPayload({
         gameType: typedGameType,
         amount,
-        players: maxPlayersForMinPlayers,
-        timeoutSeconds: advanced.timeoutSeconds,
-        minPlayers: currentMinPlayers,
-        isPrivate: effectiveIsPrivate,
-        creatorId,
-      }) ?? "noop")
-    : "noop";
+        players: maxPlayers,
+        isPrivate: !isPrivate,
+        creatorId: creator,
+      }) ?? "noop");
 
-  const timeoutCallbacks = [
-    timeoutMultiplierCallback(0.5),
-    timeoutMultiplierCallback(0.75),
-    "noop",
-    timeoutMultiplierCallback(1.5),
-    timeoutMultiplierCallback(2),
-    timeoutPresetCallback(1 * 60 * 60),
-    timeoutPresetCallback(6 * 60 * 60),
-    timeoutPresetCallback(12 * 60 * 60),
-    timeoutPresetCallback(24 * 60 * 60),
-  ];
+  const backToPlayersCallback = creatorCallback(`amount_${gameType}_${amount}`, creatorId, (id) =>
+    encodeAmountSelectionPayload({ gameType: typedGameType, amount, creatorId: id }),
+  );
 
-  const visibilityCallback =
-    !creatorId || lockVisibilityToPublic
-      ? "noop"
-      : (encodeVisibilityPayload({
-          gameType: typedGameType,
-          amount,
-          players: maxPlayersForMinPlayers,
-          isPrivate: !effectiveIsPrivate,
-          creatorId,
-        }) ?? "noop");
-
-  const minPlayersCallbacks = [
-    minPlayersTargetCallback(Math.floor(currentMinPlayers * 0.5)),
-    minPlayersTargetCallback(Math.floor(currentMinPlayers * 0.75)),
-    "noop",
-    minPlayersTargetCallback(Math.ceil(currentMinPlayers * 1.5)),
-    minPlayersTargetCallback(maxPlayersForMinPlayers),
-  ];
-
-  const backToPlayersCallback =
-    creatorId != null
-      ? (encodeAmountSelectionPayload({
-          gameType: typedGameType,
-          amount,
-          creatorId,
-        }) ?? withCreatorSuffix(`amount_${gameType}_${amount}`, creatorId))
-      : withCreatorSuffix(`amount_${gameType}_${amount}`, creatorId);
-
-  const callbacksToValidate = [
-    confirmCallback,
-    ...timeoutCallbacks,
-    visibilityCallback,
-    ...minPlayersCallbacks,
-    backToPlayersCallback,
-  ];
-
-  const hasOverflowingCallback = callbacksToValidate.some((callback) => {
-    if (callback === "noop") return false;
-    if (!callback) return true;
-    return !isCallbackSafeLength(callback);
-  });
-
-  if (hasOverflowingCallback || !confirmCallback || !visibilityCallback) {
-    const example = callbacksToValidate.find(
-      (cb) => cb && Buffer.byteLength(cb, "utf-8") > CALLBACK_DATA_LIMIT,
+  // Each encoder gives null in place of a callback that is too long. Only the plain
+  // back callback can pass the limit.
+  if (!isCallbackSafeLength(backToPlayersCallback)) {
+    console.warn(
+      "Refusing to render confirm keyboard due to callback overflow",
+      backToPlayersCallback,
     );
-    const decoded = example ? decodeGameConfirmPayload(confirmCallback) : null;
-    console.warn("Refusing to render confirm keyboard due to callback overflow", example, decoded);
     return createOverflowKeyboard();
   }
 
-  const safeTimeoutCallbacks = timeoutCallbacks.map((callback) => callback ?? "noop");
-  const safeMinPlayersCallbacks = minPlayersCallbacks.map((callback) => callback ?? "noop");
-
-  const keyboard = new InlineKeyboard()
+  return new InlineKeyboard()
     .text("✅ Create Game", confirmCallback)
     .row()
-    .text("-50%", safeTimeoutCallbacks[0]!)
-    .text("-25%", safeTimeoutCallbacks[1]!)
-    .text(`⏱️ ${formatTimeoutLabel(advanced.timeoutSeconds)}`, "noop")
-    .text("+50%", safeTimeoutCallbacks[3]!)
-    .text("+100%", safeTimeoutCallbacks[4]!)
+    .text("-50%", timeoutCallback(timeoutSeconds * 0.5))
+    .text("-25%", timeoutCallback(timeoutSeconds * 0.75))
+    .text(`⏱️ ${formatDuration(timeoutSeconds)}`, "noop")
+    .text("+50%", timeoutCallback(timeoutSeconds * 1.5))
+    .text("+100%", timeoutCallback(timeoutSeconds * 2))
     .row()
-    .text("1h", safeTimeoutCallbacks[5]!)
-    .text("6h", safeTimeoutCallbacks[6]!)
-    .text("12h", safeTimeoutCallbacks[7]!)
-    .text("24h", safeTimeoutCallbacks[8]!)
+    .text("1h", timeoutCallback(1 * 60 * 60))
+    .text("6h", timeoutCallback(6 * 60 * 60))
+    .text("12h", timeoutCallback(12 * 60 * 60))
+    .text("24h", timeoutCallback(24 * 60 * 60))
     .row()
-    .text(`${visibilityLabel(effectiveIsPrivate)}`, visibilityCallback ?? "noop")
+    .text(isPrivate ? "🔒 Private" : "🌐 Public", visibilityCallback)
     .row()
-    .text("-50%", safeMinPlayersCallbacks[0]!)
-    .text("-25%", safeMinPlayersCallbacks[1]!)
+    .text("-50%", minPlayersCallback(Math.floor(currentMinPlayers * 0.5)))
+    .text("-25%", minPlayersCallback(Math.floor(currentMinPlayers * 0.75)))
     .text(`Min ${currentMinPlayers}`, "noop")
-    .text("+50%", safeMinPlayersCallbacks[3]!)
-    .text("MAX", safeMinPlayersCallbacks[4]!)
+    .text("+50%", minPlayersCallback(Math.ceil(currentMinPlayers * 1.5)))
+    .text("MAX", minPlayersCallback(maxPlayers))
     .row()
     .text("← Back to Players", backToPlayersCallback)
     .row();
-
-  return keyboard;
 };

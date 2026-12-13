@@ -354,15 +354,14 @@ test("parseTransactionError explains leftover WSOL blocking native conversions",
 
 test("parseTransactionError still formats errors when the fee budget cannot be resolved", async () => {
   const budgetError = new Error("connection unavailable");
-  let connectionLookups = 0;
   const wallet = {
     formatSolBalance: walletStub.formatSolBalance,
-    getConnection: () => {
-      connectionLookups += 1;
-      // The first lookup serves lamport extraction; fail when the fee budget asks next.
-      if (connectionLookups > 1) throw budgetError;
-      return undefined;
-    },
+    // The fee budget reads the endpoint of the connection to find its manager.
+    getConnection: () => ({
+      get rpcEndpoint(): string {
+        throw budgetError;
+      },
+    }),
   } as any;
   const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
   try {
