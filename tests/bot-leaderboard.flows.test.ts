@@ -273,7 +273,13 @@ describe("/leaderboard", () => {
 
     await lb();
 
-    expect(errorSpy.mock.calls[0]?.[0]).toBe("Error generating leaderboard:");
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Error generating leaderboard:",
+      "Error in leaderboard command:",
+    ]);
+    expect(logSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      `🏆 Generating leaderboard for chat ${CHAT}`,
+    ]);
   });
 });
 
@@ -290,10 +296,13 @@ describe("/globalboard", () => {
     const NO_METADATA = "NoMetadata111111111111111111111111111111111";
     const ENDLESS = "EndlessPrice1111111111111111111111111111111";
     const NEGATIVE = "NegativePrice111111111111111111111111111111";
+    const NO_PRICE = "NoPrice111111111111111111111111111111111111";
     const prices: Record<string, number> = { [ENDLESS]: Infinity, [NEGATIVE]: -1 };
-    priceSpy.mockImplementation(async ({ tokenMint }: { tokenMint: string }) => ({
-      price: prices[tokenMint] ?? (tokenMint === WSOL_MINT ? 100 : 0.5),
-    }));
+    priceSpy.mockImplementation(async ({ tokenMint }: { tokenMint: string }) =>
+      tokenMint === NO_PRICE
+        ? null
+        : { price: prices[tokenMint] ?? (tokenMint === WSOL_MINT ? 100 : 0.5) },
+    );
     stub(wallet, "getTokenMetadata", async (mint: string) =>
       mint === NO_METADATA ? undefined : { decimals: mint === NO_DECIMALS ? null : 2 },
     );
@@ -301,16 +310,42 @@ describe("/globalboard", () => {
       row("1", { netAmountByToken: { [WSOL_MINT]: 2_000_000_000 } }),
       row("2", { netAmountByToken: { [NO_DECIMALS]: 5_000_000_000 } }),
       row("3", { netAmountByToken: { [NO_METADATA]: 3_000_000_000 } }),
-      row("4", { netAmountByToken: { [ENDLESS]: 100, [NEGATIVE]: 100 } }),
+      row("4", { netAmountByToken: { [ENDLESS]: 100, SOL: 10_000_000 } }),
+      row("5", { netAmountByToken: { [NEGATIVE]: 100, [NO_PRICE]: 100, SOL: 5_000_000 } }),
     ]);
 
     await gb();
 
+    // A token with no price, an endless price or a negative price adds 0 USD.
     const text = plain();
-    expect(text).toContain("<b>@user1</b>\n+$200.00 • 3 wins • 1 loss • 75% WR");
-    expect(text).toContain("<b>@user2</b>\n+$2.50 • 3 wins • 1 loss • 75% WR");
-    expect(text).toContain("<b>@user3</b>\n+$1.50 • 3 wins • 1 loss • 75% WR");
-    expect(text).toContain("<b>@user4</b>\n$0 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("1. 🥇 <b>@user1</b>\n+$200.00 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("2. 🥈 <b>@user2</b>\n+$2.50 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("3. 🥉 <b>@user3</b>\n+$1.50 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("4. <b>@user4</b>\n+$1.00 • 3 wins • 1 loss • 75% WR");
+    expect(text).toContain("5. <b>@user5</b>\n+$0.5000 • 3 wins • 1 loss • 75% WR");
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test("the result is logged with the player counts", async () => {
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(() => [row("1"), row("2")]);
+
+    await gb();
+
+    expect(logSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "🌐 Generating global leaderboard",
+      "✅ Global leaderboard generated with 2 players (2 named, 2 total)",
+    ]);
+  });
+
+  test("a player whose name cannot be read is shown by id, and the failure is logged", async () => {
+    fakeDb.getGlobalLeaderboardStats.mockImplementation(() => [row("999")]);
+
+    await gb();
+
+    expect(plain()).toContain("1. 🥇 <b>Player 999</b>");
+    expect(warnSpy.mock.calls).toEqual([
+      ["Could not get username for 999:", new Error("lookup failed")],
+    ]);
   });
 
   test("shows only the top 5 players", async () => {
@@ -348,7 +383,13 @@ describe("/globalboard", () => {
 
     await gb();
 
-    expect(errorSpy.mock.calls[0]?.[0]).toBe("Error generating global leaderboard:");
+    expect(errorSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "Error generating global leaderboard:",
+      "Error in globalboard command:",
+    ]);
+    expect(logSpy.mock.calls.map((call: unknown[]) => call[0])).toEqual([
+      "🌐 Generating global leaderboard",
+    ]);
   });
 });
 

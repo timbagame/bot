@@ -87,7 +87,7 @@ describe("Bot Main Entry Point Tests", () => {
       expect(commands.every(({ description }) => description.length > 0)).toBe(true);
       expect(commands.some(({ command }) => command === "finance")).toBe(false);
       expect(commands.some(({ command }) => command === "oracle")).toBe(false);
-      for (const scope of ["all", "private", "group"] as const) {
+      for (const scope of [undefined, "private", "group"] as const) {
         expect(
           botModule
             .__test_getRegisteredBotCommands(scope)
@@ -111,9 +111,23 @@ describe("Bot Main Entry Point Tests", () => {
       for (const alias of ["start", "cf", "ga", "rain", "wh", "lb", "gb", "default", "config"]) {
         expect(names).not.toContain(alias);
       }
-      expect(names.slice(0, 2)).toEqual(["balance", "wallet"]);
-      expect(names.at(-1)).toBe("help");
-      expect(names.indexOf("deposit")).toBeLessThan(names.indexOf("coinflip"));
+      expect(names).toEqual([
+        "balance",
+        "wallet",
+        "deposit",
+        "withdraw",
+        "tip",
+        "coinflip",
+        "giveaway",
+        "faucet",
+        "active",
+        "public",
+        "games",
+        "leaderboard",
+        "globalboard",
+        "settings",
+        "help",
+      ]);
     });
 
     test("scopes chat-type specific commands", () => {

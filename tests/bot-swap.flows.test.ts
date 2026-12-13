@@ -244,6 +244,24 @@ describe("quoting and confirming a swap", () => {
     expect(lastText()).toContain("✅ <b>Swap Completed</b>");
     expect(lastText()).toContain("Received ~75 USDC");
     expect(answers().at(-1)).toBe("✅ Swap submitted");
+    const swapLogs = logSpy.mock.calls
+      .map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => /^(✅ Confirmed swap|🚀 Swap transaction)/u.test(line));
+    expect(swapLogs).toEqual([
+      "✅ Confirmed swap: 2.495 SOL → USDC",
+      "🚀 Swap transaction submitted: swap-signature",
+    ]);
+  });
+
+  test("after a reset of the quote hook, the bot builds the quote itself again", async () => {
+    const replaced = mock(async () => {});
+    botModule.__test_setPrepareTokenTradeQuote(replaced);
+
+    botModule.__test_resetPrepareTokenTradeQuote();
+    await at("swap_amount_SOL_USDC_50%");
+
+    expect(replaced).not.toHaveBeenCalled();
+    expect(lastText()).toContain("Confirm this swap?");
   });
 
   test("a percentage uses the balance of the resolved mint, not another token with the same ticker", async () => {

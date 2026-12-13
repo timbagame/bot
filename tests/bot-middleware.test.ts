@@ -15,6 +15,7 @@ import {
   wallet,
 } from "./helpers/bot-harness";
 import type { TokenManager } from "../src/utils/token-manager";
+import type { TimbaProgram } from "../src/utils/timba-program";
 import { FaucetDatabase } from "../src/utils/faucet-database";
 import { ChatDatabase } from "../src/utils/chat-database";
 import { GameDatabase } from "../src/utils/game-database";
@@ -133,6 +134,14 @@ describe("bot wiring", () => {
     } finally {
       botModule.__test_setTokenManager(savedTokenManager);
     }
+  });
+
+  test("the program reset hook removes the program", () => {
+    botModule.__test_setProgram(fake<TimbaProgram>({}));
+
+    botModule.__test_resetProgram();
+
+    expect(botModule.program).toBeUndefined();
   });
 
   test("the reset hooks give back the shared databases", () => {

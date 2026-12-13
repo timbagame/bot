@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { fake } from "./helpers/fakes";
 import type { Context } from "grammy";
+import type { TokenManager } from "../src/utils/token-manager";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -485,6 +486,7 @@ describe("/cf error handling", () => {
       reply_to_message_id: 61_601,
       ephemeral_message_parameters: { receiver_user_id: USER },
     });
+    expect(errorSpy.mock.calls).toEqual([["Error in coinflip command:", new Error("boom")]]);
   });
 });
 
@@ -498,6 +500,7 @@ describe("EVM integration hooks", () => {
       timeout: 900,
     });
     expect(botModule.__test_evmGameDefaults(-USER - 1, "coinflip").maxPlayers).toBe(2);
+    expect(botModule.__test_evmGameDefaults(-USER - 1, "giveaway").maxPlayers).toBe(10);
   });
 
   test("resolves Solana tokens for the EVM token prompt", async () => {
@@ -506,6 +509,15 @@ describe("EVM integration hooks", () => {
       symbol: "BONK",
     });
     expect(await botModule.__test_resolveEvmSolanaToken("NOPE", -1)).toBeNull();
+  });
+
+  test("the EVM token prompt resolves the token as a game token of the chat", async () => {
+    const resolveGameTokenContext = mock(async (..._args: unknown[]) => ({ success: false }));
+    botModule.__test_setTokenManager(fake<TokenManager>({ resolveGameTokenContext }));
+
+    await botModule.__test_resolveEvmSolanaToken("BONK", -7);
+
+    expect(resolveGameTokenContext.mock.calls).toEqual([[-7, "BONK", "game"]]);
   });
 
   test("dispatches game commands back to the Solana handlers", async () => {

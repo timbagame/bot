@@ -198,6 +198,7 @@ import {
 import { getCallbackQueue, getGameOperationQueue } from "./utils/telegram-rate-limiter";
 import { createFaucetModule } from "./handlers/faucet";
 import { FinanceLedgerService } from "./services/finance-ledger";
+import type { FinancePeriod } from "./services/finance-report";
 import { FinanceBackfillWorker } from "./services/finance-backfill-worker";
 import { getContractCapitalLamports } from "./services/contract-capital";
 import { TransactionHistory } from "./utils/transaction-history";
@@ -3489,8 +3490,12 @@ const registerCaseInsensitiveCommand =
 
 registerCaseInsensitiveCommand("deposit", "Add funds to your wallet")(lightningDeposits.open);
 
-/** Menu order, grouped wallet → games → info → settings. */
+/**
+ * Menu order, grouped wallet → games → info → settings. Each menu command must be in
+ * this list: a command that is not sorts first.
+ */
 const BOT_MENU_ORDER = [
+  // Stryker disable next-line StringLiteral: a command that is not in the list sorts first, and this command is the first
   "balance",
   "wallet",
   "deposit",
@@ -3510,14 +3515,9 @@ const BOT_MENU_ORDER = [
 const PRIVATE_ONLY_MENU_COMMANDS = new Set(["deposit"]);
 const GROUP_ONLY_MENU_COMMANDS = new Set(["leaderboard"]);
 
-const menuRank = (command: string): number => {
-  const index = BOT_MENU_ORDER.indexOf(command);
-  return index === -1 ? BOT_MENU_ORDER.length : index;
-};
-
-const getBotMenuCommands = (scope: "all" | "private" | "group" = "all") =>
+const getBotMenuCommands = (scope?: "private" | "group") =>
   caseInsensitiveCommands
-    .toElementals("default")
+    .toElementals()
     .filter(({ command }) => botMenuCommandNames.has(command))
     .filter(({ command }) => {
       if (scope === "private") return !GROUP_ONLY_MENU_COMMANDS.has(command);
@@ -3525,7 +3525,7 @@ const getBotMenuCommands = (scope: "all" | "private" | "group" = "all") =>
       return true;
     })
     .map(({ command, description }) => ({ command, description }))
-    .sort((a, b) => menuRank(a.command) - menuRank(b.command));
+    .sort((a, b) => BOT_MENU_ORDER.indexOf(a.command) - BOT_MENU_ORDER.indexOf(b.command));
 
 export const __test_getRegisteredBotCommands = getBotMenuCommands;
 
@@ -3550,7 +3550,7 @@ const resolveEvmSolanaToken = async (token: string | undefined, chatId: number) 
 /** Hand a game command the EVM bot did not take back to the Solana handlers. */
 const dispatchSolanaGameCommand = async (ctx: Context) => {
   // Stryker disable next-line OptionalChaining: the EVM bot passes only a rebuilt command message with text, and a split has a first item
-  const command = ctx.message?.text?.split(/\s+/)[0]?.toLowerCase().split("@")[0];
+  const command = ctx.message?.text?.split(/\s/)[0]?.toLowerCase().split("@")[0];
   if (command === "/cf" || command === "/coinflip")
     await handleCoinflipCommand(ctx as Context & { message?: any }, createCoinflipDeps());
   else await handleGiveawayCommand(ctx as Context & { message?: any });
@@ -3578,9 +3578,12 @@ const evmRuntime = createEvmRuntime(bot);
 
 bot.use(caseInsensitiveCommands);
 
+/** The text of a command message. A command that came as a media caption has no text. */
+// Stryker disable next-line OptionalChaining: only Telegram messages are fetched, so a command always has a message
+const commandText = (ctx: Context): string | undefined => ctx.message?.text;
+
 const openWallet = async (ctx: Context) => {
-  // Stryker disable next-line OptionalChaining: only Telegram messages are fetched, so a command always has a message
-  const buyMint = parseBuyAlertStartText(ctx.message?.text);
+  const buyMint = parseBuyAlertStartText(commandText(ctx));
   // Stryker disable next-line OptionalChaining: a message always has a chat
   if (buyMint && ctx.chat?.type === "private") {
     await handleBuyAlertDeepLink(buyMint, {
@@ -3676,7 +3679,7 @@ registerCaseInsensitiveCommand(
   if (telegramId == null) {
     return;
   }
-  const args = ctx.message?.text?.split(" ");
+  const args = commandText(ctx)?.split(" ");
 
   if (!args || args.length < 3) {
     return replyUsageError(
@@ -3685,17 +3688,10 @@ registerCaseInsensitiveCommand(
     );
   }
 
-  const addressArg = args[1];
-  if (!addressArg) {
-    return replyErrorToMessage(
-      ctx,
-      "Invalid wallet address. Please provide a valid Solana address.",
-    );
-  }
-
   let toAddress: PublicKey;
   try {
-    toAddress = new PublicKey(addressArg);
+    // A missing or empty address is not a valid key, so it gets the same answer.
+    toAddress = new PublicKey(String(args[1]));
   } catch {
     return replyErrorToMessage(
       ctx,
@@ -3804,7 +3800,7 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
   // Stryker disable next-line OptionalChaining: a command always has a message
   const repliedMessage = message?.reply_to_message;
   // A caption command has no text, so it gets the usage message.
-  const args = (message?.text ?? "").trim().split(/\s+/);
+  const args = (commandText(ctx) ?? "").trim().split(/\s+/);
 
   if (!repliedMessage?.from && args.length < 2) {
     return replyUsageError(ctx, TIP_USAGE_MESSAGE);
@@ -3998,7 +3994,7 @@ registerCaseInsensitiveCommand(
 )(async (ctx: Context) => {
   if (!ctx.from || !ctx.chat) return;
 
-  const args = ctx.message?.text?.split(" ");
+  const args = commandText(ctx)?.split(" ");
   await chatDefaultsModule.handleDefaultCommand(ctx, args);
 });
 
@@ -4082,7 +4078,7 @@ const handlePublicCommand = async (ctx: Context) => {
     return;
   }
 
-  const args = ctx.message?.text?.trim().split(/\s+/).slice(1) ?? [];
+  const args = commandText(ctx)?.trim().split(/\s+/).slice(1) ?? [];
   const filter = parsePublicGamesFilter(args);
   if (filter === null) {
     await replyErrorToMessage(ctx, PUBLIC_FILTER_USAGE);
@@ -4416,9 +4412,9 @@ const rankLeaderboardPlayers = async (
           tokenMint: priceMint,
         });
 
-        if (lookup?.price && Number.isFinite(lookup.price) && lookup.price > 0) {
-          priceMap.set(mint, { price: lookup.price, decimals });
-        }
+        // A token without a usable price (none, endless or negative) counts as 0 USD.
+        const price = lookup?.price ?? 0;
+        priceMap.set(mint, { price: Number.isFinite(price) ? Math.max(price, 0) : 0, decimals });
       } catch (error) {
         console.warn(`Could not get price for token ${mint}:`, error);
       }
@@ -4742,19 +4738,18 @@ registerCaseInsensitiveCommand(
   }
 });
 
-bot.callbackQuery(
-  /^finance:(7d|30d|90d)$/,
-  wrapCallbackHandler(
-    async (ctx: Context) => {
-      // Stryker disable next-line OptionalChaining: the route pattern always sets the match
-      const period = ctx.match?.[1];
-      if (period === "7d" || period === "30d" || period === "90d") {
+const FINANCE_PERIODS: readonly FinancePeriod[] = ["7d", "30d", "90d"];
+for (const period of FINANCE_PERIODS) {
+  bot.callbackQuery(
+    `finance:${period}`,
+    wrapCallbackHandler(
+      async (ctx: Context) => {
         await financeHandlers.handleCallback(ctx, period);
-      }
-    },
-    { action: "finance report", errorAck: "Unable to load finance report" },
-  ),
-);
+      },
+      { action: "finance report", errorAck: "Unable to load finance report" },
+    ),
+  );
+}
 
 const adminStatusCommand = createAdminStatusCommand({
   getRpcEndpoints: () => {
@@ -4992,7 +4987,8 @@ const handleSolWsolSwap = async (
   const telegramId = BigInt(transaction.userId);
   const fallbackAmountLabel = resolvedDeps.wallet.formatSolBalance(amountLamports);
 
-  if (transaction.fromToken === "SOL" && transaction.toToken === "WSOL") {
+  // The caller passes only SOL → WSOL and WSOL → SOL, so the source token decides.
+  if (transaction.fromToken === "SOL") {
     const result = await resolvedDeps.executeWrapFlow(telegramId, amountLamports, {
       onProcessing: async (formattedAmount) => {
         const amountLabel = escapeHtml(formattedAmount ?? fallbackAmountLabel);
@@ -5038,7 +5034,7 @@ const handleSolWsolSwap = async (
       },
     });
 
-    if (result.status === "success" && result.deliveryFailed) {
+    if ("deliveryFailed" in result) {
       await notifyConfirmedWalletTransaction(ctx, result.signature);
     } else {
       await resolvedDeps.safeAnswerCallbackQuery(
@@ -5095,7 +5091,7 @@ const handleSolWsolSwap = async (
     },
   });
 
-  if (result.status === "success" && result.deliveryFailed) {
+  if ("deliveryFailed" in result) {
     await notifyConfirmedWalletTransaction(ctx, result.signature);
   } else {
     await resolvedDeps.safeAnswerCallbackQuery(
@@ -6427,10 +6423,7 @@ export const startBot = async (
       };
 
       console.log(
-        `🧹 Automated fee sweeper enabled (interval: ${Math.round(
-          // Stryker disable next-line ArithmeticOperator: log text only
-          FEE_SWEEP_INTERVAL_MS / 60_000,
-        )} min)`,
+        `🧹 Automated fee sweeper enabled (interval: ${Math.round(FEE_SWEEP_INTERVAL_MS / 60_000)} min)`,
       );
 
       runtime.setInterval(runSweep, FEE_SWEEP_INTERVAL_MS);
@@ -6542,4 +6535,5 @@ export const autoStartBot = (
     void start();
   }
 };
+// Stryker disable next-line CallExpression: under tests this call starts nothing, and a start outside tests would poll Telegram
 autoStartBot();
