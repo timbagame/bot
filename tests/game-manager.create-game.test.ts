@@ -434,6 +434,12 @@ describe("GameManager.createGame", () => {
     const wallet = makeWallet({
       getTokenMetadata: () =>
         new Promise((_, reject) => {
+          // A request past the limit must not get this far. It fails at once, so that the
+          // test does not wait for a metadata read that nothing ends.
+          if (metadataDeferrals.length >= MAX_GAMES_PER_CREATOR_WINDOW) {
+            reject(new Error("a request past the limit read the token metadata"));
+            return;
+          }
           metadataDeferrals.push(reject);
         }),
       getTokenBalance: async () => 5_000_000,

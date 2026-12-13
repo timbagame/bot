@@ -35,8 +35,9 @@ function extractRpcMethod(body: unknown): unknown {
         : BODY_DECODER.decode(body as Parameters<TextDecoder["decode"]>[0]);
     return JSON.parse(text).method;
   } catch {
-    return undefined;
+    // Not a JSON-RPC call: it has no method.
   }
+  return undefined;
 }
 
 export function createRebateAwareFetch(

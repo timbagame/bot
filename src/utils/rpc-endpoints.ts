@@ -185,12 +185,10 @@ export class RpcEndpointManager {
   private notifyEndpointChange(change: ActiveEndpointChange): void {
     for (const listener of this.endpointChangeListeners) {
       try {
-        const result = listener(change);
-        if (result && typeof (result as Promise<unknown>).then === "function") {
-          (result as Promise<unknown>).catch((error) => {
-            this.logger?.error?.("RPC endpoint change listener failed:", error);
-          });
-        }
+        // A listener can also return a promise. Its rejection is logged here.
+        Promise.resolve(listener(change)).catch((error) => {
+          this.logger?.error?.("RPC endpoint change listener failed:", error);
+        });
       } catch (error) {
         this.logger?.error?.("RPC endpoint change listener threw:", error);
       }
