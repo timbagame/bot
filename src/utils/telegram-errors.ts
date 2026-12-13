@@ -121,10 +121,3 @@ export const hasRetryAfterHint = (error: unknown): boolean => {
     /retry after \d/i.test(getErrorString(error))
   );
 };
-
-export const shouldFallbackToReply = (error: unknown): boolean =>
-  isMessageMissing(error) ||
-  isEditProhibited(error) ||
-  isChatInaccessible(error) ||
-  isDuplicateContent(error) ||
-  isMissingEditableContent(error);

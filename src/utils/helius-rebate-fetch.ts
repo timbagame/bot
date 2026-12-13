@@ -25,22 +25,15 @@ function isHeliusHostname(hostname: string): boolean {
   return HELIUS_HOSTNAME_PATTERN.test(hostname);
 }
 
-function bodyText(body: unknown): string {
-  if (typeof body === "string") {
-    return body;
-  }
-
-  // Any other body type decodes to an empty text, which is not an RPC call.
-  return BODY_DECODER.decode(
-    body instanceof Uint8Array || body instanceof ArrayBuffer ? body : undefined,
-  );
-}
-
 /** The `method` field of a JSON-RPC body, or undefined when the body is not such a call. */
 function extractRpcMethod(body: unknown): unknown {
   try {
-    // JSON null throws on the property read, like invalid JSON.
-    return JSON.parse(bodyText(body)).method;
+    // A body that is not text or bytes makes decode throw. JSON null throws on the property read.
+    const text =
+      typeof body === "string"
+        ? body
+        : BODY_DECODER.decode(body as Parameters<TextDecoder["decode"]>[0]);
+    return JSON.parse(text).method;
   } catch {
     return undefined;
   }

@@ -39,7 +39,6 @@ describe("persistInputPromptFromContext fallbacks", () => {
       keyboard: new InlineKeyboard(),
       session: { type: "send_custom_amount" } as any,
       logLabel: "test-explicit-reply",
-      target: { chatId: 11 },
       replyToMessageId: 99,
     });
 
@@ -84,10 +83,9 @@ describe("persistInputPromptFromContext fallbacks", () => {
 });
 
 describe("appendQuickAmountKeyboardRows", () => {
-  test("skips empty and missing rows without adding blank rows", () => {
+  test("skips empty rows without adding blank rows", () => {
     const keyboard = appendQuickAmountKeyboardRows(new InlineKeyboard(), [
       [],
-      undefined as unknown as [],
       [
         { label: "A", callback: "a" },
         { label: "B", callback: "b" },
@@ -96,12 +94,14 @@ describe("appendQuickAmountKeyboardRows", () => {
       [{ label: "C", callback: "c" }],
     ]);
 
-    expect(keyboard.inline_keyboard.filter((row) => row.length > 0)).toEqual([
+    // The last row is the open row that follows every added row.
+    expect(keyboard.inline_keyboard).toEqual([
       [
         { text: "A", callback_data: "a" },
         { text: "B", callback_data: "b" },
       ],
       [{ text: "C", callback_data: "c" }],
+      [],
     ]);
   });
 });

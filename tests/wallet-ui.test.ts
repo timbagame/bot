@@ -641,7 +641,7 @@ test("buildWalletActionMenuForUser applies prepareBalances overrides", async () 
     quickActions: {
       type: "token-select",
       actionPrefix: "send_select_",
-      includeSol: true,
+      includeSol: {},
     },
     prepareBalances: (balances) => {
       prepareCalledWith = balances;

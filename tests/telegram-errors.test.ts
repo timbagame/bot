@@ -13,7 +13,6 @@ import {
   isMissingEditableContent,
   isRateLimited,
   isRequestRefused,
-  shouldFallbackToReply,
 } from "../src/utils/telegram-errors";
 
 describe("telegram error helpers", () => {
@@ -77,13 +76,7 @@ describe("telegram error helpers", () => {
       expect(isMessageNotModified(empty)).toBe(false);
       expect(isMessageMissing(empty)).toBe(false);
       expect(isDuplicateContent(empty)).toBe(false);
-      expect(shouldFallbackToReply(empty)).toBe(false);
     }
-  });
-
-  test("shouldFallbackToReply aggregates individual predicates", () => {
-    expect(shouldFallbackToReply("Message to delete not found")).toBe(true);
-    expect(shouldFallbackToReply("some other error")).toBe(false);
   });
 
   test("isBotInitiationForbidden detects 403 initiation errors", () => {

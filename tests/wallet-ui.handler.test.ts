@@ -380,7 +380,7 @@ describe("buildWalletActionMenu", () => {
       quickActions: {
         type: "token-select",
         actionPrefix: "send_select_",
-        includeSol: true,
+        includeSol: {},
         limit: 5,
       },
       backButton: { label: "← Back to Wallet", callback: "main_wallet" },

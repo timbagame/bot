@@ -47,16 +47,17 @@ export type WalletTokenBalance = {
 function exactTokenAmount(token: WalletTokenBalance): string {
   const raw = token.rawBalance?.trim();
   if (raw && /^-?\d+$/.test(raw)) {
-    return formatAmount(raw, token.decimals, { trim: true });
+    return formatAmount(raw, token.decimals);
   }
-  return formatAmount(token.balance, token.decimals, { trim: true });
+  return formatAmount(token.balance, token.decimals);
 }
 
-function sanitizeCopyableAmount(value: unknown): string {
-  return String(value ?? "")
-    .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "")
-    .trim();
+function sanitizeCopyableAmount(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "").trim();
 }
+
+/** Number.isFinite is false for every value that is not a number. */
+const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 
 export type BuildWalletTokenLinesParams = {
   solBalanceLamports: number;
@@ -79,7 +80,6 @@ export async function buildWalletTokenLines({
 }: BuildWalletTokenLinesParams): Promise<TokenDisplayLine[]> {
   const filteredBalances = sortTokensByRecognition(
     tokenBalances.filter((token) => {
-      if (!token) return false;
       if (token.balance <= 0) return false;
       if (token.ticker === "SOL") return false;
       return true;
@@ -94,12 +94,12 @@ export async function buildWalletTokenLines({
   }
 
   const references = Array.from(priceReferences);
-  const resolvePrices = fetchPricesUSD ?? ((ids: string[]) => getPricesUSD(ids));
+  const resolvePrices = fetchPricesUSD ?? getPricesUSD;
   const priceRecord = await resolvePrices(references);
-  const getPriceFor = (reference: string) => priceRecord?.[reference] ?? 0;
+  const getPriceFor = (reference: string) => priceRecord[reference] ?? 0;
 
   const solFormatted = formatSolBalance(solBalanceLamports);
-  const solExact = formatAmount(solBalanceLamports, 9, { trim: true });
+  const solExact = formatAmount(solBalanceLamports, 9);
   const solPriceUSD = getPriceFor(WSOL_MINT);
   const solDecimalBalance = solBalanceLamports / LAMPORTS_PER_SOL;
 
@@ -112,6 +112,19 @@ export async function buildWalletTokenLines({
       unit: "SOL",
     },
   ];
+
+  // A hold mark needs both the wallet and the store. A token without a mark has no percent.
+  const percents =
+    walletAddress && holdMarks
+      ? applyHoldMarks({
+          walletAddress,
+          marks: filteredBalances.map((token) => ({
+            mint: token.mint,
+            priceUsd: getPriceFor(token.mint),
+          })),
+          store: holdMarks,
+        })
+      : new Map<string, number>();
 
   const otherTokenLines: TokenDisplayLine[] = [];
   let wsolLine: TokenDisplayLine | undefined;
@@ -132,6 +145,7 @@ export async function buildWalletTokenLines({
       amount: formattedAmount,
       copyAmount: exactAmount,
       usdValue: tokenPriceUSD > 0 ? formatUsdValue(tokenDecimalBalance * tokenPriceUSD) : undefined,
+      pnlPercent: percents.get(token.mint),
     };
 
     if (token.ticker === "WSOL") {
@@ -157,25 +171,6 @@ export async function buildWalletTokenLines({
 
   for (const line of otherTokenLines) {
     lines.push(line);
-  }
-
-  if (walletAddress && holdMarks) {
-    const marks = lines
-      .filter((line) => line.mint)
-      .map((line) => ({
-        mint: line.mint!,
-        priceUsd: getPriceFor(line.mint!),
-      }));
-    const percents = applyHoldMarks({
-      walletAddress,
-      marks,
-      store: holdMarks,
-    });
-    for (const line of lines) {
-      if (line.mint && percents.has(line.mint)) {
-        line.pnlPercent = percents.get(line.mint);
-      }
-    }
   }
 
   return lines;
@@ -234,10 +229,9 @@ export function buildWalletCaption(
   lines.push(`<code>${escapeHtml(walletAddress)}</code> (Tap to copy)`);
   lines.push("");
 
-  const updatedLabel =
-    typeof options.updatedAt === "number" && Number.isFinite(options.updatedAt)
-      ? formatWalletUpdatedLabel(options.updatedAt, options.now)
-      : null;
+  const updatedLabel = isFiniteNumber(options.updatedAt)
+    ? formatWalletUpdatedLabel(options.updatedAt, options.now)
+    : null;
   const footer = updatedLabel ? ["", `<i>${escapeHtml(updatedLabel)}</i>`] : [];
 
   const pageSize = Math.max(1, Math.trunc(options.pageSize ?? 8));
@@ -257,7 +251,7 @@ export function buildWalletCaption(
     if (line.usdValue !== undefined) {
       parts.push(escapeHtml(`($${truncateTokenDisplay(line.usdValue, 32)})`));
     }
-    if (line.pnlPercent != null && Number.isFinite(line.pnlPercent)) {
+    if (isFiniteNumber(line.pnlPercent)) {
       parts.push(escapeHtml(formatSignedPercent(line.pnlPercent)));
     }
 
@@ -266,7 +260,8 @@ export function buildWalletCaption(
     lines.push(candidate);
   }
 
-  if (footer.length > 0 && lines[lines.length - 1] === "") {
+  // No token line fitted, so the blank line above the tokens also separates the footer.
+  if (lines[lines.length - 1] === "") {
     footer.shift();
   }
   return [...lines, ...footer].join("\n");
@@ -295,13 +290,12 @@ export type WalletActionMenuFormatters = {
 type TokenSelectQuickActions = {
   type: "token-select";
   actionPrefix: string;
-  includeSol?:
-    | boolean
-    | {
-        callback?: string;
-        label?: (formattedBalance: string, lamports: number) => string;
-        includeIf?: (lamports: number) => boolean;
-      };
+  /** Adds a SOL button. An empty object uses the default callback and label. */
+  includeSol?: {
+    callback?: string;
+    label?: (formattedBalance: string, lamports: number) => string;
+    includeIf?: (lamports: number) => boolean;
+  };
   limit?: number;
   filter?: (token: WalletActionMenuTokenBalance) => boolean;
   tokenLabel?: (token: WalletActionMenuTokenBalance, formattedBalance: string) => string;
@@ -385,21 +379,18 @@ export type CustomAmountPromptOptions<State extends InputSessionState> = {
 };
 
 const appendSection = (target: string[], lines: string[] | undefined) => {
-  if (!lines || lines.length === 0) {
+  if (!lines) {
     return;
   }
 
-  const filtered = lines.filter((line) => typeof line === "string" && line.trim().length > 0);
+  const filtered = lines.filter((line) => line.trim().length > 0);
 
   if (filtered.length === 0) {
     return;
   }
 
-  if (target.length > 0) {
-    target.push("");
-  }
-
-  target.push(...filtered);
+  // The target always starts with the title, so each section follows a blank line.
+  target.push("", ...filtered);
 };
 
 export const showCustomAmountPrompt = async <State extends InputSessionState>({
@@ -435,7 +426,7 @@ export const showCustomAmountPrompt = async <State extends InputSessionState>({
     userState: { chatId: state.chatId, messageId: state.messageId },
     text: lines.join("\n"),
     keyboard: createCancelKeyboard(cancelCallback, cancelLabel),
-    session: { ...state, initiatorId: state.initiatorId ?? userId },
+    session: state,
     logLabel: "showCustomAmountPrompt",
     persistSession: Boolean(userId),
     initiatorId: userId,
@@ -450,7 +441,8 @@ export type WalletMenuUpsertOptions = {
   targetChatId?: number;
   targetMessageId?: number;
   replyToMessageId?: number | null;
-  logLabel?: string;
+  logLabel: string;
+  /** Lets the card replace the message of the pressed button. Without it only the target is edited. */
   allowContextEdit?: boolean;
 };
 
@@ -464,21 +456,18 @@ export const upsertWalletMenuMessage = async ({
   ctx,
   text,
   keyboard,
-  parseMode = "HTML",
+  parseMode,
   targetChatId,
   targetMessageId,
   replyToMessageId,
-  logLabel = "wallet-menu",
+  logLabel,
   allowContextEdit = false,
 }: WalletMenuUpsertOptions): Promise<WalletMenuUpsertResult> => {
-  const hasExplicitTarget = typeof targetChatId === "number" && typeof targetMessageId === "number";
-
   const menuResult = await respondWithMenu(
     ctx,
     { text, keyboard, parseMode },
     {
       replyToMessageId,
-      skipEdit: !allowContextEdit && !hasExplicitTarget,
       targetChatId,
       targetMessageId,
       allowContextEdit,
@@ -521,18 +510,13 @@ export async function persistInputPrompt({
   keyboard,
   session,
   logLabel,
-  parseMode = "HTML",
+  parseMode,
   replyToMessageId,
   persistSession = true,
   initiatorId,
 }: PersistInputPromptOptions): Promise<{ chatId?: number; messageId?: number }> {
-  const targetChatId =
-    typeof userState.chatId === "number"
-      ? userState.chatId
-      : typeof ctx.chat?.id === "number"
-        ? ctx.chat.id
-        : undefined;
-  const targetMessageId = typeof userState.messageId === "number" ? userState.messageId : undefined;
+  const targetChatId = userState.chatId ?? ctx.chat?.id;
+  const targetMessageId = userState.messageId;
 
   const menuResult = await upsertWalletMenuMessage({
     ctx,
@@ -541,21 +525,15 @@ export async function persistInputPrompt({
     parseMode,
     targetChatId,
     targetMessageId,
-    replyToMessageId: replyToMessageId ?? ctx.message?.message_id ?? undefined,
+    replyToMessageId: replyToMessageId ?? ctx.message?.message_id,
     logLabel,
     allowContextEdit: true,
   });
 
-  const resolvedChatId =
-    menuResult.chatId ??
-    targetChatId ??
-    (typeof ctx.chat?.id === "number" ? ctx.chat.id : undefined);
+  const resolvedChatId = menuResult.chatId ?? targetChatId;
   const resolvedMessageId = menuResult.messageId ?? targetMessageId;
 
-  const resolvedInitiator =
-    (typeof session.initiatorId === "string" && session.initiatorId.length > 0
-      ? session.initiatorId
-      : undefined) ?? initiatorId;
+  const resolvedInitiator = session.initiatorId || initiatorId;
 
   if (persistSession && resolvedChatId != null && resolvedMessageId != null) {
     setInputSession(`${resolvedChatId}_${resolvedMessageId}`, {
@@ -571,16 +549,15 @@ export async function persistInputPrompt({
 
 export type PersistInputPromptFromContextOptions = Omit<
   PersistInputPromptOptions,
-  "ctx" | "userState" | "replyToMessageId"
+  "ctx" | "userState" | "replyToMessageId" | "initiatorId"
 > & {
   ctx: Context;
-  target?: { chatId?: number; messageId?: number };
   replyToMessageId?: number;
 };
 
+/** Shows a prompt in place of the message of the pressed button, for the user who pressed it. */
 export const persistInputPromptFromContext = async ({
   ctx,
-  target,
   replyToMessageId,
   ...promptOptions
 }: PersistInputPromptFromContextOptions): Promise<{
@@ -588,37 +565,13 @@ export const persistInputPromptFromContext = async ({
   messageId?: number;
 }> => {
   const callbackMessage = ctx.callbackQuery?.message;
-  const derivedChatId =
-    target?.chatId ??
-    (typeof callbackMessage?.chat?.id === "number"
-      ? callbackMessage.chat.id
-      : typeof ctx.chat?.id === "number"
-        ? ctx.chat.id
-        : undefined);
-
-  const derivedMessageId =
-    target?.messageId ??
-    (typeof callbackMessage?.message_id === "number" ? callbackMessage.message_id : undefined);
-
-  const resolvedReplyTo =
-    typeof replyToMessageId === "number"
-      ? replyToMessageId
-      : typeof callbackMessage?.message_id === "number"
-        ? callbackMessage.message_id
-        : typeof ctx.message?.message_id === "number"
-          ? ctx.message.message_id
-          : undefined;
 
   return await persistInputPrompt({
     ctx,
-    userState: { chatId: derivedChatId, messageId: derivedMessageId },
-    replyToMessageId: resolvedReplyTo,
+    userState: { chatId: callbackMessage?.chat?.id, messageId: callbackMessage?.message_id },
+    replyToMessageId: replyToMessageId ?? callbackMessage?.message_id,
     ...promptOptions,
-    session: {
-      ...promptOptions.session,
-      initiatorId: promptOptions.session.initiatorId ?? getTelegramIdString(ctx) ?? undefined,
-    },
-    initiatorId: promptOptions.session.initiatorId ?? getTelegramIdString(ctx) ?? undefined,
+    initiatorId: getTelegramIdString(ctx),
   });
 };
 
@@ -656,7 +609,7 @@ export const appendQuickAmountKeyboardRows = (
   rows: QuickAmountKeyboardButton[][],
 ): InlineKeyboard => {
   for (const row of rows) {
-    if (!row || row.length === 0) {
+    if (row.length === 0) {
       continue;
     }
 
@@ -698,11 +651,8 @@ export const buildQuickAmountKeyboard = ({
   if (showQuickRows) {
     const rows: QuickAmountKeyboardButton[][] = [];
 
+    // A row without buttons is skipped when the rows are added to the keyboard.
     for (const row of extraRows) {
-      if (!row || row.length === 0) {
-        continue;
-      }
-
       rows.push(
         row.map(({ label, value }) => ({
           label,
@@ -711,13 +661,11 @@ export const buildQuickAmountKeyboard = ({
       );
     }
 
-    if (percentages.length > 0) {
-      const percentageButtons = percentages.map((value) => ({
-        label: value,
-        callback: baseCallback(value),
-      }));
-      rows.push(...buildQuickAmountRows(percentageButtons));
-    }
+    const percentageButtons = percentages.map((value) => ({
+      label: value,
+      callback: baseCallback(value),
+    }));
+    rows.push(...buildQuickAmountRows(percentageButtons));
 
     if (includeCustom) {
       rows.push([
@@ -737,25 +685,6 @@ export const buildQuickAmountKeyboard = ({
   return keyboard;
 };
 
-const shouldIncludeSol = (
-  includeSol: TokenSelectQuickActions["includeSol"],
-  lamports: number,
-): boolean => {
-  if (!includeSol) {
-    return false;
-  }
-
-  if (includeSol === true) {
-    return true;
-  }
-
-  if (typeof includeSol.includeIf === "function") {
-    return includeSol.includeIf(lamports);
-  }
-
-  return true;
-};
-
 const buildTokenSelectKeyboard = (
   params: TokenSelectQuickActions,
   balances: WalletActionMenuBalances,
@@ -764,23 +693,19 @@ const buildTokenSelectKeyboard = (
   const keyboard = new InlineKeyboard();
   let hasEntries = false;
 
-  if (shouldIncludeSol(params.includeSol, balances.solBalanceLamports)) {
+  const sol = params.includeSol;
+  if (sol && (sol.includeIf?.(balances.solBalanceLamports) ?? true)) {
     const formattedSol = formatters.formatSolBalance(balances.solBalanceLamports);
-    const solCallback =
-      typeof params.includeSol === "object" && params.includeSol.callback
-        ? params.includeSol.callback
-        : `${params.actionPrefix}SOL`;
+    const solCallback = sol.callback || `${params.actionPrefix}SOL`;
     const solLabel =
-      typeof params.includeSol === "object" && params.includeSol.label
-        ? params.includeSol.label(formattedSol, balances.solBalanceLamports)
-        : `SOL (${formattedSol})`;
+      sol.label?.(formattedSol, balances.solBalanceLamports) ?? `SOL (${formattedSol})`;
 
     keyboard.text(solLabel, solCallback).row();
     hasEntries = true;
   }
 
-  const limit = params.limit ?? balances.tokenBalances.length;
-  const tokens = balances.tokenBalances.slice(0, limit);
+  // Without a limit, slice keeps every token.
+  const tokens = balances.tokenBalances.slice(0, params.limit);
   const displaySymbols = resolveTokenDisplaySymbols(tokens);
 
   for (const [index, token] of tokens.entries()) {

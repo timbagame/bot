@@ -553,7 +553,7 @@ describe("respondWithMenu", () => {
     },
   );
 
-  test("uses adapter text directly when its caption method is absent", async () => {
+  test("uses the adapter text edit when its caption edit cannot run", async () => {
     const ctx = makeCtx({ message: { caption: "not the adapter message" } });
     ctx.__editAdapterTarget = { messageId: 0, chatId: -123 };
     ctx.editMessageCaption = undefined;
@@ -671,5 +671,132 @@ describe("respondWithMenu", () => {
     } finally {
       warnings.mockRestore();
     }
+  });
+
+  test.each([
+    ["only a message id", { targetMessageId: 9 }],
+    ["only a chat id", { targetChatId: 5 }],
+  ])("sends a new message when the card to edit has %s", async (_name, target) => {
+    const ctx = makeCtx();
+
+    const result = await respondWithMenu(ctx, basePayload, { ...target, allowContextEdit: false });
+
+    expect(ctx.__calls.map(({ type }: { type: string }) => type)).toEqual(["reply"]);
+    expect(result).toEqual({ messageId: 123, chatId: 42, respondedWithReply: true });
+  });
+
+  test("edits the caption of the given card as HTML by default", async () => {
+    const captionEdits: unknown[][] = [];
+    const ctx = makeCtx({
+      api: {
+        editMessageCaption: async (...args: unknown[]) => {
+          captionEdits.push(args);
+        },
+      },
+    });
+
+    const result = await respondWithMenu(ctx, basePayload, {
+      targetChatId: 5,
+      targetMessageId: 9,
+    });
+
+    expect(captionEdits).toEqual([
+      [5, 9, { caption: basePayload.text, parse_mode: "HTML", reply_markup: basePayload.keyboard }],
+    ]);
+    expect(ctx.__calls).toEqual([]);
+    expect(result).toEqual({ messageId: 9, chatId: 5, respondedWithReply: false });
+  });
+
+  test("reports no chat for an edited callback message when neither it nor the update names one", async () => {
+    const ctx = makeCtx();
+    ctx.callbackQuery.message = { message_id: 99 };
+
+    const result = await respondWithMenu(ctx, basePayload);
+
+    expect(result).toEqual({ messageId: 99, chatId: null, respondedWithReply: false });
+  });
+
+  test("reports the chat of the update for an edited callback message that names none", async () => {
+    const ctx = makeCtx();
+    ctx.callbackQuery.message = { message_id: 99 };
+    ctx.chat = { id: -77 };
+
+    const result = await respondWithMenu(ctx, basePayload);
+
+    expect(result).toEqual({ messageId: 99, chatId: -77, respondedWithReply: false });
+  });
+
+  test("gives the rate limit error to a caller that needs the card delivered", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const rateLimit = Object.assign(new Error("Too Many Requests: retry after 5"), {
+        error_code: 429,
+        description: "Too Many Requests: retry after 5",
+      });
+      const ctx = makeCtx();
+      ctx.editMessageText = async () => {
+        throw rateLimit;
+      };
+
+      const attempt = respondWithMenu(ctx, basePayload, { requireDelivery: true });
+
+      expect(attempt).rejects.toBe(rateLimit);
+      await attempt.catch(() => {});
+      expect(ctx.__calls).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+
+      const kept = await respondWithMenu(ctx, basePayload, { logLabel: "card" });
+
+      expect(kept).toEqual({ messageId: 99, chatId: 42, respondedWithReply: false });
+      expect(warn.mock.calls).toEqual([
+        ["card: editMessage throttled, keeping current message", rateLimit],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test.each([
+    ["an update without a callback", undefined],
+    ["a callback without a message", { inline_message_id: "inline-message" }],
+  ])("sends a standalone card outside a topic for %s", async (_name, callbackQuery) => {
+    const sent: unknown[][] = [];
+    const ctx = makeCtx({
+      api: {
+        sendMessage: async (...args: unknown[]) => {
+          sent.push(args);
+          return { message_id: 555, chat: { id: -505 } };
+        },
+      },
+    });
+    ctx.callbackQuery = callbackQuery;
+    ctx.chat = { id: -505 };
+
+    const result = await respondWithMenu(ctx, basePayload, { replyToMessageId: null });
+
+    expect(sent).toEqual([
+      [
+        -505,
+        basePayload.text,
+        {
+          parse_mode: "HTML",
+          reply_markup: basePayload.keyboard,
+          link_preview_options: { is_disabled: true },
+          message_thread_id: undefined,
+        },
+      ],
+    ]);
+    expect(ctx.__calls).toEqual([]);
+    expect(result).toEqual({ messageId: 555, chatId: -505, respondedWithReply: true });
+  });
+
+  test("reports unknown ids when the send gives no message back", async () => {
+    const ctx = makeCtx();
+    ctx.reply = async () => undefined;
+    ctx.chat = undefined;
+
+    const result = await respondWithMenu(ctx, basePayload, { skipEdit: true });
+
+    expect(result).toEqual({ messageId: null, chatId: null, respondedWithReply: true });
   });
 });

@@ -1,12 +1,7 @@
 import type { AbortSignal } from "abort-controller";
 import type { Context, InlineKeyboard } from "grammy";
 import { awaitTelegramRetry } from "./media";
-import {
-  isMessageNotModified,
-  isMissingEditableContent,
-  isRateLimited,
-  shouldFallbackToReply,
-} from "./telegram-errors";
+import { isMessageNotModified, isMissingEditableContent, isRateLimited } from "./telegram-errors";
 
 export type MenuPayload = {
   text: string;
@@ -34,12 +29,12 @@ export type MenuResponseResult = {
 
 const messageSupportsCaption = (message: any): boolean =>
   Boolean(
-    message?.photo ||
-    message?.video ||
-    message?.animation ||
-    message?.document ||
-    message?.audio ||
-    message?.caption !== undefined,
+    message.photo ||
+    message.video ||
+    message.animation ||
+    message.document ||
+    message.audio ||
+    message.caption !== undefined,
   );
 
 const buildMenuTextOptions = (payload: MenuPayload) => ({
@@ -65,17 +60,16 @@ export const replyWithMenu = (
     signal,
   );
 
-type MenuEditKind = "text" | "caption";
-
+/** A failed edit has no status, only its error. */
 type EditAttemptResult = {
-  status: "edited" | "skipped" | "fallback" | "error" | "rate_limited";
+  status?: "edited" | "skipped" | "rate_limited";
   error?: unknown;
 };
 
 type EditTargetAttempt = {
   invoke: () => Promise<EditAttemptResult>;
-  continueOnFailure?: boolean;
   onFailure: (error: unknown) => void;
+  /** After a failure, whether to try the next way to edit the same message. Yes when not given. */
   shouldContinue?: (result: EditAttemptResult) => boolean;
 };
 
@@ -96,30 +90,21 @@ const attemptEdit = async (performEdit: () => Promise<unknown>): Promise<EditAtt
     if (isRateLimited(error)) {
       return { status: "rate_limited", error };
     }
-    if (shouldFallbackToReply(error)) {
-      return { status: "fallback", error };
-    }
-    return { status: "error", error };
+    return { error };
   }
 };
 
-const editMenuMessage = async (
-  ctx: Context,
-  payload: MenuPayload,
-  kind: MenuEditKind,
-): Promise<EditAttemptResult> =>
-  attemptEdit(async () => {
-    if (kind === "caption") {
-      await ctx.editMessageCaption({
-        caption: payload.text,
-        parse_mode: payload.parseMode ?? "HTML",
-        reply_markup: payload.keyboard,
-      });
-      return;
-    }
+const editMenuCaption = (ctx: Context, payload: MenuPayload): Promise<EditAttemptResult> =>
+  attemptEdit(() =>
+    ctx.editMessageCaption({
+      caption: payload.text,
+      parse_mode: payload.parseMode ?? "HTML",
+      reply_markup: payload.keyboard,
+    }),
+  );
 
-    await ctx.editMessageText(payload.text, buildMenuTextOptions(payload));
-  });
+const editMenuText = (ctx: Context, payload: MenuPayload): Promise<EditAttemptResult> =>
+  attemptEdit(() => ctx.editMessageText(payload.text, buildMenuTextOptions(payload)));
 
 export const respondWithMenu = async (
   ctx: Context,
@@ -138,13 +123,9 @@ export const respondWithMenu = async (
   if (!skipEdit) {
     const editTargets: EditTarget[] = [];
 
-    const hasExplicitTarget =
-      typeof targetChatId === "number" && typeof targetMessageId === "number";
-
-    if (hasExplicitTarget) {
+    if (targetChatId !== undefined && targetMessageId !== undefined) {
       const shouldContinueOnMissingContent = (result: EditAttemptResult) =>
-        result.status === "fallback" &&
-        Boolean(result.error && isMissingEditableContent(result.error));
+        isMissingEditableContent(result.error);
 
       const attempts: EditTargetAttempt[] = [];
 
@@ -185,7 +166,6 @@ export const respondWithMenu = async (
               buildMenuTextOptions(payload),
             ),
           ),
-        continueOnFailure: false,
         onFailure: (error) => {
           console.warn(
             `${logLabel}: editMessageText failed for explicit target, replying instead:`,
@@ -216,23 +196,20 @@ export const respondWithMenu = async (
             ? ctx.chat.id
             : null;
 
-      const attempts: EditTargetAttempt[] = [];
-
-      if (typeof (ctx as any).editMessageCaption === "function") {
-        attempts.push({
-          invoke: () => editMenuMessage(ctx, payload, "caption"),
+      const attempts: EditTargetAttempt[] = [
+        {
+          invoke: () => editMenuCaption(ctx, payload),
           onFailure: (error) => {
             console.warn(
               `${logLabel}: adapter editMessageCaption failed, attempting text edit:`,
               error,
             );
           },
-        });
-      }
+        },
+      ];
 
       attempts.push({
-        invoke: () => editMenuMessage(ctx, payload, "text"),
-        continueOnFailure: false,
+        invoke: () => editMenuText(ctx, payload),
         onFailure: (error) => {
           console.warn(`${logLabel}: adapter editMessageText failed, replying instead:`, error);
         },
@@ -243,15 +220,14 @@ export const respondWithMenu = async (
 
     if (allowContextEdit && ctx.callbackQuery && message) {
       const supportsCaption = messageSupportsCaption(message);
-      const messageId = typeof message?.message_id === "number" ? message.message_id : null;
-      const chatId =
-        (message as any)?.chat?.id ?? (typeof ctx.chat?.id === "number" ? ctx.chat.id : null);
+      const messageId = message.message_id;
+      const chatId = (message as { chat?: { id: number } }).chat?.id ?? ctx.chat?.id ?? null;
 
       const attempts: EditTargetAttempt[] = [];
 
       if (supportsCaption) {
         attempts.push({
-          invoke: () => editMenuMessage(ctx, payload, "caption"),
+          invoke: () => editMenuCaption(ctx, payload),
           onFailure: (error) => {
             console.warn(`${logLabel}: editMessageCaption failed, attempting text edit:`, error);
           },
@@ -259,8 +235,7 @@ export const respondWithMenu = async (
       }
 
       attempts.push({
-        invoke: () => editMenuMessage(ctx, payload, "text"),
-        continueOnFailure: false,
+        invoke: () => editMenuText(ctx, payload),
         onFailure: (error) => {
           const messageText = supportsCaption
             ? `${logLabel}: editMessageText failed after caption fallback, replying instead:`
@@ -285,12 +260,7 @@ export const respondWithMenu = async (
 
         if (result.status === "rate_limited") {
           if (options.requireDelivery) throw result.error;
-          if (result.error) {
-            console.warn(
-              `${logLabel}: editMessage throttled, keeping current message`,
-              result.error,
-            );
-          }
+          console.warn(`${logLabel}: editMessage throttled, keeping current message`, result.error);
 
           return {
             messageId: target.messageId,
@@ -303,11 +273,7 @@ export const respondWithMenu = async (
           attempt.onFailure(result.error);
         }
 
-        const shouldContinue = attempt.shouldContinue
-          ? attempt.shouldContinue(result)
-          : attempt.continueOnFailure !== false;
-
-        if (!shouldContinue) {
+        if (attempt.shouldContinue && !attempt.shouldContinue(result)) {
           break;
         }
       }
