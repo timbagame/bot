@@ -93,7 +93,11 @@ test("creates a user-bound prepared message and never sends it", async (t) => {
       !msg.allow_bot_chats,
   );
   assert.equal(msg.result.type, "photo");
-  assert.equal(msg.result.caption, "@flip_fan · Timba Wrapped 2026");
+  assert.equal(msg.result.reply_markup.inline_keyboard[0][0].text, "Get your Wrapped");
+  assert.equal(
+    msg.result.caption,
+    "🪙 @flip_fan · Timba Wrapped 2026\n\nThink you can beat me? 👀",
+  );
   assert.equal(msg.result.reply_markup.inline_keyboard[0][0].url, request.launchUrl);
 });
 test("rejects leaks and unsupported photo formats before network calls", async (t) => {

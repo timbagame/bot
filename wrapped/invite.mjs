@@ -1,6 +1,6 @@
 import { planWrappedInvite } from "./campaign.ts";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export function links({ botUsername, shortName, year, origin }, kind) {
@@ -82,6 +82,57 @@ export function invitationPhoto(payload) {
   form.set("reply_markup", JSON.stringify(payload.reply_markup));
   return form;
 }
+import { setTimeout as pause } from "node:timers/promises";
+import { snapshotLookup } from "./snapshot.mjs";
+export function launchPlans(cfg, targets, lookup) {
+  const ids = new Set();
+  const plans = [];
+  let skipped = 0;
+  for (const target of targets) {
+    if (typeof target?.chatId !== "string" || ids.has(target.chatId))
+      throw Error("Invalid or repeated destination");
+    ids.add(target.chatId);
+    const plan = invite(cfg, target);
+    if (plan.status !== "ready" || (target.kind === "private" && !lookup(target.chatId))) {
+      skipped++;
+      continue;
+    }
+    plans.push({ ...plan, kind: target.kind });
+  }
+  const groups = plans.filter((p) => p.kind !== "private");
+  if (groups.length > 1) throw Error("Use one announcement per launch");
+  return { plans: [...groups, ...plans.filter((p) => p.kind === "private")], skipped };
+}
+export async function launch(plans, db, send, eligible, wait = pause) {
+  const counts = {};
+  for (const p of plans) {
+    let state;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!eligible(p)) {
+        state = "skipped";
+        break;
+      }
+      state = await deliver(p, db, send);
+      if (state === "duplicate") {
+        const previous = db.prepare("SELECT state FROM sent WHERE key=?").get(p.key);
+        if (previous.state !== "sent") state = previous.state;
+      }
+      if (state !== "deferred" || attempt === 2) break;
+      const delay =
+        db.prepare("SELECT until_ms FROM throttle WHERE id=1").get().until_ms - Date.now();
+      if (delay > 120000) break;
+      await wait(Math.max(1, delay + 10));
+    }
+    counts[state] = (counts[state] || 0) + 1;
+    if (
+      state === "deferred" ||
+      state === "uncertain" ||
+      (p.kind !== "private" && !["sent", "duplicate"].includes(state))
+    )
+      return { counts, paused: true };
+  }
+  return { counts, paused: false };
+}
 async function main() {
   const e = process.env,
     year = Number(e.YEAR || 2026),
@@ -95,14 +146,27 @@ async function main() {
     allowlist: new Set([...allowed, ...groupIds]),
     shortName: e.APP_SHORT_NAME,
   };
-  const dest = JSON.parse(readFileSync(e.TARGET_FILE, "utf8"));
-  const plan = invite(cfg, dest);
-  if (plan.status !== "ready") {
-    console.log(plan.status);
-    return;
-  }
-  if (process.argv[2] !== "--send") {
-    console.log("Preview only", plan.message);
+  const targets = () => JSON.parse(readFileSync(e.TARGET_FILE, "utf8"));
+  const dest = targets();
+  const batch = Array.isArray(dest);
+  const lookup = batch
+    ? snapshotLookup(
+        JSON.parse(readFileSync(e.RECAP_FILE, "utf8")),
+        allowed,
+        year,
+        Number(e.CUTOFF),
+      )
+    : () => true;
+  const build = (items) => launchPlans(cfg, batch ? items : [items], lookup);
+  const { plans, skipped } = build(dest);
+  const group = plans.find((p) => p.kind !== "private");
+  if (!plans.length || process.argv[2] !== (batch ? "--launch" : "--send")) {
+    console.log("Preview only", {
+      announcement: group?.message,
+      privateCount: plans.filter((p) => p.kind === "private").length,
+      privateExample: plans.find((p) => p.kind === "private")?.message,
+      skipped,
+    });
     return;
   }
   if (!e.LEDGER_FILE || e.LEDGER_FILE === ":memory:") throw Error("Persistent ledger required");
@@ -118,17 +182,27 @@ async function main() {
   const me = await request("getMe", {});
   if (!me.ok || me.result.username.toLowerCase() !== botUsername.toLowerCase())
     throw Error("Bot mismatch");
-  if (!cfg.shortName && dest.kind !== "private" && e.START_HANDLER_READY !== "yes")
+  if (!cfg.shortName && (batch || group) && e.START_HANDLER_READY !== "yes")
     throw Error("Missing deep link handler");
   const db = new DatabaseSync(e.LEDGER_FILE);
   try {
-    console.log(
-      await deliver(plan, db, (payload) =>
-        year === 2026
-          ? request("sendPhoto", invitationPhoto(payload))
-          : request("sendMessage", payload),
-      ),
-    );
+    const send = (payload) =>
+      year === 2026
+        ? request("sendPhoto", invitationPhoto(payload))
+        : request("sendMessage", payload);
+    let version, active;
+    const eligible = (p) => {
+      const st = statSync(e.TARGET_FILE, { bigint: true });
+      const next = [st.ino, st.size, st.mtimeNs, st.ctimeNs].join("/");
+      if (next !== version) {
+        active = new Map(build(targets()).plans.map((q) => [q.key, q.kind]));
+        version = next;
+      }
+      return active.get(p.key) === p.kind;
+    };
+    const result = await launch(plans, db, send, eligible);
+    console.log({ skipped, ...result });
+    if (result.paused) process.exitCode = 1;
   } finally {
     db.close();
   }

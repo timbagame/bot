@@ -101,8 +101,13 @@ export async function prepareShare({
       id: randomUUID(),
       photo_url: photo.href,
       thumbnail_url: thumb.href,
-      caption: (displayName ? displayName + " · " : "My ") + "Timba Wrapped " + year,
-      reply_markup: { inline_keyboard: [[{ text: "See your own Wrapped", url: launchUrl }]] },
+      caption:
+        "🪙 " +
+        (displayName ? displayName + " · " : "My ") +
+        "Timba Wrapped " +
+        year +
+        "\n\nThink you can beat me? 👀",
+      reply_markup: { inline_keyboard: [[{ text: "Get your Wrapped", url: launchUrl }]] },
     },
     allow_user_chats: true,
     allow_bot_chats: false,

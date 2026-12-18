@@ -29,7 +29,15 @@ Use TARGET_FILE pointing at one private JSON object, with all fields independent
 
 For a group, supergroup or channel, use its negative chat ID and its matching kind, adminApproved=true, canSend=true and optedOut=false. Add only explicitly approved destinations to APPROVED_CHAT_IDS. Confirm actual bot posting rights. Do not infer DM permission from a wallet mapping. Set LEDGER_FILE to a persistent writable SQLite file outside the web root.
 
-Set START_HANDLER_READY=yes only after testing the private /start handler when sending to a group without a short name. Run node invite.mjs for a preview. Only node invite.mjs --send contacts Telegram to send an invitation. No bulk mode is enabled. The ledger reserves chat/year before sending, suppresses duplicates and uncertain retries, and observes retry_after. Check eligibility again before every send. Resolve uncertain deliveries manually. A campaign-wide rollout still requires an authoritative opt-out and consent list, a monitored queue and volume testing.
+Set START_HANDLER_READY=yes only after testing the private /start handler when sending to a group without a short name. Run node invite.mjs for a preview. Use node invite.mjs --send for one object. Arrays require the separate launch command below. The ledger reserves chat/year before sending, suppresses duplicates and uncertain retries, and observes retry_after. Check eligibility again before every send. Resolve uncertain deliveries manually. A campaign-wide rollout still requires an authoritative opt-out and consent list, a monitored queue and volume testing.
+
+## Operator-triggered launch
+
+After verifying the private launch and share button on two devices, set TARGET_FILE to a restricted JSON array of the same verified destinations. Include one approved group or channel and the eligible private recipients. Supply RECAP_FILE, CUTOFF, PILOT_IDS, APPROVED_CHAT_IDS and the same campaign settings and persistent LEDGER_FILE across restarts. With the default private fallback set START_HANDLER_READY=yes after testing. Maintain the opt-out list in this file by atomic replacement during the run. Neither group membership nor the snapshot implies consent.
+
+1. Run `node invite.mjs` for a local preview of the captions, buttons and eligible counts before ledger checks. Check the destination file separately.
+2. At the chosen launch time run `node invite.mjs --launch` on the server. This posts the announcement first, then eligible private messages at most once per second. Pin the group message manually. No automatic launch on deployment.
+3. A stopped process can resume with the same command, file and ledger. Already sent invitations are skipped. Telegram throttling triggers bounded delays. On uncertain delivery, reconcile with Telegram before updating the ledger. Never delete the ledger to retry. A blocked or uncertain announcement stops the private phase. The operator supplies the approved list, there is no automatic subscriber discovery.
 
 ## How to interpret results
 

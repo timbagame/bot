@@ -1,4 +1,4 @@
-import { invite, deliver } from "./invite.mjs";
+import { invite, deliver, launch, launchPlans } from "./invite.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -86,4 +86,62 @@ test("one photo with one shared button per group per year", async () => {
     JSON.parse(form.get("reply_markup")).inline_keyboard[0][0].url,
     "https://t.me/timba_game_bot/recap?startapp=wrapped_2026",
   );
+});
+
+test("announcement first, eligible DMs second, durable deduplication and last-minute opt out", async () => {
+  const cfg = { ...c, allowlist: new Set(["-100", "42", "43", "44", "45"]) };
+  const { plans, skipped } = launchPlans(
+    cfg,
+    [
+      dm,
+      channel,
+      { ...dm, chatId: "43" },
+      { ...dm, chatId: "44" },
+      { ...dm, chatId: "45", optedOut: true },
+    ],
+    (id) => id !== "44",
+  );
+  assert.equal(skipped, 2);
+  const db = new DatabaseSync(":memory:");
+  const sent = [];
+  const run = () =>
+    launch(
+      plans,
+      db,
+      async (p) => {
+        sent.push(p.chat_id);
+        return { ok: true };
+      },
+      (p) => p.chatId !== "43",
+      async () => {
+        db.exec("UPDATE throttle SET until_ms=0");
+      },
+    );
+  assert.deepEqual((await run()).counts, { sent: 2, skipped: 1 });
+  assert.deepEqual((await run()).counts, { duplicate: 2, skipped: 1 });
+  assert.deepEqual(sent, ["-100", "42"]);
+  assert.throws(() => launchPlans(cfg, [dm, dm], () => true));
+  db.close();
+});
+test("uncertain announcement stops DMs even after restart", async () => {
+  const { plans } = launchPlans(c, [dm, channel], () => true);
+  const db = new DatabaseSync(":memory:");
+  let calls = 0;
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (
+        await launch(
+          plans,
+          db,
+          async () => {
+            calls++;
+            throw Error();
+          },
+          () => true,
+        )
+      ).paused,
+      true,
+    );
+  assert.equal(calls, 1);
+  db.close();
 });
