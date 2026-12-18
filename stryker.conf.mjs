@@ -12,9 +12,10 @@ export default {
   // Mutant runs use Stryker's own per-mutant timeout.
   bun: {
     // Instrumentation slows individual tests; the runner still stops hanging mutants.
-    bunArgs: ["--isolate", "--timeout", "60000"],
+    bunArgs: ["--isolate", "--timeout", "60000", "tests", "src", "scripts"],
     timeout: 600000,
   },
+  ignorePatterns: ["wrapped"],
   coverageAnalysis: "perTest",
   reporters: ["clear-text", "progress", "json"],
   jsonReporter: { fileName: "reports/mutation/mutation.json" },
