@@ -191,7 +191,8 @@ import {
 } from "./handlers/wallet-menu";
 import { createWalletTransactionsModule } from "./handlers/wallet-transactions";
 import { createFinanceHandlers } from "./handlers/finance";
-import { createAdminStatusCommand } from "./handlers/admin-status";
+import { wrappedLaunch } from "./bot/wrapped-launch";
+import { createAdminStatusCommand, resolveBotAdminIds } from "./handlers/admin-status";
 import {
   DEFAULT_MAINNET_ENDPOINT,
   parseRpcEndpointList,
@@ -3591,6 +3592,27 @@ bot.use(caseInsensitiveCommands);
 /** The text of a command message. A command that came as a media caption has no text. */
 // Stryker disable next-line OptionalChaining: only Telegram messages are fetched, so a command always has a message
 const commandText = (ctx: Context): string | undefined => ctx.message?.text;
+
+const wrappedAdmin = wrappedLaunch({
+  admins: () => resolveBotAdminIds(),
+  group: () => {
+    const group = process.env["WRAPPED_GROUP_ID"] ?? "";
+    if (
+      !/^-[1-9]\d*$/.test(group) ||
+      !Number.isSafeInteger(Number(group)) ||
+      !/^https:\/\/[a-z0-9.-]+$/i.test(process.env["WRAPPED_ORIGIN"] ?? "") ||
+      !process.env["WRAPPED_PILOT_IDS"]?.trim()
+    )
+      return undefined;
+    return Number(group);
+  },
+  reserve: (group) => gameDb.reserveWrappedAnnouncement(group),
+  photo: () => new InputFile(fileURLToPath(new URL("./bot/wrapped-2026.png", import.meta.url))),
+});
+registerCaseInsensitiveCommand("wrappedlaunch", "Preview Wrapped group post", {
+  showInMenu: false,
+})(wrappedAdmin.preview);
+bot.callbackQuery(/^wrapped:(post|cancel):/, wrappedAdmin.confirm);
 
 const openWallet = async (ctx: Context) => {
   if (

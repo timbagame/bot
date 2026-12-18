@@ -19,25 +19,11 @@ Run one process on a restricted host, behind HTTPS. Never expose the databases o
 - PRICE_FILE points to a JSON object with at (Unix seconds) and prices (mint to USD number). Run node quotes.mjs to save the public Timba prices once at the chosen cutoff. For a past date, supply a separately archived snapshot. Same UTC date is required. Preflight requires complete USD coverage. For a consistent valuation all users in a campaign must use the same snapshot.
 - Set RECAP_FILE outside the checkout to a new protected path. Run node preflight.mjs --export with the two snapshots and price file. Only a fully eligible cohort is exported. Run npm start with RECAP_FILE and without database access. For a first test open the private web_app button with an eligible test account. The app authenticates at launch, selects the wallet server-side, loads its server-side recap and draws the stories on device. It does not call the public website for every game or run this workload on a Cloudflare Worker.
 
-## Distribution
+## Group announcement
 
-The default group button uses ?start=wrapped_2026. The private /start handler is included in src/bot.ts. Set WRAPPED_ORIGIN and WRAPPED_PILOT_IDS on the bot to match PUBLIC_ORIGIN and PILOT_IDS on the web service. The private button uses web_app. Leave APP_SHORT_NAME unset. If a named Mini App is later configured in BotFather, set APP_SHORT_NAME to open directly instead. Test Telegram mobile and desktop before widening access.
+Configure WRAPPED_GROUP_ID once with the intended negative Telegram group ID. Configure WRAPPED_ORIGIN and WRAPPED_PILOT_IDS to match the service. Only existing bot admins (including BOT_ADMIN_TELEGRAM_IDS) can use /wrappedlaunch in a private chat. Review the photo, destination and ID, then confirm within five minutes. Cancel or let the preview expire to leave the group untouched.
 
-Use TARGET_FILE pointing at one private JSON object, with all fields independently verified by an operator. Example using synthetic data:
-
-    {"chatId":"42","kind":"private","startedBot":true,"canSend":true,"consented":true,"hasRecap":true,"optedOut":false}
-
-For a group, supergroup or channel, use its negative chat ID and its matching kind, adminApproved=true, canSend=true and optedOut=false. Add only explicitly approved destinations to APPROVED_CHAT_IDS. Confirm actual bot posting rights. Do not infer DM permission from a wallet mapping. Set LEDGER_FILE to a persistent writable SQLite file outside the web root.
-
-Set START_HANDLER_READY=yes only after testing the private /start handler when sending to a group without a short name. Run node invite.mjs for a preview. Use node invite.mjs --send for one object. Arrays require the separate launch command below. The ledger reserves chat/year before sending, suppresses duplicates and uncertain retries, and observes retry_after. Check eligibility again before every send. Resolve uncertain deliveries manually. A campaign-wide rollout still requires an authoritative opt-out and consent list, a monitored queue and volume testing.
-
-## Operator-triggered launch
-
-After verifying the private launch and share button on two devices, set TARGET_FILE to a restricted JSON array of the same verified destinations. Include one approved group or channel and the eligible private recipients. Supply RECAP_FILE, CUTOFF, PILOT_IDS, APPROVED_CHAT_IDS and the same campaign settings and persistent LEDGER_FILE across restarts. With the default private fallback set START_HANDLER_READY=yes after testing. Maintain the opt-out list in this file by atomic replacement during the run. Neither group membership nor the snapshot implies consent.
-
-1. Run `node invite.mjs` for a local preview of the captions, buttons and eligible counts before ledger checks. Check the destination file separately.
-2. At the chosen launch time run `node invite.mjs --launch` on the server. This posts the announcement first, then eligible private messages at most once per second. Pin the group message manually. No automatic launch on deployment.
-3. A stopped process can resume with the same command, file and ledger. Already sent invitations are skipped. Telegram throttling triggers bounded delays. On uncertain delivery, reconcile with Telegram before updating the ledger. Never delete the ledger to retry. A blocked or uncertain announcement stops the private phase. The operator supplies the approved list, there is no automatic subscriber discovery.
+The bot reserves the group and year in games.sqlite before sending one photo with a generic link. An uncertain delivery requires manual reconciliation before any retry. The bot never loops through recipients. Users tap the link and Start to request their own recap. Leave APP_SHORT_NAME unset. Pin the post manually if desired.
 
 ## How to interpret results
 
@@ -53,17 +39,6 @@ The Telegram share picker receives only a server-rendered JPEG summary with coun
 - https://core.telegram.org/bots/api#inlinequeryresultphoto
 - https://core.telegram.org/bots/features#deep-linking
 - Timba artwork from timbagame/web. Archivo Black and Space Grotesk licenses included.
-
-## 2026 invitation
-
-The sender attaches src/bot/wrapped-2026.png and a single inline keyboard using sendPhoto for 2026. Pin the resulting group post manually. Keep the same persistent ledger across restarts. The poster is year-specific. Other years use text. Name and volume have separate controls. Names come from signed Telegram data. Verify in a second private account before rollout.
-
-## Astro rollout checklist
-
-1. Use consistent read-only bot and Oracle snapshots, including complete game history. Keep the same cutoff and USD price snapshot for every account. Set BOT_DB, ORACLE_DB, YEAR, CUTOFF, PRICE_FILE and PILOT_IDS as above. Run node preflight.mjs locally without the bot token. It prints counts only. Exit 1 flags accounts for review. Exit 2 indicates a configuration or database error.
-2. Check two distinct testers against known results and one account outside the allowlist. Confirm name and USD opt-ins separately. Check that sharing a card never grants access to the original session. USD values use snapshot prices. Exclude unverified tips.
-3. Use a stable HTTPS origin. Register a direct link on the correct bot or deploy and test the private start handler. Preview with node invite.mjs. Send only to approved testers until both launch paths work on mobile.
-4. Test the generic group button with both users in a closed test group. Recheck the destination and persistent ledger before the public post. Pin one post manually. Stop sends and unpin on failure. Keep the ledger to prevent resends.
 
 ## Share identity and recorded tips
 

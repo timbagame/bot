@@ -136,6 +136,7 @@ export class GameDatabase extends BaseDatabase {
           completion_signature TEXT,
           completion_network_fee_lamports TEXT
         )`,
+        `CREATE TABLE IF NOT EXISTS wrapped_announcements (chat_id INTEGER NOT NULL, year INTEGER NOT NULL, PRIMARY KEY(chat_id,year))`,
         `CREATE TABLE IF NOT EXISTS player_mappings (
           public_key TEXT PRIMARY KEY,
           telegram_id TEXT NOT NULL,
@@ -1578,6 +1579,16 @@ export class GameDatabase extends BaseDatabase {
       "INSERT OR REPLACE INTO player_mappings (public_key, telegram_id, display_name) VALUES (?, ?, ?)",
       [normalizedKey, normalizedId, normalizedDisplay],
       "saving player mapping",
+    );
+  }
+
+  public reserveWrappedAnnouncement(group: number): boolean {
+    return (
+      this.run(
+        "INSERT OR IGNORE INTO wrapped_announcements (chat_id, year) VALUES (?, 2026)",
+        [group],
+        "reserving Wrapped group announcement",
+      ).changes === 1
     );
   }
 

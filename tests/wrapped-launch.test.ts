@@ -1,0 +1,137 @@
+import { Database } from "bun:sqlite";
+import { resolveDatabaseFilename } from "../src/utils/base-database";
+import { test, expect } from "bun:test";
+import type { Context, InputFile } from "grammy";
+import { wrappedLaunch } from "../src/bot/wrapped-launch";
+import { GameDatabase } from "../src/utils/game-database";
+
+function fixture() {
+  const sent: number[] = [];
+  const edits: string[] = [];
+  let button = "",
+    id = 42,
+    active = true,
+    group = -555,
+    title = "Test",
+    fail = false;
+  const chat = () => ({ type: "group", title, id: group });
+  const ctx = {
+    get from() {
+      return { id };
+    },
+    get chat() {
+      return { id, type: "private" };
+    },
+    me: { username: "pilot_bot" },
+    get callbackQuery() {
+      return { data: button };
+    },
+    replyWithPhoto: async () => {},
+    reply: async (_text: string, opts: any) => {
+      button = opts.reply_markup.inline_keyboard[0][0].callback_data;
+    },
+    editMessageText: async (text: string) => {
+      edits.push(text);
+    },
+    answerCallbackQuery: async () => {},
+    api: {
+      getChat: async () => chat(),
+      sendPhoto: async (dest: number, _photo: unknown, opts: any) => {
+        sent.push(dest);
+        expect(opts.reply_markup.inline_keyboard[0][0].url).toBe(
+          "https://t.me/pilot_bot?start=wrapped_2026",
+        );
+        if (fail) throw Error();
+      },
+    },
+  } as unknown as Context;
+  const handler = wrappedLaunch({
+    admins: () => new Set(active ? ["42"] : []),
+    group: () => group,
+    photo: () => ({}) as InputFile,
+    reserve: (g) => GameDatabase.getInstance().reserveWrappedAnnouncement(g),
+  });
+  return {
+    ctx,
+    handler,
+    sent,
+    edits,
+    changeId: (n: number) => (id = n),
+    revoke: () => (active = false),
+    rename: () => (title = "Changed"),
+    cancel: () => (button = button.replace(":post:", ":cancel:")),
+    fail: () => (fail = true),
+    group: (n: number) => (group = n),
+  };
+}
+test("only the initiating bot admin can confirm and SQLite prevents repeat announcements", async () => {
+  const f = fixture();
+  f.changeId(7);
+  await f.handler.preview(f.ctx);
+  await f.handler.confirm(f.ctx);
+  f.changeId(42);
+  await f.handler.preview(f.ctx);
+  f.changeId(7);
+  await f.handler.confirm(f.ctx);
+  expect(f.sent).toEqual([]);
+  f.changeId(42);
+  await Promise.all([f.handler.confirm(f.ctx), f.handler.confirm(f.ctx)]);
+  expect(f.sent).toEqual([-555]);
+  expect(f.edits[0]).toContain("Published");
+  const reopened = new Database(resolveDatabaseFilename("games.sqlite"), { readonly: true });
+  try {
+    expect(
+      reopened.query("SELECT year FROM wrapped_announcements WHERE chat_id=-555").get(),
+    ).toEqual({ year: 2026 });
+  } finally {
+    reopened.close();
+  }
+  const next = fixture();
+  await next.handler.preview(next.ctx);
+  await next.handler.confirm(next.ctx);
+  expect(next.sent).toEqual([]);
+  expect(next.edits[0]).toContain("Already submitted");
+});
+test("cancel, revoked privileges, changed group and public command cannot post", async () => {
+  for (const action of ["cancel", "revoke", "rename", "group"] as const) {
+    const f = fixture();
+    f.group(-600);
+    await f.handler.preview(f.ctx);
+    f[action](-601);
+    await f.handler.confirm(f.ctx);
+    expect(f.sent).toEqual([]);
+  }
+  const f = fixture();
+  f.group(-602);
+  await f.handler.preview({
+    ...f.ctx,
+    chat: { type: "group", id: -602, title: "Test" },
+  } as unknown as Context);
+  await f.handler.confirm(f.ctx);
+  expect(f.sent).toEqual([]);
+});
+test("uncertain delivery stays reserved", async () => {
+  const f = fixture();
+  f.group(-603);
+  f.fail();
+  for (let i = 0; i < 2; i++) {
+    await f.handler.preview(f.ctx);
+    await f.handler.confirm(f.ctx);
+  }
+  expect(f.sent).toEqual([-603]);
+  expect(f.edits[0]).toContain("Could not confirm");
+});
+test("expired confirmation cannot post", async () => {
+  const f = fixture();
+  f.group(-606);
+  await f.handler.preview(f.ctx);
+  const now = Date.now;
+  try {
+    const expired = now() + 301000;
+    Date.now = () => expired;
+    await f.handler.confirm(f.ctx);
+  } finally {
+    Date.now = now;
+  }
+  expect(f.sent).toEqual([]);
+});

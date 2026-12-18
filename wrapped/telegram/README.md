@@ -4,7 +4,7 @@ Run `node --test telegram.check.mjs` on Node 24. Tests use local fixtures and mo
 
 ## Opening your own recap
 
-Use one [direct link](https://core.telegram.org/bots/webapps#direct-link-mini-apps) for everyone in a DM, group or channel. Configure the HTTPS deployment and short name in BotFather. A URL button can open the app from all three. The [web_app inline button](https://core.telegram.org/bots/api#inlinekeyboardbutton) only works in private bot chats. Direct launches provide no general permission to read or post to the source chat. Forwarding this link opens the recipient's own recap.
+Use the generic group URL with start=wrapped_2026. Telegram opens the private chat. The bot checks eligibility and replies with a web_app button only when the viewer requests it. A named Mini App is optional.
 
 1. POST the raw Telegram.WebApp.initData string once to a same-origin HTTPS session endpoint. Never trust user IDs or wallet addresses from URLs, start parameters, initDataUnsafe or browser storage. Do not include raw signed data in logs, query strings or analytics.
 2. Call [verifyInitData](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app). The function validates HMAC integrity and freshness. It is stateless. To prevent reuse, atomically claim the bot-scoped replayKey in a shared durable store before minting the session. For example, SET wrapped:<botId>:<replayKey> 1 NX EXAT <authDate+301>. Reject a duplicate without an already authenticated session and fail closed if storage is unavailable. The same signed data in another parameter order maps to the same key.

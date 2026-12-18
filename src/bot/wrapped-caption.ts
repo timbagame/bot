@@ -1,4 +1,4 @@
-/** Shared by the private /start handler and the operator-triggered invitation. */
+/** Only sent when an eligible player requests their own recap. */
 export function privateWrappedCaption(year: number): string {
   return [
     `<b>Your Timba Wrapped ${year}</b>`,
