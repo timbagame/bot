@@ -1,6 +1,6 @@
 # Timba Wrapped 2026 · Private pilot
 
-This is a standalone Node 24.12+ pilot, not a deployed bot. It needs one HTTPS origin, a Telegram bot, an explicit pilot allowlist and two read-only SQLite snapshots. Only the generic artwork is bundled. Use the existing Timba bot for the eventual release. A separate bot works for a private trial because Telegram user IDs carry across bots. Pilot users need to have opened the test bot.
+This is a standalone Node 24.12+ pilot, not a deployed bot. It needs one HTTPS origin, a Telegram bot, an explicit pilot allowlist and two read-only SQLite snapshots. Only the generic artwork is bundled. Use the existing Timba bot for the eventual release. A separate bot works for a private trial because Telegram user IDs carry across bots. Register the named Mini App on the bot used by the pilot.
 
 See [deployment steps](DEPLOY.md) for the bot and the companion service.
 

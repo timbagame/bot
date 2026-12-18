@@ -23,7 +23,8 @@ Volume=%h/timba/bot/faucets.sqlite:/app/faucets.sqlite:Z
 Volume=%h/timba/bot/tokens.sqlite:/app/tokens.sqlite:Z
 Volume=%h/timba/bot/transaction-history.sqlite:/app/transaction-history.sqlite:Z
 PublishPort=3000:3000
-PublishPort=3002:3002
+# Internal bridge for the local Wrapped service. Oracle uses timba.network.
+PublishPort=127.0.0.1:3002:3002
 NoNewPrivileges=true
 DropCapability=all
 PidsLimit=256
