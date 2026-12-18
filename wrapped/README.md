@@ -1,6 +1,7 @@
 # Timba Wrapped 2026
 
 See [deployment and launch](DEPLOY.md). Production uses the bot container and the authenticated Oracle API. Node 24.12+ runs the test suite and optional offline fixtures. From wrapped/ run npm ci --ignore-scripts and npm test. From the repository root run bun wrapped/smoke.mjs in a clean environment with port 8787 available. The image smoke test exercises the Linux renderer, SQLite and unsigned request rejection. The legacy snapshot tools are for offline validation only.
+
 ## Group announcement
 
 Send /wrappedlaunch privately and use Choose group to select a group where the bot is a member. In BotFather register the named Mini App wrapped pointing at PUBLIC_ORIGIN. Only existing bot admins (including BOT_ADMIN_TELEGRAM_IDS) can use /wrappedlaunch in a private chat. Review the photo, destination and ID, then confirm within five minutes. Cancel or let the preview expire to leave the group untouched.
