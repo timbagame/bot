@@ -3940,11 +3940,11 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
               undefined,
               { expectedDecimals: parsedAmount.decimals },
             );
-        // A failed analytics write must never trigger a retry of a confirmed transfer.
+        // A failed analytics write must never make a confirmed transfer look failed.
         try {
           gameDb.recordWrappedTip(signature, String(telegramId), String(recipientTelegramId));
-        } catch {
-          console.warn("Could not record confirmed tip for Wrapped");
+        } catch (error) {
+          console.warn("Could not record confirmed tip for Wrapped:", error);
         }
         return signature;
       },

@@ -515,6 +515,11 @@ describe("GameDatabase error context", () => {
       () => db.getPlayerGlobalStats("7"),
       seedCompletedGame,
     ],
+    [
+      "saving confirmed tip",
+      { parts: ["INSERT INTO wrapped_tips"] },
+      () => db.recordWrappedTip("SIG", "7", "8"),
+    ],
   ];
 
   test.each(throwingCases)(
