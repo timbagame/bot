@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { telegramRefusal } from "./helpers/telegram-errors";
 
 const originalEnv = {
@@ -488,6 +489,8 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
     sendMessage: botModule.bot.api.sendMessage.bind(botModule.bot.api),
   };
 
+  const db = botModule.__test_getGameDatabase();
+  db.clearForTesting();
   const events: string[] = [];
   const directMessages: Array<{ chatId: number; text: string; options: any }> = [];
   try {
@@ -532,6 +535,13 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
 
     await botModule.__test_handleTipCommand(ctx);
 
+    const sqlite: unknown = Reflect.get(db, "db");
+    if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+    expect(
+      sqlite
+        .query("SELECT signature, sender, recipient FROM wrapped_tips ORDER BY signature")
+        .all(),
+    ).toEqual([{ signature: "confirmed-tip-signature", sender: "444", recipient: "555" }]);
     expect(events).toEqual(["transfer", "edit", "dm"]);
     expect(editTargets).toEqual([[88, 901]]);
     expect(edits[0]).toContain("sent");
@@ -543,6 +553,174 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
       }),
     ]);
   } finally {
+    db.clearForTesting();
+    botModule.wallet.getKeyPair = original.getKeyPair;
+    botModule.wallet.getTokenBalance = original.getTokenBalance;
+    botModule.wallet.getBalance = original.getBalance;
+    botModule.wallet.getPublicKey = original.getPublicKey;
+    botModule.wallet.transferSol = original.transferSol;
+    (botModule.bot.api as any).sendMessage = original.sendMessage;
+  }
+});
+
+test("handleTipCommand records confirmed SPL token tips for Wrapped", async () => {
+  const tokenManager = botModule.__test_getTokenManager();
+  tokenManager.parseAmount = async () => ({
+    success: true,
+    data: {
+      amount: 500_000,
+      isSol: false,
+      formattedAmount: "0.5 USDC",
+      tokenMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      tokenTicker: "USDC",
+      decimals: 6,
+      tokenWasSpecified: true,
+      requestedNativeSol: false,
+    },
+  });
+
+  const original = {
+    getKeyPair: botModule.wallet.getKeyPair,
+    getTokenBalance: botModule.wallet.getTokenBalance,
+    getBalance: botModule.wallet.getBalance,
+    getPublicKey: botModule.wallet.getPublicKey,
+    transferToken: botModule.wallet.transferToken,
+    sendMessage: botModule.bot.api.sendMessage.bind(botModule.bot.api),
+  };
+
+  const db = botModule.__test_getGameDatabase();
+  db.clearForTesting();
+  try {
+    botModule.__test_setGameManager({ primeUsernameCache: () => {} } as any);
+    botModule.wallet.getKeyPair = (() => ({
+      publicKey: { toBase58: () => "sender-wallet" },
+    })) as any;
+    botModule.wallet.getTokenBalance = (async () => 1_000_000) as any;
+    botModule.wallet.getBalance = (async () => 1_000) as any;
+    botModule.wallet.getPublicKey = (() => ({ toBase58: () => "recipient-wallet" })) as any;
+    botModule.wallet.transferToken = (async () => "confirmed-spl-tip-signature") as any;
+    (botModule.bot.api as any).sendMessage = async () => ({ message_id: 903 });
+
+    const ctx: any = {
+      chat: { id: 88, type: "group" },
+      from: { id: 444, is_bot: false, first_name: "Sender" },
+      message: {
+        message_id: 3,
+        text: "/tip 0.5 USDC",
+        reply_to_message: {
+          from: { id: 555, is_bot: false, first_name: "Recipient" },
+        },
+      },
+      reply: async () => ({ message_id: 901, chat: { id: 88 } }),
+      api: {
+        editMessageText: async () => {},
+      },
+    };
+
+    await botModule.__test_handleTipCommand(ctx);
+
+    const sqlite: unknown = Reflect.get(db, "db");
+    if (!(sqlite instanceof Database)) throw new Error("Expected the SQLite fixture");
+    expect(
+      sqlite
+        .query("SELECT signature, sender, recipient FROM wrapped_tips ORDER BY signature")
+        .all(),
+    ).toEqual([{ signature: "confirmed-spl-tip-signature", sender: "444", recipient: "555" }]);
+  } finally {
+    db.clearForTesting();
+    botModule.wallet.getKeyPair = original.getKeyPair;
+    botModule.wallet.getTokenBalance = original.getTokenBalance;
+    botModule.wallet.getBalance = original.getBalance;
+    botModule.wallet.getPublicKey = original.getPublicKey;
+    botModule.wallet.transferToken = original.transferToken;
+    (botModule.bot.api as any).sendMessage = original.sendMessage;
+  }
+});
+
+test("handleTipCommand logs a warning and still confirms delivery when Wrapped storage fails", async () => {
+  const tokenManager = botModule.__test_getTokenManager();
+  tokenManager.parseAmount = async () => ({
+    success: true,
+    data: {
+      amount: 100,
+      isSol: true,
+      formattedAmount: "0.0000001 SOL",
+      tokenMint: "SOL",
+      tokenTicker: "SOL",
+      decimals: 9,
+      tokenWasSpecified: false,
+      requestedNativeSol: true,
+    },
+  });
+
+  const original = {
+    getKeyPair: botModule.wallet.getKeyPair,
+    getTokenBalance: botModule.wallet.getTokenBalance,
+    getBalance: botModule.wallet.getBalance,
+    getPublicKey: botModule.wallet.getPublicKey,
+    transferSol: botModule.wallet.transferSol,
+    sendMessage: botModule.bot.api.sendMessage.bind(botModule.bot.api),
+  };
+
+  const db = botModule.__test_getGameDatabase();
+  const originalRecord = db.recordWrappedTip;
+  const storageError = new Error("Simulated storage failure");
+  const recorded: string[][] = [];
+  const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+  const events: string[] = [];
+  try {
+    db.recordWrappedTip = (...args) => {
+      recorded.push(args);
+      throw storageError;
+    };
+    botModule.__test_setGameManager({ primeUsernameCache: () => {} } as any);
+    botModule.wallet.getKeyPair = (() => ({
+      publicKey: { toBase58: () => "sender-wallet" },
+    })) as any;
+    botModule.wallet.getTokenBalance = (async () => 0) as any;
+    botModule.wallet.getBalance = (async () => 1_000) as any;
+    botModule.wallet.getPublicKey = (() => ({ toBase58: () => "recipient-wallet" })) as any;
+    botModule.wallet.transferSol = (async () => {
+      events.push("transfer");
+      return "confirmed-tip-signature";
+    }) as any;
+    (botModule.bot.api as any).sendMessage = async () => {
+      events.push("dm");
+      return { message_id: 902 };
+    };
+
+    const edits: string[] = [];
+    const ctx: any = {
+      chat: { id: 88, type: "group" },
+      from: { id: 444, is_bot: false, first_name: "Sender" },
+      message: {
+        message_id: 4,
+        text: "/tip 0.0000001",
+        reply_to_message: {
+          from: { id: 555, is_bot: false, first_name: "Recipient" },
+        },
+      },
+      reply: async () => ({ message_id: 901, chat: { id: 88 } }),
+      api: {
+        editMessageText: async (_chatId: number, _messageId: number, text: string) => {
+          events.push("edit");
+          edits.push(text);
+        },
+      },
+    };
+
+    await botModule.__test_handleTipCommand(ctx);
+
+    expect(recorded).toEqual([["confirmed-tip-signature", "444", "555"]]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Could not record confirmed tip for Wrapped:",
+      storageError,
+    );
+    expect(events).toEqual(["transfer", "edit", "dm"]);
+    expect(edits[0]).toContain("sent");
+  } finally {
+    warnSpy.mockRestore();
+    db.recordWrappedTip = originalRecord;
     botModule.wallet.getKeyPair = original.getKeyPair;
     botModule.wallet.getTokenBalance = original.getTokenBalance;
     botModule.wallet.getBalance = original.getBalance;

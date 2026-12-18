@@ -137,6 +137,16 @@ export class GameDatabase extends BaseDatabase {
           completion_network_fee_lamports TEXT
         )`,
         `CREATE TABLE IF NOT EXISTS wrapped_announcements (chat_id INTEGER NOT NULL, year INTEGER NOT NULL, PRIMARY KEY(chat_id,year))`,
+        `CREATE TABLE IF NOT EXISTS wrapped_tips (
+          signature TEXT PRIMARY KEY,
+          sender TEXT NOT NULL,
+          recipient TEXT NOT NULL,
+          recorded_at INTEGER NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_wrapped_tips_sender_recorded_at
+          ON wrapped_tips(sender, recorded_at)`,
+        `CREATE INDEX IF NOT EXISTS idx_wrapped_tips_recipient_recorded_at
+          ON wrapped_tips(recipient, recorded_at)`,
         `CREATE TABLE IF NOT EXISTS player_mappings (
           public_key TEXT PRIMARY KEY,
           telegram_id TEXT NOT NULL,
@@ -1589,6 +1599,16 @@ export class GameDatabase extends BaseDatabase {
         [group],
         "reserving Wrapped group announcement",
       ).changes === 1
+    );
+  }
+
+  public recordWrappedTip(signature: string, sender: string, recipient: string): void {
+    const normalizedSignature = signature.trim();
+    if (!normalizedSignature) return;
+    this.run(
+      "INSERT INTO wrapped_tips(signature,sender,recipient,recorded_at) VALUES (?,?,?,?) ON CONFLICT(signature) DO NOTHING",
+      [normalizedSignature, sender, recipient, Date.now()],
+      "saving confirmed tip",
     );
   }
 
