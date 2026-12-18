@@ -56,7 +56,7 @@ The Telegram share picker receives only a server-rendered JPEG summary with coun
 
 ## 2026 invitation
 
-The sender attaches invitation.png and a single inline keyboard using sendPhoto for 2026. Pin the resulting group post manually. Keep the same persistent ledger across restarts. The poster is year-specific. Other years use text. Name and volume have separate controls. Names come from signed Telegram data. Verify in a second private account before rollout.
+The sender attaches src/bot/wrapped-2026.png and a single inline keyboard using sendPhoto for 2026. Pin the resulting group post manually. Keep the same persistent ledger across restarts. The poster is year-specific. Other years use text. Name and volume have separate controls. Names come from signed Telegram data. Verify in a second private account before rollout.
 
 ## Astro rollout checklist
 

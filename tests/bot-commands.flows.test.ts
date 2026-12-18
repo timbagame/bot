@@ -596,7 +596,9 @@ describe("/start Wrapped pilot", () => {
           process.env["WRAPPED_PILOT_IDS"] = String(eligible ? USER : USER + 1);
           await sendText("/start wrapped_2026", { userId: USER });
           if (eligible) {
-            expect(lastCall("sendMessage")?.payload).toMatchObject({
+            expect(lastCall("sendPhoto")?.payload).toMatchObject({
+              parse_mode: "HTML",
+              caption: expect.stringContaining("Timba Wrapped 2026"),
               reply_markup: {
                 inline_keyboard: [
                   [{ text: "Open my Wrapped", web_app: { url: "https://wrapped.example/" } }],

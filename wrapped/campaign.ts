@@ -1,3 +1,4 @@
+import { privateWrappedCaption } from "../src/bot/wrapped-caption.ts";
 /** Plans only. No transport, account lookup, persistence or scheduling side effects. */
 export interface WrappedCampaign {
   year: number;
@@ -43,16 +44,23 @@ export function wrappedLink({ year, botUsername, shortName }: WrappedCampaign): 
 
 export function wrappedMessage(campaign: WrappedCampaign, kind: WrappedDestination["kind"]) {
   const url = wrappedLink(campaign);
-  const title =
+  const text =
     kind === "private"
-      ? `Your Timba Wrapped ${campaign.year} is ready 🪙`
-      : `Timba Wrapped ${campaign.year} is here 🪙`;
-  const body =
-    kind === "private"
-      ? "How many times did you say “one last flip”?\n\nRelive your flips and giveaways. Find out which title you earned and choose what goes on your card."
-      : "Who’s the Group Chat CFO? Who’s the Professional Coin Tosser?\n\nOpen your private recap, reveal your title and share your card with friends.";
+      ? privateWrappedCaption(campaign.year)
+      : [
+          `<b>Timba Wrapped ${campaign.year}</b>`,
+          kind === "channel"
+            ? "Who in your crew played the most coinflips this year?"
+            : "Who in this chat played the most coinflips this year?",
+          "<i>Make your pick before anyone posts a card.</i>",
+          "Open your Wrapped, reveal your title and " +
+            (kind === "channel"
+              ? "compare cards with your friends."
+              : "drop your card below. Let’s see who called it."),
+        ].join("\n\n");
   return {
-    text: `${title}\n\n${kind === "group" ? body.replace("share your card with friends", "drop your card in the chat") : body}`,
+    text,
+    parse_mode: "HTML",
     reply_markup: { inline_keyboard: [[{ text: "Open my Wrapped", url }]] },
     link_preview_options: { is_disabled: true },
   };

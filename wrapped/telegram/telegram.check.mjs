@@ -96,7 +96,7 @@ test("creates a user-bound prepared message and never sends it", async (t) => {
   assert.equal(msg.result.reply_markup.inline_keyboard[0][0].text, "Get your Wrapped");
   assert.equal(
     msg.result.caption,
-    "🪙 @flip_fan · Timba Wrapped 2026\n\nThink you can beat me? 👀",
+    "<b>@flip_fan · Timba Wrapped 2026</b>\n\n<i>Think you can beat me?</i>",
   );
   assert.equal(msg.result.reply_markup.inline_keyboard[0][0].url, request.launchUrl);
 });

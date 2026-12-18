@@ -75,10 +75,13 @@ export function invitationPhoto(payload) {
   form.set("chat_id", String(payload.chat_id));
   form.set(
     "photo",
-    new Blob([readFileSync(new URL("./invitation.png", import.meta.url))], { type: "image/png" }),
+    new Blob([readFileSync(new URL("../src/bot/wrapped-2026.png", import.meta.url))], {
+      type: "image/png",
+    }),
     "Timba-Wrapped.png",
   );
   form.set("caption", payload.text);
+  form.set("parse_mode", payload.parse_mode);
   form.set("reply_markup", JSON.stringify(payload.reply_markup));
   return form;
 }

@@ -145,3 +145,12 @@ test("uncertain announcement stops DMs even after restart", async () => {
   assert.equal(calls, 1);
   db.close();
 });
+test("private launch and direct invitation share one styled banner", async () => {
+  const { privateWrappedCaption } = await import("../src/bot/wrapped-caption.ts");
+  const { invitationPhoto } = await import("./invite.mjs");
+  const form = invitationPhoto({ chat_id: dm.chatId, ...invite(c, dm).message });
+  assert.equal(form.get("caption"), privateWrappedCaption(2026));
+  assert.equal(form.get("parse_mode"), "HTML");
+  assert.match(form.get("caption"), /<b>Your Timba Wrapped 2026<\/b>/);
+  assert.match(invite(c, { ...channel, kind: "supergroup" }).message.text, /<i>Make your pick/);
+});

@@ -10,7 +10,9 @@ import {
   usernameVerificationFailedMessage,
 } from "./utils/user-mention";
 import "./utils/logging";
-import { Bot, Context, InlineKeyboard } from "grammy";
+import { Bot, Context, InlineKeyboard, InputFile } from "grammy";
+import { fileURLToPath } from "node:url";
+import { privateWrappedCaption } from "./bot/wrapped-caption";
 import type { AbortSignal } from "abort-controller";
 import type { Filter, NextFunction } from "grammy";
 import type { InlineKeyboardButton, Update, User } from "grammy/types";
@@ -3606,9 +3608,11 @@ const openWallet = async (ctx: Context) => {
       await ctx.reply("Timba Wrapped is not available for this account yet.");
       return;
     }
-    await ctx.reply(
-      "Your Timba Wrapped 2026 is ready. Your results stay private until you share a card.",
+    await ctx.replyWithPhoto(
+      new InputFile(fileURLToPath(new URL("./bot/wrapped-2026.png", import.meta.url))),
       {
+        caption: privateWrappedCaption(2026),
+        parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [[{ text: "Open my Wrapped", web_app: { url: origin + "/" } }]],
         },
