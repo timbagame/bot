@@ -1,0 +1,37 @@
+FROM docker.io/oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS build
+
+WORKDIR /app
+
+COPY wrapped/package.json wrapped/bun.lock ./wrapped/
+RUN cd wrapped && bun install --production --ignore-scripts --frozen-lockfile
+
+COPY wrapped ./wrapped
+COPY src/bot/wrapped-auth.ts ./src/bot/wrapped-auth.ts
+
+# Copy only non-glibc runtime libraries required by @napi-rs/canvas (e.g. libgcc_s.so.1)
+# so the distroless stage keeps its own glibc and dynamic loader intact.
+RUN set -eu; \
+    arch="$(uname -m)"; \
+    lib_dir="/renderer-libs/${arch}-linux-gnu"; \
+    mkdir -p "${lib_dir}"; \
+    node_addon="$(find wrapped/node_modules/@napi-rs -maxdepth 2 -name '*.node' | head -n 1)"; \
+    test -n "${node_addon}"; \
+    ldd "${node_addon}" > /tmp/canvas.libs; \
+    cat /tmp/canvas.libs; \
+    ! grep -q 'not found' /tmp/canvas.libs; \
+    awk '$2 == "=>" && $3 ~ /^\// && $1 !~ /^(libc|libm|libdl|libpthread|librt)\.so\./ {print $3}' /tmp/canvas.libs | \
+    while read -r lib; do cp -L "$lib" "${lib_dir}/"; done
+
+FROM docker.io/oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a
+
+WORKDIR /app
+
+COPY --from=build /app /app
+COPY --from=build /renderer-libs/ /usr/lib/
+
+EXPOSE 8787
+
+ARG VCS_REF=unknown
+LABEL org.opencontainers.image.revision="${VCS_REF}"
+
+CMD ["wrapped/web.mjs"]

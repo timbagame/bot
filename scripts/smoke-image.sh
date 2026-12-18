@@ -25,7 +25,6 @@ expect() {
 }
 
 expect 0 "" bun --version
-expect 0 "Wrapped ready" bun wrapped/smoke.mjs
 # Without a Telegram token the bot stops at startup instead of exec failing (127).
 expect 1 "Empty token!" bun src/bot.ts
 expect 2 "Usage: bun scripts/service-admin.ts" bun scripts/service-admin.ts

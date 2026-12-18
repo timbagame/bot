@@ -520,6 +520,22 @@ describe("GameDatabase error context", () => {
       { parts: ["INSERT INTO wrapped_tips"] },
       () => db.recordWrappedTip("SIG", "7", "8"),
     ],
+    [
+      "reserving Wrapped group announcement",
+      { parts: ["INSERT OR IGNORE INTO wrapped_announcements"] },
+      () => db.reserveWrappedAnnouncement(-100),
+    ],
+    [
+      "getting Wrapped player wallet",
+      { parts: ["SELECT DISTINCT public_key FROM player_mappings"] },
+      () => db.getWrappedPlayerContext("7", 0, 10),
+    ],
+    [
+      "getting Wrapped tip counts",
+      { parts: ["FROM wrapped_tips WHERE sender = ?"] },
+      () => db.getWrappedPlayerContext("7", 0, 10),
+      () => db.savePlayerMapping("WALLET_7", "7"),
+    ],
   ];
 
   test.each(throwingCases)(

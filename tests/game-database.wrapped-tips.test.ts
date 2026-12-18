@@ -45,4 +45,21 @@ test("Wrapped counts one confirmed tip per signature in milliseconds and preserv
     .map(({ name }) => name);
   expect(indexes).toContain("idx_wrapped_tips_sender_recorded_at");
   expect(indexes).toContain("idx_wrapped_tips_recipient_recorded_at");
+
+  // Unique wallet mapping + exclusive end boundary for tip counts.
+  db.savePlayerMapping("wallet-111", "111");
+  db.savePlayerMapping("wallet-333-a", "333");
+  db.savePlayerMapping("wallet-333-b", "333");
+  expect(db.getWrappedPlayerContext("111", recordedAt, recordedAt + 1)).toEqual({
+    wallet: "wallet-111",
+    tips: { sent: 1, received: 1 },
+  });
+  expect(db.getWrappedPlayerContext("111", recordedAt + 1, recordedAt + 2)).toEqual({
+    wallet: "wallet-111",
+    tips: { sent: 0, received: 0 },
+  });
+  expect(db.getWrappedPlayerContext("333", recordedAt, recordedAt + 1)).toBeNull();
+  expect(db.getWrappedPlayerContext("999", recordedAt, recordedAt + 1)).toBeNull();
+  expect(db.reserveWrappedAnnouncement(-100)).toBe(true);
+  expect(db.reserveWrappedAnnouncement(-100)).toBe(false);
 });

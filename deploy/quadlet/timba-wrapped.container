@@ -1,0 +1,37 @@
+[Unit]
+Description=Timba Wrapped web service
+Wants=network-online.target
+After=network-online.target timba-bot.service timba-oracle.service
+
+[Container]
+Image=ghcr.io/timbagame/bot-wrapped:main
+ContainerName=wrapped
+AutoUpdate=registry
+Network=timba.network
+EnvironmentFile=%h/timba/wrapped/.env
+Environment=WRAPPED_ORIGIN=https://wrapped.timba.cc
+Environment=ORACLE_API_URL=http://oracle:3001
+Environment=ORACLE_API_TOKEN_FILE=/run/secrets/oracle_api_token
+Environment=BOT_INTERNAL_URL=http://bot:3002
+Environment=WRAPPED_SHARE_KEY_FILE=/run/secrets/wrapped_share_key
+Volume=%h/timba/bot/secrets/oracle-api-token:/run/secrets/oracle_api_token:ro,Z
+Volume=%h/timba/bot/secrets/wrapped-share-key:/run/secrets/wrapped_share_key:ro,Z
+NoNewPrivileges=true
+DropCapability=all
+PidsLimit=128
+# Exec form: the image has no shell, and a plain command would run through /bin/sh.
+HealthCmd=["bun","-e","process.exit((await(fetch(String.fromCharCode(104,116,116,112,58,47,47,49,50,55,46,48,46,48,46,49,58,56,55,56,55,47,104,101,97,108,116,104)))).ok?0:1)"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=15s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+MemoryMax=512M
+TimeoutStartSec=120
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

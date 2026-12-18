@@ -1,4 +1,4 @@
-import { prepareWrappedCard } from "./bot/wrapped-share";
+import { prepareWrappedCard, resolveWrappedIdentity } from "./bot/wrapped-share";
 import { registerLightningDeposits } from "./handlers/lightning";
 import { resolveChatDefaultPlayers } from "./utils/chat-settings";
 import { resolveAdvancedOptions } from "./utils/game-settings";
@@ -6319,9 +6319,22 @@ export const __test_handleSwapCustomAmountInput = handleSwapCustomAmountInput;
 export const __test_buildSwapConfirmationKeyboard = buildSwapConfirmationKeyboard;
 export const __test_renderSolConversionSuccess = renderSolConversionSuccess;
 
+/** Resolves a verified Telegram user's Wrapped wallet, confirmed tips and known tokens. */
+export const lookupWrappedIdentity = (telegramId: string, cutoff: number) => {
+  const context = gameDb.getWrappedPlayerContext(telegramId, Date.UTC(2026, 0, 1), cutoff * 1000);
+  if (!context) return null;
+  const tokens: Record<string, [string, number]> = {};
+  for (const token of tokenDb.getAllKnownTokens()) {
+    tokens[token.token_mint] = [token.token_ticker, token.decimals];
+  }
+  return { ...context, tokens };
+};
+
 /** Serves the internal health and game-completion endpoints used by the oracle. */
 export const handleInternalApiRequest = async (request: Request): Promise<Response> => {
   const url = new URL(request.url);
+  if (url.pathname === "/internal/wrapped/identity" && request.method === "POST")
+    return resolveWrappedIdentity(request, bot, lookupWrappedIdentity);
   if (url.pathname === "/internal/wrapped/share" && request.method === "POST")
     return prepareWrappedCard(request, bot);
   if (url.pathname === "/health" && request.method === "GET") {

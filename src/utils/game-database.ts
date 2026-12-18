@@ -1602,6 +1602,31 @@ export class GameDatabase extends BaseDatabase {
     );
   }
 
+  public getWrappedPlayerContext(
+    telegramId: string,
+    startMs: number,
+    endMs: number,
+  ): { wallet: string; tips: { sent: number; received: number } } | null {
+    const wallets = this.all<{ public_key: string }>(
+      "SELECT DISTINCT public_key FROM player_mappings WHERE telegram_id = ? LIMIT 2",
+      [telegramId],
+      "getting Wrapped player wallet",
+    );
+    const [onlyWallet] = wallets;
+    if (!onlyWallet || wallets.length !== 1) return null;
+    const counts = this.get<{ sent: number; received: number }>(
+      `SELECT
+        (SELECT COUNT(*) FROM wrapped_tips WHERE sender = ? AND recorded_at >= ? AND recorded_at < ?) AS sent,
+        (SELECT COUNT(*) FROM wrapped_tips WHERE recipient = ? AND recorded_at >= ? AND recorded_at < ?) AS received`,
+      [telegramId, startMs, endMs, telegramId, startMs, endMs],
+      "getting Wrapped tip counts",
+    );
+    return {
+      wallet: onlyWallet.public_key,
+      tips: { sent: counts?.sent ?? 0, received: counts?.received ?? 0 },
+    };
+  }
+
   public recordWrappedTip(signature: string, sender: string, recipient: string): void {
     const normalizedSignature = signature.trim();
     if (!normalizedSignature) return;

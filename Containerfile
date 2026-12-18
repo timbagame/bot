@@ -21,16 +21,6 @@ RUN --mount=type=secret,id=protocol_package --mount=type=secret,id=npm_token \
 COPY tsconfig.json ./tsconfig.json
 COPY src ./src
 COPY scripts ./scripts
-COPY wrapped/package.json wrapped/bun.lock ./wrapped/
-RUN cd wrapped && bun install --production --ignore-scripts --frozen-lockfile
-COPY wrapped ./wrapped
-# Collect renderer runtime libraries from this pinned Debian stage. Preserve
-# the distroless loader and libc. Fail the build on unresolved dependencies.
-RUN set -eu; mkdir /renderer-libs; \
-    ldd wrapped/node_modules/@napi-rs/canvas-linux-x64-gnu/*.node > /tmp/canvas.libs; \
-    cat /tmp/canvas.libs; ! grep -q 'not found' /tmp/canvas.libs || exit 1; \
-    awk '$2 == "=>" && $3 ~ /^\// && $1 != "libc.so.6" {print $3}' /tmp/canvas.libs | \
-    while read -r lib; do cp -L "$lib" /renderer-libs/; done
 
 # Distroless: Bun and glibc only. No shell or package manager, so an exploit gets no tools,
 # health checks must use the exec form, and package scripts (`bun run <name>`) can't run:
@@ -40,7 +30,6 @@ FROM docker.io/oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb92
 WORKDIR /app
 
 COPY --from=build /app /app
-COPY --from=build /renderer-libs/ /usr/lib/x86_64-linux-gnu/
 
 # Expose the bot HTTP port
 EXPOSE 3000
@@ -49,4 +38,4 @@ ARG VCS_REF=unknown
 LABEL org.opencontainers.image.revision="${VCS_REF}"
 
 # The entrypoint is bun: start the bot
-CMD ["wrapped/entry.mjs"]
+CMD ["src/bot.ts"]

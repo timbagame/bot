@@ -177,3 +177,32 @@ test("a group that becomes inaccessible cannot be published to", async () => {
   await f.handler.confirm(f.ctx);
   expect(f.sent).toEqual([]);
 });
+test("access loss between preview and confirm edits cleanly instead of throwing", async () => {
+  const f = fixture();
+  f.group(-609);
+  await f.handler.preview(f.ctx);
+  f.denyAccess();
+  await f.handler.confirm(f.ctx);
+  expect(f.sent).toEqual([]);
+  expect(f.edits[0]).toContain("Destination or permissions changed");
+});
+test("non-negative chat_id and failed confirmation reply leave no pending confirmation", async () => {
+  const f = fixture();
+  f.group(123);
+  await f.choose();
+  await f.handler.selected(f.ctx);
+  await f.handler.confirm(f.ctx);
+  expect(f.sent).toEqual([]);
+
+  const f2 = fixture();
+  f2.group(-610);
+  await f2.choose();
+  const originalReply = f2.ctx.reply;
+  (f2.ctx as any).reply = async () => {
+    throw new Error("Telegram reply failed");
+  };
+  await expect(f2.handler.selected(f2.ctx)).rejects.toThrow("Telegram reply failed");
+  (f2.ctx as any).reply = originalReply;
+  await f2.handler.confirm(f2.ctx);
+  expect(f2.sent).toEqual([]);
+});

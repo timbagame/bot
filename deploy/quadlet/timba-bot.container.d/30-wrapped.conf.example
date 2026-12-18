@@ -1,0 +1,5 @@
+# Copy without .example after generating %h/timba/bot/secrets/wrapped-share-key (chmod 600, 64 hex chars).
+[Container]
+Environment=WRAPPED_ORIGIN=https://wrapped.timba.cc
+Environment=WRAPPED_SHARE_KEY_FILE=/run/secrets/wrapped_share_key
+Volume=%h/timba/bot/secrets/wrapped-share-key:/run/secrets/wrapped_share_key:ro,Z

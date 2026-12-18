@@ -74,6 +74,8 @@ const short = (raw, dec) =>
     : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 })
         .format(Number(raw) / 10 ** dec)
         .replace("-", "−");
+const tokenMeta = (d, key) =>
+  (d.tokens && Object.hasOwn(d.tokens, key) ? d.tokens[key] : undefined) ?? known.get(key);
 export function stories(d) {
   const n = d.won + d.lost,
     peak = Math.max(...d.months),
@@ -148,7 +150,7 @@ export function stories(d) {
   }
   const details = [];
   for (const [key, t] of Object.entries(d.sums)) {
-    const meta = known.get(key);
+    const meta = tokenMeta(d, key);
     if (!meta) {
       details.push(["Unverified token " + key.slice(0, 5) + "…", "Amounts hidden"]);
       continue;
@@ -172,7 +174,7 @@ export function stories(d) {
   }
   if (d.entered) {
     const prizes = Object.entries(d.sums).filter(([, t]) => t.gifts);
-    const one = prizes.length === 1 && known.get(prizes[0][0]);
+    const one = prizes.length === 1 && tokenMeta(d, prizes[0][0]);
     list.push([
       mint,
       "GIVEAWAYS",

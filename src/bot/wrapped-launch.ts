@@ -88,25 +88,29 @@ export function wrappedLaunch(options: Options) {
     });
     if (selecting.get(id) !== choice || !admin(ctx) || choice.expires <= Date.now()) return;
     selecting.delete(id);
-    await ctx.reply(
-      "Publish once to " +
-        chat.title +
-        " (" +
-        group +
-        ")? No private invitations will be sent. This preview expires in 5 minutes.",
-      {
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: "Publish to group", callback_data: "wrapped:post:" + key },
-              { text: "Cancel", callback_data: "wrapped:cancel:" + key },
-            ],
-          ],
-        },
-      },
-    );
-    if (selecting.has(id)) return;
     pending.set(id, { group, key, expires: Date.now() + 300000, title: chat.title });
+    try {
+      await ctx.reply(
+        "Publish once to " +
+          chat.title +
+          " (" +
+          group +
+          ")? No private invitations will be sent. This preview expires in 5 minutes.",
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: "Publish to group", callback_data: "wrapped:post:" + key },
+                { text: "Cancel", callback_data: "wrapped:cancel:" + key },
+              ],
+            ],
+          },
+        },
+      );
+    } catch (error) {
+      pending.delete(id);
+      throw error;
+    }
   }
   async function confirm(ctx: Context) {
     const id = admin(ctx);
@@ -127,8 +131,9 @@ export function wrappedLaunch(options: Options) {
       await ctx.editMessageText("Canceled. Nothing was posted.");
       return;
     }
-    const chat = await ctx.api.getChat(p.group);
+    const chat = await ctx.api.getChat(p.group).catch(() => null);
     if (
+      !chat ||
       chat.id !== p.group ||
       (chat.type !== "group" && chat.type !== "supergroup") ||
       chat.title !== p.title ||

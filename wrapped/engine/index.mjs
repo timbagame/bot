@@ -46,6 +46,7 @@ export function aggregate(rows, { year, cutoff }) {
     outside: 0,
     active: 0,
     cancelled: 0,
+    unjoined: 0,
     creatorOnly: 0,
     included: 0,
   };
@@ -110,8 +111,9 @@ export function aggregate(rows, { year, cutoff }) {
     }
     if (
       ![isCreator, isPlayer, isJoined, row.won].every((v) => typeof v === "boolean") ||
-      isPlayer !== isJoined ||
-      (!isPlayer && (!isCreator || row.won))
+      (!isPlayer && isJoined) ||
+      (!isJoined && row.won) ||
+      (!isPlayer && !isCreator)
     ) {
       reject("uncertainMembership");
       continue;
@@ -145,8 +147,9 @@ export function aggregate(rows, { year, cutoff }) {
       continue;
     }
     if (gameType === "giveaway" && isCreator) created++;
-    if (!isPlayer) {
-      coverage.creatorOnly++;
+    if (!isJoined) {
+      if (isPlayer) coverage.unjoined++;
+      else coverage.creatorOnly++;
       continue;
     }
     coverage.included++;

@@ -1,33 +1,58 @@
 import { service } from "./server.mjs";
-import { shareClient } from "./telegram/telegram.mjs";
-import { randomUUID } from "node:crypto";
-if (process.env.TELEGRAM_TOKEN || process.env.ORACLE_API_TOKEN)
-  throw Error("Unexpected credentials");
-const pending = new Map();
-process.on("disconnect", () => process.exit(0));
-process.on("message", ({ key, data, error }) => {
-  const p = pending.get(key);
-  if (!p) return;
-  clearTimeout(p.timer);
-  pending.delete(key);
-  if (error) p.reject(Error("Recap unavailable"));
-  else p.resolve(data);
+import { liveLookup, oracleClient } from "./live.mjs";
+import { loadSecret } from "./secret-file.mjs";
+import { identityClient, shareClient } from "./telegram/telegram.mjs";
+
+if (process.env.TELEGRAM_TOKEN || process.env.MNEMONIC || process.env.MNEMONIC_FILE) {
+  throw Error("Wrapped container must not receive bot wallet or Telegram token credentials");
+}
+
+const botId = process.env.TELEGRAM_BOT_ID?.trim();
+const origin = process.env.WRAPPED_ORIGIN?.trim();
+const oracleUrl = process.env.ORACLE_API_URL?.trim();
+const oracleToken = loadSecret(
+  process.env,
+  "ORACLE_API_TOKEN_FILE",
+  "ORACLE_API_TOKEN",
+  "Oracle API token file",
+);
+const shareKey = loadSecret(
+  process.env,
+  "WRAPPED_SHARE_KEY_FILE",
+  "WRAPPED_SHARE_KEY",
+  "Wrapped share key file",
+);
+const botInternalUrl = process.env.BOT_INTERNAL_URL?.trim() || "http://bot:3002";
+const port = Number(process.env.PORT || 8787);
+
+if (
+  !botId ||
+  !/^[1-9]\d{0,15}$/.test(botId) ||
+  !origin ||
+  !oracleUrl ||
+  !oracleToken ||
+  !shareKey
+) {
+  throw Error("Missing Wrapped service configuration");
+}
+
+const lookup = liveLookup(
+  identityClient(shareKey, botInternalUrl),
+  oracleClient(oracleUrl, oracleToken),
+);
+const server = service({
+  botId,
+  origin,
+  lookup,
+  prepare: shareClient(shareKey, botInternalUrl),
 });
-function lookup(_, initData) {
-  return new Promise((resolve, reject) => {
-    if (pending.size >= 64) throw Error("Busy");
-    const key = randomUUID();
-    const timer = setTimeout(() => {
-      pending.delete(key);
-      reject(Error("Timeout"));
-    }, 50000);
-    pending.set(key, { timer, resolve, reject });
-    process.send({ key, initData });
+
+server.listen(port, "0.0.0.0", () => {
+  console.log(`Wrapped listening on port ${port}`);
+});
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    server.close(() => process.exit(0));
   });
 }
-service({
-  botId: process.env.TELEGRAM_BOT_ID,
-  origin: process.env.WRAPPED_ORIGIN,
-  lookup,
-  prepare: shareClient(process.env.WRAPPED_SHARE_KEY),
-}).listen(8787, "0.0.0.0");

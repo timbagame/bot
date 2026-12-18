@@ -1,13 +1,10 @@
 {
-  "name": "timba-wrapped-pilot",
+  "name": "timba-wrapped",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=24.12"
-  },
   "scripts": {
-    "test": "node --test live.check.mjs service.check.mjs rank.check.mjs usd.check.mjs engine/index.check.mjs telegram/telegram.check.mjs",
-    "start": "node start.mjs"
+    "test": "bun test",
+    "start": "bun web.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "1.2.1"

@@ -8,7 +8,7 @@ export default tseslint.config(
     ignores: ["node_modules/**", "coverage/**", "idl/**", "*.sqlite", "*.db"],
   },
   {
-    files: ["wrapped/public/*.mjs", "wrapped/browser-smoke.mjs"],
+    files: ["wrapped/public/*.mjs"],
     languageOptions: { globals: globals.browser },
   },
   js.configs.recommended,
