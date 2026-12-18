@@ -63,14 +63,15 @@ export function service({
             woff2: "font/woff2",
           }[path.split(".").pop()],
         );
-      if (req.method === "GET" && cards.has(path)) {
+      if ((req.method === "GET" || req.method === "HEAD") && cards.has(path)) {
         const item = cards.get(path);
         if (item.format === "png") {
           res.setHeader("Content-Disposition", 'attachment; filename="Timba-Wrapped.png"');
           res.setHeader("Access-Control-Allow-Origin", "https://web.telegram.org");
         }
-        item.bytes ??= image(item.data, item.format);
-        return send(200, item.bytes, item.format === "png" ? "image/png" : "image/jpeg");
+        const bytes = image(item.data, item.format);
+        res.setHeader("Content-Length", bytes.length);
+        return send(200, bytes, item.format === "png" ? "image/png" : "image/jpeg");
       }
       if (req.method !== "POST" || !["/api/open", "/api/share", "/api/download"].includes(path))
         return send(404);
@@ -91,9 +92,9 @@ export function service({
           return send(401);
         }
         if (consumed.has(auth.replayKey)) return send(401);
-        if (sessions.size >= 128) return send(429);
+        if (sessions.size >= 2048) return send(429);
         consumed.set(auth.replayKey, { until: auth.authDate + 301 });
-        const data = { ...(await lookup(auth.id)), displayName: auth.displayName };
+        const data = { ...(await lookup(auth.id, initData)), displayName: auth.displayName };
         if (!data?.played) return send(404);
         const session = key();
         sessions.set(session, {
@@ -109,7 +110,7 @@ export function service({
       }
       const s = sessions.get(req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1]);
       if (!s) return send(401);
-      if (++s.count > 8 || cards.size >= 128) return send(429);
+      if (++s.count > 8 || cards.size >= 4096) return send(429);
       let showName, showVolume;
       try {
         ({ showName, showVolume } = JSON.parse(raw));

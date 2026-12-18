@@ -1,25 +1,6 @@
 # Timba Wrapped 2026
 
-Node 24.12+ serves personal recaps. The offline exporter discovers all registered Telegram accounts from the bot database. The service accepts only signed Telegram sessions and selects the matching record.
-
-See [deployment steps](DEPLOY.md) for the bot and the companion service.
-
-## Build and verify
-
-From wrapped/, run npm ci --ignore-scripts then npm test. To exercise the web client with synthetic signed users, install playwright-core in a development environment, set BROWSER_EXE to an installed Chromium-compatible executable and run node browser-smoke.mjs. Requests in this smoke test are intercepted locally. The tests do not prove that Telegram clients or the live bot are configured.
-
-## Private deployment
-
-Run one process on a restricted host, behind HTTPS. Never expose the databases or share key through a web directory. Proxy only to the loopback listener, disable request body, authorization and card URL logging and disable caching. Use an isolated test bot. Configure environment variables through the service manager.
-
-- The Node service verifies Telegram Ed25519 signatures with the public production key and TELEGRAM_BOT_ID (the public numeric ID). Never give Wrapped a Telegram token, wallet keys, bot environment or full database access.
-- Set WRAPPED_ORIGIN on the bot to the exact PUBLIC_ORIGIN without a trailing slash. Generate a fresh 32-byte random value as 64 lowercase hex characters using a secret manager. Supply it as WRAPPED_SHARE_KEY to the bot and as a restricted file referenced by WRAPPED_SHARE_KEY_FILE on the web host. Never reuse a bot credential. Keep port 3002 private and reachable from the service at 127.0.0.1 only. Never proxy /internal. The bot rechecks the signed launch, chooses the user and constructs card URLs under its configured origin. Only the bot calls savePreparedInlineMessage. Do not log signed payloads, headers or card URLs.
-- PUBLIC_ORIGIN is the public HTTPS origin with no trailing slash or path. PORT defaults to 8787. Groups cannot open private data on behalf of members.
-- YEAR defaults to 2026. CUTOFF is an exclusive Unix second in UTC. Pass a fixed cutoff within the year, no later than the confirmed indexer watermark. A year ending at midnight uses the preceding calendar day's quote.
-- BOT_DB requires a read-only bot games.sqlite snapshot with verified player_mappings. Prefer an exported table with all registered public keys and Telegram IDs. ORACLE_DB requires a consistent SQLite snapshot with games, game_lifecycle, game_players and historical_backfill. Use SQLite backup tools, never copy a live WAL database alone. Verify the snapshot source and completeness. A user must have exactly one verified mapping. Unmapped, duplicate and ambiguous identities must be reconciled outside the app. Never mount wallet seeds.
-- PRICE_FILE points to a JSON object with at (Unix seconds) and prices (mint to USD number). Run node quotes.mjs to save the public Timba prices once at the chosen cutoff. For a past date, supply a separately archived snapshot. Same UTC date is required. Preflight requires complete USD coverage. For a consistent valuation all users in a campaign must use the same snapshot.
-- Set RECAP_FILE outside the checkout to a new protected path. Run node preflight.mjs --export with the two snapshots and price file. Review counts for inactive, ambiguous and invalid records. Missing prices only disable USD. Rebuild the export when mappings or the cutoff change. Run npm start with RECAP_FILE and without database access. For a first test open the direct Mini App link with an eligible test account. The app authenticates at launch, selects the wallet server-side, loads its server-side recap and draws the stories on device. It does not call the public website for every game or run this workload on a Cloudflare Worker.
-
+See [deployment and launch](DEPLOY.md). Production uses the bot container and the authenticated Oracle API. Node 24.12+ runs the test suite and optional offline fixtures. From wrapped/ run npm ci --ignore-scripts and npm test. From the repository root run bun wrapped/smoke.mjs in a clean environment with port 8787 available. The image smoke test exercises the Linux renderer, SQLite and unsigned request rejection. The legacy snapshot tools are for offline validation only.
 ## Group announcement
 
 Send /wrappedlaunch privately and use Choose group to select a group where the bot is a member. In BotFather register the named Mini App wrapped pointing at PUBLIC_ORIGIN. Only existing bot admins (including BOT_ADMIN_TELEGRAM_IDS) can use /wrappedlaunch in a private chat. Review the photo, destination and ID, then confirm within five minutes. Cancel or let the preview expire to leave the group untouched.

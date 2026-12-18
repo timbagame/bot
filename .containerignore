@@ -11,4 +11,4 @@ docs
 tmp
 scripts/smoke-image.sh
 
-wrapped
+wrapped/node_modules

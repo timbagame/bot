@@ -126,9 +126,9 @@ test("read-only bot and Oracle snapshots, two wallets, missing mapping and ambig
     "CREATE TABLE wrapped_tips(signature TEXT PRIMARY KEY,sender TEXT,recipient TEXT,recorded_at INTEGER)",
   );
   const record = db.prepare("INSERT OR IGNORE INTO wrapped_tips VALUES(?,?,?,?)");
-  record.run("sig", "42", "43", time - 1);
-  record.run("sig", "42", "43", time - 1);
-  record.run("later", "43", "42", time);
+  record.run("sig", "42", "43", time * 1000 - 1);
+  record.run("sig", "42", "43", time * 1000 - 1);
+  record.run("later", "43", "42", time * 1000);
   record.run("old", "43", "42", 1);
   db.close();
   dbFixtureExport(f, tmp);

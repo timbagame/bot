@@ -6,7 +6,7 @@
     "node": ">=24.12"
   },
   "scripts": {
-    "test": "node --test service.check.mjs rank.check.mjs usd.check.mjs engine/index.check.mjs telegram/telegram.check.mjs",
+    "test": "node --test live.check.mjs service.check.mjs rank.check.mjs usd.check.mjs engine/index.check.mjs telegram/telegram.check.mjs",
     "start": "node start.mjs"
   },
   "dependencies": {

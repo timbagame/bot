@@ -1,21 +1,6 @@
-import { usd } from "./usd.mjs";
 import { DatabaseSync } from "node:sqlite";
-import { aggregate } from "./engine/index.mjs";
-export function recap(rows, year, cutoff, snapshot) {
-  const { coverage, warnings, ...data } = aggregate(rows, { year, cutoff });
-  if (coverage.rejected || coverage.duplicates) throw Error("Incomplete game records");
-  data.asOf = new Date((cutoff - 1) * 1000)
-    .toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      timeZone: "UTC",
-    })
-    .toUpperCase();
-  data.usd = usd(data.sums, snapshot, cutoff);
-  return data;
-}
-// Read from consistent, operator-provided snapshots. Never open wallet files.
+import { recap } from "./recap.mjs";
+export { recap }; // Read from consistent, operator-provided snapshots. Never open wallet files.
 export function fromSqlite(botPath, oraclePath, year, cutoff, snapshot) {
   const bot = new DatabaseSync(botPath, { readOnly: true }),
     oracle = new DatabaseSync(oraclePath, { readOnly: true });
@@ -67,8 +52,8 @@ export function fromSqlite(botPath, oraclePath, year, cutoff, snapshot) {
     const data = recap(rows, year, cutoff, snapshot);
     const counts = tipCounts?.get({
       id: String(id),
-      start: Date.UTC(year, 0, 1) / 1000,
-      end: cutoff,
+      start: Date.UTC(year, 0, 1),
+      end: cutoff * 1000,
     });
     if (counts && (counts.sent || counts.received))
       data.tips = { ...counts, verified: true, label: "Only tips recorded by the bot this year." };

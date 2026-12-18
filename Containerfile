@@ -21,6 +21,9 @@ RUN --mount=type=secret,id=protocol_package --mount=type=secret,id=npm_token \
 COPY tsconfig.json ./tsconfig.json
 COPY src ./src
 COPY scripts ./scripts
+COPY wrapped/package.json wrapped/bun.lock ./wrapped/
+RUN cd wrapped && bun install --production --ignore-scripts --frozen-lockfile
+COPY wrapped ./wrapped
 
 # Distroless: Bun and glibc only. No shell or package manager, so an exploit gets no tools,
 # health checks must use the exec form, and package scripts (`bun run <name>`) can't run:
@@ -38,4 +41,4 @@ ARG VCS_REF=unknown
 LABEL org.opencontainers.image.revision="${VCS_REF}"
 
 # The entrypoint is bun: start the bot
-CMD ["src/bot.ts"]
+CMD ["wrapped/entry.mjs"]
