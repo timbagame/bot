@@ -586,23 +586,33 @@ describe("EVM integration hooks", () => {
 });
 
 test("Wrapped launches once from the admin preview with a direct Mini App button", async () => {
-  const admins = process.env["BOT_ADMIN_TELEGRAM_IDS"],
-    group = process.env["WRAPPED_GROUP_ID"];
+  const admins = process.env["BOT_ADMIN_TELEGRAM_IDS"];
   try {
     process.env["BOT_ADMIN_TELEGRAM_IDS"] = String(USER);
-    process.env["WRAPPED_GROUP_ID"] = "0";
-    await sendText("/wrappedlaunch", { userId: USER });
-    expect(lastText()).toContain("not configured");
-    process.env["WRAPPED_GROUP_ID"] = "-90123";
+    const choose = async () => {
+      await sendText("/wrappedlaunch", { userId: USER });
+      const picker = lastCall("sendMessage")!.payload.reply_markup.keyboard[0][0].request_chat;
+      expect(picker.bot_is_member).toBe(true);
+      await bot.handleUpdate({
+        update_id: 90123,
+        message: {
+          message_id: 234,
+          date: Math.floor(Date.now() / 1000),
+          from: { id: USER, is_bot: false, first_name: "Tester" },
+          chat: { id: USER, type: "private", first_name: "Tester" },
+          chat_shared: { request_id: picker.request_id, chat_id: -90123 },
+        },
+      });
+    };
     overrideApiMethod("getChat", () => ({
       id: -90123,
       type: "channel",
       title: "Wrong destination",
     }));
-    await sendText("/wrappedlaunch", { userId: USER });
+    await choose();
     expect(lastText()).toContain("not a group");
     resetCalls();
-    await sendText("/wrappedlaunch", { userId: USER });
+    await choose();
     const confirm = lastCall("sendMessage");
     const action = buttons(confirm)[0]!.data;
     expect(action).toStartWith("wrapped:post:");
@@ -617,7 +627,5 @@ test("Wrapped launches once from the admin preview with a direct Mini App button
   } finally {
     if (admins === undefined) Reflect.deleteProperty(process.env, "BOT_ADMIN_TELEGRAM_IDS");
     else process.env["BOT_ADMIN_TELEGRAM_IDS"] = admins;
-    if (group === undefined) Reflect.deleteProperty(process.env, "WRAPPED_GROUP_ID");
-    else process.env["WRAPPED_GROUP_ID"] = group;
   }
 });

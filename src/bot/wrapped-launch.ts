@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { Context, InputFile } from "grammy";
 
 export const groupCaption = [
@@ -16,12 +16,12 @@ function launchButton(ctx: Context) {
 }
 type Options = {
   admins: () => Set<string>;
-  group: () => number | undefined;
   reserve: (group: number) => boolean;
   photo: () => InputFile;
 };
 
 export function wrappedLaunch(options: Options) {
+  const selecting = new Map<number, { request: number; expires: number }>();
   const pending = new Map<number, { key: string; group: number; expires: number; title: string }>();
   function admin(ctx: Context) {
     const id = ctx.from?.id;
@@ -36,22 +36,58 @@ export function wrappedLaunch(options: Options) {
     const id = admin(ctx);
     if (!id) return;
     pending.delete(id);
-    const group = options.group();
-    if (!group) {
-      await ctx.reply("Wrapped is not configured for group posting.");
+    const request = randomInt(1, 2147483647);
+    selecting.set(id, { request, expires: Date.now() + 300000 });
+    await ctx.reply(
+      "Choose a group where this bot is already a member. You’ll see a preview before anything is posted.",
+      {
+        reply_markup: {
+          keyboard: [
+            [
+              {
+                text: "Choose group",
+                request_chat: { request_id: request, chat_is_channel: false, bot_is_member: true },
+              },
+            ],
+          ],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        },
+      },
+    );
+  }
+  async function selected(ctx: Context) {
+    const id = admin(ctx);
+    const shared = ctx.message?.chat_shared;
+    if (!id || !shared) return;
+    const choice = selecting.get(id);
+    if (!choice || choice.request !== shared.request_id || choice.expires <= Date.now()) {
+      await ctx.reply("Selection expired. Send /wrappedlaunch again.");
       return;
     }
-    const chat = await ctx.api.getChat(group);
+    const group = shared.chat_id;
+    if (!Number.isSafeInteger(group) || group >= 0) return;
+    const chat = await ctx.api.getChat(group).catch(() => null);
+    if (!chat) {
+      await ctx.reply(
+        "Cannot access that group. Check bot membership and send /wrappedlaunch again.",
+      );
+      return;
+    }
+
     if (chat.id !== group || (chat.type !== "group" && chat.type !== "supergroup")) {
       await ctx.reply("The configured destination is not a group.");
       return;
     }
+    if (selecting.get(id) !== choice) return;
     const key = randomUUID();
     await ctx.replyWithPhoto(options.photo(), {
       caption: groupCaption,
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[launchButton(ctx)]] },
     });
+    if (selecting.get(id) !== choice || !admin(ctx) || choice.expires <= Date.now()) return;
+    selecting.delete(id);
     await ctx.reply(
       "Publish once to " +
         chat.title +
@@ -69,6 +105,7 @@ export function wrappedLaunch(options: Options) {
         },
       },
     );
+    if (selecting.has(id)) return;
     pending.set(id, { group, key, expires: Date.now() + 300000, title: chat.title });
   }
   async function confirm(ctx: Context) {
@@ -79,7 +116,6 @@ export function wrappedLaunch(options: Options) {
       !id ||
       !p ||
       p.expires <= Date.now() ||
-      options.group() !== p.group ||
       (data !== "wrapped:post:" + p.key && data !== "wrapped:cancel:" + p.key)
     ) {
       await ctx.answerCallbackQuery({ text: "Unavailable or expired. Open /wrappedlaunch again." });
@@ -97,8 +133,7 @@ export function wrappedLaunch(options: Options) {
       (chat.type !== "group" && chat.type !== "supergroup") ||
       chat.title !== p.title ||
       admin(ctx) !== id ||
-      p.expires <= Date.now() ||
-      options.group() !== p.group
+      p.expires <= Date.now()
     ) {
       await ctx.editMessageText("Destination or permissions changed. Nothing was posted.");
       return;
@@ -123,5 +158,5 @@ export function wrappedLaunch(options: Options) {
     }
     await ctx.editMessageText("Published to " + p.title + ". No private invitations were sent.");
   }
-  return { preview, confirm };
+  return { preview, selected, confirm };
 }

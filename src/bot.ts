@@ -3596,17 +3596,13 @@ const commandText = (ctx: Context): string | undefined => ctx.message?.text;
 
 const wrappedAdmin = wrappedLaunch({
   admins: () => resolveBotAdminIds(),
-  group: () => {
-    const group = process.env["WRAPPED_GROUP_ID"] ?? "";
-    if (!/^-[1-9]\d*$/.test(group) || !Number.isSafeInteger(Number(group))) return undefined;
-    return Number(group);
-  },
   reserve: (group) => gameDb.reserveWrappedAnnouncement(group),
   photo: () => new InputFile(fileURLToPath(new URL("./bot/wrapped-2026.png", import.meta.url))),
 });
 registerCaseInsensitiveCommand("wrappedlaunch", "Preview Wrapped group post", {
   showInMenu: false,
 })(wrappedAdmin.preview);
+bot.on("message:chat_shared", wrappedAdmin.selected);
 bot.callbackQuery(/^wrapped:(post|cancel):/, wrappedAdmin.confirm);
 
 const openWallet = async (ctx: Context) => {

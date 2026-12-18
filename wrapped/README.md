@@ -22,7 +22,7 @@ Run one process on a restricted host, behind HTTPS. Never expose the databases o
 
 ## Group announcement
 
-Configure WRAPPED_GROUP_ID once with the intended negative Telegram group ID. In BotFather register the named Mini App wrapped pointing at PUBLIC_ORIGIN. Only existing bot admins (including BOT_ADMIN_TELEGRAM_IDS) can use /wrappedlaunch in a private chat. Review the photo, destination and ID, then confirm within five minutes. Cancel or let the preview expire to leave the group untouched.
+Send /wrappedlaunch privately and use Choose group to select a group where the bot is a member. In BotFather register the named Mini App wrapped pointing at PUBLIC_ORIGIN. Only existing bot admins (including BOT_ADMIN_TELEGRAM_IDS) can use /wrappedlaunch in a private chat. Review the photo, destination and ID, then confirm within five minutes. Cancel or let the preview expire to leave the group untouched.
 
 The bot reserves the group and year in games.sqlite before sending one photo with a generic link. An uncertain delivery requires manual reconciliation before any retry. The bot never loops through recipients. The button opens the named Mini App directly in the group. Pin the post manually if desired.
 

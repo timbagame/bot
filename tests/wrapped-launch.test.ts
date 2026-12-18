@@ -8,7 +8,8 @@ import { GameDatabase } from "../src/utils/game-database";
 function fixture() {
   const sent: number[] = [];
   const edits: string[] = [];
-  let button = "",
+  let request = 0,
+    button = "",
     id = 42,
     active = true,
     group = -555,
@@ -16,6 +17,9 @@ function fixture() {
     fail = false;
   const chat = () => ({ type: "group", title, id: group });
   const ctx = {
+    get message() {
+      return { chat_shared: { request_id: request, chat_id: group } };
+    },
     get from() {
       return { id };
     },
@@ -28,6 +32,11 @@ function fixture() {
     },
     replyWithPhoto: async () => {},
     reply: async (_text: string, opts: any) => {
+      if (opts?.reply_markup?.keyboard) {
+        request = opts.reply_markup.keyboard[0][0].request_chat.request_id;
+        return;
+      }
+      if (!opts) return;
       button = opts.reply_markup.inline_keyboard[0][0].callback_data;
     },
     editMessageText: async (text: string) => {
@@ -47,13 +56,23 @@ function fixture() {
   } as unknown as Context;
   const handler = wrappedLaunch({
     admins: () => new Set(active ? ["42"] : []),
-    group: () => group,
+
     photo: () => ({}) as InputFile,
     reserve: (g) => GameDatabase.getInstance().reserveWrappedAnnouncement(g),
   });
   return {
     ctx,
-    handler,
+    handler: {
+      ...handler,
+      preview: async (c: Context) => {
+        await handler.preview(c);
+        await handler.selected(c);
+      },
+    },
+    choose: () => handler.preview(ctx),
+    stale: () => {
+      request = -1;
+    },
     sent,
     edits,
     changeId: (n: number) => (id = n),
@@ -133,5 +152,15 @@ test("expired confirmation cannot post", async () => {
   } finally {
     Date.now = now;
   }
+  expect(f.sent).toEqual([]);
+});
+
+test("a stale Telegram group selection cannot post", async () => {
+  const f = fixture();
+  f.group(-607);
+  await f.choose();
+  f.stale();
+  await f.handler.selected(f.ctx);
+  await f.handler.confirm(f.ctx);
   expect(f.sent).toEqual([]);
 });
