@@ -8,6 +8,12 @@ export const groupCaption = [
   "Open your Wrapped, reveal your title and drop your card below. Let’s see who called it.",
 ].join("\n\n");
 
+function launchButton(ctx: Context) {
+  return {
+    text: "Open my Wrapped",
+    url: "https://t.me/" + ctx.me.username + "/wrapped?startapp=wrapped_2026",
+  };
+}
 type Options = {
   admins: () => Set<string>;
   group: () => number | undefined;
@@ -41,7 +47,11 @@ export function wrappedLaunch(options: Options) {
       return;
     }
     const key = randomUUID();
-    await ctx.replyWithPhoto(options.photo(), { caption: groupCaption, parse_mode: "HTML" });
+    await ctx.replyWithPhoto(options.photo(), {
+      caption: groupCaption,
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[launchButton(ctx)]] },
+    });
     await ctx.reply(
       "Publish once to " +
         chat.title +
@@ -93,10 +103,7 @@ export function wrappedLaunch(options: Options) {
       await ctx.editMessageText("Destination or permissions changed. Nothing was posted.");
       return;
     }
-    const button = {
-      text: "Get my Wrapped in private",
-      url: "https://t.me/" + ctx.me.username + "?start=wrapped_2026",
-    };
+    const button = launchButton(ctx);
     // Reserve before contacting Telegram. Never blindly repeat an ambiguous send.
     if (!options.reserve(p.group)) {
       await ctx.editMessageText("Already submitted. Check the group before taking any action.");

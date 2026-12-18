@@ -12,7 +12,7 @@ import {
 import "./utils/logging";
 import { Bot, Context, InlineKeyboard, InputFile } from "grammy";
 import { fileURLToPath } from "node:url";
-import { privateWrappedCaption } from "./bot/wrapped-caption";
+
 import type { AbortSignal } from "abort-controller";
 import type { Filter, NextFunction } from "grammy";
 import type { InlineKeyboardButton, Update, User } from "grammy/types";
@@ -3597,13 +3597,7 @@ const wrappedAdmin = wrappedLaunch({
   admins: () => resolveBotAdminIds(),
   group: () => {
     const group = process.env["WRAPPED_GROUP_ID"] ?? "";
-    if (
-      !/^-[1-9]\d*$/.test(group) ||
-      !Number.isSafeInteger(Number(group)) ||
-      !/^https:\/\/[a-z0-9.-]+$/i.test(process.env["WRAPPED_ORIGIN"] ?? "") ||
-      !process.env["WRAPPED_PILOT_IDS"]?.trim()
-    )
-      return undefined;
+    if (!/^-[1-9]\d*$/.test(group) || !Number.isSafeInteger(Number(group))) return undefined;
     return Number(group);
   },
   reserve: (group) => gameDb.reserveWrappedAnnouncement(group),
@@ -3615,33 +3609,6 @@ registerCaseInsensitiveCommand("wrappedlaunch", "Preview Wrapped group post", {
 bot.callbackQuery(/^wrapped:(post|cancel):/, wrappedAdmin.confirm);
 
 const openWallet = async (ctx: Context) => {
-  if (
-    ctx.chat?.type === "private" &&
-    /^\/start(?:@\w+)?\s+wrapped_2026$/i.test(commandText(ctx)?.trim() ?? "")
-  ) {
-    const origin = process.env["WRAPPED_ORIGIN"];
-    const pilot = new Set((process.env["WRAPPED_PILOT_IDS"] ?? "").split(","));
-    if (
-      !origin ||
-      !/^https:\/\/[a-z0-9.-]+$/i.test(origin) ||
-      !ctx.from ||
-      !pilot.has(String(ctx.from.id))
-    ) {
-      await ctx.reply("Timba Wrapped is not available for this account yet.");
-      return;
-    }
-    await ctx.replyWithPhoto(
-      new InputFile(fileURLToPath(new URL("./bot/wrapped-2026.png", import.meta.url))),
-      {
-        caption: privateWrappedCaption(2026),
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [[{ text: "Open my Wrapped", web_app: { url: origin + "/" } }]],
-        },
-      },
-    );
-    return;
-  }
   const buyMint = parseBuyAlertStartText(commandText(ctx));
   // Stryker disable next-line OptionalChaining: a message always has a chat
   if (buyMint && ctx.chat?.type === "private") {

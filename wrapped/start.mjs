@@ -15,12 +15,9 @@ if (
 const allowed = new Set((env.PILOT_IDS || "").split(",").filter(Boolean));
 if (!allowed.size || [...allowed].some((x) => !/^[1-9]\d{0,15}$/.test(x)))
   throw Error("Pilot IDs required");
-const bot = env.BOT_USERNAME || "timba_game_bot",
-  slug = env.APP_SHORT_NAME;
-if (!/^[a-z0-9_]{2,29}bot$/i.test(bot) || (slug && !/^[a-zA-Z0-9_]{3,30}$/.test(slug)))
-  throw Error("Invalid launch settings");
-const launchUrl =
-  "https://t.me/" + bot + (slug ? "/" + slug + "?startapp=" : "?start=") + "wrapped_" + year;
+const bot = env.BOT_USERNAME || "timba_game_bot";
+if (!/^[a-z0-9_]{2,29}bot$/i.test(bot)) throw Error("Invalid bot username");
+const launchUrl = "https://t.me/" + bot + "/wrapped?startapp=wrapped_" + year;
 const botToken = readFileSync(env.BOT_TOKEN_FILE, "utf8").trim();
 const r = await fetch("https://api.telegram.org/bot" + botToken + "/getMe", {
   redirect: "error",

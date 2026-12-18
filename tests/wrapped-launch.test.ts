@@ -39,7 +39,7 @@ function fixture() {
       sendPhoto: async (dest: number, _photo: unknown, opts: any) => {
         sent.push(dest);
         expect(opts.reply_markup.inline_keyboard[0][0].url).toBe(
-          "https://t.me/pilot_bot?start=wrapped_2026",
+          "https://t.me/pilot_bot/wrapped?startapp=wrapped_2026",
         );
         if (fail) throw Error();
       },

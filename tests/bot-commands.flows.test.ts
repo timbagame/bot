@@ -17,6 +17,8 @@ import {
   messageIdOf,
   messageText,
   overrideApiMethod,
+  press,
+  buttons,
   resetCalls,
   restoreStubs,
   sendText,
@@ -582,40 +584,40 @@ describe("EVM integration hooks", () => {
     }
   });
 });
-describe("/start Wrapped pilot", () => {
-  for (const eligible of [true, false]) {
-    test(
-      eligible
-        ? "opens a private web app without putting the user in the URL"
-        : "denies unlisted users",
-      async () => {
-        const origin = process.env["WRAPPED_ORIGIN"];
-        const ids = process.env["WRAPPED_PILOT_IDS"];
-        try {
-          process.env["WRAPPED_ORIGIN"] = "https://wrapped.example";
-          process.env["WRAPPED_PILOT_IDS"] = String(eligible ? USER : USER + 1);
-          await sendText("/start wrapped_2026", { userId: USER });
-          if (eligible) {
-            expect(lastCall("sendPhoto")?.payload).toMatchObject({
-              parse_mode: "HTML",
-              caption: expect.stringContaining("Timba Wrapped 2026"),
-              reply_markup: {
-                inline_keyboard: [
-                  [{ text: "Open my Wrapped", web_app: { url: "https://wrapped.example/" } }],
-                ],
-              },
-            });
-          } else {
-            expect(lastText()).toContain("not available for this account");
-            expect(lastCall("sendMessage")?.payload).not.toHaveProperty("reply_markup");
-          }
-        } finally {
-          if (origin === undefined) Reflect.deleteProperty(process.env, "WRAPPED_ORIGIN");
-          else process.env["WRAPPED_ORIGIN"] = origin;
-          if (ids === undefined) Reflect.deleteProperty(process.env, "WRAPPED_PILOT_IDS");
-          else process.env["WRAPPED_PILOT_IDS"] = ids;
-        }
-      },
-    );
+
+test("Wrapped launches once from the admin preview with a direct Mini App button", async () => {
+  const admins = process.env["BOT_ADMIN_TELEGRAM_IDS"],
+    group = process.env["WRAPPED_GROUP_ID"];
+  try {
+    process.env["BOT_ADMIN_TELEGRAM_IDS"] = String(USER);
+    process.env["WRAPPED_GROUP_ID"] = "0";
+    await sendText("/wrappedlaunch", { userId: USER });
+    expect(lastText()).toContain("not configured");
+    process.env["WRAPPED_GROUP_ID"] = "-90123";
+    overrideApiMethod("getChat", () => ({
+      id: -90123,
+      type: "channel",
+      title: "Wrong destination",
+    }));
+    await sendText("/wrappedlaunch", { userId: USER });
+    expect(lastText()).toContain("not a group");
+    resetCalls();
+    await sendText("/wrappedlaunch", { userId: USER });
+    const confirm = lastCall("sendMessage");
+    const action = buttons(confirm)[0]!.data;
+    expect(action).toStartWith("wrapped:post:");
+    await press(action, { userId: USER, messageId: messageIdOf(confirm) });
+    expect(callsTo("sendPhoto")).toHaveLength(2);
+    for (const photo of callsTo("sendPhoto")) {
+      expect(photo.payload.reply_markup.inline_keyboard[0][0].url).toEndWith(
+        "/wrapped?startapp=wrapped_2026",
+      );
+    }
+    expect(lastCall("sendPhoto")?.payload.chat_id).toBe(-90123);
+  } finally {
+    if (admins === undefined) Reflect.deleteProperty(process.env, "BOT_ADMIN_TELEGRAM_IDS");
+    else process.env["BOT_ADMIN_TELEGRAM_IDS"] = admins;
+    if (group === undefined) Reflect.deleteProperty(process.env, "WRAPPED_GROUP_ID");
+    else process.env["WRAPPED_GROUP_ID"] = group;
   }
 });
