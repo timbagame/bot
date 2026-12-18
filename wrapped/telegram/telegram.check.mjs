@@ -1,123 +1,75 @@
-import test from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
-import { verifyInitData, prepareShare } from "./telegram.mjs";
-
-const token = "123:fixture",
-  now = 1797600000;
-function sign(user = { id: 1234567890123, first_name: "Ana + ⭐" }) {
-  const fields = [
-    "auth_date=" + now,
-    "signature=abc_def-",
-    "start_param=wrapped_2026",
-    "user=" + JSON.stringify(user),
-  ];
-  const key = createHmac("sha256", "WebAppData").update(token).digest();
-  const hash = createHmac("sha256", key).update(fields.join("\n")).digest("hex");
-  const raw = fields
-    .reverse()
-    .map((s) => s.slice(0, s.indexOf("=") + 1) + encodeURIComponent(s.slice(s.indexOf("=") + 1)))
-    .join("&");
-  return raw + "&hash=" + hash;
-}
-test("signed user with no query_id, Unicode and signature", () => {
-  const raw = sign();
-  const a = verifyInitData(raw, token, now + 300);
-  assert.equal(a.id, "1234567890123");
-  assert.equal(a.authDate, now);
-  assert.equal(a.displayName, "Ana + ⭐");
-  assert.equal(
-    verifyInitData(sign({ id: 100, username: "flip_fan", first_name: "Ana" }), token, now)
-      .displayName,
-    "@flip_fan",
-  );
-  assert.deepEqual(verifyInitData(raw.split("&").reverse().join("&"), token, now), a);
-  assert.deepEqual(Object.keys(a), ["id", "authDate", "replayKey", "displayName"]);
-});
-test("reject modified, stale, ambiguous or invalid inputs", () => {
-  const raw = sign();
-  for (const str of [
-    raw.replace("Ana", "Alice"),
-    raw.replace("abc_def-", "AAA"),
-    raw + "&user=123",
-    raw + "&hash=a",
-    raw.slice(0, -1),
-    sign({ id: 0 }),
-    sign({ id: 2 ** 53 }),
-    sign({ id: 1, is_bot: true }),
-    sign(null),
+import { signed, publicKey } from "./fixture.mjs";
+import { verifyInitData } from "../../src/bot/wrapped-auth.ts";
+import { shareClient } from "./telegram.mjs";
+import { prepareWrappedCard } from "../../src/bot/wrapped-share.ts";
+const now = 1797600000;
+const raw = signed({ id: 42, first_name: "A + B" }, now);
+const read = (v, id = "123", time = now) => verifyInitData(v, id, time, 300, publicKey);
+test("Telegram signs the bot, user and timestamp. Unsigned hash cannot bypass replay checks", () => {
+  const actual = read(raw);
+  assert.equal(actual.id, "42");
+  assert.equal(actual.displayName, "A + B");
+  assert.deepEqual(read(raw.split("&").reverse().join("&")), actual);
+  assert.deepEqual(read(raw.replace("a".repeat(64), "b".repeat(64))), actual);
+  assert.throws(() => read(raw, "321"));
+  assert.throws(() => read(raw, "123", now + 301));
+  assert.throws(() => read(raw, "123", now - 31));
+  for (const bad of [
+    raw.replace("42", "43"),
+    raw + "&user=1",
+    raw + "&hash=x",
     "",
-    null,
-  ]) {
-    assert.throws(() => verifyInitData(str, token, now));
-  }
-  assert.throws(() => verifyInitData(raw, "456:other", now));
-  assert.throws(() => verifyInitData(raw, token, now + 301));
-  assert.throws(() => verifyInitData(raw, token, now - 31));
-});
-const request = {
-  botToken: token,
-  userId: "1234567890123",
-  year: 2026,
-  launchUrl: "https://t.me/playtimbabot/wrapped?startapp=wrapped_2026",
-  photoUrl: "https://cards.example/abcdef.jpg",
-  thumbnailUrl: "https://cards.example/thumb.jpg",
-};
-test("creates a user-bound prepared message and never sends it", async (t) => {
-  const spy = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      ok: true,
-      result: { id: "share01", expiration_date: Math.floor(Date.now() / 1000) + 90 },
-    }),
-  );
-  assert.equal(
-    await prepareShare({
-      ...request,
-      displayName: "@flip_fan",
-      wallet: "IGNORE",
-      amount: "IGNORE",
-    }),
-    "share01",
-  );
-  assert.equal(spy.mock.callCount(), 1);
-  const [url, options] = spy.mock.calls[0].arguments;
-  assert.equal(url, "https://api.telegram.org/bot" + token + "/savePreparedInlineMessage");
-  assert.equal(options.redirect, "error");
-  assert(!options.body.includes("IGNORE"));
-  const msg = JSON.parse(options.body);
-  assert.equal(msg.user_id, 1234567890123);
-  assert(
-    msg.allow_channel_chats &&
-      msg.allow_group_chats &&
-      msg.allow_user_chats &&
-      !msg.allow_bot_chats,
-  );
-  assert.equal(msg.result.type, "photo");
-  assert.equal(msg.result.reply_markup.inline_keyboard[0][0].text, "Get your Wrapped");
-  assert.equal(
-    msg.result.caption,
-    "<b>@flip_fan · Timba Wrapped 2026</b>\n\n<i>Think you can beat me?</i>",
-  );
-  assert.equal(msg.result.reply_markup.inline_keyboard[0][0].url, request.launchUrl);
-});
-test("rejects leaks and unsupported photo formats before network calls", async (t) => {
-  const spy = t.mock.method(globalThis, "fetch", async () => {
-    throw Error(token);
-  });
-  for (const args of [
-    { userId: "1x" },
-    { photoUrl: "http://x.test/card.jpg" },
-    { photoUrl: request.photoUrl + "?id=123" },
-    { photoUrl: request.photoUrl + ".png" },
-    { launchUrl: "https://example.net" },
+    signed({ id: 0 }, now),
+    signed({ id: 1, is_bot: true }, now),
+    raw.replace("signature=", "wrong="),
   ])
-    await assert.rejects(prepareShare({ ...request, ...args }));
-  assert.equal(spy.mock.callCount(), 0);
-  await assert.rejects(prepareShare(request), { message: "Telegram sharing unavailable" });
+    assert.throws(() => read(bad));
+  assert.throws(() => verifyInitData(raw, "123", now));
 });
-test("expired preparation fails safely", async (t) => {
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ ok: true, result: { id: "old", expiration_date: 1 } }),
+test("web service submits signed data and relative paths to one internal operation", async (t) => {
+  const key = "1".repeat(64),
+    origin = "https://wrapped.example";
+  const calls = [];
+  const bot = {
+    botInfo: { id: 123, username: "pilot_bot" },
+    api: {
+      savePreparedInlineMessage: async (...args) => {
+        calls.push(args);
+        return { id: "prepared", expiration_date: Math.floor(Date.now() / 1000) + 60 };
+      },
+    },
+  };
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(url, "http://127.0.0.1:3002/internal/wrapped/share");
+    assert.equal(opts.redirect, "error");
+    const req = new Request(url, opts);
+    req.headers.set("content-length", String(Buffer.byteLength(opts.body)));
+    return prepareWrappedCard(
+      req,
+      bot,
+      { WRAPPED_ORIGIN: origin, WRAPPED_SHARE_KEY: key },
+      (s, b, n, ttl) => verifyInitData(s, b, n, ttl, publicKey),
+    );
+  });
+  const payload = {
+    initData: signed({ id: 42, username: "verified" }, Math.floor(Date.now() / 1000)),
+    displayName: "fake",
+    userId: 99,
+    photoUrl: origin + "/cards/" + "b".repeat(64) + ".jpg",
+    thumbnailUrl: origin + "/cards/" + "c".repeat(64) + ".jpg",
+  };
+  assert.equal(await shareClient(key)(payload), "prepared");
+  assert.equal(calls[0][0], 42);
+  assert.match(calls[0][1].caption, /@verified/);
+  assert.equal(calls[0][1].photo_url, payload.photoUrl);
+  assert.equal(
+    calls[0][1].reply_markup.inline_keyboard[0][0].url,
+    "https://t.me/pilot_bot/wrapped?startapp=wrapped_2026",
   );
-  await assert.rejects(prepareShare(request), /unavailable/);
+  await assert.rejects(shareClient("2".repeat(64))(payload));
+  await assert.rejects(shareClient(key)({ ...payload, photoUrl: origin + "/private" }));
+  await assert.rejects(shareClient(key)({ ...payload, initData: "unsigned" }));
+  assert.equal(calls.length, 1);
 });

@@ -1,3 +1,4 @@
+import { prepareWrappedCard } from "./bot/wrapped-share";
 import { registerLightningDeposits } from "./handlers/lightning";
 import { resolveChatDefaultPlayers } from "./utils/chat-settings";
 import { resolveAdvancedOptions } from "./utils/game-settings";
@@ -6320,6 +6321,8 @@ export const __test_renderSolConversionSuccess = renderSolConversionSuccess;
 /** Serves the internal health and game-completion endpoints used by the oracle. */
 export const handleInternalApiRequest = async (request: Request): Promise<Response> => {
   const url = new URL(request.url);
+  if (url.pathname === "/internal/wrapped/share" && request.method === "POST")
+    return prepareWrappedCard(request, bot);
   if (url.pathname === "/health" && request.method === "GET") {
     return new Response(JSON.stringify(BotHealthResponseSchema.parse({ status: "ok" })), {
       status: 200,

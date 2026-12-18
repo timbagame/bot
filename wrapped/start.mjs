@@ -1,3 +1,4 @@
+import { shareClient } from "./telegram/telegram.mjs";
 import { snapshotLookup } from "./snapshot.mjs";
 import { service } from "./server.mjs";
 import { readFileSync } from "node:fs";
@@ -15,22 +16,15 @@ if (
 const allowed = new Set((env.PILOT_IDS || "").split(",").filter(Boolean));
 if (!allowed.size || [...allowed].some((x) => !/^[1-9]\d{0,15}$/.test(x)))
   throw Error("Pilot IDs required");
-const bot = env.BOT_USERNAME || "timba_game_bot";
-if (!/^[a-z0-9_]{2,29}bot$/i.test(bot)) throw Error("Invalid bot username");
-const launchUrl = "https://t.me/" + bot + "/wrapped?startapp=wrapped_" + year;
-const botToken = readFileSync(env.BOT_TOKEN_FILE, "utf8").trim();
-const r = await fetch("https://api.telegram.org/bot" + botToken + "/getMe", {
-  redirect: "error",
-  signal: AbortSignal.timeout(8000),
-})
-  .then((r) => r.json())
-  .catch(() => null);
-if (!r?.ok || r.result.username.toLowerCase() !== bot.toLowerCase())
-  throw Error("Bot identity check failed");
+if (env.TELEGRAM_TOKEN || env.BOT_TOKEN_FILE)
+  throw Error("Do not supply Telegram credentials to Wrapped");
+const botId = env.TELEGRAM_BOT_ID;
+if (!/^[1-9]\d{0,15}$/.test(botId) || year !== 2026) throw Error("Invalid bot ID or year");
+const prepare = shareClient(readFileSync(env.WRAPPED_SHARE_KEY_FILE, "utf8").trim());
 service({
-  botToken,
+  botId,
+  prepare,
   origin: env.PUBLIC_ORIGIN,
   allowed,
   lookup: snapshotLookup(JSON.parse(readFileSync(env.RECAP_FILE, "utf8")), allowed, year, cutoff),
-  launchUrl,
 }).listen(Number(env.PORT || 8787), "127.0.0.1");

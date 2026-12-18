@@ -15,6 +15,10 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 MemoryMax=512M
 InaccessiblePaths=-%h/timba/bot -%h/timba/oracle
 PrivateTmp=true
+ProtectProc=invisible
+ProtectSystem=strict
+ProtectHome=read-only
+LimitCORE=0
 
 [Install]
 WantedBy=default.target

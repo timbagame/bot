@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { verifyInitData, prepareShare } from "./telegram/telegram.mjs";
+import { verifyInitData } from "../src/bot/wrapped-auth.ts";
 import { image } from "./image.mjs";
 import { summary } from "./public/story.mjs";
 const key = () => randomBytes(32).toString("hex");
@@ -17,16 +17,17 @@ const files = new Map(
   ].map((f) => ["/" + f, readFileSync(new URL("./public/" + f, import.meta.url))]),
 );
 export function service({
-  botToken,
+  botId,
   origin,
-  launchUrl,
+  verificationKey,
   lookup,
   allowed,
-  prepare = prepareShare,
+  prepare,
   clock = () => Math.floor(Date.now() / 1000),
 }) {
   if (
-    !botToken ||
+    !botId ||
+    typeof prepare !== "function" ||
     new URL(origin).origin !== origin ||
     !origin.startsWith("https://") ||
     !allowed.size
@@ -83,9 +84,10 @@ export function service({
         if (raw.length > 20000) return send(413);
       }
       if (path === "/api/open") {
-        let auth;
+        let auth, initData;
         try {
-          auth = verifyInitData(JSON.parse(raw).initData, botToken, now);
+          initData = JSON.parse(raw).initData;
+          auth = verifyInitData(initData, botId, now, 300, verificationKey);
         } catch {
           return send(401);
         }
@@ -98,6 +100,7 @@ export function service({
         sessions.set(session, {
           until: now + 1200,
           id: auth.id,
+          initData,
           data: summary(data),
           displayName: auth.displayName,
           volumeCents: data.usd?.volume,
@@ -132,12 +135,12 @@ export function service({
       }
       if (path === "/api/download") return send(200, { url: asset("png") });
       const id = await prepare({
-        botToken,
+        initData: s.initData,
         userId: s.id,
         displayName: showName === true ? s.displayName : undefined,
         photoUrl: asset("jpg"),
         thumbnailUrl: asset("thumb"),
-        launchUrl,
+
         year: s.data.year,
       });
       return send(200, { id });

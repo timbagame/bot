@@ -1,24 +1,18 @@
 import { chromium } from "playwright-core";
-import { createHmac } from "node:crypto";
+import { publicKey, signed } from "./telegram/fixture.mjs";
 import { service } from "./server.mjs";
 import { recap } from "./data.mjs";
 import assert from "node:assert/strict";
 let origin = "https://wrapped.example",
-  botToken = "123:fixture",
   now = 1797600000;
-const fakeInit = (id) => {
-  const u = JSON.stringify({ id, username: "pilot_" + id });
-  const hash = createHmac("sha256", createHmac("sha256", "WebAppData").update(botToken).digest())
-    .update("auth_date=" + now + "\nuser=" + u)
-    .digest("hex");
-  return new URLSearchParams({ auth_date: now, user: u, hash }).toString();
-};
+const fakeInit = (id) => signed({ id, username: "pilot_" + id }, now);
 let call,
   uid = 42;
 const srv = service({
   allowed: new Set(["42", "43"]),
   origin,
-  botToken,
+  botId: "123",
+  verificationKey: publicKey,
   clock: () => now,
   lookup: (id) =>
     recap(

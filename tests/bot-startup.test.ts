@@ -393,6 +393,12 @@ describe("expired game sweep", () => {
 });
 
 describe("internal API", () => {
+  test("Wrapped share rejects missing internal credentials", async () => {
+    const r = await botModule.handleInternalApiRequest(
+      new Request("http://bot/internal/wrapped/share", { method: "POST" }),
+    );
+    expect(r.status).toBe(403);
+  });
   const post = (body: unknown) =>
     botModule.handleInternalApiRequest(
       new Request("http://bot/internal/completed", {

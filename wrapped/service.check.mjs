@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { publicKey, signed } from "./telegram/fixture.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,20 +9,9 @@ import { fromSqlite } from "./data.mjs";
 import { service } from "./server.mjs";
 import { summary, stories } from "./public/story.mjs";
 import { image } from "./image.mjs";
-const token = "123:fixture",
-  origin = "https://pilot.example",
+const origin = "https://pilot.example",
   time = 1797600000;
-function sign(id) {
-  const q = new URLSearchParams({
-    auth_date: String(time),
-    user: JSON.stringify({ id, username: "pilot_" + id }),
-  });
-  const hash = createHmac("sha256", createHmac("sha256", "WebAppData").update(token).digest())
-    .update("auth_date=" + time + "\nuser=" + q.get("user"))
-    .digest("hex");
-  q.append("hash", hash);
-  return q.toString();
-}
+const sign = (id) => signed({ id, username: "pilot_" + id }, time);
 test("same link, distinct users, no wallet override, replay and expiry checks", async (t) => {
   let now = time,
     prepared;
@@ -38,7 +27,8 @@ test("same link, distinct users, no wallet override, replay and expiry checks", 
     months: Array(12).fill(0),
   });
   const s = service({
-    botToken: token,
+    botId: "123",
+    verificationKey: publicKey,
     origin,
     lookup,
     allowed: new Set(["42", "43"]),
@@ -64,7 +54,7 @@ test("same link, distinct users, no wallet override, replay and expiry checks", 
       }),
     });
   assert.equal((await post("open", sign(44))).status, 401);
-  assert.equal((await post("open", sign(42) + "x")).status, 401);
+  assert.equal((await post("open", sign(42).replace("pilot_42", "other"))).status, 401);
   const a = await (await post("open", sign(42))).json(),
     b = await (await post("open", sign(43))).json();
   assert.equal(a.data.won, 5);
