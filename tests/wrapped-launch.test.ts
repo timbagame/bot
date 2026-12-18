@@ -14,6 +14,7 @@ function fixture() {
     active = true,
     group = -555,
     title = "Test",
+    inaccessible = false,
     fail = false;
   const chat = () => ({ type: "group", title, id: group });
   const ctx = {
@@ -44,7 +45,10 @@ function fixture() {
     },
     answerCallbackQuery: async () => {},
     api: {
-      getChat: async () => chat(),
+      getChat: async () => {
+        if (inaccessible) throw Error("No access");
+        return chat();
+      },
       sendPhoto: async (dest: number, _photo: unknown, opts: any) => {
         sent.push(dest);
         expect(opts.reply_markup.inline_keyboard[0][0].url).toBe(
@@ -79,6 +83,7 @@ function fixture() {
     revoke: () => (active = false),
     rename: () => (title = "Changed"),
     cancel: () => (button = button.replace(":post:", ":cancel:")),
+    denyAccess: () => (inaccessible = true),
     fail: () => (fail = true),
     group: (n: number) => (group = n),
   };
@@ -161,6 +166,14 @@ test("a stale Telegram group selection cannot post", async () => {
   await f.choose();
   f.stale();
   await f.handler.selected(f.ctx);
+  await f.handler.confirm(f.ctx);
+  expect(f.sent).toEqual([]);
+});
+test("a group that becomes inaccessible cannot be published to", async () => {
+  const f = fixture();
+  f.group(-608);
+  f.denyAccess();
+  await f.handler.preview(f.ctx);
   await f.handler.confirm(f.ctx);
   expect(f.sent).toEqual([]);
 });
