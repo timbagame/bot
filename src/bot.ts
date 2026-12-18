@@ -3930,18 +3930,23 @@ const handleTipCommand = async (ctx: Context): Promise<void> => {
       parsedAmount.isSol,
       tipDescription,
       async (_playerData) => {
-        if (parsedAmount.isSol) {
-          return await wallet.transferSol(telegramId, recipientPubKey, parsedAmount.amount);
-        } else {
-          return await wallet.transferToken(
-            telegramId,
-            recipientPubKey,
-            parsedAmount.amount,
-            parsedAmount.tokenMint,
-            undefined,
-            { expectedDecimals: parsedAmount.decimals },
-          );
+        const signature = parsedAmount.isSol
+          ? await wallet.transferSol(telegramId, recipientPubKey, parsedAmount.amount)
+          : await wallet.transferToken(
+              telegramId,
+              recipientPubKey,
+              parsedAmount.amount,
+              parsedAmount.tokenMint,
+              undefined,
+              { expectedDecimals: parsedAmount.decimals },
+            );
+        // A failed analytics write must never trigger a retry of a confirmed transfer.
+        try {
+          gameDb.recordWrappedTip(signature, String(telegramId), String(recipientTelegramId));
+        } catch {
+          console.warn("Could not record confirmed tip for Wrapped");
         }
+        return signature;
       },
       {
         tokenMint: parsedAmount.isSol ? undefined : parsedAmount.tokenMint,

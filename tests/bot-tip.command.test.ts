@@ -488,6 +488,13 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
     sendMessage: botModule.bot.api.sendMessage.bind(botModule.bot.api),
   };
 
+  const db = botModule.__test_getGameDatabase();
+  const record = db.recordWrappedTip;
+  const recorded: string[][] = [];
+  db.recordWrappedTip = (...args) => {
+    recorded.push(args);
+    throw new Error("Simulated storage failure");
+  };
   const events: string[] = [];
   const directMessages: Array<{ chatId: number; text: string; options: any }> = [];
   try {
@@ -532,6 +539,7 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
 
     await botModule.__test_handleTipCommand(ctx);
 
+    expect(recorded).toEqual([["confirmed-tip-signature", "444", "555"]]);
     expect(events).toEqual(["transfer", "edit", "dm"]);
     expect(editTargets).toEqual([[88, 901]]);
     expect(edits[0]).toContain("sent");
@@ -543,6 +551,7 @@ test("handleTipCommand notifies the recipient after showing confirmed success", 
       }),
     ]);
   } finally {
+    db.recordWrappedTip = record;
     botModule.wallet.getKeyPair = original.getKeyPair;
     botModule.wallet.getTokenBalance = original.getTokenBalance;
     botModule.wallet.getBalance = original.getBalance;

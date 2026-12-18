@@ -136,6 +136,14 @@ export class GameDatabase extends BaseDatabase {
           completion_signature TEXT,
           completion_network_fee_lamports TEXT
         )`,
+        `CREATE TABLE IF NOT EXISTS wrapped_tips (
+          signature TEXT PRIMARY KEY,
+          sender TEXT NOT NULL,
+          recipient TEXT NOT NULL,
+          recorded_at INTEGER NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS wrapped_sent ON wrapped_tips(sender, recorded_at)`,
+        `CREATE INDEX IF NOT EXISTS wrapped_received ON wrapped_tips(recipient, recorded_at)`,
         `CREATE TABLE IF NOT EXISTS player_mappings (
           public_key TEXT PRIMARY KEY,
           telegram_id TEXT NOT NULL,
@@ -1578,6 +1586,15 @@ export class GameDatabase extends BaseDatabase {
       "INSERT OR REPLACE INTO player_mappings (public_key, telegram_id, display_name) VALUES (?, ?, ?)",
       [normalizedKey, normalizedId, normalizedDisplay],
       "saving player mapping",
+    );
+  }
+
+  public recordWrappedTip(signature: string, sender: string, recipient: string): void {
+    if (!signature.trim()) return;
+    this.run(
+      "INSERT INTO wrapped_tips(signature,sender,recipient,recorded_at) VALUES (?,?,?,?) ON CONFLICT(signature) DO NOTHING",
+      [signature.trim(), sender, recipient, Math.floor(Date.now() / 1000)],
+      "saving confirmed tip",
     );
   }
 
