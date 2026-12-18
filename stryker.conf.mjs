@@ -12,7 +12,7 @@ export default {
   // Mutant runs use Stryker's own per-mutant timeout.
   bun: {
     // Instrumentation slows individual tests; the runner still stops hanging mutants.
-    bunArgs: ["--isolate", "--timeout", "60000", "tests", "src", "scripts"],
+    bunArgs: ["--isolate", "--timeout", "60000"],
     timeout: 600000,
   },
   ignorePatterns: ["wrapped"],
