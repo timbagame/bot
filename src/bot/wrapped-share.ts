@@ -75,7 +75,6 @@ export async function prepareWrappedCard(
         allow_group_chats: true,
         allow_channel_chats: true,
       },
-      AbortSignal.timeout(8000),
     );
     if (!result.id || result.expiration_date <= now) throw Error("Expired preparation");
     return Response.json({ id: result.id });
