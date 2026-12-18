@@ -74,6 +74,12 @@ export function fromSqlite(botPath, oraclePath, year, cutoff, snapshot) {
       data.tips = { ...counts, verified: true, label: "Only tips recorded by the bot this year." };
     return data;
   };
+  lookup.ids = () =>
+    bot
+      .prepare("SELECT DISTINCT telegram_id FROM player_mappings")
+      .all()
+      .map((row) => String(row.telegram_id))
+      .filter((id) => /^[1-9]\d{0,15}$/.test(id));
   lookup.close = () => {
     bot.close();
     oracle.close();

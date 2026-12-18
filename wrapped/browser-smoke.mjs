@@ -9,33 +9,34 @@ const fakeInit = (id) => signed({ id, username: "pilot_" + id }, now);
 let call,
   uid = 42;
 const srv = service({
-  allowed: new Set(["42", "43"]),
   origin,
   botId: "123",
   verificationKey: publicKey,
   clock: () => now,
   lookup: (id) =>
-    recap(
-      [
-        {
-          id: "demo",
-          timestamp: now - 100,
-          status: "completed",
-          isPlayer: true,
-          isJoined: true,
-          isCreator: false,
-          won: id === "42",
-          tokenMint: "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump",
-          gameType: "coinflip",
-          ticketAmount: 1000000,
-          winnerAmount: 1900000,
-          feeAmount: 100000,
-          ticketsCount: 2,
-        },
-      ],
-      2026,
-      now,
-    ),
+    id === "44"
+      ? null
+      : recap(
+          [
+            {
+              id: "demo",
+              timestamp: now - 100,
+              status: "completed",
+              isPlayer: true,
+              isJoined: true,
+              isCreator: false,
+              won: id === "42",
+              tokenMint: "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump",
+              gameType: "coinflip",
+              ticketAmount: 1000000,
+              winnerAmount: 1900000,
+              feeAmount: 100000,
+              ticketsCount: 2,
+            },
+          ],
+          2026,
+          now,
+        ),
   prepare: async (args) => {
     call = args;
     return "mock-" + args.userId;
@@ -76,7 +77,9 @@ try {
     });
     await p.goto(origin);
     if (uid === 44) {
-      await p.getByText("Reopen Wrapped from the bot.").waitFor({ timeout: 3000 });
+      await p
+        .getByText("No verified recap is available for this account yet.")
+        .waitFor({ timeout: 3000 });
       await p.close();
       continue;
     }

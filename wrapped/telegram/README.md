@@ -22,4 +22,4 @@ Return the prepared ID to that user alone. On [Telegram 8.0+](https://core.teleg
 
 ## Before release
 
-Test with a dedicated bot and one allowlisted user first, then two test identities in a private group. Check that a forwarded launch link resolves each viewer separately, a forwarded card has no private data, expired or replayed launches fail, cancellation produces no post and downloads work on Android, iOS and Desktop. Test duplicate taps, blocked DMs and a read-only channel. No live Telegram flow was tested here.
+Test with a dedicated bot and one registered player first, then two test identities in a private group. Check that a forwarded launch link resolves each viewer separately, a forwarded card has no private data, expired or replayed launches fail, cancellation produces no post and downloads work on Android, iOS and Desktop. Test duplicate taps, blocked DMs and a read-only channel. No live Telegram flow was tested here.

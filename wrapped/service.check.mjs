@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { publicKey, signed } from "./telegram/fixture.mjs";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -15,23 +16,25 @@ const sign = (id) => signed({ id, username: "pilot_" + id }, time);
 test("same link, distinct users, no wallet override, replay and expiry checks", async (t) => {
   let now = time,
     prepared;
-  const lookup = (id) => ({
-    year: 2026,
-    asOf: "DEC 18, 2026",
-    played: 5,
-    won: id === "42" ? 5 : 0,
-    lost: id === "42" ? 0 : 5,
-    days: 1,
-    gifts: 0,
-    sums: {},
-    months: Array(12).fill(0),
-  });
+  const lookup = (id) =>
+    id === "44"
+      ? null
+      : {
+          year: 2026,
+          asOf: "DEC 18, 2026",
+          played: 5,
+          won: id === "42" ? 5 : 0,
+          lost: id === "42" ? 0 : 5,
+          days: 1,
+          gifts: 0,
+          sums: {},
+          months: Array(12).fill(0),
+        };
   const s = service({
     botId: "123",
     verificationKey: publicKey,
     origin,
     lookup,
-    allowed: new Set(["42", "43"]),
     clock: () => now,
     prepare: async (arg) => {
       prepared = arg;
@@ -53,10 +56,11 @@ test("same link, distinct users, no wallet override, replay and expiry checks", 
         id: 43,
       }),
     });
-  assert.equal((await post("open", sign(44))).status, 401);
+  assert.equal((await post("open", sign(44))).status, 404);
   assert.equal((await post("open", sign(42).replace("pilot_42", "other"))).status, 401);
   const a = await (await post("open", sign(42))).json(),
     b = await (await post("open", sign(43))).json();
+  assert.equal((await post("open", sign(987654321))).status, 200);
   assert.equal(a.data.won, 5);
   assert.equal(b.data.won, 0);
   assert.notEqual(a.session, b.session);
@@ -105,10 +109,11 @@ test("private values cannot change a shared card", () => {
 });
 test("read-only bot and Oracle snapshots, two wallets, missing mapping and ambiguous identity", (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "recap-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const f = join(tmp, "test.sqlite");
   const db = new DatabaseSync(f);
   db.exec(`CREATE TABLE player_mappings(telegram_id TEXT,public_key TEXT PRIMARY KEY);
- INSERT INTO player_mappings VALUES ('42','a'),('43','b'),('44','c'),('44','d');
+ INSERT INTO player_mappings VALUES ('42','a'),('43','b'),('44','c'),('44','d'),('46','idle');
  CREATE TABLE historical_backfill(name TEXT,complete INTEGER);
  INSERT INTO historical_backfill VALUES ('game-lifecycle-v3-player-history',1);
  CREATE TABLE games(game_key TEXT,timestamp INTEGER,slot INTEGER,winner TEXT,winner_amount INTEGER,fee_amount INTEGER,tickets_count INTEGER,token_mint TEXT);
@@ -126,6 +131,7 @@ test("read-only bot and Oracle snapshots, two wallets, missing mapping and ambig
   record.run("later", "43", "42", time);
   record.run("old", "43", "42", 1);
   db.close();
+  dbFixtureExport(f, tmp);
   const lookup = fromSqlite(f, f, 2026, time);
   try {
     assert.equal(lookup("42").tips.sent, 1);
@@ -139,11 +145,10 @@ test("read-only bot and Oracle snapshots, two wallets, missing mapping and ambig
     assert.ok(stories(lookup("42")).some((x) => x[6] === "flips"));
   } finally {
     lookup.close();
-    rmSync(f);
   }
 });
 import { check } from "./preflight.mjs";
-test("pilot audit counts distinct accounts and discloses no identifiers", () => {
+test("export audit counts distinct accounts and discloses no identifiers", () => {
   const good = {
     months: [1],
     year: 2026,
@@ -156,22 +161,100 @@ test("pilot audit counts distinct accounts and discloses no identifiers", () => 
     sums: {},
     usd: { volume: 20, gain: 10, loss: 0, prize: 0 },
   };
-  const rows = [good, null, { played: 0 }, { played: 1 }];
+  const rows = [good, null, { played: 0 }, { ...good, usd: null }];
   assert.deepEqual(
     check(["0", "0", "1", "2", "3", "4"], (id) => {
       if (id === "4") throw Error("private");
       return rows[id];
     }),
-    { ready: 1, inactive: 1, unmappedOrAmbiguous: 1, missingUsd: 1, invalid: 1 },
+    { ready: 2, inactive: 1, unmappedOrAmbiguous: 1, missingUsd: 1, invalid: 1 },
   );
 });
 import { snapshotLookup } from "./snapshot.mjs";
-test("export is bound to the exact pilot, year and cutoff", () => {
-  const data = { year: 2026, cutoff: time, played: 4, usd: { volume: 42 } };
-  const snapshot = { year: 2026, cutoff: time, records: { 42: data } };
-  const select = (ids = ["42"], end = time) => snapshotLookup(snapshot, new Set(ids), 2026, end);
+test("full snapshot requires valid identities, matching year and cutoff, without requiring USD", () => {
+  const data = { year: 2026, cutoff: time, played: 4, usd: null };
+  const snapshot = { scope: "all-mappings", year: 2026, cutoff: time, records: { 42: data } };
+  const select = (s = snapshot) => snapshotLookup(s, 2026, time);
   assert.equal(select()("42"), data);
   assert.equal(select()("43"), null);
-  assert.throws(() => select(["43"]));
-  assert.throws(() => select(["42"], time - 1));
+  for (const patch of [
+    { scope: undefined },
+    { records: {} },
+    { records: { invalid: data } },
+    { year: 2025 },
+    { cutoff: time - 1 },
+    { records: { 42: { ...data, cutoff: time - 1 } } },
+  ])
+    assert.throws(() => select({ ...snapshot, ...patch }));
+});
+
+function dbFixtureExport(f, tmp) {
+  const prices = join(tmp, "prices.json"),
+    file = join(tmp, "recaps.json");
+  writeFileSync(prices, JSON.stringify({ at: time - 1, prices: {} }));
+  const run = () =>
+    JSON.parse(
+      execFileSync(process.execPath, ["preflight.mjs", "--export"], {
+        cwd: new URL(".", import.meta.url),
+        env: {
+          ...process.env,
+          BOT_DB: f,
+          ORACLE_DB: f,
+          CUTOFF: String(time),
+          YEAR: "2026",
+          PRICE_FILE: prices,
+          RECAP_FILE: file,
+        },
+        encoding: "utf8",
+      }),
+    );
+  assert.deepEqual(run(), {
+    ready: 2,
+    missingUsd: 2,
+    invalid: 0,
+    unmappedOrAmbiguous: 1,
+    inactive: 1,
+  });
+  const snapshot = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(Object.keys(snapshot.records), ["42", "43"]);
+  const get = snapshotLookup(snapshot, 2026, time);
+  assert.equal(get("42").won, 1);
+  assert.equal(get("43").won, 0);
+  assert.equal(get("44"), null);
+  assert.equal(get("45"), null);
+}
+
+test("all 300 active accounts are exported without manual enrollment, even with incomplete prices", () => {
+  const ids = Array.from({ length: 300 }, (_, i) => String(10000 + i));
+  const records = new Map();
+  const report = check(
+    [...ids, "90000"],
+    (id) => {
+      if (id === "90000") throw Error("Bad history");
+      return {
+        year: 2026,
+        cutoff: time,
+        played: 1,
+        won: 1,
+        lost: 0,
+        gifts: 0,
+        days: 1,
+        entered: 0,
+        sums: {},
+        months: Array(12).fill(0),
+        usd: null,
+      };
+    },
+    records,
+  );
+  assert.equal(report.ready, 300);
+  assert.equal(report.invalid, 1);
+  assert.equal(report.missingUsd, 300);
+  const lookup = snapshotLookup(
+    { scope: "all-mappings", year: 2026, cutoff: time, records: Object.fromEntries(records) },
+    2026,
+    time,
+  );
+  for (const id of ids) assert.equal(lookup(id).played, 1);
+  assert.equal(lookup("90000"), null);
 });

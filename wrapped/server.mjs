@@ -21,7 +21,6 @@ export function service({
   origin,
   verificationKey,
   lookup,
-  allowed,
   prepare,
   clock = () => Math.floor(Date.now() / 1000),
 }) {
@@ -30,9 +29,9 @@ export function service({
     typeof prepare !== "function" ||
     new URL(origin).origin !== origin ||
     !origin.startsWith("https://") ||
-    !allowed.size
+    typeof lookup !== "function"
   )
-    throw Error("Missing pilot configuration");
+    throw Error("Missing service configuration");
   const sessions = new Map(),
     consumed = new Map(),
     cards = new Map();
@@ -91,7 +90,7 @@ export function service({
         } catch {
           return send(401);
         }
-        if (!allowed.has(auth.id) || consumed.has(auth.replayKey)) return send(401);
+        if (consumed.has(auth.replayKey)) return send(401);
         if (sessions.size >= 128) return send(429);
         consumed.set(auth.replayKey, { until: auth.authDate + 301 });
         const data = { ...(await lookup(auth.id)), displayName: auth.displayName };
