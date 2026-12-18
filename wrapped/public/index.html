@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  /><title>Timba • Wrapped</title>
+  <style>
+    @font-face {
+      font-family: Archivo;
+      src: url(archivo.woff2);
+    }
+    @font-face {
+      font-family: Space;
+      src: url(space.woff2);
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse at 50% 60%, #252036, #0d0c13 70%);
+      color: white;
+      font:
+        16px Space,
+        Arial,
+        sans-serif;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+    }
+    main {
+      width: min(100vw, calc(56.25dvh - 52px), 480px);
+      padding: 8px;
+      display: grid;
+      gap: 10px;
+    }
+    section {
+      position: relative;
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: 0 18px 75px #0005;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      touch-action: pan-y;
+      cursor: pointer;
+    }
+    nav {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: none;
+      color: inherit;
+      background: #302d3e;
+      min-height: 44px;
+      border-radius: 25px;
+      padding: 0 16px;
+    }
+    button:focus-visible {
+      outline: 3px solid white;
+    }
+    button:hover {
+      filter: brightness(1.14);
+    }
+    #next {
+      flex: 1;
+      background: #ffda54;
+      color: #15101c;
+    }
+    #save {
+      background: white;
+      color: #15101c;
+      flex: 1;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: #d6d2e3;
+      padding: 0 4px;
+    }
+    input {
+      accent-color: #ffd344;
+      vertical-align: middle;
+    }
+    #progress {
+      position: absolute;
+      display: flex;
+      gap: 4px;
+      top: 2%;
+      left: 6%;
+      right: 6%;
+      pointer-events: none;
+    }
+    i {
+      height: 4px;
+      background: #13102530;
+      flex: 1;
+      border-radius: 8px;
+    }
+    i.on {
+      background: #171323;
+    }
+    #hint {
+      position: absolute;
+      left: -9999px;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: auto;
+    }
+    @media (max-height: 620px) {
+      main {
+        width: min(100vw, calc(56.25dvh - 54px));
+      }
+      button {
+        font-size: 12px;
+        padding: 0 9px;
+      }
+      header {
+        font-size: 11px;
+      }
+    }
+
+    body {
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    main {
+      width: min(100vw, calc((var(--tg-viewport-stable-height, 100dvh) - 116px) * 0.5625), 480px);
+    }
+    #share {
+      background: #66efc7;
+      color: #161324;
+      flex: 1;
+    }
+    button {
+      padding: 0 12px;
+      font-size: 15px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #notice {
+      max-width: 320px;
+      text-align: center;
+      padding: 16px;
+    }
+    #toast {
+      position: fixed;
+      bottom: 82px;
+      max-width: 90%;
+      background: #171323;
+      color: white;
+      padding: 14px;
+      border-radius: 12px;
+    }
+    @media (max-width: 370px), (max-height: 700px) {
+      button {
+        font-size: 13px;
+        padding: 0 8px;
+      }
+      nav {
+        gap: 4px;
+      }
+      header {
+        font-size: 11px;
+      }
+    }
+    #alias {
+      font: inherit;
+      color: white;
+      border: 0;
+      background: #302d3e;
+      border-radius: 12px;
+      padding: 6px;
+      min-width: 0;
+      box-sizing: border-box;
+      max-width: 58%;
+      cursor: pointer;
+    }
+    button:focus-visible,
+    #alias:focus-visible {
+      outline: 2px solid white;
+    }
+    header:has(#nameOpt:not([hidden])) {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      justify-content: space-between;
+    }
+    header:has(#nameOpt:not([hidden])) #alias {
+      max-width: 100%;
+      width: 100%;
+    }
+    main:has(#nameOpt:not([hidden])) {
+      width: min(100vw, calc((var(--tg-viewport-stable-height, 100dvh) - 152px) * 0.5625), 480px);
+    }
+    header label {
+      cursor: pointer;
+    }
+  </style>
+
+  <div id="notice" role="status">Loading your Timba Wrapped…</div>
+  <main hidden>
+    <header>
+      <span id="badge"></span
+      ><input
+        id="alias"
+        type="text"
+        hidden
+        placeholder="@username · local preview"
+        autocomplete="off"
+        maxlength="33"
+        aria-label="Preview Telegram username"
+      /><span id="date"></span
+      ><label id="opt" hidden
+        ><input type="checkbox" id="volume" autocomplete="off" /> Show USD volume</label
+      >
+      <label id="nameOpt" hidden
+        ><input type="checkbox" id="nameOn" autocomplete="off" /> Show name</label
+      >
+    </header>
+    <section>
+      <div id="progress"></div>
+      <canvas width="1080" height="1920" aria-label="Your year on Timba"></canvas>
+    </section>
+    <nav>
+      <button id="back" aria-label="Previous story">←</button><button id="next">Start →</button
+      ><button id="save" hidden>Save PNG</button><button id="share" hidden>Share</button>
+    </nav>
+    <div role="status" id="hint"></div>
+  </main>
+  <div id="toast" hidden role="status"></div>
+  <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+  <script type="module" src="app.mjs"></script>
+</html>

@@ -582,3 +582,38 @@ describe("EVM integration hooks", () => {
     }
   });
 });
+describe("/start Wrapped pilot", () => {
+  for (const eligible of [true, false]) {
+    test(
+      eligible
+        ? "opens a private web app without putting the user in the URL"
+        : "denies unlisted users",
+      async () => {
+        const origin = process.env["WRAPPED_ORIGIN"];
+        const ids = process.env["WRAPPED_PILOT_IDS"];
+        try {
+          process.env["WRAPPED_ORIGIN"] = "https://wrapped.example";
+          process.env["WRAPPED_PILOT_IDS"] = String(eligible ? USER : USER + 1);
+          await sendText("/start wrapped_2026", { userId: USER });
+          if (eligible) {
+            expect(lastCall("sendMessage")?.payload).toMatchObject({
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "Open my Wrapped", web_app: { url: "https://wrapped.example/" } }],
+                ],
+              },
+            });
+          } else {
+            expect(lastText()).toContain("not available for this account");
+            expect(lastCall("sendMessage")?.payload).not.toHaveProperty("reply_markup");
+          }
+        } finally {
+          if (origin === undefined) Reflect.deleteProperty(process.env, "WRAPPED_ORIGIN");
+          else process.env["WRAPPED_ORIGIN"] = origin;
+          if (ids === undefined) Reflect.deleteProperty(process.env, "WRAPPED_PILOT_IDS");
+          else process.env["WRAPPED_PILOT_IDS"] = ids;
+        }
+      },
+    );
+  }
+});

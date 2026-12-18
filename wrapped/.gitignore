@@ -1,0 +1,6 @@
+.env*
+*.sqlite*
+*.db*
+quotes-*.json
+recap*.json
+service.env

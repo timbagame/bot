@@ -1,0 +1,20 @@
+[Unit]
+Description=Timba Wrapped private pilot
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/timba/bot-source/wrapped
+EnvironmentFile=%h/timba/wrapped/service.env
+ExecStart=/usr/bin/node start.mjs
+Restart=on-failure
+RestartSec=15s
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+InaccessiblePaths=-%h/timba/bot -%h/timba/oracle
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

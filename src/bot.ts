@@ -3591,6 +3591,31 @@ bot.use(caseInsensitiveCommands);
 const commandText = (ctx: Context): string | undefined => ctx.message?.text;
 
 const openWallet = async (ctx: Context) => {
+  if (
+    ctx.chat?.type === "private" &&
+    /^\/start(?:@\w+)?\s+wrapped_2026$/i.test(commandText(ctx)?.trim() ?? "")
+  ) {
+    const origin = process.env["WRAPPED_ORIGIN"];
+    const pilot = new Set((process.env["WRAPPED_PILOT_IDS"] ?? "").split(","));
+    if (
+      !origin ||
+      !/^https:\/\/[a-z0-9.-]+$/i.test(origin) ||
+      !ctx.from ||
+      !pilot.has(String(ctx.from.id))
+    ) {
+      await ctx.reply("Timba Wrapped is not available for this account yet.");
+      return;
+    }
+    await ctx.reply(
+      "Your Timba Wrapped 2026 is ready. Your results stay private until you share a card.",
+      {
+        reply_markup: {
+          inline_keyboard: [[{ text: "Open my Wrapped", web_app: { url: origin + "/" } }]],
+        },
+      },
+    );
+    return;
+  }
   const buyMint = parseBuyAlertStartText(commandText(ctx));
   // Stryker disable next-line OptionalChaining: a message always has a chat
   if (buyMint && ctx.chat?.type === "private") {
