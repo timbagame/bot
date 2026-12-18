@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Api } from "grammy";
 import { verifyInitData } from "./wrapped-auth.ts";
 
@@ -20,15 +20,18 @@ export async function prepareWrappedCard(
     !/^[a-f0-9]{64}$/.test(secret) ||
     !origin ||
     !/^https:\/\/[a-z0-9.-]+$/i.test(origin) ||
-    !/^Bearer [a-f0-9]{64}$/.test(presented) ||
-    !timingSafeEqual(Buffer.from(presented), Buffer.from("Bearer " + secret))
+    !/^HMAC [a-f0-9]{64}$/.test(presented)
   )
     return new Response(null, { status: 403 });
   try {
     const length = Number(request.headers.get("content-length"));
     if (!length || length > 24000 || request.headers.get("content-type") !== "application/json")
       return new Response(null, { status: 400 });
-    const { initData, photo, thumb, showName } = (await request.json()) as {
+    const raw = await request.text();
+    const expected = createHmac("sha256", secret).update(raw).digest("hex");
+    if (!timingSafeEqual(Buffer.from(presented.slice(5)), Buffer.from(expected)))
+      return new Response(null, { status: 403 });
+    const { initData, photo, thumb, showName } = JSON.parse(raw) as {
       initData: string;
       photo: string;
       thumb: string;

@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { verifyInitData } from "../src/bot/wrapped-auth";
 import { prepareWrappedCard } from "../src/bot/wrapped-share";
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -31,7 +31,7 @@ function request(extra = {}, length?: number) {
   return new Request("http://bot/internal/wrapped/share", {
     method: "POST",
     headers: {
-      authorization: "Bearer " + key,
+      authorization: "HMAC " + createHmac("sha256", key).update(body).digest("hex"),
       "content-type": "application/json",
       "content-length": String(length ?? body.length),
     },
@@ -56,6 +56,9 @@ test("private bridge authenticates caller and Telegram independently, pins the o
   const send = (r: Request) => prepareWrappedCard(r, bot, env, verify);
   expect((await prepareWrappedCard(request(), bot, {})).status).toBe(403);
   expect((await prepareWrappedCard(request(), bot, env)).status).toBe(400);
+  const altered = request();
+  altered.headers.set("authorization", "HMAC " + "0".repeat(64));
+  expect((await send(altered)).status).toBe(403);
   expect((await send(request({}, 25000))).status).toBe(400);
   expect((await send(request({ photo: "https://other.example/" }))).status).toBe(400);
   expect((await send(request({ initData: "invalid" }))).status).toBe(400);
