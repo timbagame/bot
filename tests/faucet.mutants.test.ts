@@ -7,6 +7,7 @@ import { createFaucetModule, type FaucetModuleDeps } from "../src/handlers/fauce
 import type { ParsedAmount } from "../src/types";
 import { inferMaxPlayers } from "../src/utils/arg-parsing";
 import { FaucetDatabase } from "../src/utils/faucet-database";
+import { cyclicRpcError } from "./helpers/cyclic-rpc-error";
 import { getTestDatabasePath, resetTestDatabase } from "./helpers/database";
 import { itemAt } from "./helpers/fakes";
 import { testBotInfo } from "./helpers/grammy";
@@ -536,14 +537,12 @@ describe("faucet claims", () => {
     });
   });
 
-  const selfCaused = new Error("boom");
-  selfCaused.cause = selfCaused;
   const loggedFunction = Object.assign(() => {}, { logs: ["insufficient lamports"] });
 
   test.each<[string, unknown, "empty" | "failed"]>([
     ["an Error whose message names the missing funds", new Error("Insufficient funds"), "empty"],
     ["an Error with a null cause", Object.assign(new Error("boom"), { cause: null }), "failed"],
-    ["an Error that is its own cause", selfCaused, "failed"],
+    ["an Error that is its own cause", cyclicRpcError("boom"), "failed"],
     ["a thrown number", 5, "failed"],
     ["a thrown function with funds logs", loggedFunction, "failed"],
   ])("a transfer that throws %s leaves the faucet %s", async (_name, thrown, outcome) => {

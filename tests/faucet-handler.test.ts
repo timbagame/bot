@@ -3,6 +3,7 @@ import { PublicKey } from "#solana";
 import { buildFaucetMessage, createFaucetModule } from "../src/handlers/faucet";
 import { FaucetDatabase } from "../src/utils/faucet-database";
 import { inferMaxPlayers } from "../src/utils/arg-parsing";
+import { cyclicRpcError } from "./helpers/cyclic-rpc-error";
 import { resetTestDatabase } from "./helpers/database";
 import { telegramRefusal } from "./helpers/telegram-errors";
 import { withinTestDeadline } from "./helpers/timers";
@@ -550,9 +551,10 @@ describe("faucet handler", () => {
   ])(
     "finds %s in mixed program logs even if the RPC cause points back to the error",
     async (reason) => {
-      const error = new Error("Transaction simulation failed");
-      const nested = { cause: error, logs: ["Program started", `Program log: ${reason}`] };
-      Object.assign(error, { cause: nested });
+      const error = cyclicRpcError("Transaction simulation failed", [
+        "Program started",
+        `Program log: ${reason}`,
+      ]);
       const harness = createHarness({
         transfer: async () => {
           throw error;
