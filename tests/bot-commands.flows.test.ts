@@ -5,7 +5,7 @@ import type { TokenManager } from "../src/utils/token-manager";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Bot } from "grammy";
+import { Bot, InputFile } from "grammy";
 import { Keypair, PublicKey } from "#solana";
 import {
   bot,
@@ -616,9 +616,13 @@ test("Wrapped launches once from the admin preview with a direct Mini App button
     const confirm = lastCall("sendMessage");
     const action = buttons(confirm)[0]!.data;
     expect(action).toStartWith("wrapped:post:");
+    await press("other:" + action, { userId: USER, messageId: messageIdOf(confirm) });
+    expect(callsTo("answerCallbackQuery")).toHaveLength(0);
     await press(action, { userId: USER, messageId: messageIdOf(confirm) });
     expect(callsTo("sendPhoto")).toHaveLength(2);
     for (const photo of callsTo("sendPhoto")) {
+      expect(photo.payload.photo).toBeInstanceOf(InputFile);
+      expect(photo.payload.photo.filename).toBe("wrapped-2026.png");
       expect(photo.payload.reply_markup.inline_keyboard[0][0].url).toEndWith(
         "/wrapped?startapp=wrapped_2026",
       );

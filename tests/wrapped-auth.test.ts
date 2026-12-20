@@ -56,61 +56,63 @@ test("verifyInitData validates signatures, bounds, encoding, replay keys and dis
   expect(verifyInitData(withHandle + "&hash=deadbeef", "123", now, 300, publicKey)).toEqual(parsed);
 });
 
-test("verifyInitData rejects malformed botId, encoding, duplicates, field names, control chars and bad users", () => {
-  const valid = makeSigned({
-    auth_date: String(now),
-    user: JSON.stringify({ id: 42 }),
-  });
+const launch = { auth_date: String(now), user: JSON.stringify({ id: 42 }) };
+const valid = makeSigned(launch);
+const verify = (raw: string) => verifyInitData(raw, "123", now, 300, publicKey);
+const invalid = "Invalid Telegram launch";
 
-  // Invalid botId formats
-  for (const badBot of ["", "0123", "abc", "123x", "1".repeat(17)]) {
-    expect(() => verifyInitData(valid, badBot, now, 300, publicKey)).toThrow();
+test("launches accept unordered fields and fall back to the trimmed name for a bad handle", () => {
+  const raw = makeSigned({
+    ...launch,
+    user: JSON.stringify({ id: 42, username: "!alice", first_name: "  Alice  " }),
+  });
+  const reversed = raw.split("&").reverse().join("&");
+  expect(verify(reversed).displayName).toBe("Alice");
+});
+
+test("launch validation rejects malformed fields even with a matching test signature", () => {
+  for (const botId of ["", "0123", "abc", "123x", "1".repeat(17)]) {
+    expect(() => verifyInitData(makeSigned(launch, botId), botId, now, 300, publicKey)).toThrow(
+      invalid,
+    );
   }
-  // Invalid raw inputs, percent-encoding, size cap (>16384)
-  expect(() => verifyInitData("x".repeat(16385), "123", now, 300, publicKey)).toThrow();
-  expect(() => verifyInitData(valid + "&extra=%ZZ", "123", now, 300, publicKey)).toThrow();
-  expect(() => verifyInitData(valid + "&extra=%2", "123", now, 300, publicKey)).toThrow();
-  // Duplicate keys, invalid key names, newline/NUL values
-  expect(() => verifyInitData(valid + "&auth_date=1", "123", now, 300, publicKey)).toThrow();
-  expect(() => verifyInitData(valid + "&bad-key=1", "123", now, 300, publicKey)).toThrow();
-  expect(() => verifyInitData(valid + "&extra=a%0Ab", "123", now, 300, publicKey)).toThrow();
-  expect(() => verifyInitData(valid + "&extra=a%0Db", "123", now, 300, publicKey)).toThrow();
-  expect(() => verifyInitData(valid + "&extra=a%00b", "123", now, 300, publicKey)).toThrow();
-  // Missing / wrong-length / invalid signature
-  expect(() =>
-    verifyInitData(valid.replace(/signature=[^&]+/, "signature=short"), "123", now, 300, publicKey),
-  ).toThrow();
-  // Wrong signing key (default production Telegram key rejects fixture signature)
-  expect(() => verifyInitData(valid, "123", now)).toThrow();
-  // Invalid auth_date and user shapes
-  expect(() =>
-    verifyInitData(
-      makeSigned({ auth_date: "0", user: JSON.stringify({ id: 42 }) }),
-      "123",
-      now,
-      300,
-      publicKey,
-    ),
-  ).toThrow();
-  expect(() =>
-    verifyInitData(
-      makeSigned({ auth_date: String(now), user: JSON.stringify({ id: 0 }) }),
-      "123",
-      now,
-      300,
-      publicKey,
-    ),
-  ).toThrow();
-  expect(() =>
-    verifyInitData(
-      makeSigned({ auth_date: String(now), user: JSON.stringify({ id: 42, is_bot: true }) }),
-      "123",
-      now,
-      300,
-      publicKey,
-    ),
-  ).toThrow();
-  expect(() =>
-    verifyInitData(makeSigned({ auth_date: String(now) }), "123", now, 300, publicKey),
-  ).toThrow();
+  for (const name of ["!bad", "bad-key", "bad!"]) {
+    expect(() => verify(makeSigned({ ...launch, [name]: "1" }))).toThrow(invalid);
+  }
+  for (const value of ["a\nb", "a\rb", "a\0b"]) {
+    expect(() => verify(makeSigned({ ...launch, extra: value }))).toThrow(invalid);
+  }
+  for (const authDate of [0, -1, 1.5]) {
+    const raw = makeSigned({ ...launch, auth_date: String(authDate) });
+    expect(() => verifyInitData(raw, "123", 1, 300, publicKey)).toThrow(invalid);
+  }
+  for (const user of [null, { id: 0 }, { id: 42, is_bot: true }]) {
+    expect(() => verify(makeSigned({ ...launch, user: JSON.stringify(user) }))).toThrow(invalid);
+  }
+  expect(() => verify(makeSigned({ auth_date: String(now) }))).toThrow(invalid);
+});
+
+test("launch input must be a string of up to 16384 characters with unique, well-encoded fields", () => {
+  // Telegram omits hash from the signature, so these cases isolate the input checks.
+  const full = (valid + "&hash=").padEnd(16384, "a");
+  expect(verify(full).id).toBe("42");
+  expect(() => verify(full + "a")).toThrow(invalid);
+  for (const suffix of ["&hash=%ZZ", "&hash=%2", "&hash=a&hash=b", "&auth_date=1"]) {
+    expect(() => verify(valid + suffix)).toThrow(invalid);
+  }
+  // Simulate a non-string value received from JSON at the bridge boundary.
+  expect(() => verify(JSON.parse("null"))).toThrow(invalid);
+});
+
+test("the entire signature must be well formed and from the expected key", () => {
+  const withoutSignature = valid.replace(/&signature=[^&]+/, "");
+  for (const raw of [
+    withoutSignature,
+    withoutSignature + "&signature=short",
+    valid.replace("signature=", "signature=!"),
+    valid + "!",
+  ]) {
+    expect(() => verify(raw)).toThrow(invalid);
+  }
+  expect(() => verifyInitData(valid, "123", now)).toThrow(invalid);
 });

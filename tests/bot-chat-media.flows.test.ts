@@ -203,6 +203,14 @@ describe("media replies for chat defaults", () => {
     });
   });
 
+  test("an empty photo list cannot be mistaken for a pasted file ID", async () => {
+    prompt("video_giveaway");
+    await sendMedia({ photo: [] }, { replyTo: PROMPT });
+    expectSenderOnly("❌ Invalid file ID. Please send a valid Telegram file ID." + RETRY_HINT);
+    expect(callsTo("sendVideo")).toHaveLength(0);
+    expect(getInputSession(`${CHAT}_${PROMPT}`)).toMatchObject({ setting: "video_giveaway" });
+  });
+
   test("a GIF sets the buy alert media", async () => {
     prompt("video_buy_alerts");
 

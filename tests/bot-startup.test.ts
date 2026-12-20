@@ -394,6 +394,12 @@ describe("expired game sweep", () => {
 
 describe("internal API", () => {
   test("Wrapped endpoints reject missing internal credentials and lookupWrappedIdentity reads DBs", async () => {
+    for (const path of ["share", "identity"]) {
+      const get = await botModule.handleInternalApiRequest(
+        new Request("http://bot/internal/wrapped/" + path),
+      );
+      expect(get.status).toBe(404);
+    }
     const shareRes = await botModule.handleInternalApiRequest(
       new Request("http://bot/internal/wrapped/share", { method: "POST" }),
     );
@@ -411,10 +417,19 @@ describe("internal API", () => {
     try {
       expect(botModule.lookupWrappedIdentity("42", Date.UTC(2026, 6, 1) / 1000)).toBeNull();
       db.savePlayerMapping("wallet-42", "42");
+      const cutoff = Date.UTC(2026, 6, 1);
+      const clock = spyOn(Date, "now").mockReturnValue(cutoff - 1);
+      try {
+        db.recordWrappedTip("included", "42", "43");
+        clock.mockReturnValue(cutoff);
+        db.recordWrappedTip("excluded", "43", "42");
+      } finally {
+        clock.mockRestore();
+      }
       tokenDb.addKnownToken("CustomMint111111111111111111111111111111111", "TKA", 6);
-      expect(botModule.lookupWrappedIdentity("42", Date.UTC(2026, 6, 1) / 1000)).toEqual({
+      expect(botModule.lookupWrappedIdentity("42", cutoff / 1000)).toEqual({
         wallet: "wallet-42",
-        tips: { sent: 0, received: 0 },
+        tips: { sent: 1, received: 0 },
         tokens: { CustomMint111111111111111111111111111111111: ["TKA", 6] },
       });
     } finally {

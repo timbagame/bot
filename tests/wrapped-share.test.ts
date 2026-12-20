@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test, expect, spyOn } from "bun:test";
 import { createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,10 +73,12 @@ test("loadWrappedShareKey reads protected secret files and rejects insecure file
   try {
     const file = join(dir, "share-key");
     writeFileSync(file, key + "\n", { mode: 0o600 });
-    expect(loadWrappedShareKey({ WRAPPED_SHARE_KEY_FILE: file })).toBe(key);
+    expect(loadWrappedShareKey({ WRAPPED_SHARE_KEY_FILE: " " + file + " " })).toBe(key);
 
     chmodSync(file, 0o644);
-    expect(loadWrappedShareKey({ WRAPPED_SHARE_KEY_FILE: file })).toBeUndefined();
+    expect(
+      loadWrappedShareKey({ WRAPPED_SHARE_KEY_FILE: file, WRAPPED_SHARE_KEY: key }),
+    ).toBeUndefined();
     expect(loadWrappedShareKey({ WRAPPED_SHARE_KEY_FILE: join(dir, "missing") })).toBeUndefined();
     expect(loadWrappedShareKey({ WRAPPED_SHARE_KEY: " " })).toBeUndefined();
   } finally {
@@ -86,7 +88,7 @@ test("loadWrappedShareKey reads protected secret files and rejects insecure file
 
 test("private share bridge authenticates caller and Telegram independently, pins origin and prepares share", async () => {
   const messages: Array<{ user: number; result: any; options: any }> = [];
-  let expired = false;
+  let remaining = 120;
   const bot = {
     botInfo: { id: 123, username: "pilot_bot" },
     api: {
@@ -94,7 +96,7 @@ test("private share bridge authenticates caller and Telegram independently, pins
         messages.push({ user, result, options });
         return {
           id: "prepared",
-          expiration_date: expired ? 0 : Math.floor(Date.now() / 1000) + 120,
+          expiration_date: Math.floor(Date.now() / 1000) + remaining,
         };
       },
     },
@@ -110,6 +112,15 @@ test("private share bridge authenticates caller and Telegram independently, pins
       })
     ).status,
   ).toBe(403);
+  for (const invalid of ["prefix" + origin, origin + "/extra"]) {
+    const result = await prepareWrappedCard(
+      shareRequest(),
+      bot,
+      { ...env, WRAPPED_ORIGIN: invalid },
+      verify,
+    );
+    expect(result.status).toBe(403);
+  }
   expect((await prepareWrappedCard(shareRequest(), bot, env)).status).toBe(400);
   expect((await send(shareRequest({}, { authorization: "HMAC " + "0".repeat(64) }))).status).toBe(
     403,
@@ -123,14 +134,32 @@ test("private share bridge authenticates caller and Telegram independently, pins
   ).toBe(400);
   expect((await send(shareRequest({ photo: "https://other.example/" }))).status).toBe(400);
   expect((await send(shareRequest({ thumb: "/cards/not-hex.jpg" }))).status).toBe(400);
+  for (const invalid of ["/other" + photo, photo + "?query", [photo]]) {
+    expect((await send(shareRequest({ photo: invalid }))).status).toBe(400);
+  }
   expect((await send(shareRequest({ initData: "invalid" }))).status).toBe(400);
   expect(messages).toHaveLength(0);
 
   expect(await (await send(shareRequest({ userId: 77 }))).json()).toEqual({ id: "prepared" });
   expect(messages[0]?.user).toBe(42);
-  expect(messages[0]?.result.caption).toContain("@pilot_user");
-  expect(messages[0]?.result.photo_url).toBe(origin + photo);
-  expect(messages[0]?.result.thumbnail_url).toBe(origin + photo);
+  expect(messages[0]?.result).toEqual({
+    type: "photo",
+    id: expect.any(String),
+    photo_url: origin + photo,
+    thumbnail_url: origin + photo,
+    caption: "<b>@pilot_user · Timba Wrapped 2026</b>\n\n<i>Think you can beat me?</i>",
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        [
+          {
+            text: "Get your Wrapped",
+            url: "https://t.me/pilot_bot/wrapped?startapp=wrapped_2026",
+          },
+        ],
+      ],
+    },
+  });
   expect(messages[0]?.options).toEqual({
     allow_user_chats: true,
     allow_bot_chats: false,
@@ -144,15 +173,25 @@ test("private share bridge authenticates caller and Telegram independently, pins
   expect(messages[2]?.result.caption).not.toContain("pilot_user");
   expect(messages[2]?.result.caption).toContain("My Timba Wrapped 2026");
 
-  expired = true;
-  expect((await send(shareRequest())).status).toBe(400);
+  const clock = spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 1));
+  try {
+    remaining = 0;
+    expect((await send(shareRequest())).status).toBe(400);
+    remaining = -1;
+    expect((await send(shareRequest())).status).toBe(400);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
+const identityBot = { botInfo: { id: 123, username: "pilot_bot" } };
+const identityPath = "/internal/wrapped/identity";
+
 test("private identity bridge authenticates caller and Telegram and validates cutoff bounds", async () => {
-  const bot = { botInfo: { id: 123, username: "pilot_bot" } };
   const cutoff = Date.UTC(2026, 6, 1) / 1000;
+  const lookups: [string, number][] = [];
   const lookup = (telegramId: string, seenCutoff: number) => {
-    expect(seenCutoff).toBe(cutoff);
+    lookups.push([telegramId, seenCutoff]);
     return telegramId === "42"
       ? {
           wallet: "wallet-42",
@@ -163,8 +202,8 @@ test("private identity bridge authenticates caller and Telegram and validates cu
   };
   const send = (payload: unknown, opts = {}) =>
     resolveWrappedIdentity(
-      signedRequest("/internal/wrapped/identity", payload, opts),
-      bot,
+      signedRequest(identityPath, payload, opts),
+      identityBot,
       lookup,
       { WRAPPED_SHARE_KEY: key },
       verify,
@@ -181,6 +220,9 @@ test("private identity bridge authenticates caller and Telegram and validates cu
   ).toBe(400);
   expect((await send({ initData: "invalid", cutoff })).status).toBe(400);
 
+  expect((await send({ initData: signed({ id: 42 }), cutoff: cutoff + 0.5 })).status).toBe(400);
+  expect(lookups).toEqual([]);
+
   const ok = await send({ initData: signed({ id: 42 }), cutoff });
   expect(ok.status).toBe(200);
   expect(await ok.json()).toEqual({
@@ -194,4 +236,51 @@ test("private identity bridge authenticates caller and Telegram and validates cu
   const missing = await send({ initData: signed({ id: 99 }), cutoff });
   expect(missing.status).toBe(200);
   expect(await missing.json()).toEqual({ identity: null });
+  const end = Date.UTC(2027, 0, 1) / 1000;
+  expect((await send({ initData: signed({ id: 42 }), cutoff: end })).status).toBe(200);
+  expect(lookups).toEqual([
+    ["42", cutoff],
+    ["99", cutoff],
+    ["42", end],
+  ]);
+});
+
+test("the bridge rejects malformed credentials before reading the body", async () => {
+  const send = (request: Request, secret: string) =>
+    resolveWrappedIdentity(request, identityBot, () => null, { WRAPPED_SHARE_KEY: secret }, verify);
+  for (const secret of ["", key + "x", "x" + key]) {
+    const request = signedRequest(identityPath, {}, { secret });
+    expect((await send(request, secret)).status).toBe(403);
+    expect(request.bodyUsed).toBe(false);
+  }
+  for (const authorization of ["HMAC " + key + "x", "xHMAC " + key]) {
+    const request = signedRequest(identityPath, {}, { authorization });
+    expect((await send(request, key)).status).toBe(403);
+    expect(request.bodyUsed).toBe(false);
+  }
+});
+
+test("both the declared and actual body sizes are limited to 24000 bytes", async () => {
+  const body = JSON.stringify({
+    cutoff: Date.UTC(2026, 6, 1) / 1000,
+    initData: signed({ id: 42 }),
+  }).padEnd(24000, " ");
+  const send = (payload: string, length: number) =>
+    resolveWrappedIdentity(
+      signedRequest(identityPath, payload, { length }),
+      identityBot,
+      () => null,
+      env,
+      verify,
+    );
+  expect((await send(body, 24000)).status).toBe(200);
+  // A parse failure also returns 400. Oversized requests must stop before the parser.
+  const parse = spyOn(JSON, "parse");
+  try {
+    expect((await send(body, 24001)).status).toBe(400);
+    expect((await send(body + " ", 24000)).status).toBe(400);
+    expect(parse).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+  }
 });
