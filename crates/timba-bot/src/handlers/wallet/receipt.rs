@@ -11,6 +11,14 @@ pub fn transaction_link(app: &App, signature: &str) -> String {
     }
 }
 
+/// HTML for a transaction of more than a day ago that no node knows. The bot stopped looking.
+pub fn never_known(app: &App, signature: &str) -> String {
+    format!(
+        "❓ <b>Result unknown</b>\n\nThe bot found no result for this transaction in a day, so it stopped looking. Check the transaction and your balance before you try again.\n\n{}",
+        transaction_link(app, signature)
+    )
+}
+
 /// The text of a payment that went through: its title, the details in one line each, and the link
 /// to the transaction. Everything is HTML.
 pub fn finished(app: &App, title: &str, details: &[&str], signature: &str) -> String {

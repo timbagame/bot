@@ -627,7 +627,7 @@ mod tests {
         let signed = signed(&market).await;
         // The blockhash is too old for the swap to arrive now.
         advance(Duration::from_secs(3_600)).await;
-        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this swap in a day, so it stopped looking. Check the transaction and your balance before you swap again.\n\n<a href=\"https://solscan.io/tx/{}\">🔗 View transaction</a>", signed.signature);
+        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this transaction in a day, so it stopped looking. Check the transaction and your balance before you try again.\n\n<a href=\"https://solscan.io/tx/{}\">🔗 View transaction</a>", signed.signature);
         restart_with(&market, Some(signed.clone()), DAY + 1).await;
         assert_told(&market, &nobody_knows);
         assert_eq!(market.buttons()[0].1, "main_wallet");

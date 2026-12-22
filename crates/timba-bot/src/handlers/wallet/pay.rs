@@ -12,7 +12,7 @@ use timba_protocol::Address;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time, warn};
 
-use super::receipt::transaction_link;
+use super::receipt::{never_known, transaction_link};
 use crate::app::App;
 use crate::format::escape_html;
 use crate::keyboards;
@@ -374,8 +374,8 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
         Found::Now(result) => {
             close(app, &action, progress, &result).await;
         }
-        Found::Never(error) => {
-            let text = explain(app, &error).await;
+        Found::Never => {
+            let text = never_known(app, &sent.transaction.signature);
             end(app, &action, progress, Ending { paid: false, text }).await;
         }
     }
@@ -386,7 +386,7 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
 enum Found {
     Now(Result<(), WalletError>),
     /// The nodes answered, and will not know more later.
-    Never(WalletError),
+    Never,
 }
 
 /// What became of a transaction. Never signs a new one.
@@ -400,7 +400,7 @@ async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Found 
             Ok(Outcome::Failed { failure, .. }) => {
                 Err(WalletError::Failed { signature: prepared.signature.clone(), failure })
             }
-            Ok(Outcome::Unknown) if age > FOLLOWED => return Found::Never(unknown("no node has it".into())),
+            Ok(Outcome::Unknown) if age > FOLLOWED => return Found::Never,
             Ok(Outcome::Unknown) => Err(unknown("no node has it yet".into())),
             Err(error) => Err(unknown(error.to_string())),
         });
@@ -735,7 +735,7 @@ mod tests {
         }
         let link = transaction_link(&test.app, &sent.transaction.signature);
         let texts = texts(&test, "editMessageText");
-        assert!(texts.len() == 1 && texts[0].starts_with("⏳") && texts[0].ends_with(&link), "{texts:?}");
+        assert!(texts.len() == 1 && texts[0].starts_with("❓") && texts[0].ends_with(&link), "{texts:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -749,7 +749,7 @@ mod tests {
             follow_all(&test).await;
             assert!(!claim(&test).finished);
             let texts = texts(&test, "editMessageText");
-            assert!(texts.len() == 1 && texts[0].starts_with("⏳"), "{texts:?}");
+            assert!(texts.len() == 1 && texts[0].starts_with("❓"), "{texts:?}");
         }
         is_down.store(false, Ordering::Relaxed);
         test.chain.set_status(&old.transaction.signature, status("finalized", Value::Null));
@@ -766,12 +766,12 @@ mod tests {
         let old = sent(&test, 24 * 60 + 1).await;
         tokio::time::advance(Duration::from_secs(120)).await;
         let link = transaction_link(&test.app, &old.transaction.signature);
+        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this transaction in a day, so it stopped looking. Check the transaction and your balance before you try again.\n\n{link}");
         for unclear in [false, true] {
             test.app.stores.payments.release(ACTION).unwrap();
             stopped(&test, 24 * 60 + 1, &Progress { sent: Some(old.clone()), unclear, ..shown() });
             follow_all(&test).await;
-            let text = texts(&test, "editMessageText").pop().unwrap();
-            assert!(text.starts_with("⏳") && text.ends_with(&link), "{unclear}: {text}");
+            assert_eq!(texts(&test, "editMessageText").pop().unwrap(), nobody_knows, "{unclear}");
             assert!(claim(&test).finished);
         }
         assert!(test.chain.sent().is_empty(), "nothing is sent after such a time");

@@ -170,6 +170,7 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - A failed status read never ends a confirmation. In TypeScript, it can replace "unknown outcome" with a common error.
 - Other RPC providers are asked for the status of every payment, from the eighth second on. TypeScript does it for some payments.
 - A payment that every RPC refused for its rate limit is reported as not sent.
+- An RPC has 3 seconds to take a transaction. Then the next RPC gets the same bytes, and the result counts as unclear, because the silent one can have sent them. A healthy RPC answers in less than a second (0.6 seconds for a simulation, in December 2026). A blockhash is good for 150 blocks, which mainnet makes in about 33 seconds.
 - Token decimals come from the mint or are an error. `getTokenMetadata` guesses 6 when the mint cannot be read, and keeps the guess.
 - Only a mint is read as a mint. `unpackMint` also reads a token account, with wrong numbers.
 - A token account counts only when a token program owns it and it still belongs to the wallet. In TypeScript, one that only received SOL counts as existing, and then the transfer fails.
@@ -193,7 +194,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
 - When Telegram gives no answer to the message that announces a payment, nothing is paid, and a menu says "Not sent". When the user opened another menu there since, this comes in a new message.
-- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows stays without a result, because nodes delete their history. While no node answers, the bot looks again.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows proves nothing, because nodes delete their history: the message says that the result is unknown and asks the user to check before another payment. While no node answers, the bot looks again.
 - The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then.
 - An amount is a part of what a payment can use: the tokens in the associated account, unless their issuer froze them. The send menu also shows the whole balance.
 - SOL for a new wallet must be at least the minimum balance of the network. The answer to a smaller amount names it.
