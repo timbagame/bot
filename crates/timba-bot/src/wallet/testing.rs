@@ -34,6 +34,8 @@ const FIRST_SLOT: u64 = 5_000;
 struct Chain {
     started: Instant,
     accounts: HashMap<String, Value>,
+    /// The accounts that a simulated transaction changes, as it leaves them.
+    simulated: HashMap<String, Value>,
     /// Token accounts by owner and program, as the node parses them.
     holdings: HashMap<(String, String), Vec<Value>>,
     /// When each signature gets its status.
@@ -74,6 +76,11 @@ pub fn refusal(failure: Value, logs: &[&str]) -> RpcError {
     RpcError::json_rpc(-32002, "Transaction simulation failed").with_data(json!({ "err": failure, "logs": logs }))
 }
 
+fn account(owner: &Address, lamports: u64, data: &[u8]) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(data);
+    json!({ "owner": owner.to_base58(), "lamports": lamports, "data": [data, "base64"] })
+}
+
 /// The message of a sent transaction.
 pub fn message(wire: &str) -> MessageV0 {
     MessageV0::decode(&Transaction::from_base64(wire).unwrap().message_bytes).unwrap()
@@ -82,6 +89,12 @@ pub fn message(wire: &str) -> MessageV0 {
 impl Chain {
     fn blocks(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_millis() / 400).unwrap()
+    }
+
+    fn account(&self, address: &Value, simulated: bool) -> Value {
+        let address = address.as_str().unwrap_or_default();
+        let after = self.simulated.get(address).filter(|_| simulated);
+        after.or_else(|| self.accounts.get(address)).cloned().unwrap_or(Value::Null)
     }
 
     fn answer(&mut self, method: &str, params: &Value) -> Option<Result<Value, RpcError>> {
@@ -109,8 +122,16 @@ impl Chain {
                 with_slot(json!(self.holdings.get(&(key(), program)).cloned().unwrap_or_default()))
             }
             "getFeeForMessage" => with_slot(json!(self.settings.fee)),
+            "getMultipleAccounts" => {
+                let addresses = params[0].as_array().into_iter().flatten();
+                with_slot(addresses.map(|address| self.account(address, false)).collect())
+            }
             "simulateTransaction" => match self.settings.units {
-                Some(units) => with_slot(json!({ "err": null, "logs": [], "unitsConsumed": units })),
+                Some(units) => {
+                    let addresses = params[1]["accounts"]["addresses"].as_array().into_iter().flatten();
+                    let accounts: Vec<Value> = addresses.map(|address| self.account(address, true)).collect();
+                    with_slot(json!({ "err": null, "logs": [], "unitsConsumed": units, "accounts": accounts }))
+                }
                 None => with_slot(json!({ "err": "AccountNotFound", "logs": [], "unitsConsumed": 5 })),
             },
             "getPriorityFeeEstimate" => match self.settings.priority_fee {
@@ -150,6 +171,7 @@ impl Default for FakeChain {
         let chain = Arc::new(Mutex::new(Chain {
             started: Instant::now(),
             accounts: HashMap::new(),
+            simulated: HashMap::new(),
             holdings: HashMap::new(),
             statuses: HashMap::new(),
             sent: Vec::new(),
@@ -214,9 +236,13 @@ impl FakeChain {
     }
 
     pub fn set_account(&self, address: &Address, owner: &Address, lamports: u64, data: &[u8]) {
-        let data = base64::engine::general_purpose::STANDARD.encode(data);
-        let account = json!({ "owner": owner.to_base58(), "lamports": lamports, "data": [data, "base64"] });
-        self.chain().accounts.insert(address.to_base58(), account);
+        self.chain().accounts.insert(address.to_base58(), account(owner, lamports, data));
+    }
+
+    /// Simulated transactions leave this account so. `None` closes it.
+    pub fn simulate_account(&self, address: &Address, after: Option<(&Address, u64, &[u8])>) {
+        let after = after.map_or(Value::Null, |(owner, lamports, data)| account(owner, lamports, data));
+        self.chain().simulated.insert(address.to_base58(), after);
     }
 
     pub fn remove_account(&self, address: &Address) {

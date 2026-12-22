@@ -5,11 +5,13 @@ use timba_protocol::Address;
 use timba_runtime::solana::rpc::{RpcError, TransactionFailure};
 use timba_runtime::solana::token::TOKEN_2022_PROGRAM_ID;
 
-use super::{FeeBudget, WalletError};
+use super::{FeeBudget, SwapRefusal, WalletError};
 
 const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 /// Error 1 of the system program and of both token programs: the account has too little.
 const INSUFFICIENT_FUNDS: u32 = 1;
+/// Error of Jupiter's program: the swap would give less than the quote allows.
+const SLIPPAGE_EXCEEDED: u32 = 6_001;
 /// Telegram shows at most this much text in a button alert.
 const CALLBACK_TEXT_LENGTH: usize = 180;
 
@@ -123,8 +125,18 @@ impl PaymentProblem {
             }
             WalletError::WrappedSolChanged => Self::WrappedSolChanged,
             WalletError::DecimalsChanged => Self::DecimalsChanged,
+            WalletError::SwapRefused(SwapRefusal::GivesLess { .. }) => Self::PriceMoved,
+            WalletError::SwapRefused(SwapRefusal::Fails(reason)) => {
+                let named = reason.transaction_failure().and_then(|failure| Self::from_swap_failure(&failure));
+                named.unwrap_or_else(|| refusal_problem(reason))
+            }
             _ => Self::Unknown,
         }
+    }
+
+    /// The problem of a swap that failed, when Jupiter's program names it.
+    pub fn from_swap_failure(failure: &TransactionFailure) -> Option<Self> {
+        (failure.custom_program_error() == Some(SLIPPAGE_EXCEEDED)).then_some(Self::PriceMoved)
     }
 
     /// The message for the user. `fees` gives the amounts to keep in the wallet.
