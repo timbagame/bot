@@ -26,8 +26,9 @@ use crate::telegram::patience;
 /// An event of the program can be faster than the accounts of an RPC.
 const ACCOUNT_WAITS: [Duration; 4] =
     [Duration::ZERO, Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
-/// The bot gives up after this many seconds: chats that do not take a result, and games that
-/// disappeared without a trace.
+/// The chats wait this long for the network fee of an end, which only the database shows.
+const FEE_WAIT: Duration = Duration::from_secs(1);
+/// The bot gives up a game that disappeared without a trace after this many seconds.
 const PATIENCE: u64 = 24 * 60 * 60;
 
 /// Waits until all earlier work on a game is done. The next work waits until the turn is dropped.
@@ -262,7 +263,7 @@ async fn end(app: &Arc<App>, game: &Address, row: &Game) -> anyhow::Result<()> {
         anyhow::bail!("nobody knows yet how game {game} ended: {reason}");
     }
     warn!("⚠️ Game {game} disappeared without a result");
-    finish(app, game, row, &Ending { prize: None, at: now }).await
+    finish(app, game, row, &Ending::Closed).await
 }
 
 /// The bot can have missed players of a game that is over.
@@ -276,12 +277,14 @@ async fn complete_players(app: &App, game: &Address, prize: &Prize) -> anyhow::R
     Ok(confirm(app, &address, &players)?)
 }
 
-/// Shows and saves the end of a game. While a chat cannot get it, the game stays open here, so
-/// that the next look tries again.
+/// Saves the end of a game, and shows it. No chat waits for another one: who cannot get the end now
+/// gets it later, from the list of what the chats miss.
 async fn finish(app: &Arc<App>, game: &Address, row: &Game, ending: &Ending) -> anyhow::Result<()> {
     let (address, games) = (&row.game_address, &app.stores.games);
-    let event = match &ending.prize {
-        Some(prize) => {
+    // The database has everything before the chats, because after a stop nobody looks at a finished
+    // game again.
+    let (event, winner, pot, unread_fee) = match ending {
+        Ending::Won(prize) => {
             if let Err(error) = complete_players(app, game, prize).await {
                 warn!("The players of game {address} may be incomplete: {error:#}");
             }
@@ -289,34 +292,37 @@ async fn finish(app: &Arc<App>, game: &Address, row: &Game, ending: &Ending) -> 
             game.pot = prize.amount.saturating_add(prize.fee);
             let (winner, signature) = (player(app, prize.winner)?, Some(prize.signature.clone()));
             game.stage = Stage::Won { winner, prize: prize.amount, signature };
-            GameEvent::Completed { game }
-        }
-        None => GameEvent::Cancelled { game: stored_view(app, row, Stage::Cancelled).await? },
-    };
-    if let Err(error) = show(app, event).await {
-        let now = u64::try_from(app.wallet.chain_time().await)?;
-        if now < ending.at.saturating_add(PATIENCE) {
-            return Err(error.context(format!("a chat misses the end of game {address}")));
-        }
-        warn!("⚠️ A chat never got the end of game {address}: {error:#}");
-    }
-    let (winner, pot) = match &ending.prize {
-        Some(prize) => {
+            let network_fee = tokio::time::timeout(FEE_WAIT, app.wallet.paid_fee(&prize.signature)).await;
+            let network_fee_lamports = network_fee.ok().flatten();
             let finance = CompletionFinance {
                 fee_amount_raw: Some(&prize.fee.to_string()),
                 signature: Some(&prize.signature),
-                network_fee_lamports: app.wallet.paid_fee(&prize.signature).await,
+                network_fee_lamports,
             };
             games.record_completion_finance(address, &finance)?;
-            (prize.winner.to_base58(), Some(prize.amount.saturating_add(prize.fee)))
+            let unread_fee = network_fee_lamports.is_none().then_some(&prize.signature);
+            let pot = Some(game.pot);
+            (GameEvent::Completed { game }, prize.winner.to_base58(), pot, unread_fee)
         }
-        None => (CANCELLED.into(), None),
+        Ending::Closed => {
+            let game = stored_view(app, row, Stage::Cancelled).await?;
+            (GameEvent::Cancelled { game }, CANCELLED.into(), None, None)
+        }
     };
+    games.save_late_end(address, now_ms())?;
     games.complete_game(address, &winner, now_ms(), pot)?;
     for join in games.pending_participants(address)? {
         games.remove_participant(address, &join.telegram_id)?;
     }
     app.games.forget(game);
+    if let Err(error) = show(app, event).await {
+        warn!("A chat gets the end of game {address} later: {error:#}");
+    }
+    if let Some(signature) = unread_fee {
+        let network_fee_lamports = app.wallet.paid_fee(signature).await;
+        let finance = CompletionFinance { network_fee_lamports, ..CompletionFinance::default() };
+        games.record_completion_finance(address, &finance)?;
+    }
     Ok(())
 }
 
@@ -371,31 +377,57 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_look_finds_the_end_of_a_game() {
-        let (table, game) = open().await;
-        for name in ["bob", "eve"] {
-            table.join_outside(&game, &table.stranger(name));
-        }
-        let (winner, signature) = table.chain().settle(&game).unwrap();
-        let app = &table.test.app;
-        // While the chat does not answer, the game stays open here.
-        table.answers(|answers| answers.refusals = 2);
-        for _ in 0..2 {
-            let error = looks(&table, &game).await.unwrap_err();
-            assert_eq!(error.to_string(), format!("a chat misses the end of game {game}"));
-            assert_eq!(row(&table, &game).status, GameStatus::Active);
-        }
-        let name = if winner == app.wallet.address(7).unwrap() { "7" } else { "stranger" };
-        let end = format!("{name} won 14.7 of [7 stranger stranger]/3 for 15");
-        assert_eq!(looks(&table, &game).await.unwrap(), [end]);
+        // A chat that does not answer changes nothing for the game.
+        for refusals in [0, 1] {
+            let (table, game) = open().await;
+            for name in ["bob", "eve"] {
+                table.join_outside(&game, &table.stranger(name));
+            }
+            let (winner, signature) = table.chain().settle(&game).unwrap();
+            let app = &table.test.app;
+            table.answers(|answers| answers.refusals = refusals);
+            let name = if winner == app.wallet.address(7).unwrap() { "7" } else { "stranger" };
+            let end = format!("{name} won 14.7 of [7 stranger stranger]/3 for 15");
+            assert_eq!(looks(&table, &game).await.unwrap(), vec![end; 1 - refusals]);
 
-        let saved = row(&table, &game);
-        assert_eq!((saved.status, saved.winner_address), (GameStatus::Completed, Some(winner.to_base58())));
-        assert_eq!((saved.total_amount, saved.fee_amount_raw), (Some(15 * ONE), Some(3 * ONE / 10)));
-        assert_eq!(saved.completion_signature.as_ref(), Some(&signature));
-        assert!(looks(&table, &game).await.unwrap().is_empty());
-        let view = refresh(app, &game).await.unwrap().unwrap();
-        let Stage::Won { prize, signature: shown, .. } = view.stage else { panic!("{view:?}") };
-        assert_eq!((prize, view.pot, shown), (147 * ONE / 10, 15 * ONE, Some(signature)));
+            let saved = row(&table, &game);
+            assert_eq!((saved.status, saved.winner_address), (GameStatus::Completed, Some(winner.to_base58())));
+            assert_eq!((saved.total_amount, saved.fee_amount_raw), (Some(15 * ONE), Some(3 * ONE / 10)));
+            assert_eq!(saved.completion_signature.as_ref(), Some(&signature));
+            assert!(looks(&table, &game).await.unwrap().is_empty());
+            let view = refresh(app, &game).await.unwrap().unwrap();
+            let Stage::Won { prize, signature: shown, .. } = view.stage else { panic!("{view:?}") };
+            assert_eq!((prize, view.pot, shown), (147 * ONE / 10, 15 * ONE, Some(signature)));
+            assert_eq!(network_fee(&table), Some("5000".into()));
+        }
+    }
+
+    fn network_fee(table: &Table) -> Option<String> {
+        let games = rusqlite::Connection::open(table.test.dir.path().join("games.sqlite")).unwrap();
+        games.query_row("SELECT completion_network_fee_lamports FROM games", [], |row| row.get(0)).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_of_a_game_does_not_need_its_network_fee() {
+        // The first read has the end of the game, and the others ask for the fee. An RPC can miss
+        // a transaction that another one has.
+        for (misses, fee) in [(1..2, Some("5000")), (1..3, None)] {
+            let (table, game) = open().await;
+            for name in ["bob", "eve"] {
+                table.join_outside(&game, &table.stranger(name));
+            }
+            looks(&table, &game).await.unwrap();
+            let (_, signature) = table.chain().settle(&game).unwrap();
+            let reads = std::sync::atomic::AtomicUsize::new(0);
+            table.test.chain.rpc.on(move |_, method, params| {
+                let is_read = method == "getTransaction" && params[0] == signature.as_str();
+                let read = is_read.then(|| reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed))?;
+                misses.contains(&read).then(|| Ok(serde_json::Value::Null))
+            });
+            assert_eq!(looks(&table, &game).await.unwrap().len(), 1);
+            assert_eq!(row(&table, &game).status, GameStatus::Completed);
+            assert_eq!(network_fee(&table).as_deref(), fee);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -438,20 +470,6 @@ mod tests {
         assert_eq!(looks(&table, &game).await.unwrap(), ["cancelled [7]/3 for 5"]);
         let saved = row(&table, &game);
         assert_eq!((saved.winner_address.as_deref(), saved.total_amount), (Some(CANCELLED), None));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_chat_that_never_answers_does_not_keep_a_game_open() {
-        let (table, game) = open().await;
-        table.join_outside(&game, &table.stranger("bob"));
-        table.join_outside(&game, &table.stranger("eve"));
-        table.chain().settle(&game).unwrap();
-        table.answers(|answers| answers.refusals = 9);
-        table.wait(Duration::from_secs(PATIENCE - 60)).await;
-        assert!(looks(&table, &game).await.is_err());
-        table.wait(Duration::from_secs(60)).await;
-        assert!(looks(&table, &game).await.unwrap().is_empty());
-        assert_eq!(row(&table, &game).status, GameStatus::Completed);
     }
 
     #[tokio::test(start_paused = true)]
