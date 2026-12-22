@@ -1,5 +1,6 @@
 //! Timba Telegram bot.
 
+pub mod amounts;
 pub mod app;
 pub mod config;
 pub mod error;

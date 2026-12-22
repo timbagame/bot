@@ -30,6 +30,7 @@ hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["http1", "server", "server-graceful", "service", "tokio"] }
 icu_collator = "2.4"
 indexmap = "2"
+proptest = "1"
 rand = "0.10"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2"] }

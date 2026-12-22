@@ -53,3 +53,5 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `store/lightning`: an order that the current API secret does not open is an error of that deposit only. In TypeScript one such order stops the checks and the messages of all deposits.
 - `store/lightning`: a deposit that changes while its message is edited gets another edit. TypeScript marks the new state as shown.
 - `store/evm`: an unreadable pending action blocks its wallet, not the other wallets.
+- `amounts`: percentages are exact. TypeScript multiplies with `Number`, so 29% of 100 units gives 28.
+- `amounts`: a payment can be larger than 2^53 base units. TypeScript refuses such an amount, and "max" can be off by the rounding of `Number`.
