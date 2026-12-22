@@ -490,7 +490,7 @@ async fn the_address_is_also_a_picture() {
     assert_eq!(picture.detect_grids()[0].decode().unwrap().1, wallet);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_photo_or_a_reply_gives_way_to_a_new_message() {
     let world = world();
     let press_under = |change: Value, text: bool| {
@@ -512,7 +512,11 @@ async fn a_photo_or_a_reply_gives_way_to_a_new_message() {
         (json!({ "date": 0 }), false),
     ] {
         world.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted");
+        world.tg.delay("deleteMessage", Duration::from_secs(9));
+        let start = tokio::time::Instant::now();
         show_deposit_menu(&press_under(change, text)).await.unwrap();
+        assert_eq!(start.elapsed(), Duration::ZERO, "nobody waits for the deletion");
+        assert!(world.app.tasks.wait_idle(Duration::from_secs(10)).await);
         assert_eq!(world.tg.methods()[world.tg.methods().len() - 2..], ["sendMessage", "deleteMessage"]);
         assert_eq!(world.last("deleteMessage")["message_id"], 5);
         assert_eq!(world.last("sendMessage").get("reply_parameters"), None);

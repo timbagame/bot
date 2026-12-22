@@ -450,6 +450,17 @@ async fn a_game_from_a_list_comes_to_the_chat_of_the_player() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_player_joins_also_when_the_message_does_not_arrive() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
+    table.idle().await;
+    (0..4).for_each(|_| table.test.tg.refuse("sendVideo", 502, "Bad Gateway"));
+    press_join(&table, 8, BOB, 6, &game(&table)).await;
+    assert_eq!(table.test.tg.calls("sendVideo").len(), 1 + 4);
+    assert_eq!(table.payments().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_private_game_stays_in_its_chat() {
     let table = table();
     let mut challenge = message(5, 7, GROUP, "/cf 5 TIMBA");
