@@ -432,7 +432,7 @@ fn faucets(faucets: &Faucets, method: &str, args: &Args) -> Result<Value> {
         }
         "failClaim" => answer(faucets.fail_claim(id, user, args.text(2), args.int(3))),
         "markFaucetEmpty" => answer(faucets.mark_empty(id)),
-        "migrateChatId" => answer(faucets.migrate_chat(id, args.int(1))),
+        "migrateChatId" => answer(faucets.move_chat(id, args.int(1))),
         "cancelFaucet" => Ok(match faucets.cancel(id, user)? {
             Ok(()) => json!({ "ok": true }),
             Err(reason) => json!({ "ok": false, "reason": reason }),

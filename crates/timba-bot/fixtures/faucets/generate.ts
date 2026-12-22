@@ -46,6 +46,7 @@ const rows = faucets.map(([status, amount, claims, paid, decimals, ticker, displ
       status,
     } as FaucetRecord,
     paidClaims: paid,
+    processingClaims: 0,
     collectors: collectors(paid),
   };
   return {

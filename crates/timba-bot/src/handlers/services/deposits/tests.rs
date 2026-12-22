@@ -616,7 +616,7 @@ async fn an_amount_can_be_typed() {
     let no_caption = "Bad Request: there is no caption in the message to edit";
     world.tg.refuse("editMessageCaption", 400, no_caption);
     let reply = world.message("4", false);
-    assert!(!deposit_amount(&reply, &prompt, "4").await.unwrap());
+    crate::router::route(&reply).await;
     let refused = "✏️ <b>Deposit amount</b>\n\nChoose an amount between $5.00 and $10,000.00.\n\
         Reply with an amount in USD.\n\n";
     assert!(world.card().starts_with(refused), "{}", world.card());

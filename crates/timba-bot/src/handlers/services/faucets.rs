@@ -351,7 +351,8 @@ pub async fn cancel_faucet(ctx: &Ctx, id: u64) -> anyhow::Result<()> {
 }
 
 fn place(faucet: &Faucet) -> Option<MessageRef> {
-    Some(MessageRef { chat_id: faucet.chat_id, message_id: faucet.message_id? })
+    let message_id = faucet.message_id.filter(|id| *id != 0)?;
+    Some(MessageRef { chat_id: faucet.chat_id, message_id })
 }
 
 /// Shows the current state of a faucet in its message.
@@ -397,7 +398,28 @@ pub async fn expire_faucets(app: Arc<App>) -> anyhow::Result<()> {
     for faucet in ended {
         render(&app, faucet.id).await;
     }
+    for faucet in store.to_post_again()? {
+        if let Err(error) = post_again(&app, &faucet).await {
+            warn!("Could not send faucet {} to its new chat: {error:#}", faucet.id);
+        }
+    }
     Ok(())
+}
+
+/// Sends the message of a faucet to the supergroup that its group became.
+async fn post_again(app: &App, faucet: &Faucet) -> anyhow::Result<()> {
+    let store = &app.stores.faucets;
+    let progress = store.progress(faucet.id)?.context("The faucet is gone")?;
+    match app.tg.send(faucet.chat_id, text::message(&progress)).await {
+        Ok(message) => Ok(store.set_message(faucet.id, message.message_id)?),
+        Err(error) => {
+            // Nobody can use a faucet in a chat where the bot may not write.
+            if matches!(error.code(), Some(400 | 403)) {
+                let _ = store.cancel(faucet.id, faucet.creator_id)?;
+            }
+            Err(error.into())
+        }
+    }
 }
 
 /// Finds out what happened to the payment of a claim, and tells the claimant.

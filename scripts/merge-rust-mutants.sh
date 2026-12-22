@@ -18,4 +18,6 @@ for index in $(jq -r 'keys[]' <<< "$parts"); do
   cat "$results/$index/lived.txt" >> "$output/lived.txt"
   caught=$((caught + part_caught)) total=$((total + part_total))
 done
+jq -r 'length as $run | (.[0] // "0/0" | split("/")[1] | tonumber) as $all
+  | select($run < $all) | "Only \($run) of \($all) parts ran, because the change is large."' <<< "$parts" >> "$output/lived.txt"
 echo "$caught of $total" > "$output/tally.txt"

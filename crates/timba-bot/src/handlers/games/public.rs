@@ -190,7 +190,7 @@ mod tests {
         assert_eq!((timba.list(&[]).filter.as_deref(), timba.list(&[]).suffix.as_str()), (Some("TIMBA"), ":*:TIMBA"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn wrong_words_and_buttons_change_nothing() {
         let test = app();
         public(&test.message("/public cf ga", false)).await.unwrap();

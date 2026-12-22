@@ -80,10 +80,16 @@ mutants 1 1
 # Many mutants run in parts.
 part=1/3 mutants 0 0
 grep -Fq -- '--shard 1/3' "$work/calls" || fail 'not only the part'
-part=parts mutants 0 0 MUTANTS=300
-[[ $(<"$work/output") == '["0/1"]' ]] || fail 'the parts of 300 mutants'
-part=parts mutants 0 0 MUTANTS=601
-[[ $(<"$work/output") == '["0/3","1/3","2/3"]' ]] || fail 'the parts of 601 mutants'
+parts() {
+  part=parts mutants 0 0 MUTANTS="$1"
+  [[ $(<"$work/output") == "$2" ]] || fail "the parts of $1 mutants: $(<"$work/output")"
+}
+parts 150 '["0/1"]'
+parts 301 '["0/3","1/3","2/3"]'
+parts 1200 '["0/8","1/8","2/8","3/8","4/8","5/8","6/8","7/8"]'
+# A large change gets a sample from all files.
+parts 1201 '["0/9","1/9","2/9","3/9","4/9","5/9","6/9","7/9"]'
+parts 3000 '["0/20","2/20","5/20","7/20","10/20","12/20","15/20","17/20"]'
 
 mkdir -p "$work"/results/{0,2}
 echo '2 of 3' > "$work/results/0/tally.txt"
@@ -93,6 +99,8 @@ echo '4 of 4' > "$work/results/2/tally.txt"
 scripts/merge-rust-mutants.sh "$work/results" '["0/3","1/3","2/3"]' "$work/merged"
 [[ $(<"$work/merged/tally.txt") == '6 of 7' ]] || fail 'the parts do not add up'
 [[ $(<"$work/merged/lived.txt") == $'a.rs:1: lived\nPart 1/3 has no results. Run its job again.' ]] || fail 'a lost part is not listed'
+scripts/merge-rust-mutants.sh "$work/results" '["0/9"]' "$work/merged"
+[[ $(<"$work/merged/lived.txt") == $'a.rs:1: lived\nOnly 1 of 9 parts ran, because the change is large.' ]] || fail 'a sample is not named'
 scripts/merge-rust-mutants.sh "$work/none" '[]' "$work/merged"
 [[ $(<"$work/merged/tally.txt") == '0 of 0' && ! -s $work/merged/lived.txt ]] || fail 'results without parts'
 echo 'PASS Rust mutation scripts'

@@ -105,6 +105,7 @@ pub struct Faucet {
     pub id: i64,
     pub creator_id: u64,
     pub chat_id: i64,
+    /// Zero while the chat needs a new message, see [`Faucets::migrate_chat`].
     pub message_id: Option<i32>,
     pub creator_display_name: Option<String>,
     /// [`NATIVE`] for a faucet of SOL itself.
@@ -564,9 +565,25 @@ impl Faucets {
         Ok(())
     }
 
+    /// Moves the faucets of a group to its supergroup. A supergroup numbers its messages anew, so the
+    /// old numbers would mean other messages there: each open faucet needs a new message.
     pub fn migrate_chat(&self, old: i64, new: i64) -> Result<()> {
+        let sql = "UPDATE faucets SET chat_id = ?, message_id = 0 WHERE chat_id = ?";
+        self.0.run(sql, [new.to_string(), old.to_string()])?;
+        Ok(())
+    }
+
+    /// Moves the rows as they are.
+    #[cfg(test)]
+    pub fn move_chat(&self, old: i64, new: i64) -> Result<()> {
         self.0.run("UPDATE faucets SET chat_id = ? WHERE chat_id = ?", [new.to_string(), old.to_string()])?;
         Ok(())
+    }
+
+    /// The open faucets whose chat needs a new message.
+    pub fn to_post_again(&self) -> Result<Vec<Faucet>> {
+        let sql = "SELECT * FROM faucets WHERE status = 'active' AND message_id = 0";
+        self.0.rows("faucets", sql, [], read_faucet).map(readable)
     }
 
     /// Ends a faucet for its creator, unless a payment is on its way.
@@ -695,8 +712,11 @@ mod tests {
         assert!(faucets.create(&command).is_err());
         assert_eq!(faucets.reserved_amount(7, "Mint", false, NOW).unwrap(), 20, "a refused faucet leaves no row");
         assert_eq!(faucets.created_by(-100, 5).unwrap().unwrap(), faucet);
+        assert_eq!(faucets.to_post_again().unwrap(), []);
         faucets.migrate_chat(-100, -200).unwrap();
-        assert_eq!(faucets.created_by(-100, 5).unwrap().unwrap().id, faucet.id, "the command stays where it was");
+        let moved = Faucet { chat_id: -200, message_id: Some(0), ..faucet };
+        assert_eq!(faucets.created_by(-100, 5).unwrap().unwrap(), moved, "the command stays where it was");
+        assert_eq!(faucets.to_post_again().unwrap(), [moved]);
         assert_eq!(faucets.created_by(-200, 5).unwrap(), None, "message IDs start again in a new chat");
     }
 

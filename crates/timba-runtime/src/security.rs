@@ -126,11 +126,21 @@ mod tests {
     fn bearer() {
         assert!(has_valid_bearer_token(Some("Bearer abc"), "abc"));
         assert!(!has_valid_bearer_token(Some("Bearer abd"), "abc"));
+        assert!(!has_valid_bearer_token(Some("Bearer abcd"), "abc"));
         assert!(!has_valid_bearer_token(Some("abc"), "abc"));
         assert!(!has_valid_bearer_token(None, "abc"));
         assert!(!has_valid_bearer_token(Some("Bearer "), ""));
         // Two bytes that differ the same way cancel out under `^` but not under `|`.
         assert!(!has_valid_bearer_token(Some("Bearer ab"), "ba"));
+    }
+
+    #[test]
+    fn the_usual_limiter_follows_the_clock() {
+        let limiter = RouteRateLimiter::default();
+        assert!((0..10).all(|_| limiter.check("/stats").allowed));
+        assert_eq!(limiter.check("/stats"), RateLimitResult { allowed: false, retry_after_seconds: Some(1) });
+        std::thread::sleep(std::time::Duration::from_millis(1_001));
+        assert!(limiter.check("/stats").allowed);
     }
 
     #[test]

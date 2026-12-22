@@ -292,6 +292,15 @@ async fn buttons_with_impossible_values_change_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_answer_reaches_its_menu() {
+    let test = opened(GameType::Coinflip);
+    let ask = Press::step(7, GameType::Coinflip, Step::CustomAmount).data().unwrap();
+    press_data(&test, &ask).await;
+    crate::router::route(&typed(&test, 7, "5")).await;
+    assert_eq!(saved(&test).unwrap().question, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_creator_can_type_the_amount_and_the_players() {
     let test = opened(GameType::Coinflip);
     assert!(!expects_reply(&typed(&test, 7, "5")), "nobody asked");
@@ -340,6 +349,17 @@ async fn the_creator_can_type_the_amount_and_the_players() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_minimum_and_the_whole_balance_are_possible_amounts() {
+    let test = opened(GameType::Coinflip);
+    for text in ["1", "50"] {
+        let asked = Setup { question: Some(Question::Amount), ..menu(GameType::Coinflip) };
+        test.app.states.games.setups.insert(AT, asked);
+        let players = answer(&test, text).await;
+        assert!(players.contains(&format!("Amount: <b>{text} A&amp;B</b>")), "{players}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn typed_dollars_become_tokens() {
     let test = test_app_with(|config| config.price_url = "https://prices.example/v3".into());
     test.http.json("https://prices.example/v3", 200, json!({ MINT.to_base58(): { "usdPrice": 4.0 } }));
@@ -381,6 +401,8 @@ async fn replies_of_other_people_leave_the_question_open() {
     admin["sender_chat"] = admin["chat"].clone();
     admin["reply_to_message"] = message(5, "menu", true);
     assert!(!expects_reply(&test.ctx(json!({ "update_id": 3, "message": admin }))));
+    admin["text"] = json!("5");
+    assert!(expects_reply(&test.ctx(json!({ "update_id": 3, "message": admin }))), "the admin learns why not");
     // Without a reply, a photo or another update, there is no answer either.
     assert!(!expects_reply(&test.message("5", true)));
     let mut photo = message(20, "", true);

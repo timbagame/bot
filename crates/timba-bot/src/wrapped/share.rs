@@ -274,6 +274,8 @@ mod tests {
         let known = identity_answer(services::wrapped_identity(&test.app, 42, CUTOFF));
         assert_eq!(read(ask(body(0, json!(CUTOFF))).await).await, read(known).await);
         assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
+        test.sql("games.sqlite", "DROP TABLE player_mappings");
+        assert_eq!(read(ask(body(0, json!(CUTOFF))).await).await, (400, String::new()));
     }
 
     #[tokio::test]

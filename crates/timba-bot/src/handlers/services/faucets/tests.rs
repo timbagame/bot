@@ -453,6 +453,48 @@ async fn the_message_of_a_faucet_shows_its_state() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_faucet_moves_with_its_group() {
+    const HALL: i64 = -200;
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 2").await;
+    claim(&test, id, 8).await;
+    let edits = test.tg.calls("editMessageText").len();
+    let store = &test.app.stores.faucets;
+    let place = || place(&store.faucet(id).unwrap().unwrap());
+    store.migrate_chat(GROUP, HALL).unwrap();
+    show(&test.app, id).await.unwrap();
+    claim(&test, id, 9).await;
+    assert_eq!(alert(&test).unwrap(), "This faucet button is no longer valid.");
+    assert_eq!((place(), test.tg.calls("editMessageText").len()), (None, edits), "the old number means nothing");
+
+    let sent = test.tg.calls("sendMessage").len();
+    test.tg.refuse("sendMessage", 409, "try later");
+    job(&test).await;
+    assert_eq!((faucet_status(&test, id), place()), (FaucetStatus::Active, None));
+    job(&test).await;
+    job(&test).await;
+    let sent = test.tg.calls("sendMessage").split_off(sent);
+    assert_eq!(sent.len(), 2, "one message is enough: {sent:?}");
+    assert_eq!(sent[1]["chat_id"], HALL);
+    assert!(sent[1]["text"].as_str().unwrap().contains("Collected by: <b>1/2 users</b>"), "{sent:?}");
+    assert_eq!(place().unwrap().chat_id, HALL);
+    show(&test.app, id).await.unwrap();
+    assert_eq!(test.tg.calls("editMessageText").len(), edits + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_faucet_ends_when_its_new_chat_refuses_it() {
+    let test = world();
+    for (code, commands) in [(400, "/faucet 0.1 SOL 1"), (403, "/faucet 0.2 SOL 1")] {
+        let id = open(&test, commands).await;
+        test.app.stores.faucets.migrate_chat(GROUP, -200).unwrap();
+        test.tg.refuse("sendMessage", code, "no rights to send");
+        job(&test).await;
+        assert_eq!(faucet_status(&test, id), FaucetStatus::Cancelled);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_faucet_ends_after_a_day() {
     let test = world();
     let id = open(&test, "/faucet 0.1 SOL 2").await;

@@ -143,11 +143,15 @@ mod tests {
              2. 🥈 <b>Zed</b>\n+$1.50 • 2 wins • 1 loss • 66.7% WR\n\n<b>Highlights</b>\n• Most games played: <b>Zed</b> (3)"
         );
         assert_eq!(asked(&test), [7, 8, 9, 10, 8]);
-        // The bot remembers all of this.
+        // The bot remembers all of this for half an hour.
+        let later = |milliseconds: u32| {
+            let sql = format!("UPDATE chat_membership_cache SET checked_at = checked_at - {milliseconds}");
+            damage(&test, "games.sqlite", &sql);
+        };
+        later(1_740_000);
         leaderboard(&test.message("/lb", true)).await.unwrap();
         assert_eq!(asked(&test).len(), 5);
-        // For half an hour.
-        damage(&test, "games.sqlite", "UPDATE chat_membership_cache SET checked_at = checked_at - 1800001");
+        later(60_001);
         for id in 7..=10 {
             answer_member(&test, id, "member", json!({}));
         }

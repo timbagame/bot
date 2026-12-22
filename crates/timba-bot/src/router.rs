@@ -719,6 +719,8 @@ mod tests {
     async fn a_group_that_became_a_supergroup_gets_no_answer() {
         let test = test_app();
         route(&media(&test, json!({ "migrate_to_chat_id": -200 }))).await;
+        test.sql("games.sqlite", "DROP TABLE game_messages");
+        route(&media(&test, json!({ "migrate_to_chat_id": -200 }))).await;
         assert!(test.tg.methods().is_empty());
     }
 
