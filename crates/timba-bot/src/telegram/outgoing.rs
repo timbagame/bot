@@ -194,7 +194,7 @@ impl Telegram {
     /// Sends a message only this user sees. Outside a button press, Telegram lets only chat admins
     /// send those. When Telegram refuses it, everyone sees the message, so the user still gets it.
     pub async fn send_ephemeral(&self, chat_id: i64, user_id: u64, message: Outgoing) -> Result<Message, TgError> {
-        match self.send(chat_id, message.clone().only_for(user_id, None)).await {
+        match self.send_secret(chat_id, user_id, message.clone()).await {
             Err(error) if error.is_refused() => {
                 if !error.needs_admin() {
                     warn!("Telegram refused an ephemeral message: {}", error.description());
@@ -203,6 +203,11 @@ impl Telegram {
             }
             sent => sent,
         }
+    }
+
+    /// Sends a message only this user sees, or none when Telegram refuses that.
+    pub async fn send_secret(&self, chat_id: i64, user_id: u64, message: Outgoing) -> Result<Message, TgError> {
+        self.send(chat_id, message.only_for(user_id, None)).await
     }
 
     /// Replaces the text and the buttons of a message.

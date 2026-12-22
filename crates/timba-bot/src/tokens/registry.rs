@@ -4,6 +4,7 @@ use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_protocol::Address;
 
 pub const USDC_MINT: Address = Address::from_static("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+pub const USDT_MINT: Address = Address::from_static("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB");
 
 pub struct Listed {
     pub mint: Address,
@@ -28,7 +29,7 @@ pub const LISTED: &[Listed] = &[
     listed("TIMBA", "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump", 6, true),
     Listed { mint: WRAPPED_SOL_MINT, ticker: "WSOL", decimals: 9, games: true },
     Listed { mint: USDC_MINT, ticker: "USDC", decimals: 6, games: true },
-    listed("USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 6, true),
+    Listed { mint: USDT_MINT, ticker: "USDT", decimals: 6, games: true },
     listed("MAGAIBA", "A6rSPi9JmJgVkW6BatsA6MjFYLseizPM2Fnt92coFjf4", 8, true),
     listed("WBTC", "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", 8, false),
     listed("ETH", "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs", 8, false),
