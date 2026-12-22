@@ -11,10 +11,11 @@ use timba_protocol::{AccountMeta, Address, Instruction};
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::token::TokenProgram;
 
+use crate::config::Config;
 use crate::handlers::wallet::testing::{owner, price, SOL, TIMBA};
 use crate::http::Request;
 use crate::router::route;
-use crate::testing::{message, test_app, TestApp};
+use crate::testing::{message, test_app_with, TestApp};
 use crate::tokens::registry::USDC_MINT;
 use crate::wallet::testing::{mint_data, set_operator, status, token_data, FakeChain};
 
@@ -35,8 +36,8 @@ pub struct Jupiter {
     pub refusal: Option<(u16, Value)>,
     /// The status of the answer to a signed swap, and what then happens on the chain.
     pub execution: (u16, Option<Value>),
-    /// The next order has the same bytes as the last one.
-    pub repeats: bool,
+    /// So many orders have the same bytes as the one before them.
+    pub repeats: u8,
     pub lamports: u64,
     tokens: HashMap<Address, u64>,
     orders: u8,
@@ -64,7 +65,10 @@ impl Jupiter {
         let taker = address("taker").unwrap();
         let payer = address("payer").unwrap_or(taker);
         let amount: u64 = query["amount"].parse().unwrap();
-        self.orders += u8::from(!self.repeats || self.orders == 0);
+        match self.repeats {
+            0 => self.orders += 1,
+            _ => self.repeats -= 1,
+        }
 
         let mut accounts = vec![AccountMeta::writable_signer(taker)];
         accounts.extend([input, output].map(|mint| AccountMeta::writable(account_of(&taker, &mint))));
@@ -132,7 +136,12 @@ impl Jupiter {
 
 impl Market {
     pub fn open() -> Self {
-        let test = test_app();
+        Self::open_with(|_| ())
+    }
+
+    /// With other settings of the bot.
+    pub fn open_with(change: impl FnOnce(&mut Config)) -> Self {
+        let test = test_app_with(change);
         let operator = set_operator(&test.app.wallet);
         test.chain.fund(&operator, 2 * SOL);
         price(&test, &[(WRAPPED_SOL_MINT, 150.0), (USDC_MINT, 1.0), (TIMBA, 0.002)]);
@@ -144,7 +153,7 @@ impl Market {
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),
-            repeats: false,
+            repeats: 0,
             lamports: 0,
             tokens: HashMap::new(),
             orders: 0,
@@ -195,6 +204,14 @@ impl Market {
         chain.hold(&owner, &TOKEN_PROGRAM_ID, &mint, amount, 6);
         let data = token_data(&mint, &owner, amount, None);
         chain.set_account(&account_of(&owner, &mint), &TOKEN_PROGRAM_ID, RENT, &data);
+    }
+
+    /// Gives user 7 wrapped SOL.
+    pub fn wrap(&self, lamports: u64) {
+        let (chain, owner) = (&self.test.chain, self.owner());
+        chain.hold(&owner, &TOKEN_PROGRAM_ID, &WRAPPED_SOL_MINT, lamports, 9);
+        let data = token_data(&WRAPPED_SOL_MINT, &owner, lamports, Some(RENT));
+        chain.set_account(&account_of(&owner, &WRAPPED_SOL_MINT), &TOKEN_PROGRAM_ID, RENT + lamports, &data);
     }
 
     /// User 7 presses a button under message 5 in the private chat.

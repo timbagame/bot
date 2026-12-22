@@ -712,6 +712,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_probe_tells_the_size_and_the_cost() {
+        let world = world();
+        let (payer, swap) = (world.sponsor.address(), [world.swap()]);
+        world.leaves_sol(&payer, 2 * SOL - 12_345);
+        let probe = world.wallet.probe_swap(&payer, &swap, &[]).await.unwrap();
+        assert_eq!(probe, SwapProbe { units: 450, payer_loss: 12_345 });
+        world.leaves_sol(&payer, 3 * SOL);
+        assert_eq!(world.wallet.probe_swap(&payer, &swap, &[]).await.unwrap().payer_loss, 0);
+        world.chain.change(|settings| settings.units = None);
+        let error = world.wallet.probe_swap(&payer, &swap, &[]).await.unwrap_err();
+        assert!(matches!(error, WalletError::SwapRefused(SwapRefusal::Fails(_))), "{error}");
+        world.chain.rpc.on(|_, method, _| {
+            let answer = json!({ "context": { "slot": 1 }, "value": { "err": null, "logs": [], "accounts": [null] } });
+            (method == "simulateTransaction").then_some(Ok(answer))
+        });
+        let units = world.wallet.probe_swap(&payer, &swap, &[]).await.unwrap().units;
+        assert_eq!(units, 1_400_000, "the most that a node allows");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn accounts_come_from_lookup_tables_too() {
         let world = world();
         let taker = world.taker.address();

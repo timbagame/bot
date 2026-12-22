@@ -57,3 +57,35 @@ pub(super) async fn read(app: &App, id: &str) -> Option<Side> {
     state.keep(&side);
     Some(side)
 }
+
+#[cfg(test)]
+mod tests {
+    use timba_protocol::Address;
+
+    use super::*;
+    use crate::testing::test_app;
+
+    #[tokio::test]
+    async fn a_button_leads_back_to_the_same_token() {
+        let test = test_app();
+        // The ticker of a listed token does not make it that token.
+        let token = Token { mint: Address([5; 32]), ticker: "USDC".into(), decimals: 3, native: false };
+        let side = test.app.states.swaps.pick(token.clone());
+        assert_eq!((side.id.len(), side.name()), (16, "USDC".to_string()));
+        assert_eq!(read(&test.app, &side.id).await, Some(side.clone()));
+        assert_ne!(test.app.states.swaps.pick(token).id, side.id);
+        for id in OFFERED {
+            assert_eq!(read(&test.app, id).await.unwrap().id, id);
+        }
+        assert!(!side.is_same(&read(&test.app, "USDC").await.unwrap()));
+        assert_eq!(read(&test.app, "USDT").await, None);
+    }
+
+    #[tokio::test]
+    async fn sol_and_wrapped_sol_are_two_tokens() {
+        let test = test_app();
+        let (sol, wrapped) = (read(&test.app, "SOL").await.unwrap(), read(&test.app, "WSOL").await.unwrap());
+        assert_eq!(sol.token.mint, wrapped.token.mint);
+        assert!(sol.is_same(&sol) && !sol.is_same(&wrapped));
+    }
+}

@@ -53,7 +53,7 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
     let user = ctx.require_user()?;
     let (quotes, id) = (&ctx.app.states.swaps.quotes, id.to_string());
     if quotes.update(&id, |quote| quote.ask.user).is_some_and(|owner| owner != user) {
-        ctx.answer("❌ Unauthorized transaction").await;
+        ctx.answer("❌ This quote belongs to someone else").await;
         return Ok(());
     }
     let Some(quote) = quotes.take(&id) else {
@@ -66,11 +66,12 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
     }
     // A task, so that nothing cuts off a payment halfway.
     let task = ctx.app.tasks.spawn("swap", run(ctx.clone(), id, quote));
-    let work =
-        async { task.await.ok().flatten().unwrap_or_else(|| Err(anyhow::anyhow!("the task of a swap stopped"))) };
-    let toast = ctx.with_grace("", work).await?;
-    ctx.answer(toast).await;
-    Ok(())
+    ctx.with_grace("", async {
+        let toast = task.await.ok().flatten().context("the task of a swap stopped")??;
+        ctx.answer(toast).await;
+        Ok(())
+    })
+    .await
 }
 
 /// Swaps, and returns the toast for the press.
@@ -257,4 +258,481 @@ pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
     };
     join_all(open.map(finish)).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::{json, Value};
+    use timba_protocol::address::WRAPPED_SOL_MINT;
+    use timba_protocol::transaction::Transaction;
+    use timba_runtime::solana::message::transaction_signature;
+    use timba_runtime::solana::rpc::RpcError;
+    use tokio::time::advance;
+
+    use super::*;
+    use crate::error::GENERIC_ERROR;
+    use crate::handlers::swaps::testing::Market;
+    use crate::handlers::wallet::testing::SOL;
+    use crate::router::route;
+    use crate::store::history::{Sponsor, Swap};
+    use crate::store::swaps::SwapPlan;
+    use crate::tokens::registry::USDC_MINT;
+    use crate::wallet::testing::status;
+
+    const EXPIRED: &str = "❌ Transaction expired or not found";
+    const SWAPPING: &str = "⏳ <b>Swapping…</b>\n\n0.995 SOL → USDC\n\n<i>This usually takes a few seconds.</i>";
+
+    /// Shows the price of a swap, and returns the button that confirms it.
+    async fn quoted(market: &Market, amount: &str) -> String {
+        market.press(&format!("swap_amount_{amount}")).await;
+        market.button("✅ Confirm Swap")
+    }
+
+    fn history(market: &Market) -> Vec<Swap> {
+        market.test.app.stores.history.swaps(&market.owner().to_base58()).unwrap()
+    }
+
+    fn open_swaps(market: &Market) -> Vec<OpenSwap> {
+        market.test.app.stores.swaps.all().unwrap()
+    }
+
+    fn executions(market: &Market) -> usize {
+        market.requests("/execute").len()
+    }
+
+    /// The signature of the last swap that Jupiter got.
+    fn signature(market: &Market) -> String {
+        let request = market.requests("/execute").pop().unwrap();
+        let body: Value = serde_json::from_slice(&request.body.unwrap()).unwrap();
+        transaction_signature(&Transaction::from_base64(body["signedTransaction"].as_str().unwrap()).unwrap()).unwrap()
+    }
+
+    /// From now on, no node knows any transaction.
+    fn hide_results(market: &Market) {
+        market.test.chain.rpc.on(|_, method, _| {
+            let is_about_results = ["getSignatureStatuses", "getTransaction", "sendTransaction"].contains(&method);
+            is_about_results.then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
+    }
+
+    /// From now on, every transaction is confirmed.
+    fn find_results(market: &Market) {
+        let found = json!({ "context": { "slot": 9_000 }, "value": [status("confirmed", Value::Null)] });
+        market.test.chain.rpc.on(move |_, method, _| (method == "getSignatureStatuses").then(|| Ok(found.clone())));
+    }
+
+    fn done(signature: &str) -> String {
+        format!("✅ <b>Swap Completed</b>\n\nSwapped 0.995 SOL\nReceived ~100 USDC\n\nJupiter: <a href=\"https://solscan.io/tx/{signature}\">🔗 View transaction</a>")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_confirmed_swap_happens_once_and_is_recorded() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.press(&button).await;
+        assert_eq!(market.test.tg.calls("editMessageText")[2]["text"], SWAPPING);
+        assert_eq!(market.text(), done(&signature(&market)));
+        assert_eq!(market.buttons()[0].1, "main_wallet");
+        assert_eq!(market.toasts().last().unwrap(), "✅ Swap submitted");
+        assert!(open_swaps(&market).is_empty());
+
+        let orders = market.requests("/order?");
+        assert_eq!(orders.len(), 2, "a new price for the swap");
+        assert!(orders.iter().all(|order| order.url.contains("&referralFee=100&")));
+        let [swap] = &history(&market)[..] else { panic!("one swap") };
+        assert_eq!((&swap.signature, swap.input_ticker.as_str()), (&signature(&market), "SOL"));
+        assert_eq!(
+            (swap.input_mint.as_str(), swap.output_mint.as_str()),
+            (&*WRAPPED_SOL_MINT.to_base58(), &*USDC_MINT.to_base58())
+        );
+        assert_eq!(
+            (swap.output_ticker.as_str(), swap.amount_in, swap.amount_out),
+            ("USDC", 995_000_000, Some(100_000_000))
+        );
+
+        market.press(&button).await;
+        assert_eq!(market.toasts().last().unwrap(), EXPIRED);
+        assert_eq!(executions(&market), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_presses_at_once_are_one_swap() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        tokio::join!(market.press(&button), market.press(&button));
+        assert_eq!((executions(&market), history(&market).len()), (1, 1));
+        assert!(market.toasts().contains(&EXPIRED.to_string()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_user_of_a_quote_can_confirm_it() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        let bob = json!({ "id": 8, "is_bot": false, "first_name": "Bob" });
+        let menu = crate::testing::message(5, "menu", false);
+        let press = json!({ "id": "cb1", "from": bob, "chat_instance": "1", "data": button, "message": menu });
+        route(&market.test.ctx(json!({ "update_id": 1, "callback_query": press }))).await;
+        assert_eq!(market.toasts().last().unwrap(), "❌ This quote belongs to someone else");
+        assert_eq!(executions(&market), 0);
+        market.press(&button).await;
+        assert_eq!(executions(&market), 1, "the quote still belongs to its user");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_old_quote_is_not_confirmed() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        advance(Duration::from_secs(119)).await;
+        market.press(&button).await;
+        assert_eq!(executions(&market), 1);
+
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        advance(Duration::from_secs(121)).await;
+        market.press(&button).await;
+        assert_eq!(market.text(), "⌛ This quote expired. Pick the amount again.");
+        assert_eq!(market.buttons(), [("← Change Amount".to_string(), "swap_to_SOL_USDC".to_string())]);
+        assert_eq!(executions(&market), 1);
+        market.press(&button).await;
+        assert_eq!(market.toasts().last().unwrap(), EXPIRED);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_much_lower_price_stops_the_swap() {
+        let market = Market::open();
+        for (amount_out, least_out, works) in
+            [(99_000_000, 98_000_000, true), (98_999_999, 98_000_000, false), (99_000_000, 97_999_999, false)]
+        {
+            (market.jupiter().amount_out, market.jupiter().least_out) = (100_000_000, 99_000_000);
+            advance(Duration::from_secs(6)).await;
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            (market.jupiter().amount_out, market.jupiter().least_out) = (amount_out, least_out);
+            let before = executions(&market);
+            market.press(&button).await;
+            assert_eq!(executions(&market) - before, usize::from(works), "{amount_out} {least_out}");
+            let title = if works { "✅ <b>Swap Completed</b>" } else { "📊 Price moved" };
+            assert!(market.text().starts_with(title), "{}", market.text());
+        }
+        assert!(open_swaps(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_gives_less_than_the_confirmed_minimum_is_not_signed() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().gives = Some(98_999_999);
+        market.press(&button).await;
+        assert_eq!(executions(&market), 0);
+        assert!(market.text().starts_with("📊 Price moved"), "{}", market.text());
+        assert_eq!(market.toasts().last().unwrap(), "");
+        assert!(history(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_chain_knows_what_a_lost_answer_does_not_tell() {
+        let market = Market::open();
+        for answer in [503, 200] {
+            // The answer says that the swap failed.
+            market.test.http.requests.lock().unwrap().clear();
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            market.jupiter().execution = (answer, None);
+            market.press(&button).await;
+            assert_eq!(market.text(), done(&signature(&market)), "sent again, and confirmed");
+            assert_eq!(executions(&market), 1);
+        }
+        assert_eq!(history(&market).len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_failed_on_the_chain_changed_nothing() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().execution =
+            (200, Some(status("confirmed", json!({ "InstructionError": [0, { "Custom": 1 }] }))));
+        market.press(&button).await;
+        assert!(!market.text().contains("Completed"), "{}", market.text());
+        assert_eq!(market.buttons()[0].1, "main_wallet");
+        assert_eq!(market.toasts().last().unwrap(), "");
+        assert!(history(&market).is_empty() && open_swaps(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_never_arrived_can_be_repeated() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().execution = (503, None);
+        market.test.chain.lose();
+        market.press(&button).await;
+        assert!(market.text().starts_with("⏳ <b>Still confirming</b>"), "{}", market.text());
+        // Now its blockhash is too old, so it can never arrive.
+        advance(Duration::from_secs(60)).await;
+        recover(market.test.app.clone()).await.unwrap();
+        assert!(market.text().starts_with("⛔ Transaction dropped"), "{}", market.text());
+        assert!(history(&market).is_empty() && open_swaps(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_is_told_once_and_found_later() {
+        let market = Market::open();
+        let app = market.test.app.clone();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().execution = (503, None);
+        hide_results(&market);
+        market.press(&button).await;
+        let signature = signature(&market);
+        assert_eq!(
+            market.text(),
+            format!("⏳ <b>Still confirming</b>\n\nThe network is slow, so this may still go through. This message changes when the result is known. Until then, do not swap the same amount again.\n\n<a href=\"https://solscan.io/tx/{signature}\">🔗 View transaction</a>")
+        );
+        assert_eq!(market.buttons()[0].1, "main_wallet");
+        assert!(history(&market).is_empty());
+        let [swap] = &open_swaps(&market)[..] else { panic!("the swap is open") };
+        assert!(swap.told);
+        assert_eq!(swap.signed.as_ref().unwrap().signature, signature);
+
+        let edits = market.test.tg.methods().len();
+        recover(app.clone()).await.unwrap();
+        assert_eq!(market.test.tg.methods().len(), edits, "nothing new to tell");
+        assert_eq!(open_swaps(&market).len(), 1);
+
+        find_results(&market);
+        recover(app.clone()).await.unwrap();
+        assert_eq!(market.text(), done(&signature));
+        assert_eq!(market.shown()["message_id"], 5);
+        assert_eq!(history(&market).len(), 1);
+        assert!(open_swaps(&market).is_empty());
+        assert_eq!(executions(&market), 1);
+    }
+
+    /// The bot stopped at some point of a swap, and starts again.
+    async fn restart_with(market: &Market, signed: Option<Prepared>) {
+        let app = &market.test.app;
+        let (from, to) = (app.tokens.find("SOL").await.unwrap(), app.tokens.find("USDC").await.unwrap());
+        let (amount, amount_out) = (995_000_000, 100_000_000);
+        let fee = Default::default();
+        let plan = SwapPlan { kind: SwapKind::Swap, from, to, amount, amount_out, fee, sponsor: None };
+        let at = MessageRef { chat_id: 7, message_id: 31 };
+        let swap = OpenSwap { id: "old".into(), user: 7, at, plan, signed, told: false, created_at: 1 };
+        app.stores.swaps.save(&swap).unwrap();
+        recover(app.clone()).await.unwrap();
+        assert!(open_swaps(market).is_empty());
+        assert_eq!(market.shown()["message_id"], 31);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_finishes_a_swap() {
+        let market = Market::open();
+        restart_with(&market, None).await;
+        let not_sent =
+            "⚠️ Swap not sent\nThe bot restarted before it sent this swap. Nothing was swapped, so you can try again.";
+        assert_eq!(market.text(), not_sent);
+        assert!(history(&market).is_empty() && market.test.chain.sent().is_empty());
+
+        let wallet = &market.test.app.wallet;
+        let payment = wallet.wrap_payment(&wallet.signer(7).unwrap(), 5).await.unwrap();
+        let signed = wallet.prepare(&payment).await.unwrap();
+        restart_with(&market, Some(signed.clone())).await;
+        assert_eq!(market.text(), done(&signed.signature));
+        assert_eq!(market.test.chain.sent(), std::slice::from_ref(&signed.wire), "it may never have been sent");
+        assert_eq!(history(&market)[0].signature, signed.signature);
+        restart_with(&market, Some(signed)).await;
+        assert_eq!(history(&market).len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_swap_is_not_recovered() {
+        let market = Market::open();
+        let app = market.test.app.clone();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        // Telegram asks to wait before it shows the swap.
+        market.test.tg.limit("editMessageText", 30);
+        let recovery = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            assert_eq!(open_swaps(&market).len(), 1);
+            let calls = market.test.tg.methods().len();
+            recover(app).await.unwrap();
+            assert_eq!((open_swaps(&market).len(), market.test.tg.methods().len()), (1, calls));
+        };
+        tokio::join!(market.press(&button), recovery);
+        assert_eq!(market.text(), done(&signature(&market)));
+        assert_eq!(executions(&market), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_telegram_does_not_show_is_not_sent() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.test.tg.limit("editMessageText", 100);
+        market.press(&button).await;
+        assert_eq!(market.toasts().last().unwrap(), GENERIC_ERROR);
+        assert_eq!(executions(&market), 0);
+        recover(market.test.app.clone()).await.unwrap();
+        assert!(market.text().starts_with("⚠️ Swap not sent"), "{}", market.text());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_cannot_be_saved_is_not_sent() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        let file = rusqlite::Connection::open(market.test.dir.path().join("swaps.sqlite")).unwrap();
+        file.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON open_swaps WHEN NEW.signature IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+        market.press(&button).await;
+        assert_eq!(executions(&market), 0);
+        assert!(market.text().starts_with("❌"), "{}", market.text());
+        assert!(open_swaps(&market).is_empty());
+
+        file.execute_batch("DROP TABLE open_swaps").unwrap();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.press(&button).await;
+        assert_eq!(market.toasts().last().unwrap(), GENERIC_ERROR);
+        assert_eq!(executions(&market), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_finds_its_reader() {
+        // The message of the swap is gone before the swap starts, or before it ends.
+        let gone = "Bad Request: message to edit not found";
+        for edits_that_work in [0, 1] {
+            let market = Market::open();
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            let fine = json!({ "ok": true, "result": true });
+            (0..edits_that_work).for_each(|_| market.test.tg.answer("editMessageText", Ok(fine.clone())));
+            market.test.tg.refuse("editMessageText", 400, gone);
+            market.press(&button).await;
+            assert_eq!(market.text(), done(&signature(&market)));
+            assert_eq!(market.test.tg.calls("sendMessage").len(), 1, "{edits_that_work}");
+            assert!(open_swaps(&market).is_empty());
+            // The first new message shows the result too.
+            let last_edit = market.test.tg.calls("editMessageText").pop().unwrap();
+            assert_eq!(last_edit["message_id"], if edits_that_work == 0 { 1001 } else { 5 });
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_waits_for_telegram() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.test.tg.answer("editMessageText", Ok(json!({ "ok": true, "result": true })));
+        (0..3).for_each(|_| market.test.tg.limit("editMessageText", 100));
+        market.press(&button).await;
+        assert_eq!(open_swaps(&market).len(), 1, "the user did not read the result");
+        recover(market.test.app.clone()).await.unwrap();
+        assert_eq!(market.text(), done(&signature(&market)));
+        assert!(open_swaps(&market).is_empty());
+        assert_eq!(history(&market).len(), 1);
+
+        // Nobody can read this one, now or later.
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.test.tg.answer("editMessageText", Ok(json!({ "ok": true, "result": true })));
+        market.test.tg.refuse("editMessageText", 403, "Forbidden: bot was blocked by the user");
+        market.test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
+        market.press(&button).await;
+        assert!(open_swaps(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_equal_swaps_are_two_transactions() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.press(&button).await;
+        let first = signature(&market);
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        // Jupiter repeats the transaction of the first swap once, and then finds a new one.
+        market.jupiter().repeats = 1;
+        market.press(&button).await;
+        assert_eq!(market.text(), done(&signature(&market)));
+        assert_ne!(signature(&market), first);
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().repeats = 2;
+        market.press(&button).await;
+        assert_eq!(executions(&market), 2);
+        assert!(!market.text().contains("Completed"), "{}", market.text());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_pays_for_a_user_without_sol() {
+        for fee_is_known in [true, false] {
+            let market = Market::open();
+            market.fund(4_000_000);
+            market.press("cmd_swap").await;
+            let (_, usdc) = market.buttons().into_iter().find(|(text, _)| text.contains("USDC")).unwrap();
+            market.press(&usdc).await;
+            let usdc = usdc.strip_prefix("swap_from_").unwrap();
+            let button = quoted(&market, &format!("{usdc}_SOL_MAX")).await;
+            assert!(market.text().contains("<b>Fee:</b> 2.55%"), "{}", market.text());
+            if !fee_is_known {
+                market.test.chain.change(|settings| settings.fee = None);
+            }
+            market.press(&button).await;
+            assert!(market.text().starts_with("✅ <b>Swap Completed</b>\n\nSwapped 5 USDC\nReceived ~0.1 SOL"));
+            let order = market.requests("/order?").pop().unwrap();
+            assert!(order.url.contains(&format!("&payer={0}&closeAuthority={0}&", market.operator)));
+            let cost = if fee_is_known { 5_000 } else { 5_100 };
+            let sponsor = Sponsor { cost: Some(cost), reimbursement: None, estimated: !fee_is_known };
+            assert_eq!(market.test.app.stores.history.sponsored(0, i64::MAX).unwrap(), [sponsor]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sol_is_wrapped_and_unwrapped_without_jupiter() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_WSOL_50%").await;
+        market.press(&button).await;
+        let edits = market.test.tg.calls("editMessageText");
+        let wrapping =
+            "⏳ <b>Wrapping…</b>\n\nWrapping 0.995 SOL to WSOL...\n\n<i>This usually takes a few seconds.</i>";
+        assert_eq!(edits[edits.len() - 2]["text"], wrapping);
+        assert!(market.text().starts_with("✅ <b>Wrap Completed</b>\n\nWrapped 0.995 SOL to WSOL\n\n<a href="));
+
+        market.wrap(SOL);
+        let button = quoted(&market, "WSOL_SOL_25%").await;
+        market.press(&button).await;
+        let edits = market.test.tg.calls("editMessageText");
+        let unwrapping =
+            "⏳ <b>Unwrapping…</b>\n\nUnwrapping 0.25 WSOL to SOL...\n\n<i>This usually takes a few seconds.</i>";
+        assert_eq!(edits[edits.len() - 2]["text"], unwrapping);
+        assert!(market.text().starts_with("✅ <b>Unwrap Completed</b>\n\nUnwrapped 0.25 WSOL to SOL\n\n<a href="));
+        assert_eq!((market.test.chain.payments().len(), executions(&market)), (2, 0));
+        assert!(history(&market).is_empty(), "the history has only swaps through Jupiter");
+        assert!(open_swaps(&market).is_empty());
+    }
+
+    #[test]
+    fn a_toast_says_only_what_worked() {
+        assert_eq!(toast(SwapKind::Swap, &Ok(())), "✅ Swap submitted");
+        assert_eq!(toast(SwapKind::Wrap, &Ok(())), "✅ Wrapped SOL to WSOL");
+        assert_eq!(toast(SwapKind::Unwrap, &Ok(())), "✅ Unwrapped WSOL to SOL");
+        assert_eq!(toast(SwapKind::Swap, &Err(SwapError::NotSent)), "");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrap_with_an_unknown_result_is_found_later() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_WSOL_50%").await;
+        hide_results(&market);
+        market.press(&button).await;
+        assert!(market.text().starts_with("⏳ <b>Still confirming</b>"), "{}", market.text());
+        assert_eq!(open_swaps(&market).len(), 1);
+        find_results(&market);
+        recover(market.test.app.clone()).await.unwrap();
+        assert!(market.text().starts_with("✅ <b>Wrap Completed</b>"), "{}", market.text());
+        assert!(open_swaps(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrap_without_enough_sol_is_not_sent() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_WSOL_50%").await;
+        market.test.chain.change(|settings| settings.units = None);
+        let refused = crate::wallet::testing::refusal(json!("InsufficientFundsForFee"), &[]);
+        market.test.chain.rpc.on(move |_, method, _| (method == "sendTransaction").then(|| Err(refused.clone())));
+        market.press(&button).await;
+        assert!(market.text().starts_with("💰 Not enough SOL for fees"), "{}", market.text());
+        assert!(open_swaps(&market).is_empty());
+    }
 }

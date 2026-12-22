@@ -113,3 +113,78 @@ impl Quote {
         self.asked_at.elapsed() > QUOTE_LIFE
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::amounts::AmountError;
+    use crate::handlers::swaps::side;
+    use crate::handlers::swaps::testing::Market;
+    use crate::handlers::wallet::testing::SOL;
+    use crate::store::swaps::SwapSponsor;
+
+    async fn ask(market: &Market, from: &str, to: &str, amount: &str) -> Ask {
+        let app = &market.test.app;
+        let (from, to) = (side::read(app, from).await.unwrap(), side::read(app, to).await.unwrap());
+        Ask { user: 7, from, to, amount: amount.into() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_amount_leaves_sol_for_the_fees() {
+        let market = Market::open();
+        let size =
+            async |from: &str, amount: &str| ask(&market, from, "TIMBA", amount).await.size(&market.test.app).await;
+        assert_eq!(size("SOL", "max").await, Ok(2 * SOL - 10_500_000));
+        assert_eq!(size("SOL", "100%").await, Ok(2 * SOL - 10_000_000));
+        assert_eq!(size("SOL", "1.99").await, Ok(1_990_000_000));
+        assert_eq!(size("USDC", "max").await, Ok(5_000_000));
+        assert_eq!(size("USDC", "20%").await, Ok(1_000_000));
+        assert_eq!(size("USDC", "5.000001").await, Err(AmountError::NotEnoughTokens.into()));
+        assert_eq!(size("WSOL", "max").await, Err(AmountError::NoTokens("WSOL".into()).into()));
+        let refused = |text: &str| Err(AmountError::NotEnoughSol(text.into()).into());
+        let too_much = "Not enough SOL to swap this amount and pay fees (keep ~0.01 SOL for fees)";
+        assert_eq!(size("SOL", "1.990000001").await, refused(too_much));
+        market.fund(4_000_000);
+        assert_eq!(size("SOL", "50%").await, refused("Not enough SOL to swap this amount and pay fees"));
+        let too_much = "Not enough SOL to swap this amount and pay fees (keep ~0.004 SOL for fees)";
+        assert_eq!(size("SOL", "0.001").await, refused(too_much));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quote_knows_everything_that_the_swap_needs() {
+        let market = Market::open();
+        let app = &market.test.app;
+        let quote = ask(&market, "USDC", "SOL", "max").await.quote(app, 5_000_000).await.unwrap();
+        let plan = quote.plan();
+        assert_eq!((plan.kind, plan.amount, plan.amount_out), (SwapKind::Swap, 5_000_000, 100_000_000));
+        assert_eq!((plan.from.ticker.as_str(), plan.to.ticker.as_str()), ("USDC", "SOL"));
+        assert_eq!((plan.fee.bps, plan.fee.amount, plan.sponsor), (Some(100), Some(77), None));
+
+        market.fund(0);
+        app.wallet.forget(&market.owner());
+        let quote = ask(&market, "USDC", "SOL", "max").await.quote(app, 5_000_000).await.unwrap();
+        assert_eq!(quote.plan().sponsor, Some(SwapSponsor { estimate: 5_100, repayment: 0 }));
+        assert_eq!(quote.plan().fee.bps, Some(255));
+
+        for (from, to, kind) in [("SOL", "WSOL", SwapKind::Wrap), ("WSOL", "SOL", SwapKind::Unwrap)] {
+            let orders = market.requests("/order?").len();
+            let plan = ask(&market, from, to, "max").await.quote(app, 5).await.unwrap().plan();
+            assert_eq!((plan.kind, plan.amount, plan.amount_out, plan.fee), (kind, 5, 5, SwapFee::default()));
+            assert_eq!(market.requests("/order?").len(), orders);
+        }
+        for same in ["USDC", "SOL", "WSOL"] {
+            let error = ask(&market, same, same, "max").await.quote(app, 5).await.unwrap_err();
+            assert!(matches!(error, SwapError::Problem { problem: PaymentProblem::SameToken, .. }), "{error}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quote_can_be_confirmed_for_two_minutes() {
+        let market = Market::open();
+        let quote = ask(&market, "SOL", "WSOL", "max").await.quote(&market.test.app, 5).await.unwrap();
+        tokio::time::advance(Duration::from_secs(120)).await;
+        assert!(!quote.is_expired());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(quote.is_expired());
+    }
+}

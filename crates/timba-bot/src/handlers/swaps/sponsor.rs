@@ -69,3 +69,105 @@ pub(super) fn recovered(fee_bps: u16, lamports: u64) -> u64 {
     // The share is below one, so it fits.
     (u128::from(lamports) * extra / 10_000) as u64
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::swaps::testing::Market;
+    use crate::wallet::WalletError;
+
+    async fn terms_of(market: &Market, from: &str, to: &str, amount: u64) -> Result<Terms, SwapError> {
+        let app = &market.test.app;
+        let (from, to) = (app.tokens.find(from).await.unwrap(), app.tokens.find(to).await.unwrap());
+        app.wallet.forget(&market.owner());
+        terms(app, &market.owner(), &from, &to, amount).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_pays_only_for_swaps_to_sol_without_sol() {
+        let market = Market::open();
+        let own = Terms { fee_bps: 100, payer: market.owner() };
+        let sponsored = |fee_bps: u16| Terms { fee_bps, payer: market.operator };
+        assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await, Ok(own));
+        market.fund(10_000_000);
+        assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await, Ok(own));
+        market.fund(9_999_999);
+        assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await, Ok(sponsored(255)));
+        // 0.01 SOL is $1.50 here, which is 1% of $150.
+        assert_eq!(terms_of(&market, "USDC", "SOL", 150_000_000).await, Ok(sponsored(200)));
+        assert_eq!(terms_of(&market, "TIMBA", "SOL", 150_000_000_000).await, Ok(sponsored(150)));
+        for output in ["WSOL", "TIMBA"] {
+            assert_eq!(terms_of(&market, "USDC", output, 5_000_000).await, Ok(own), "{output}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_larger_limit_counts() {
+        let market = Market::open_with(|config| config.limits.sol_max_buffer = 20_000_000);
+        for (lamports, payer) in [(20_000_000, market.owner()), (19_999_999, market.operator)] {
+            market.fund(lamports);
+            assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await.unwrap().payer, payer);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_prices_the_fee_is_the_usual_one() {
+        let market = Market::open();
+        market.fund(0);
+        market.test.http.json("/price/v3", 200, serde_json::json!({}));
+        assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await.unwrap().fee_bps, 100);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_keeps_a_reserve() {
+        let market = Market::open();
+        let app = &market.test.app;
+        // 0.01 SOL, the rent of two token accounts, 0.002 SOL for priority, the cost and its margin.
+        let reserve = 10_000_000 + 2 * 2_039_280 + 2_000_000;
+        for (cost, needed) in [
+            (0, reserve),
+            (1, reserve + 1 + 400_000),
+            (1_600_000, reserve + 1_600_000 + 400_000),
+            (4_000_000, reserve + 5_000_000),
+        ] {
+            market.test.chain.fund(&market.operator, needed);
+            assert_eq!(check_operator(app, cost).await, Ok(()), "{cost}");
+            market.test.chain.fund(&market.operator, needed - 1);
+            let error = check_operator(app, cost).await.unwrap_err();
+            let reason = format!("the operator has {} lamports and needs {needed} to sponsor a swap", needed - 1);
+            assert_eq!(error, SwapError::problem(PaymentProblem::NotEnoughSolForFees, reason));
+        }
+        market.fund(0);
+        market.test.chain.fund(&market.operator, reserve - 1);
+        assert!(terms_of(&market, "USDC", "SOL", 5_000_000).await.is_err());
+
+        let market = Market::open_with(|config| config.limits.swap_min_lamports = 500_000);
+        let reserve = 500_000 + 2 * 2_039_280 + 200_000;
+        for (lamports, works) in [(reserve, true), (reserve - 1, false)] {
+            market.test.chain.fund(&market.operator, lamports);
+            assert_eq!(check_operator(&market.test.app, 0).await.is_ok(), works);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_operator_or_answer_is_an_error() {
+        let test = crate::testing::test_app();
+        let error = check_operator(&test.app, 0).await.unwrap_err();
+        assert!(matches!(error, SwapError::Wallet(WalletError::OperatorKey(_))), "{error}");
+        let market = Market::open();
+        market.test.chain.rpc.on(|_, method, _| {
+            let answer = || Err(timba_runtime::solana::rpc::RpcError::json_rpc(-32_005, "Node is behind"));
+            (method == "getMinimumBalanceForRentExemption").then(answer)
+        });
+        assert!(check_operator(&market.test.app, 0).await.is_err());
+    }
+
+    #[test]
+    fn only_the_extra_fee_pays_back() {
+        assert_eq!(recovered(255, 100_000_000), 1_550_000);
+        assert_eq!(recovered(101, 9_999), 0);
+        assert_eq!(recovered(101, 10_000), 1);
+        assert_eq!((recovered(100, u64::MAX), recovered(50, u64::MAX)), (0, 0));
+        assert_eq!(recovered(255, u64::MAX), 285_924_533_142_498_050);
+    }
+}

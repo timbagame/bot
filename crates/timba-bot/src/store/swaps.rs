@@ -155,3 +155,66 @@ impl Swaps {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn swap(id: &str, created_at: i64) -> OpenSwap {
+        let token = |mint: u8, ticker: &str, native: bool| Token {
+            mint: Address([mint; 32]),
+            ticker: ticker.into(),
+            decimals: mint,
+            native,
+        };
+        let plan = SwapPlan {
+            kind: SwapKind::Swap,
+            from: token(9, "SOL", true),
+            to: token(6, "<USD>", false),
+            amount: u64::MAX,
+            amount_out: u64::MAX - 1,
+            fee: SwapFee { mint: Some(Address([6; 32])), amount: Some(u64::MAX - 2), bps: Some(255) },
+            sponsor: Some(SwapSponsor { estimate: 5_000, repayment: 7 }),
+        };
+        let at = MessageRef { chat_id: -100, message_id: 5 };
+        OpenSwap { id: id.into(), user: 7, at, plan, signed: None, told: false, created_at }
+    }
+
+    #[test]
+    fn a_swap_stays_until_it_is_finished() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("swaps.sqlite");
+        let swaps = Swaps::open(&path).unwrap();
+        let (mut new, old) = (swap("a", 20), swap("b", 10));
+        swaps.save(&new).unwrap();
+        swaps.save(&old).unwrap();
+        assert_eq!(swaps.all().unwrap(), [old.clone(), new.clone()]);
+        let prepared = |height: u64| Prepared {
+            signature: "sig".into(),
+            wire: "wire".into(),
+            blockhash: "hash".into(),
+            last_valid_block_height: height,
+        };
+        (new.signed, new.told) = (Some(prepared(1_150)), true);
+        swaps.save(&new).unwrap();
+        drop(swaps);
+
+        let swaps = Swaps::open(&path).unwrap();
+        assert_eq!(swaps.all().unwrap(), [old, new.clone()]);
+        swaps.finish("b").unwrap();
+        swaps.finish("unknown").unwrap();
+        assert_eq!(swaps.all().unwrap(), [new]);
+        swaps.finish("a").unwrap();
+        assert!(swaps.all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_plan_that_nobody_understands_is_left_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let swaps = Swaps::open(&directory.path().join("swaps.sqlite")).unwrap();
+        swaps.save(&swap("a", 1)).unwrap();
+        swaps.save(&swap("b", 2)).unwrap();
+        swaps.0.run("UPDATE open_swaps SET plan = '{}' WHERE id = 'a'", []).unwrap();
+        assert_eq!(swaps.all().unwrap(), [swap("b", 2)]);
+    }
+}

@@ -166,3 +166,87 @@ pub fn expired(ask: &Ask) -> Outgoing {
     let button = Keyboard::new().text("← Change Amount", change_amount(ask)).build();
     Outgoing::text("⌛ This quote expired. Pick the amount again.").keyboard(button)
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use timba_protocol::Address;
+
+    use super::*;
+    use crate::handlers::swaps::side::{self, Side};
+    use crate::handlers::swaps::testing::Market;
+
+    #[test]
+    fn the_slippage_is_short() {
+        for (bps, text) in [
+            (0, "0%"),
+            (1, "0.01%"),
+            (9, "0.09%"),
+            (10, "0.1%"),
+            (14, "0.1%"),
+            (15, "0.2%"),
+            (50, "0.5%"),
+            (100, "1.0%"),
+            (1_234, "12.3%"),
+        ] {
+            assert_eq!(slippage(bps), text, "{bps}");
+        }
+    }
+
+    async fn quote(market: &Market, to: Side) -> Quote {
+        let app = &market.test.app;
+        let from = side::read(app, "SOL").await.unwrap();
+        let ask = Ask { user: 7, from, to, amount: "1".into() };
+        ask.quote(app, 1_000_000_000).await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_price_says_what_it_costs() {
+        let market = Market::open();
+        let usdc = side::read(&market.test.app, "USDC").await.unwrap();
+        for (fields, lines) in [
+            (json!({ "priceImpact": -0.99 }), "<b>Slippage:</b> 0.5%\n<b>Fee:</b> 1.00%\n\n⚠️"),
+            (json!({ "priceImpact": 5 }), "<b>Slippage:</b> 0.5%\n<b>Fee:</b> 1.00%\n\n⚠️"),
+            (json!({ "priceImpact": null }), "<b>Slippage:</b> 0.5%\n<b>Fee:</b> 1.00%\n\n⚠️"),
+            (json!({ "priceImpact": -1 }), "<b>Price Impact:</b> -1.00%\n<b>Fee:</b> 1.00%\n\n⚠️"),
+            (json!({ "priceImpact": -12.345, "feeBps": 105 }), "<b>Price Impact:</b> -12.35%\n<b>Fee:</b> 1.05%\n\n⚠️"),
+        ] {
+            market.jupiter().fields = fields.clone();
+            tokio::time::advance(std::time::Duration::from_secs(6)).await;
+            let message = confirmation(&quote(&market, usdc.clone()).await, "tx");
+            assert!(message.text.contains(lines), "{fields}: {}", message.text);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sponsored_swap_shows_the_network_cost() {
+        let market = Market::open();
+        let usdc = side::read(&market.test.app, "USDC").await.unwrap();
+        let mut quote = quote(&market, usdc).await;
+        let Deal::Swap(offer) = &mut quote.deal else { panic!("a swap") };
+        (offer.repayment, offer.shown_fee_bps) = (2_049_520, 0);
+        let text = confirmation(&quote, "tx").text;
+        let lines = "<b>Slippage:</b> 0.5%\n<b>Sponsored network cost:</b> 0.00204952 SOL (already deducted)\n\n⚠️";
+        assert!(text.contains(lines), "{text}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_that_nobody_checked_shows_its_mint() {
+        let market = Market::open();
+        let mint = Address([21; 32]);
+        market.mint(mint);
+        let token = Token { mint, ticker: "<b>".into(), decimals: 6, native: false };
+        let message = confirmation(&quote(&market, market.test.app.states.swaps.pick(token)).await, "tx").text;
+        assert!(message.contains(&format!("\n\n🔗 <b>Contract:</b> <code>{mint}</code>\n\n⚠️")), "{message}");
+        assert!(message.contains("&lt;b&gt;") && !message.contains("<b><b>"), "{message}");
+        for (id, provider) in [("WSOL", "Wrap"), ("TIMBA", "Jupiter")] {
+            let known = side::read(&market.test.app, id).await.unwrap();
+            let message = confirmation(&quote(&market, known).await, "tx").text;
+            assert!(!message.contains("Contract:"), "{message}");
+            assert!(message.contains(&format!("<b>Provider:</b> {provider}\n<b>Slippage:</b> 0")), "{message}");
+        }
+        let mut unwrap = quote(&market, side::read(&market.test.app, "WSOL").await.unwrap()).await;
+        unwrap.deal = Deal::Unwrap;
+        assert!(confirmation(&unwrap, "tx").text.contains("<b>Provider:</b> Unwrap\n<b>Slippage:</b> 0%\n"));
+    }
+}
