@@ -87,7 +87,9 @@ impl Offer {
 
     async fn from_order(app: &App, order: Order, terms: Option<&Terms>) -> Result<Self, SwapError> {
         let trade = order.trade;
-        let (mut taker_cost, mut sponsor_cost) = (app.config.limits.swap_min_lamports, 0);
+        // The payer spends what Jupiter named, and nothing else.
+        let most = order.cost.saturating_add(COST_MARGIN);
+        let (mut taker_cost, mut sponsor_cost) = (most.min(app.config.limits.swap_min_lamports), 0);
         if terms.is_some_and(|terms| terms.payer != trade.taker) {
             if order.fee_mint != Some(WRAPPED_SOL_MINT) || order.cost == 0 {
                 let reason = format!("no way to pay the operator back: {:?}, cost {}", order.fee_mint, order.cost);
@@ -98,11 +100,8 @@ impl Offer {
                 let reason = format!("the fee returns {recovered} lamports and the swap costs {}", order.cost);
                 return Err(SwapError::problem(PaymentProblem::AmountTooSmall, reason));
             }
-            sponsor::check_operator(app, order.cost).await?;
-            (taker_cost, sponsor_cost) = (0, recovered);
-        } else if trade.output == WRAPPED_SOL_MINT {
-            // The cost comes out of what the user gets, so it must be the one that Jupiter named.
-            taker_cost = taker_cost.min(order.cost.saturating_add(COST_MARGIN));
+            (taker_cost, sponsor_cost) = (0, most.min(recovered));
+            sponsor::check_operator(app, sponsor_cost).await?;
         }
         Ok(Self {
             trade,
@@ -300,8 +299,11 @@ mod tests {
         market.jupiter().fields = json!({ "rentFeeLamports": 9_990_000 });
         assert_eq!(find(&market, own(&market)).await.unwrap().taker_cost, 10_000_000);
         let trade = Trade { input: WRAPPED_SOL_MINT, output: USDC_MINT, ..sells_usdc(&market) };
-        let offer = Offer::find(&market.test.app, &trade, Some(&own(&market))).await.unwrap();
-        assert_eq!(offer.taker_cost, 10_000_000);
+        for (rent, cost) in [(0, 10_100), (9_989_899, 9_999_999), (9_990_000, 10_000_000)] {
+            market.jupiter().fields = json!({ "rentFeeLamports": rent });
+            let offer = Offer::find(&market.test.app, &trade, Some(&own(&market))).await.unwrap();
+            assert_eq!(offer.taker_cost, cost, "the same rule for every token");
+        }
         // A swap of the operator itself has no fee and no other payer.
         market.jupiter().fields = json!({});
         let offer = Offer::find(&market.test.app, &sells_usdc(&market), None).await.unwrap();
@@ -314,11 +316,12 @@ mod tests {
         let market = Market::open();
         let offer = find(&market, sponsored(&market)).await.unwrap();
         assert!(offer.is_sponsored());
-        assert_eq!((offer.taker_cost, offer.sponsor_cost, offer.repayment), (0, 1_550_000, 0));
+        assert_eq!((offer.taker_cost, offer.sponsor_cost, offer.repayment), (0, 5_100 + 5_000, 0));
 
         // The whole fee of Jupiter is what a user reads.
         market.jupiter().fields = json!({ "feeBps": 265, "rentFeeLamports": 1_550_000 - 5_100 });
-        assert_eq!(find(&market, sponsored(&market)).await.unwrap().shown_fee_bps, 265);
+        let offer = find(&market, sponsored(&market)).await.unwrap();
+        assert_eq!((offer.shown_fee_bps, offer.sponsor_cost), (265, 1_550_000), "no more than the fee returns");
         market.jupiter().fields = json!({ "rentFeeLamports": 1_550_000 - 5_099 });
         assert_eq!(problem(find(&market, sponsored(&market)).await.unwrap_err()), PaymentProblem::AmountTooSmall);
         for fields in [
@@ -330,7 +333,11 @@ mod tests {
             assert!(matches!(error, SwapError::Jupiter(JupiterError::BadAnswer(_))), "{error}");
         }
         market.jupiter().fields = json!({});
-        market.test.chain.fund(&market.operator, 5_000);
+        // The reserve, all that the swap may cost, and the margin.
+        let needed = 12_000_000 + 2 * RENT + 10_100 + 400_000;
+        market.test.chain.fund(&market.operator, needed);
+        assert!(find(&market, sponsored(&market)).await.is_ok());
+        market.test.chain.fund(&market.operator, needed - 1);
         assert_eq!(problem(find(&market, sponsored(&market)).await.unwrap_err()), PaymentProblem::NotEnoughSolForFees);
     }
 
