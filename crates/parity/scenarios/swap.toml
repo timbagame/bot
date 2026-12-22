@@ -1,0 +1,30 @@
+title = "SOL becomes USDC, a typed token and amount, a sale, and the position after it"
+covers = ["prompt: swap token", "prompt: swap amount", "failure: wrong input"]
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "25%" },
+  { from = "ana", press = "Confirm" },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "Other Token" },
+  { from = "ana", reply = "NOPE" },
+  { title = "A reply to the error itself is ignored", from = "ana", reply = "{mint:TIMBA}" },
+  { title = "The first question still takes the answer", from = "ana", to = "Custom Token", say = "{mint:TIMBA}" },
+  { from = "ana", press = "Custom" },
+  { from = "ana", reply = "wrong" },
+  { from = "ana", reply = "0.1" },
+  { from = "ana", press = "Confirm" },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Positions" },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "MAX" },
+  { from = "ana", press = "Confirm" },
+]

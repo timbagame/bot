@@ -1,0 +1,12 @@
+title = "The bot dies while it sends a tip: before and after the node gets the transaction"
+covers = ["failure: restart in a transfer"]
+
+steps = [
+  { title = "The bot dies before the node gets the transaction", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", fault = { service = "rpc", call = "sendTransaction", kill = "request" } },
+  { restart = "start" },
+  { from = "ana", say = "/balance" },
+  { title = "The bot dies after the transaction landed", from = "ana", chat = "club", say = "/tip @[beto] 2 USDC", fault = { service = "rpc", call = "sendTransaction", kill = "answer" } },
+  { restart = "start" },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+]

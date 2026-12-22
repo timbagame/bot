@@ -1,0 +1,14 @@
+title = "The first Solana node asks to slow down, then breaks, then both break"
+covers = ["failure: node rate limit", "failure: node failover", "failure: all nodes down"]
+
+steps = [
+  { title = "The first node refuses the transaction", from = "ana", chat = "club", say = "/tip @[beto] 3 USDC", fault = { service = "alpha", call = "sendTransaction", refuse = { code = -32002, text = "Transaction simulation failed: Blockhash not found" } } },
+  { title = "The first node says 429 a few times", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 1, fault = { service = "alpha", times = 3, refuse = { status = 429, text = "Too Many Requests" } } },
+  { from = "ana", say = "/balance" },
+  { title = "The first node is down", from = "ana", chat = "club", say = "/tip @[beto] 2 USDC", transactions = 1, fault = { service = "alpha", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
+  { from = "beto", say = "/balance" },
+  { title = "Both nodes are down", from = "ana", chat = "club", say = "/tip @[beto] 3 USDC", transactions = 0, fault = { service = "rpc", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
+  { from = "ana", say = "/balance" },
+  { clear_faults = true, title = "Both nodes work again", from = "ana", chat = "club", say = "/tip @[beto] 4 USDC", transactions = 1 },
+  { from = "ana", say = "/balance" },
+]

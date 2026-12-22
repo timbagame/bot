@@ -1,0 +1,21 @@
+title = "Two equal tips and two equal withdrawals, a few seconds apart"
+covers = ["failure: equal transfers"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", settle = "1s" },
+  { from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", settle = "1s" },
+  { from = "ana", say = "/withdraw {outside} 0.1", settle = "1s" },
+  { from = "ana", say = "/withdraw {outside} 0.1", settle = "1s" },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+  { title = "The same tip twice at the same moment", together = [
+    { from = "ana", chat = "club", say = "/tip @[beto] 2 USDC" },
+    { from = "ana", chat = "club", say = "/tip @[beto] 2 USDC" },
+  ] },
+  { from = "beto", say = "/balance" },
+  { title = "The same withdrawal twice at the same moment", together = [
+    { from = "ana", say = "/withdraw {outside} 0.1" },
+    { from = "ana", say = "/withdraw {outside} 0.1" },
+  ] },
+  { from = "ana", say = "/balance" },
+]

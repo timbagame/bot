@@ -1,0 +1,19 @@
+title = "A group gets a new id, and its settings and games move with it"
+covers = ["job: group migration"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_token" },
+  { from = "ana", chat = "club", reply = "{mint:TIMBA}" },
+  { from = "ana", chat = "club", say = "/cf 100 TIMBA" },
+  { title = "The group becomes a supergroup", from = "ana", chat = "club", fields = '{"migrate_to_chat_id":-1007000000002}' },
+  { from = "ana", chat = "hall", say = "/settings" },
+  { from = "ana", chat = "hall", say = "/active" },
+  { from = "beto", chat = "hall", press = "Join" },
+]
+
+[groups.hall]
+id = -1007000000002
+title = "Parity Club"
+owner = "ana"
+members = ["beto", "caro", "dino"]

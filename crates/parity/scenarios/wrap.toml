@@ -1,0 +1,25 @@
+title = "SOL becomes wrapped SOL and back"
+covers = ["prompt: wrap amount", "failure: wrong input"]
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Wrap SOL" },
+  { from = "ana", press = "25%" },
+  { from = "ana", press = "Confirm", transactions = 1 },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Wrap SOL" },
+  { from = "ana", press = "Custom Amount" },
+  { from = "ana", reply = "zero" },
+  { from = "ana", reply = "0.05" },
+  { from = "ana", press = "Confirm", transactions = 1 },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Unwrap WSOL" },
+  { from = "ana", press = "Unwrap All WSOL", transactions = 1 },
+  { from = "ana", say = "/balance" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Unwrap WSOL" },
+]

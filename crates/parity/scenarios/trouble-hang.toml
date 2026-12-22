@@ -1,0 +1,16 @@
+title = "A service takes a request and never answers, while other people use the bot"
+covers = ["failure: service hangs"]
+
+steps = [
+  { title = "Jupiter never answers ana", from = "ana", say = "/balance", fault = { service = "jupiter", hang = true } },
+  { from = "ana", say = "/help" },
+  { from = "beto", say = "/balance" },
+  { advance = "10m" },
+  { title = "The first node never answers beto", from = "beto", chat = "club", say = "/tip @[ana] 1 USDC", fault = { service = "alpha", hang = true } },
+  { from = "ana", say = "/balance" },
+  { advance = "10m" },
+  { title = "Telegram never answers", from = "ana", say = "/help", fault = { service = "telegram", call = "sendMessage", hang = true } },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+  { advance = "10m" },
+]

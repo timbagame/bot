@@ -1,0 +1,38 @@
+title = "Strange updates: the same one twice, a button pressed twice, broken ones and old ones"
+covers = [
+  "failure: duplicate update", "failure: double press", "failure: bad update", "failure: old update",
+  "failure: concurrent joins",
+]
+
+steps = [
+  { title = "Telegram delivers a tip twice", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", deliveries = 2 },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "25%" },
+  { from = "ana", reply = "{outside}" },
+  { title = "ana presses Confirm twice", together = [
+    { from = "ana", press = "Confirm Send" },
+    { from = "ana", press = "Confirm Send" },
+  ] },
+  { from = "ana", chat = "club", say = "/cf 1 USDC 3" },
+  { title = "beto and caro join at the same time", together = [
+    { from = "beto", chat = "club", press = "Join" },
+    { from = "caro", chat = "club", press = "Join" },
+  ] },
+  { from = "beto", chat = "club", say = "/cf 0.05 SOL" },
+  { title = "ana joins twice at the same time", together = [
+    { from = "ana", chat = "club", press = "Join" },
+    { from = "ana", chat = "club", press = "Join" },
+  ] },
+  { title = "An update without any known content", raw_update = '{"something_new":{"id":1}}' },
+  { title = "A message without a sender", raw_update = '{"message":{"message_id":900,"date":1800014400,"chat":{"id":-1007000000001,"type":"supergroup","title":"Club"},"text":"/help"}}' },
+  { title = "A message with numbers where text should be", raw_update = '{"message":{"message_id":"x","date":"now","chat":5,"from":7,"text":3}}' },
+  { title = "A button without data", raw_update = '{"callback_query":{"id":"1","from":{"id":700000001,"is_bot":false,"first_name":"Ana"},"chat_instance":"1"}}' },
+  { title = "The bot still answers", from = "ana", say = "/help" },
+  { title = "A message that waited 5 minutes", raw_update = '{"message":{"message_id":901,"date":1800014100,"chat":{"id":700000001,"type":"private","first_name":"Ana"},"from":{"id":700000001,"is_bot":false,"first_name":"Ana"},"text":"/withdraw","entities":[{"type":"bot_command","offset":0,"length":9}]}}' },
+  { from = "ana", say = "/balance" },
+]
+
+[users.caro]
+tokens = { USDC = "50" }

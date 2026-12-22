@@ -1,0 +1,1063 @@
+{
+  "scenario": "withdraw-sol",
+  "title": "SOL goes to an address: a quick amount, a typed amount, everything, and the mistakes on the way",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20)",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+      ]
+    },
+    {
+      "step": "2. ana presses \"Withdraw\"",
+      "presses": ["cmd_withdraw"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "💸 <b>Withdraw</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "",
+              "<b>Select token to withdraw:</b>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["SOL (2) => send_select_native-sol"],
+                ["TIMBA (10000) => send_select_{TIMBA mint}"],
+                ["USDC (50) => send_select_{USDC mint}"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000001",
+            "text": "💸 Select Token to Withdraw"
+          }
+        }
+      ]
+    },
+    {
+      "step": "3. ana presses \"SOL\"",
+      "presses": ["send_select_native-sol"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "<b>Balance:</b> 2 SOL",
+              "",
+              "<b>Quick Send Amounts:</b>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["25% => send_amount_native-sol_25%", "50% => send_amount_native-sol_50%"],
+                ["75% => send_amount_native-sol_75%", "MAX => send_amount_native-sol_MAX"],
+                ["✏️ Custom Amount => send_amount_native-sol_CUSTOM"],
+                ["← Back => cmd_withdraw"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000002", "text": "Token selected" } }
+      ]
+    },
+    {
+      "step": "4. ana presses \"25%\"",
+      "presses": ["send_amount_native-sol_25%"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send 25% (~0.4999915 SOL)</b>",
+              "",
+              "<b>Step 2:</b> Enter destination address",
+              "",
+              "Reply to this message with the Solana wallet address.",
+              "",
+              "<b>Format:</b> Base58 public key",
+              "<b>Example:</b> <code>{ana's wallet}</code>",
+              "",
+              "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_native-sol"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "5. ana replies \"not an address\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 3 },
+            "text": [
+              "❌ Invalid wallet address format",
+              "",
+              "Reply to the prompt with a Solana wallet address."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "6. ana replies \"{outside}\"",
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Send Confirmation</b>",
+              "",
+              "<b>Amount:</b> 25% (~0.4999915 SOL)",
+              "<b>To:</b> <code>{outside wallet}</code>",
+              "",
+              "⚠️ <b>Please confirm this transaction</b>",
+              "This action cannot be undone."
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Confirm Send => confirm_send_{id 1}"], ["❌ Cancel => cancel_send_{id 1}"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "7. ana presses \"Confirm Send\"",
+      "presses": ["confirm_send_{id 1}"],
+      "transactions": [
+        {
+          "transaction": "{tx 1}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{outside wallet}", "lamports": 499991500 } }
+          ],
+          "fee": 5000,
+          "balances": { "{ana's wallet}": { "lamports": -499996500 }, "{outside wallet}": { "lamports": 499991500 } }
+        }
+      ],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⏳ <b>Sending…</b>",
+              "",
+              "Sending 25% (~0.4999915 SOL)...",
+              "",
+              "<i>This usually takes a few seconds.</i>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [] }
+          }
+        },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Transaction Completed</b>",
+              "",
+              "Sent 0.4999915 SOL",
+              "To: <code>{outside wallet}</code>",
+              "",
+              "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["← Back to Wallet => main_wallet"]] }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "✅ Transaction submitted" }
+        }
+      ]
+    },
+    {
+      "step": "8. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>1.5000035</code> SOL ($225)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 6 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "9. ana presses \"Withdraw\"",
+      "presses": ["cmd_withdraw"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "💸 <b>Withdraw</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "",
+              "<b>Select token to withdraw:</b>"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["SOL (1.5000035) => send_select_native-sol"],
+                ["TIMBA (10000) => send_select_{TIMBA mint}"],
+                ["USDC (50) => send_select_{USDC mint}"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000005",
+            "text": "💸 Select Token to Withdraw"
+          }
+        }
+      ]
+    },
+    {
+      "step": "10. ana presses \"SOL\"",
+      "presses": ["send_select_native-sol"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "<b>Balance:</b> 1.5000035 SOL",
+              "",
+              "<b>Quick Send Amounts:</b>"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["25% => send_amount_native-sol_25%", "50% => send_amount_native-sol_50%"],
+                ["75% => send_amount_native-sol_75%", "MAX => send_amount_native-sol_MAX"],
+                ["✏️ Custom Amount => send_amount_native-sol_CUSTOM"],
+                ["← Back => cmd_withdraw"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000006", "text": "Token selected" } }
+      ]
+    },
+    {
+      "step": "11. ana presses \"Custom Amount\"",
+      "presses": ["send_amount_native-sol_CUSTOM"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✏️ <b>Custom Amount - SOL</b>",
+              "",
+              "Reply to this message with the amount you want to send.",
+              "",
+              "<b>Examples:</b>",
+              "• <code>0.5</code>",
+              "• <code>1.25</code>",
+              "",
+              "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_native-sol"]] }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000007",
+            "text": "Send the amount as a message"
+          }
+        }
+      ]
+    },
+    {
+      "step": "12. ana replies \"a lot\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 8 },
+            "text": [
+              "❌ Invalid amount format",
+              "",
+              "Reply to the prompt with an amount such as 0.5, 25% or max."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "13. ana replies \"99\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 10 },
+            "text": [
+              "❌ Insufficient SOL balance to send this amount and pay fees",
+              "",
+              "Reply to the prompt with an amount such as 0.5, 25% or max."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "14. ana replies \"0.1\"",
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send 0.1 SOL</b>",
+              "",
+              "<b>Step 2:</b> Enter destination address",
+              "",
+              "Reply to this message with the Solana wallet address.",
+              "",
+              "<b>Format:</b> Base58 public key",
+              "<b>Example:</b> <code>{ana's wallet}</code>",
+              "",
+              "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_native-sol"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "15. ana replies \"{beto}\"",
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Send Confirmation</b>",
+              "",
+              "<b>Amount:</b> 0.1 SOL",
+              "<b>To:</b> <code>{beto's wallet}</code>",
+              "",
+              "⚠️ <b>Please confirm this transaction</b>",
+              "This action cannot be undone."
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Confirm Send => confirm_send_{id 2}"], ["❌ Cancel => cancel_send_{id 2}"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "16. ana presses \"Confirm Send\"",
+      "presses": ["confirm_send_{id 2}"],
+      "transactions": [
+        {
+          "transaction": "{tx 2}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{beto's wallet}", "lamports": 100000000 } }
+          ],
+          "fee": 5000,
+          "balances": { "{beto's wallet}": { "lamports": 100000000 }, "{ana's wallet}": { "lamports": -100005000 } }
+        }
+      ],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⏳ <b>Sending…</b>",
+              "",
+              "Sending 0.1 SOL...",
+              "",
+              "<i>This usually takes a few seconds.</i>"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [] }
+          }
+        },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Transaction Completed</b>",
+              "",
+              "Sent 0.1 SOL",
+              "To: <code>{beto's wallet}</code>",
+              "",
+              "<a href=\"https://solscan.io/tx/{tx 2}\">🔗 View transaction</a>"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["← Back to Wallet => main_wallet"]] }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000008", "text": "✅ Transaction submitted" }
+        }
+      ]
+    },
+    {
+      "step": "17. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>1.3999985</code> SOL ($210)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 14 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "18. ana presses \"Withdraw\"",
+      "presses": ["cmd_withdraw"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "💸 <b>Withdraw</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "",
+              "<b>Select token to withdraw:</b>"
+            ],
+            "message_id": 15,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["SOL (1.3999985) => send_select_native-sol"],
+                ["TIMBA (10000) => send_select_{TIMBA mint}"],
+                ["USDC (50) => send_select_{USDC mint}"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000009",
+            "text": "💸 Select Token to Withdraw"
+          }
+        }
+      ]
+    },
+    {
+      "step": "19. ana presses \"SOL\"",
+      "presses": ["send_select_native-sol"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "<b>Balance:</b> 1.3999985 SOL",
+              "",
+              "<b>Quick Send Amounts:</b>"
+            ],
+            "message_id": 15,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["25% => send_amount_native-sol_25%", "50% => send_amount_native-sol_50%"],
+                ["75% => send_amount_native-sol_75%", "MAX => send_amount_native-sol_MAX"],
+                ["✏️ Custom Amount => send_amount_native-sol_CUSTOM"],
+                ["← Back => cmd_withdraw"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000010", "text": "Token selected" } }
+      ]
+    },
+    {
+      "step": "20. ana presses \"50%\"",
+      "presses": ["send_amount_native-sol_50%"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send 50% (~0.69998225 SOL)</b>",
+              "",
+              "<b>Step 2:</b> Enter destination address",
+              "",
+              "Reply to this message with the Solana wallet address.",
+              "",
+              "<b>Format:</b> Base58 public key",
+              "<b>Example:</b> <code>{ana's wallet}</code>",
+              "",
+              "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>"
+            ],
+            "message_id": 15,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_native-sol"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "21. ana replies \"{beto}\"",
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Send Confirmation</b>",
+              "",
+              "<b>Amount:</b> 50% (~0.69998225 SOL)",
+              "<b>To:</b> <code>{beto's wallet}</code>",
+              "",
+              "⚠️ <b>Please confirm this transaction</b>",
+              "This action cannot be undone."
+            ],
+            "message_id": 15,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Confirm Send => confirm_send_{id 3}"], ["❌ Cancel => cancel_send_{id 3}"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "22. ana presses \"Cancel\"",
+      "presses": ["cancel_send_{id 3}"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "<b>Balance:</b> 1.3999985 SOL",
+              "",
+              "<b>Quick Send Amounts:</b>"
+            ],
+            "message_id": 15,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["25% => send_amount_native-sol_25%", "50% => send_amount_native-sol_50%"],
+                ["75% => send_amount_native-sol_75%", "MAX => send_amount_native-sol_MAX"],
+                ["✏️ Custom Amount => send_amount_native-sol_CUSTOM"],
+                ["← Back => cmd_withdraw"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000012", "text": "Send cancelled" } }
+      ]
+    },
+    {
+      "step": "23. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>1.3999985</code> SOL ($210)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 17 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "24. ana presses \"Withdraw\"",
+      "presses": ["cmd_withdraw"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "💸 <b>Withdraw</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "",
+              "<b>Select token to withdraw:</b>"
+            ],
+            "message_id": 18,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["SOL (1.3999985) => send_select_native-sol"],
+                ["TIMBA (10000) => send_select_{TIMBA mint}"],
+                ["USDC (50) => send_select_{USDC mint}"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000013",
+            "text": "💸 Select Token to Withdraw"
+          }
+        }
+      ]
+    },
+    {
+      "step": "25. ana presses \"SOL\"",
+      "presses": ["send_select_native-sol"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send</b>",
+              "",
+              "<b>From:</b> <code>{ana's wallet}</code>",
+              "<b>Balance:</b> 1.3999985 SOL",
+              "",
+              "<b>Quick Send Amounts:</b>"
+            ],
+            "message_id": 18,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["25% => send_amount_native-sol_25%", "50% => send_amount_native-sol_50%"],
+                ["75% => send_amount_native-sol_75%", "MAX => send_amount_native-sol_MAX"],
+                ["✏️ Custom Amount => send_amount_native-sol_CUSTOM"],
+                ["← Back => cmd_withdraw"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000014", "text": "Token selected" } }
+      ]
+    },
+    {
+      "step": "26. ana presses \"MAX\"",
+      "presses": ["send_amount_native-sol_MAX"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📤 <b>Send MAX (~1.3999645 SOL)</b>",
+              "",
+              "<b>Step 2:</b> Enter destination address",
+              "",
+              "Reply to this message with the Solana wallet address.",
+              "",
+              "<b>Format:</b> Base58 public key",
+              "<b>Example:</b> <code>{ana's wallet}</code>",
+              "",
+              "⏱️ <i>Reply to this message with your input. This will timeout in 15 minutes</i>"
+            ],
+            "message_id": 18,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_native-sol"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "27. ana replies \"{outside}\"",
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Send Confirmation</b>",
+              "",
+              "<b>Amount:</b> MAX (~1.3999645 SOL)",
+              "<b>To:</b> <code>{outside wallet}</code>",
+              "",
+              "⚠️ <b>Please confirm this transaction</b>",
+              "This action cannot be undone."
+            ],
+            "message_id": 18,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Confirm Send => confirm_send_{id 4}"], ["❌ Cancel => cancel_send_{id 4}"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "28. ana presses \"Confirm Send\"",
+      "presses": ["confirm_send_{id 4}"],
+      "transactions": [
+        {
+          "transaction": "{tx 3}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{outside wallet}", "lamports": 1399993500 } }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{ana's wallet}": { "lamports": -1399998500 },
+            "{outside wallet}": { "lamports": 1399993500 }
+          }
+        }
+      ],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⏳ <b>Sending…</b>",
+              "",
+              "Sending MAX (~1.3999645 SOL)...",
+              "",
+              "<i>This usually takes a few seconds.</i>"
+            ],
+            "message_id": 18,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [] }
+          }
+        },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Transaction Completed</b>",
+              "",
+              "Sent 1.3999935 SOL",
+              "To: <code>{outside wallet}</code>",
+              "",
+              "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+            ],
+            "message_id": 18,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["← Back to Wallet => main_wallet"]] }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000016", "text": "✅ Transaction submitted" }
+        }
+      ]
+    },
+    {
+      "step": "29. ana says \"/balance\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>0</code> SOL ($0)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 20 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 25}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
+      ]
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

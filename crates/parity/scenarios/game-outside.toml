@@ -1,0 +1,18 @@
+title = "People play from other apps: a join without the bot, a WebSocket that breaks, a refund without the bot"
+covers = ["job: game events", "failure: websocket lost"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 1 USDC 3" },
+  { title = "beto joins from another app", chain = { outside = { user = "beto", game = "newest", do = "join" } } },
+  { advance = "1m" },
+  { title = "The nodes close their sockets", chain = { drop_sockets = true } },
+  { title = "caro joins from another app", chain = { outside = { user = "caro", game = "newest", do = "join" } } },
+  { advance = "2m" },
+  { from = "ana", chat = "club", say = "/cf 2 USDC 3" },
+  { advance = "3h" },
+  { advance = "2m" },
+  { from = "ana", say = "/balance" },
+]
+
+[users.caro]
+tokens = { USDC = "50" }

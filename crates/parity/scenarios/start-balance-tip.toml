@@ -1,0 +1,9 @@
+title = "A person starts the bot, looks at the balance and tips a friend"
+covers = ["job: command menu", "job: token registration", "job: username mapping"]
+
+steps = [
+  { from = "ana", say = "/start", expect = ["SOL: 2 SOL ($300)"] },
+  { from = "ana", say = "/balance" },
+  { from = "ana", chat = "club", say = "/tip 0.5 SOL @[beto]", transactions = 1, expect = ["Tip of 0.5 SOL ($75)"] },
+  { from = "beto", say = "/balance", expect = ["SOL: 2.5 SOL"] },
+]

@@ -1,0 +1,10 @@
+title = "Two people play a coinflip and the oracle picks the winner"
+covers = ["job: completion", "job: game events"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip 0.1 SOL", transactions = 2 },
+  { from = "beto", chat = "club", press = "Join", transactions = 2, expect = ["won the coinflip"] },
+  { from = "beto", chat = "club", say = "/games" },
+  { from = "ana", say = "/games" },
+  { from = "ana", chat = "club", press = "Refresh" },
+]

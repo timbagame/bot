@@ -1,0 +1,11 @@
+title = "Contract 0.3.0: a coinflip and a private giveaway from start to end"
+contract = "0.3.0"
+covers = ["job: completion", "job: game events"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip 0.1 SOL" },
+  { from = "beto", chat = "club", press = "Join", expect = ["won the coinflip"] },
+  { from = "ana", chat = "club", say = "/giveaway 3 USDC 2" },
+  { from = "beto", chat = "club", press = "Join" },
+  { from = "caro", chat = "club", press = "Join", expect = ["won the giveaway"] },
+]

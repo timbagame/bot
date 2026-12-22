@@ -1,0 +1,7 @@
+{
+  "printWidth": 100,
+  "overrides": [
+    { "files": ["transcripts/*.json"], "options": { "parser": "json5", "requirePragma": true } },
+    { "files": ["COVERAGE.md"], "options": { "requirePragma": true } }
+  ]
+}

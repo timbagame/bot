@@ -1,0 +1,24 @@
+title = "Telegram sends the same updates again, because the bot died before it confirmed them"
+covers = ["failure: updates again after a restart"]
+
+steps = [
+  { title = "ana tips beto, and the bot cannot confirm the update", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 1, fault = { service = "telegram", call = "getUpdates", times = 0, refuse = { status = 502, text = "Bad Gateway" } } },
+  { restart = "kill" },
+  { clear_faults = true, restart = "start" },
+  { from = "ana", say = "/balance" },
+  { title = "ana creates a game, and the bot cannot confirm the update", from = "ana", chat = "club", say = "/cf 2 USDC", transactions = 1, fault = { service = "telegram", call = "getUpdates", times = 0, refuse = { status = 502, text = "Bad Gateway" } } },
+  { restart = "kill" },
+  { clear_faults = true, restart = "start" },
+  { from = "ana", chat = "club", say = "/active" },
+  { from = "ana", say = "/balance" },
+  { title = "ana withdraws, and the bot cannot confirm the update", from = "ana", say = "/withdraw {outside} 3 USDC", transactions = 1, fault = { service = "telegram", call = "getUpdates", times = 0, refuse = { status = 502, text = "Bad Gateway" } } },
+  { restart = "kill" },
+  { clear_faults = true, restart = "start" },
+  { title = "ana starts a faucet, and the bot cannot confirm the update", from = "ana", chat = "club", say = "/faucet 4 USDC 2", fault = { service = "telegram", call = "getUpdates", times = 0, refuse = { status = 502, text = "Bad Gateway" } } },
+  { restart = "kill" },
+  { clear_faults = true, restart = "start" },
+  { title = "beto collects, and the bot cannot confirm the update", from = "beto", chat = "club", press = "Collect", fault = { service = "telegram", call = "getUpdates", times = 0, refuse = { status = 502, text = "Bad Gateway" } } },
+  { restart = "kill" },
+  { clear_faults = true, restart = "start" },
+  { from = "ana", say = "/balance" },
+]

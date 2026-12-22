@@ -1,0 +1,18 @@
+title = "A game ends while the bot is off, and the bot dies while it announces a winner"
+covers = ["job: completion", "job: recovery"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 1 USDC" },
+  { restart = "stop" },
+  { title = "beto joins from another app and the oracle draws the game", chain = { outside = { user = "beto", game = "newest", do = "join" } } },
+  { chain = { complete = "newest", silent = true } },
+  { restart = "start" },
+  { advance = "3m" },
+  { from = "ana", chat = "club", say = "/cf 2 USDC" },
+  { title = "The bot dies before it announces the winner", from = "beto", chat = "club", press = "Join", fault = { service = "telegram", contains = "won", kill = "request" } },
+  { restart = "start" },
+  { advance = "3m" },
+  { from = "ana", say = "/games" },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+]

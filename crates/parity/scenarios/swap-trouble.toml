@@ -1,0 +1,33 @@
+title = "A swap when Jupiter has no route, is slow, refuses, or loses the answer"
+covers = ["failure: exchange down", "failure: exchange refuses", "failure: price service down"]
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { title = "Jupiter is down", from = "ana", press = "25%", fault = { service = "jupiter", call = "/swap/v2/order", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
+  { clear_faults = true, from = "ana", press = "Retry" },
+  { title = "Jupiter refuses to execute", from = "ana", press = "Confirm", fault = { service = "jupiter", call = "/swap/v2/execute", refuse = { status = 500, text = "Internal Server Error" } } },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "25%" },
+  { title = "Jupiter swaps, but its answer is lost", from = "ana", press = "Confirm", fault = { service = "jupiter", call = "/swap/v2/execute", lose = "answer" } },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "25%" },
+  { title = "The swap fails on the chain", from = "ana", press = "Confirm", chain = { next = "fail" } },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "25%" },
+  { title = "ana waits too long with the quote", advance = "10m" },
+  { from = "ana", press = "Confirm" },
+  { title = "No service knows a price", from = "ana", say = "/balance", fault = { service = "jupiter", call = "/price/v3", times = 0, refuse = { status = 500 } } },
+  { clear_faults = true, from = "ana", say = "/balance" },
+]

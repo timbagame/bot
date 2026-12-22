@@ -1,0 +1,32 @@
+title = "The world changes: money arrives, prices move, and the oracle changes its rules"
+covers = ["failure: disabled token"]
+
+steps = [
+  { title = "ana gets 1 SOL from an exchange", chain = { deposit = { to = "ana", sol = "1" } } },
+  { from = "ana", say = "/balance", expect = ["3 SOL"] },
+  { title = "ana gets a token that no service knows", chain = { deposit = { to = "ana", token = "ODD", amount = "5000" } } },
+  { from = "ana", say = "/balance" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", chat = "club", say = "/tip @[beto] 100 {mint:ODD}" },
+  { title = "The price of TIMBA doubles", market = { prices = { TIMBA = 0.004 } } },
+  { advance = "10m" },
+  { from = "ana", say = "/balance" },
+  { title = "TIMBA has no price any more", market = { prices = { TIMBA = 0 } } },
+  { advance = "10m" },
+  { from = "ana", say = "/balance" },
+  { from = "ana", chat = "club", say = "/tip @[beto] $1 TIMBA" },
+  { title = "The oracle wants at least 5 USDC", chain = { policy = { token = "USDC", minimum = "5" } } },
+  { advance = "10m" },
+  { from = "ana", chat = "club", say = "/cf 1 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/cf 5 USDC", transactions = 1 },
+  { title = "The oracle takes no more games with USDC", chain = { policy = { token = "USDC", playable = false } } },
+  { advance = "10m" },
+  { from = "beto", chat = "club", press = "Join" },
+  { from = "ana", chat = "club", say = "/cf 5 USDC", transactions = 0 },
+]
+
+[tokens.ODD]
+name = "Odd Coin"
+decimals = 6
+nameless = true
+unlisted = true

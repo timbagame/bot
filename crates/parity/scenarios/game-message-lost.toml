@@ -1,0 +1,16 @@
+title = "A game is on the chain, but its message gets lost or the bot dies before it"
+covers = ["job: recovery"]
+
+steps = [
+  { title = "Telegram refuses the message of a new game", from = "ana", chat = "club", say = "/cf 1 USDC", fault = { service = "telegram", call = "sendVideo", refuse = { status = 500, text = "Internal Server Error" } } },
+  { advance = "1m" },
+  { title = "The answer to the message of a new game is lost", from = "ana", chat = "club", say = "/cf 2 USDC", fault = { service = "telegram", call = "sendVideo", lose = "answer" } },
+  { advance = "1m" },
+  { title = "The bot dies before it sends the message", from = "ana", chat = "club", say = "/cf 3 USDC", fault = { service = "telegram", call = "sendVideo", kill = "request" } },
+  { restart = "start" },
+  { advance = "1m" },
+  { title = "The bot dies after it sent the message", from = "ana", chat = "club", say = "/cf 4 USDC", fault = { service = "telegram", call = "sendVideo", kill = "answer" } },
+  { restart = "start" },
+  { advance = "1m" },
+  { from = "ana", chat = "club", say = "/active" },
+]

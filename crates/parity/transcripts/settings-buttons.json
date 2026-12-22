@@ -1,0 +1,1690 @@
+{
+  "scenario": "settings-buttons",
+  "title": "The settings of a group: every button, by an admin and by a person without rights",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. dino says \"/settings\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "2. ana says \"/settings\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "reply_parameters": { "message_id": 3 },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "3. dino presses \"data:chat_defaults_game_coinflip\" in club",
+      "presses": ["chat_defaults_game_coinflip"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000001",
+            "text": "Only admins can change chat defaults"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000004 } }]
+    },
+    {
+      "step": "4. ana presses \"data:chat_defaults_game_coinflip\" in club",
+      "presses": ["chat_defaults_game_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 Max players => chat_defaults_coinflip"],
+                ["👁️ Privacy => chat_defaults_privacy_coinflip"],
+                ["🎬 Media => chat_defaults_video_coinflip"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip defaults</b>",
+              "",
+              "👥 Players: 2",
+              "👁️ Privacy: Public 🌍",
+              "🎬 Media: Default media"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000002" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "5. ana presses \"data:chat_defaults_privacy_coinflip\" in club",
+      "presses": ["chat_defaults_privacy_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  "🌍 Public => chat_defaults_set_privacy_coinflip_public",
+                  "🔒 Private => chat_defaults_set_privacy_coinflip_private"
+                ],
+                ["↩️ Restore defaults => chat_defaults_set_privacy_coinflip_clear"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": "Choose the default privacy setting for new Coinflip games."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "6. ana presses \"data:chat_defaults_set_privacy_coinflip_private\" in club",
+      "presses": ["chat_defaults_set_privacy_coinflip_private"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Private 🔒, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "Privacy setting updated" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "7. ana presses \"data:chat_defaults_game_coinflip\" in club",
+      "presses": ["chat_defaults_game_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 Max players => chat_defaults_coinflip"],
+                ["👁️ Privacy => chat_defaults_privacy_coinflip"],
+                ["🎬 Media => chat_defaults_video_coinflip"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip defaults</b>",
+              "",
+              "👥 Players: 2",
+              "👁️ Privacy: Private 🔒",
+              "🎬 Media: Default media"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "8. ana presses \"data:chat_defaults_privacy_coinflip\" in club",
+      "presses": ["chat_defaults_privacy_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  "🌍 Public => chat_defaults_set_privacy_coinflip_public",
+                  "🔒 Private => chat_defaults_set_privacy_coinflip_private"
+                ],
+                ["↩️ Restore defaults => chat_defaults_set_privacy_coinflip_clear"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": "Choose the default privacy setting for new Coinflip games."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "9. ana presses \"data:chat_defaults_set_privacy_coinflip_public\" in club",
+      "presses": ["chat_defaults_set_privacy_coinflip_public"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000007", "text": "Privacy setting updated" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "10. ana presses \"data:chat_defaults_game_giveaway\" in club",
+      "presses": ["chat_defaults_game_giveaway"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 Max players => chat_defaults_giveaway"],
+                ["👁️ Privacy => chat_defaults_privacy_giveaway"],
+                ["🎬 Media => chat_defaults_video_giveaway"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Giveaway defaults</b>",
+              "",
+              "👥 Players: 10",
+              "👁️ Privacy: Private 🔒",
+              "🎬 Media: Default media"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000008" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "11. ana presses \"data:chat_defaults_privacy_giveaway\" in club",
+      "presses": ["chat_defaults_privacy_giveaway"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  "🌍 Public => chat_defaults_set_privacy_giveaway_public",
+                  "🔒 Private => chat_defaults_set_privacy_giveaway_private"
+                ],
+                ["↩️ Restore defaults => chat_defaults_set_privacy_giveaway_clear"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": "Choose the default privacy setting for new Giveaway games."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000009" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "12. ana presses \"data:chat_defaults_set_privacy_giveaway_public\" in club",
+      "presses": ["chat_defaults_set_privacy_giveaway_public"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Public 🌍, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000010", "text": "Privacy setting updated" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "13. ana presses \"data:chat_defaults_game_giveaway\" in club",
+      "presses": ["chat_defaults_game_giveaway"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 Max players => chat_defaults_giveaway"],
+                ["👁️ Privacy => chat_defaults_privacy_giveaway"],
+                ["🎬 Media => chat_defaults_video_giveaway"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Giveaway defaults</b>",
+              "",
+              "👥 Players: 10",
+              "👁️ Privacy: Public 🌍",
+              "🎬 Media: Default media"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "14. ana presses \"data:chat_defaults_privacy_giveaway\" in club",
+      "presses": ["chat_defaults_privacy_giveaway"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  "🌍 Public => chat_defaults_set_privacy_giveaway_public",
+                  "🔒 Private => chat_defaults_set_privacy_giveaway_private"
+                ],
+                ["↩️ Restore defaults => chat_defaults_set_privacy_giveaway_clear"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": "Choose the default privacy setting for new Giveaway games."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000012" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "15. ana presses \"data:chat_defaults_set_privacy_giveaway_clear\" in club",
+      "presses": ["chat_defaults_set_privacy_giveaway_clear"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000013", "text": "Privacy setting reset" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "16. ana presses \"data:chat_defaults_game_coinflip\" in club",
+      "presses": ["chat_defaults_game_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 Max players => chat_defaults_coinflip"],
+                ["👁️ Privacy => chat_defaults_privacy_coinflip"],
+                ["🎬 Media => chat_defaults_video_coinflip"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip defaults</b>",
+              "",
+              "👥 Players: 2",
+              "👁️ Privacy: Public 🌍",
+              "🎬 Media: Default media"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000014" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "17. ana presses \"data:chat_defaults_video_coinflip\" in club",
+      "presses": ["chat_defaults_video_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["📤 Set custom media => chat_defaults_set_video_coinflip"],
+                ["🚫 Disable (no media) => chat_defaults_disable_video_coinflip"],
+                ["↩️ Restore defaults => chat_defaults_clear_video_coinflip"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": "Choose an option for the coinflip game media."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000015" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "18. ana presses \"data:chat_defaults_disable_video_coinflip\" in club",
+      "presses": ["chat_defaults_disable_video_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Text only",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000016",
+            "text": "coinflip media disabled - games will send text only"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "19. ana presses \"data:chat_defaults_game_coinflip\" in club",
+      "presses": ["chat_defaults_game_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 Max players => chat_defaults_coinflip"],
+                ["👁️ Privacy => chat_defaults_privacy_coinflip"],
+                ["🎬 Media => chat_defaults_video_coinflip"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip defaults</b>",
+              "",
+              "👥 Players: 2",
+              "👁️ Privacy: Public 🌍",
+              "🎬 Media: Text only"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000017" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "20. ana presses \"data:chat_defaults_video_coinflip\" in club",
+      "presses": ["chat_defaults_video_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["📤 Set custom media => chat_defaults_set_video_coinflip"],
+                ["🚫 Disable (no media) => chat_defaults_disable_video_coinflip"],
+                ["↩️ Restore defaults => chat_defaults_clear_video_coinflip"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": "Choose an option for the coinflip game media."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000018" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "21. ana presses \"data:chat_defaults_clear_video_coinflip\" in club",
+      "presses": ["chat_defaults_clear_video_coinflip"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000019", "text": "Setting reset to default" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "22. ana presses \"data:chat_defaults_public_game_feed\" in club",
+      "presses": ["chat_defaults_public_game_feed"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔔 Enable => chat_defaults_set_public_game_feed_on"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Global Public Game Feed</b>",
+              "",
+              "Automatically post new public games created through the bot, web, or external wallets in this group.",
+              "",
+              "Current: ❌ Disabled"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000020" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "23. ana presses \"data:chat_defaults_set_public_game_feed_on\" in club",
+      "presses": ["chat_defaults_set_public_game_feed_on"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: On",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000021",
+            "text": "Global public game feed enabled"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "24. ana presses \"data:chat_defaults_public_game_feed\" in club",
+      "presses": ["chat_defaults_public_game_feed"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔕 Disable => chat_defaults_set_public_game_feed_off"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>Global Public Game Feed</b>",
+              "",
+              "Automatically post new public games created through the bot, web, or external wallets in this group.",
+              "",
+              "Current: ✅ Enabled"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000022" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "25. ana presses \"data:chat_defaults_set_public_game_feed_off\" in club",
+      "presses": ["chat_defaults_set_public_game_feed_off"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000023",
+            "text": "Global public game feed disabled"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "26. ana presses \"data:chat_defaults_join_notifications\" in club",
+      "presses": ["chat_defaults_join_notifications"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔔 Show other groups => chat_defaults_set_join_external_on"],
+                [
+                  "0 => chat_defaults_set_join_rate_0",
+                  "1 => chat_defaults_set_join_rate_1",
+                  "5 => chat_defaults_set_join_rate_5",
+                  "10 => chat_defaults_set_join_rate_10"
+                ],
+                ["✏️ Custom => chat_defaults_set_join_rate_custom"],
+                ["↩️ Restore defaults => chat_defaults_clear_join_notifications"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>📢 Join notifications</b>",
+              "Post a message here when someone joins a game.",
+              "",
+              "<b>Limit:</b> Off",
+              "<i>Choose how many per minute (0 turns them off, max 30).</i>",
+              "",
+              "<b>Games from other groups:</b> Off",
+              "<i>Also announce joins for games created in other groups.</i>"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000024" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "27. ana presses \"data:chat_defaults_set_join_external_on\" in club",
+      "presses": ["chat_defaults_set_join_external_on"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups On",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000025",
+            "text": "External notifications enabled"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "28. ana presses \"data:chat_defaults_join_notifications\" in club",
+      "presses": ["chat_defaults_join_notifications"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔕 Hide other groups => chat_defaults_set_join_external_off"],
+                [
+                  "0 => chat_defaults_set_join_rate_0",
+                  "1 => chat_defaults_set_join_rate_1",
+                  "5 => chat_defaults_set_join_rate_5",
+                  "10 => chat_defaults_set_join_rate_10"
+                ],
+                ["✏️ Custom => chat_defaults_set_join_rate_custom"],
+                ["↩️ Restore defaults => chat_defaults_clear_join_notifications"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>📢 Join notifications</b>",
+              "Post a message here when someone joins a game.",
+              "",
+              "<b>Limit:</b> Off",
+              "<i>Choose how many per minute (0 turns them off, max 30).</i>",
+              "",
+              "<b>Games from other groups:</b> On",
+              "<i>Also announce joins for games created in other groups.</i>"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000026" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "29. ana presses \"data:chat_defaults_set_join_rate_5\" in club",
+      "presses": ["chat_defaults_set_join_rate_5"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: up to 5/min, other groups On",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000027", "text": "Rate limit set to 5/min" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "30. ana presses \"data:chat_defaults_join_notifications\" in club",
+      "presses": ["chat_defaults_join_notifications"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔕 Hide other groups => chat_defaults_set_join_external_off"],
+                [
+                  "0 => chat_defaults_set_join_rate_0",
+                  "1 => chat_defaults_set_join_rate_1",
+                  "5 => chat_defaults_set_join_rate_5",
+                  "10 => chat_defaults_set_join_rate_10"
+                ],
+                ["✏️ Custom => chat_defaults_set_join_rate_custom"],
+                ["↩️ Restore defaults => chat_defaults_clear_join_notifications"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>📢 Join notifications</b>",
+              "Post a message here when someone joins a game.",
+              "",
+              "<b>Limit:</b> up to 5/min",
+              "<i>Choose how many per minute (0 turns them off, max 30).</i>",
+              "",
+              "<b>Games from other groups:</b> On",
+              "<i>Also announce joins for games created in other groups.</i>"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000028" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "31. ana presses \"data:chat_defaults_clear_join_notifications\" in club",
+      "presses": ["chat_defaults_clear_join_notifications"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000029",
+            "text": "Join notifications reset to defaults"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "32. ana presses \"data:chat_defaults_buy_alerts\" in club",
+      "presses": ["chat_defaults_buy_alerts"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Enable => chat_defaults_set_buy_alerts_on", "Media => chat_defaults_buy_alerts_media"],
+                [
+                  "Off => chat_defaults_set_buy_alerts_min_off",
+                  "0.1 => chat_defaults_set_buy_alerts_min_01",
+                  "0.5 => chat_defaults_set_buy_alerts_min_05",
+                  "1 => chat_defaults_set_buy_alerts_min_1"
+                ],
+                ["✏️ Custom min => chat_defaults_set_buy_alerts_min_custom"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>🚨 Buy alerts</b>",
+              "",
+              "Current: ❌ Disabled",
+              "Token: TIMBA (chat default)",
+              "Min buy: Off",
+              "Media: None"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000030" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "33. ana presses \"data:chat_defaults_set_buy_alerts_on\" in club",
+      "presses": ["chat_defaults_set_buy_alerts_on"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Disable => chat_defaults_set_buy_alerts_off", "Media => chat_defaults_buy_alerts_media"],
+                [
+                  "Off => chat_defaults_set_buy_alerts_min_off",
+                  "0.1 => chat_defaults_set_buy_alerts_min_01",
+                  "0.5 => chat_defaults_set_buy_alerts_min_05",
+                  "1 => chat_defaults_set_buy_alerts_min_1"
+                ],
+                ["✏️ Custom min => chat_defaults_set_buy_alerts_min_custom"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>🚨 Buy alerts</b>",
+              "",
+              "Current: ✅ Enabled",
+              "Token: TIMBA (chat default)",
+              "Min buy: Off",
+              "Media: None"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000031", "text": "Buy alerts enabled" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
+    },
+    {
+      "step": "34. ana presses \"data:chat_defaults_set_buy_alerts_min_05\" in club",
+      "presses": ["chat_defaults_set_buy_alerts_min_05"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Disable => chat_defaults_set_buy_alerts_off", "Media => chat_defaults_buy_alerts_media"],
+                [
+                  "Off => chat_defaults_set_buy_alerts_min_off",
+                  "0.1 => chat_defaults_set_buy_alerts_min_01",
+                  "0.5 => chat_defaults_set_buy_alerts_min_05",
+                  "1 => chat_defaults_set_buy_alerts_min_1"
+                ],
+                ["✏️ Custom min => chat_defaults_set_buy_alerts_min_custom"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>🚨 Buy alerts</b>",
+              "",
+              "Current: ✅ Enabled",
+              "Token: TIMBA (chat default)",
+              "Min buy: 0.5 SOL",
+              "Media: None"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000032", "text": "Min buy set to 0.5 SOL" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
+    },
+    {
+      "step": "35. ana presses \"data:chat_defaults_buy_alerts_media\" in club",
+      "presses": ["chat_defaults_buy_alerts_media"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["📤 Set custom media => chat_defaults_set_video_buy_alerts"],
+                ["🚫 Disable (no media) => chat_defaults_disable_video_buy_alerts"],
+                ["↩️ Restore defaults => chat_defaults_clear_video_buy_alerts"],
+                ["← Back => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": "Choose an option for buy alert media."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000033" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+    },
+    {
+      "step": "36. ana presses \"data:chat_defaults_disable_video_buy_alerts\" in club",
+      "presses": ["chat_defaults_disable_video_buy_alerts"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Disable => chat_defaults_set_buy_alerts_off", "Media => chat_defaults_buy_alerts_media"],
+                [
+                  "Off => chat_defaults_set_buy_alerts_min_off",
+                  "0.1 => chat_defaults_set_buy_alerts_min_01",
+                  "0.5 => chat_defaults_set_buy_alerts_min_05",
+                  "1 => chat_defaults_set_buy_alerts_min_1"
+                ],
+                ["✏️ Custom min => chat_defaults_set_buy_alerts_min_custom"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>🚨 Buy alerts</b>",
+              "",
+              "Current: ✅ Enabled",
+              "Token: TIMBA (chat default)",
+              "Min buy: 0.5 SOL",
+              "Media: None"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000034", "text": "Buy alert media disabled" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+    },
+    {
+      "step": "37. ana presses \"data:chat_defaults_buy_alerts_media\" in club",
+      "presses": ["chat_defaults_buy_alerts_media"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["📤 Set custom media => chat_defaults_set_video_buy_alerts"],
+                ["🚫 Disable (no media) => chat_defaults_disable_video_buy_alerts"],
+                ["↩️ Restore defaults => chat_defaults_clear_video_buy_alerts"],
+                ["← Back => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": "Choose an option for buy alert media."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000035" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
+    },
+    {
+      "step": "38. ana presses \"data:chat_defaults_clear_video_buy_alerts\" in club",
+      "presses": ["chat_defaults_clear_video_buy_alerts"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Disable => chat_defaults_set_buy_alerts_off", "Media => chat_defaults_buy_alerts_media"],
+                [
+                  "Off => chat_defaults_set_buy_alerts_min_off",
+                  "0.1 => chat_defaults_set_buy_alerts_min_01",
+                  "0.5 => chat_defaults_set_buy_alerts_min_05",
+                  "1 => chat_defaults_set_buy_alerts_min_1"
+                ],
+                ["✏️ Custom min => chat_defaults_set_buy_alerts_min_custom"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>🚨 Buy alerts</b>",
+              "",
+              "Current: ✅ Enabled",
+              "Token: TIMBA (chat default)",
+              "Min buy: 0.5 SOL",
+              "Media: None"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000036", "text": "Setting reset to default" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+    },
+    {
+      "step": "39. ana presses \"data:chat_defaults_set_buy_alerts_off\" in club",
+      "presses": ["chat_defaults_set_buy_alerts_off"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Enable => chat_defaults_set_buy_alerts_on", "Media => chat_defaults_buy_alerts_media"],
+                [
+                  "Off => chat_defaults_set_buy_alerts_min_off",
+                  "0.1 => chat_defaults_set_buy_alerts_min_01",
+                  "0.5 => chat_defaults_set_buy_alerts_min_05",
+                  "1 => chat_defaults_set_buy_alerts_min_1"
+                ],
+                ["✏️ Custom min => chat_defaults_set_buy_alerts_min_custom"],
+                ["← Back => chat_defaults_cancel"]
+              ]
+            },
+            "text": [
+              "<b>🚨 Buy alerts</b>",
+              "",
+              "Current: ❌ Disabled",
+              "Token: TIMBA (chat default)",
+              "Min buy: 0.5 SOL",
+              "Media: None"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000037", "text": "Buy alerts disabled" } }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "40. ana presses \"Back\" in club",
+      "presses": ["chat_defaults_cancel"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000038" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "41. ana says \"/config\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 1 },
+            "text": "🚫 Default tokens can only be set in groups or channels."
+          }
+        }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [
+        {
+          "chat_id": -1007000000001,
+          "enabled": 0,
+          "token_mint": null,
+          "token_ticker": null,
+          "min_sol_lamports": 500000000,
+          "media_file_id": "",
+          "media_type": null,
+          "set_by_telegram_id": "700000001",
+          "updated_at": "{ms: step 39}"
+        }
+      ],
+      "chat_game_settings": [
+        {
+          "chat_id": -1007000000001,
+          "coinflip_max_players": null,
+          "giveaway_max_players": null,
+          "timeout_seconds": null,
+          "coinflip_default_privacy": "public",
+          "giveaway_default_privacy": null,
+          "coinflip_video_id": "",
+          "giveaway_video_id": null,
+          "coinflip_media_type": null,
+          "giveaway_media_type": null,
+          "set_by_telegram_id": "700000001",
+          "updated_at": "{ms: step 31}",
+          "join_notifications_external": null,
+          "join_notifications_per_minute": null,
+          "global_public_game_feed": 0
+        }
+      ],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "dino_parity",
+          "telegram_id": "700000004",
+          "display_name": "@dino_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 27}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}
