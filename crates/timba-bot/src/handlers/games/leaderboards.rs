@@ -78,7 +78,7 @@ async fn check_members(app: &App, chat_id: i64, players: &[&Player]) -> HashMap<
         }
     };
     let checks: Vec<_> = players.iter().map(|player| check(player)).collect();
-    let answers: Vec<(String, bool, bool)> = stream::iter(checks).buffer_unordered(CHECKED_AT_ONCE).collect().await;
+    let answers: Vec<(String, bool, bool)> = stream::iter(checks).buffered(CHECKED_AT_ONCE).collect().await;
     let clear: Vec<(String, bool)> =
         answers.iter().filter(|answer| answer.2).map(|(id, is, _)| (id.clone(), *is)).collect();
     if let Err(error) = app.stores.games.save_memberships(chat_id, &clear, now_ms()) {
