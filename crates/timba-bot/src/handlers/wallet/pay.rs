@@ -720,6 +720,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn too_little_sol_for_a_new_wallet_names_the_least_amount() {
+        // Account 0 is the sender, account 1 the recipient.
+        for (account, start) in [
+            (0, "💰 Not enough SOL\n"),
+            (1, "⚠️ Amount too small\nThe wallet that gets it has no SOL yet. Send at least 0.000891 SOL."),
+        ] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            test.chain.rpc.on(move |_, method, _| {
+                let failure = json!({ "InsufficientFundsForRent": { "account_index": account } });
+                (method == "sendTransaction").then(|| Err(refusal(failure, &[])))
+            });
+            run(&test.message("/pay", false), order(&test)).await.unwrap();
+            let text = &texts(&test, "editMessageText")[0];
+            assert!(text.starts_with(start), "{account}: {text}");
+            assert!(claim(&test).finished);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_payment_that_was_never_stored_is_not_sent_and_the_user_knows() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);

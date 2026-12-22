@@ -289,6 +289,11 @@ impl TransactionFailure {
         self.0.get("InstructionError")?.get(1)?.get("Custom")?.as_u64()?.try_into().ok()
     }
 
+    /// The number of the account that would keep less SOL than the network asks for.
+    pub fn account_below_rent(&self) -> Option<u64> {
+        self.0.get("InsufficientFundsForRent")?.get("account_index")?.as_u64()
+    }
+
     /// True for a failure of this name, with or without details.
     pub fn is(&self, name: &str) -> bool {
         self.0.as_str() == Some(name) || self.0.get(name).is_some()
@@ -770,6 +775,9 @@ mod tests {
         ] {
             assert_eq!(failure(other).custom_program_error(), None);
         }
+        let poor = |details: Value| failure(json!({ "InsufficientFundsForRent": details })).account_below_rent();
+        assert_eq!((poor(json!({ "account_index": 1 })), poor(json!({}))), (Some(1), None));
+        assert_eq!(named.account_below_rent(), None);
     }
 
     #[test]

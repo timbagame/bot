@@ -17,6 +17,9 @@ pub enum WalletError {
     /// The transaction is on the chain, and it failed. Only its network fee was paid.
     #[error("Transaction {signature} failed: {failure}")]
     Failed { signature: String, failure: TransactionFailure },
+    /// A new wallet would get less SOL than the network asks for. Nothing was paid.
+    #[error("Transaction {signature} failed: a new wallet needs {least} lamports")]
+    TooLittleForNewWallet { signature: String, least: u64 },
     /// The transaction can no longer land, and no RPC knows it. It is safe to pay again.
     #[error("Transaction {signature} expired before confirmation")]
     Expired { signature: String },
@@ -94,6 +97,7 @@ impl WalletError {
         match self {
             Self::Refused { signature, .. }
             | Self::Failed { signature, .. }
+            | Self::TooLittleForNewWallet { signature, .. }
             | Self::Expired { signature }
             | Self::NotSaved { signature, .. }
             | Self::OutcomeUnknown { signature, .. } => Some(signature),
@@ -111,6 +115,15 @@ impl WalletError {
         match self {
             Self::Refused { reason, .. } => reason.transaction_failure()?.custom_program_error(),
             Self::Failed { failure, .. } => failure.custom_program_error(),
+            _ => None,
+        }
+    }
+
+    /// The number of the account that would keep less SOL than the network asks for.
+    pub(super) fn account_below_rent(&self) -> Option<u64> {
+        match self {
+            Self::Refused { reason, .. } => reason.transaction_failure()?.account_below_rent(),
+            Self::Failed { failure, .. } => failure.account_below_rent(),
             _ => None,
         }
     }
