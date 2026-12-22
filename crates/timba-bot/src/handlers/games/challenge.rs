@@ -82,6 +82,13 @@ pub async fn read(ctx: &Ctx, message: &Message, creator: u64) -> Result<Invitati
     Ok(Invitation { words, players: vec![player(replied.id, Some(replied), "Player")] })
 }
 
+/// Whether a command is about someone in particular: it names somebody, or answers a person or a
+/// message of another place. For a chain without challenges.
+pub fn invites_someone(message: &Message, creator: u64) -> bool {
+    let is_person = |answered: &Message| author(answered).is_some_and(|user| !user.is_bot && user.id != creator);
+    message.external_reply.is_some() || named_users(message).is_some() || answered(message).is_some_and(is_person)
+}
+
 fn player(id: u64, user: Option<&User>, fallback: &str) -> ChallengedPlayer {
     ChallengedPlayer { telegram_id: id.to_string(), display_name: display_name(user, fallback) }
 }
@@ -269,6 +276,25 @@ mod tests {
             "type": "user", "date": 1, "sender_user": bob(),
         }}});
         assert_eq!(invited(&test, "/cf 10", foreign).await, Err(OTHER_PLACE.into()));
+    }
+
+    #[tokio::test]
+    async fn a_command_can_be_about_someone() {
+        let test = test_app();
+        let about = |text: &str, fields: Value| {
+            let mut command = message(5, text, true);
+            command.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            let ctx = test.ctx(json!({ "update_id": 1, "message": command }));
+            invites_someone(ctx.message().unwrap(), 7)
+        };
+        let origin = json!({ "type": "user", "date": 1, "sender_user": bob() });
+        assert!(about("/cf 10", json!({ "external_reply": { "origin": origin } })));
+        assert!(about("/cf 10 @bob", json!({})));
+        assert!(about("/cf 10", answering(bob())));
+        assert!(!about("/cf 10", json!({})));
+        assert!(!about("/cf 10", answering(alice())), "the creator");
+        let bot = json!({ "id": 99, "is_bot": true, "first_name": "Timba" });
+        assert!(!about("/cf 10", answering(bot)));
     }
 
     #[tokio::test]
