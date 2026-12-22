@@ -552,12 +552,25 @@ impl RpcPool {
 
     /// The accounts in the order of `addresses`, in requests of up to 100.
     pub async fn get_multiple_accounts(&self, addresses: &[Address]) -> Result<Vec<Option<AccountInfo>>, RpcError> {
+        self.read_accounts(addresses, json!({ "commitment": "confirmed", "encoding": "base64" })).await
+    }
+
+    /// The same with only the first `bytes` of the data, for accounts that can be large.
+    pub async fn get_account_starts(
+        &self,
+        addresses: &[Address],
+        bytes: usize,
+    ) -> Result<Vec<Option<AccountInfo>>, RpcError> {
+        let slice = json!({ "offset": 0, "length": bytes });
+        self.read_accounts(addresses, json!({ "commitment": "confirmed", "encoding": "base64", "dataSlice": slice }))
+            .await
+    }
+
+    async fn read_accounts(&self, addresses: &[Address], config: Value) -> Result<Vec<Option<AccountInfo>>, RpcError> {
         let mut accounts = Vec::with_capacity(addresses.len());
         for chunk in addresses.chunks(MAX_ACCOUNTS_PER_REQUEST) {
             let keys: Vec<String> = chunk.iter().map(Address::to_base58).collect();
-            let result = self
-                .request("getMultipleAccounts", json!([keys, { "commitment": "confirmed", "encoding": "base64" }]))
-                .await?;
+            let result = self.request("getMultipleAccounts", json!([keys, config])).await?;
             let values = result.get("value").and_then(Value::as_array).filter(|values| values.len() == chunk.len());
             let values = values.ok_or_else(|| RpcError::decode("getMultipleAccounts returned an incomplete batch"))?;
             for value in values {
@@ -643,6 +656,29 @@ impl RpcPool {
         });
         let result = self.request("simulateTransaction", json!([wire_base64, config])).await?;
         Simulation::from_value(&result["value"])
+    }
+
+    /// Like [`simulate_transaction`](Self::simulate_transaction), and returns these accounts as
+    /// the transaction leaves them. Without accounts when the transaction fails.
+    pub async fn simulate_accounts(
+        &self,
+        wire_base64: &str,
+        addresses: &[Address],
+    ) -> Result<(Simulation, Vec<Option<AccountInfo>>), RpcError> {
+        let keys: Vec<String> = addresses.iter().map(Address::to_base58).collect();
+        let config = json!({
+            "commitment": "confirmed", "encoding": "base64", "replaceRecentBlockhash": true, "sigVerify": false,
+            "accounts": { "encoding": "base64", "addresses": keys },
+        });
+        let result = self.request("simulateTransaction", json!([wire_base64, config])).await?;
+        let value = &result["value"];
+        let simulation = Simulation::from_value(value)?;
+        if simulation.err.is_some() {
+            return Ok((simulation, Vec::new()));
+        }
+        let accounts = value["accounts"].as_array().filter(|accounts| accounts.len() == addresses.len());
+        let accounts = accounts.ok_or_else(|| RpcError::decode("simulateTransaction returned other accounts"))?;
+        Ok((simulation, accounts.iter().map(AccountInfo::from_value).collect::<Result<_, _>>()?))
     }
 
     /// Helius `getPriorityFeeEstimate` at the "High" level, in micro-lamports per compute
@@ -1371,6 +1407,51 @@ mod tests {
         assert!(transport.calls_for("getMultipleAccounts").is_empty());
         assert_eq!(pool.get_multiple_accounts(&[KEY; 101]).await.unwrap(), vec![None; 101]);
         assert_eq!(transport.calls_for("getMultipleAccounts").len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_start_of_large_accounts_is_read() {
+        let transport = FakeTransport::new();
+        let pool = pool(&[A], &transport);
+        let account = json!({ "data": ["AAE=", "base64"], "owner": KEY.to_base58(), "lamports": 5 });
+        transport.push("getMultipleAccounts", Ok(json!({ "value": [account] })));
+        let accounts = pool.get_account_starts(&[KEY], 2).await.unwrap();
+        assert_eq!(accounts[0].as_ref().unwrap().data, [0, 1]);
+        let config = json!({
+            "commitment": "confirmed", "encoding": "base64", "dataSlice": { "offset": 0, "length": 2 }
+        });
+        assert_eq!(transport.calls_for("getMultipleAccounts")[0].1, json!([[KEY.to_base58()], config]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_simulation_shows_the_accounts_it_leaves() {
+        let transport = FakeTransport::new();
+        let pool = pool(&[A], &transport);
+        let account = json!({ "data": ["", "base64"], "owner": KEY.to_base58(), "lamports": 5 });
+        let answer = |failure: Value, accounts: Value| {
+            let value = json!({ "err": failure, "logs": [], "unitsConsumed": 7, "accounts": accounts });
+            transport.push("simulateTransaction", Ok(json!({ "value": value })));
+        };
+        answer(Value::Null, json!([account, null]));
+        let (simulation, accounts) = pool.simulate_accounts("wire", &[KEY, KEY]).await.unwrap();
+        assert_eq!((simulation.err, simulation.units_consumed), (None, Some(7)));
+        assert_eq!(
+            accounts.iter().map(|account| account.as_ref().map(|a| a.lamports)).collect::<Vec<_>>(),
+            [Some(5), None]
+        );
+        let config = json!({
+            "commitment": "confirmed", "encoding": "base64", "replaceRecentBlockhash": true, "sigVerify": false,
+            "accounts": { "encoding": "base64", "addresses": [KEY.to_base58(), KEY.to_base58()] },
+        });
+        assert_eq!(transport.calls_for("simulateTransaction")[0].1, json!(["wire", config]));
+
+        answer(json!("AccountNotFound"), Value::Null);
+        let (simulation, accounts) = pool.simulate_accounts("wire", &[KEY]).await.unwrap();
+        assert!(simulation.err.unwrap().is("AccountNotFound") && accounts.is_empty());
+        for accounts in [Value::Null, json!([]), json!([{ "data": 5 }])] {
+            answer(Value::Null, accounts);
+            assert!(pool.simulate_accounts("wire", &[KEY]).await.is_err());
+        }
     }
 
     #[tokio::test(start_paused = true)]
