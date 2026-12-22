@@ -55,7 +55,7 @@ mod tests {
 
     use super::super::testing::{fund, fund_extended, unnamed, usual, SOL, TIMBA};
     use super::*;
-    use crate::telegram::poll;
+    use crate::telegram::{poll, LINE_LIMIT};
     use crate::testing::{test_app, TestApp};
     use crate::wallet::testing::message;
 
@@ -100,7 +100,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_command_that_waited_too_long_pays_nothing() {
-        for (wait, payments) in [(60, 3), (121, 0)] {
+        for (wait, payments) in [(LINE_LIMIT / 2, 3), (LINE_LIMIT + Duration::from_secs(1), 0)] {
             let test = test_app();
             fund(&test, 9 * SOL, &[]);
             let update = |id: i64| {
@@ -111,13 +111,13 @@ mod tests {
             test.tg.hang("getUpdates");
             let earlier = test.app.order.enqueue("7");
             let polling = poll::run(&test.app, &test.app.shutdown);
-            assert!(timeout(Duration::from_secs(wait), polling).await.is_err());
+            assert!(timeout(wait, polling).await.is_err());
             drop(earlier);
             assert!(test.app.tasks.wait_idle(Duration::from_secs(60)).await);
             assert_eq!(test.chain.payments().len(), payments);
             let sent = test.tg.calls("sendMessage");
             assert_eq!(sent.len(), 3);
-            let is_late = |call: &&Value| call["text"].as_str().unwrap().contains("Please try again");
+            let is_late = |call: &&Value| call["text"].as_str().unwrap().contains("so it skipped this");
             assert_eq!(sent.iter().filter(is_late).count(), 3 - payments);
         }
     }

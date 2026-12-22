@@ -34,6 +34,7 @@ use crate::keyboards;
 use crate::limits::RateLimiter;
 use crate::prices::Quote;
 use crate::prompts::{Filling, Prompt, PromptKind};
+use crate::router::buttons::Button;
 use crate::telegram::{Ctx, MessageRef, Outgoing};
 
 /// The most wallet pages and pressed menus to remember.
@@ -174,6 +175,18 @@ pub async fn confirm_send(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
 
 pub async fn cancel_send(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
     send::cancel(ctx, id).await
+}
+
+/// Whether the payment that this press or command asks for exists. Its own message says what became
+/// of it.
+pub fn has_payment(ctx: &Ctx, button: Option<Button<'_>>) -> bool {
+    match button {
+        Some(Button::ConfirmSend(id) | Button::ConfirmWrap(id) | Button::ConfirmUnwrap(id)) => {
+            matches!(approvals::has_payment(&ctx.app, id), Ok(true))
+        }
+        Some(_) => false,
+        None => matches!(pay::command_action(ctx), Ok(None)),
+    }
 }
 
 /// Asks before the private key is shown.
