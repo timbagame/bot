@@ -267,19 +267,18 @@ async fn show_unclear(app: &App, progress: &Progress, text: String) {
 }
 
 /// Stores the end of a payment and shows it, like [`close`].
-async fn end(app: &App, action: &str, mut progress: Progress, ending: Ending) -> bool {
-    progress.ending = Some(ending);
+async fn end(app: &App, action: &str, progress: Progress, ending: Ending) -> bool {
+    let progress = Progress { ending: Some(ending.clone()), ..progress };
     // Without a transaction, nothing was paid, and a later look cannot find anything else.
     let is_final = save(app, action, &progress) || progress.sent.is_none();
     if is_final {
-        tell(app, action, &progress).await;
+        tell(app, action, &progress, &ending).await;
     }
     is_final
 }
 
 /// Shows the stored result of a payment, and finishes it once its user could see it.
-async fn tell(app: &App, action: &str, progress: &Progress) {
-    let Some(ending) = &progress.ending else { return };
+async fn tell(app: &App, action: &str, progress: &Progress, ending: &Ending) {
     if let Some(at) = progress.message {
         if let Err(error) = show(app, at, progress, &ending.text).await {
             warn!("Could not show the result of payment {action}: {error}");
@@ -357,8 +356,8 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
     // The list can be older than the end of the payment.
     let Some(claim) = app.stores.payments.get(&turn.action)?.filter(|claim| !claim.finished) else { return Ok(()) };
     let progress = claim.progress;
-    if progress.ending.is_some() {
-        tell(app, &action, &progress).await;
+    if let Some(ending) = &progress.ending {
+        tell(app, &action, &progress, ending).await;
         return Ok(());
     }
     let now = time::now_ms();
@@ -898,6 +897,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_unclear_payment_without_a_message_is_still_followed() {
+        let test = test_app();
+        test.chain.lose();
+        let sent = sent(&test, 0).await;
+        stopped(&test, 0, &Progress { sent: Some(sent.clone()), ..Progress::default() });
+        follow_all(&test).await;
+        assert!(claim(&test).progress.unclear && !claim(&test).finished);
+        test.chain.set_status(&sent.transaction.signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert!(claim(&test).finished && test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_ended_since_the_list_was_read_is_left_alone() {
+        let test = test_app();
+        follow(&test.app, ACTION.into()).await.unwrap();
+        let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+        stopped(&test, 0, &Progress { ending, ..shown() });
+        test.app.stores.payments.finish(ACTION).unwrap();
+        follow(&test.app, ACTION.into()).await.unwrap();
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_unknown_result_that_nobody_can_read_is_still_followed() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);
@@ -1027,6 +1050,13 @@ mod tests {
         };
         test.app.stores.payments.release(ACTION).unwrap();
         stopped(&test, 0, &progress);
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+
+        // No chat has such a number.
+        let far = Progress { tip: Some(Tip { to: u64::MAX, ..tip.clone() }), ..progress.clone() };
+        test.app.stores.payments.release(ACTION).unwrap();
+        stopped(&test, 0, &far);
         follow_all(&test).await;
         assert!(claim(&test).finished);
 
