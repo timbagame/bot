@@ -5,6 +5,7 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use super::{add_columns, count, readable, reader, Db, Durability, Layout, Record, Result};
+use crate::format::own_ticker;
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS known_tokens (
@@ -27,9 +28,10 @@ pub struct KnownToken {
 }
 
 fn read_token(row: &Record) -> Result<KnownToken> {
+    let token_mint = row.text("token_mint")?;
     Ok(KnownToken {
-        token_mint: row.text("token_mint")?,
-        token_ticker: row.text("token_ticker")?,
+        token_ticker: own_ticker(row.text("token_ticker")?, &token_mint),
+        token_mint,
         decimals: row.int("decimals")?,
         token_program_id: row.opt_text("token_program_id")?,
     })
@@ -88,5 +90,23 @@ impl Tokens {
 
     pub fn count(&self) -> Result<u32> {
         count(&self.0.conn(), "SELECT COUNT(*) FROM known_tokens", [])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_ticker_of_sol_belongs_to_sol() {
+        let directory = tempfile::tempdir().unwrap();
+        let tokens = Tokens::open(&directory.path().join("tokens.sqlite")).unwrap();
+        let wrapped = "So11111111111111111111111111111111111111112";
+        for (mint, ticker, read) in
+            [("Other", "$SOL", "TOKEN_OTHER"), (wrapped, "WSOL", "WSOL"), ("Wif", "$WIF", "$WIF")]
+        {
+            tokens.add(mint, ticker, 6, 1).unwrap();
+            assert_eq!(tokens.by_mint(mint).unwrap().unwrap().token_ticker, read);
+        }
     }
 }

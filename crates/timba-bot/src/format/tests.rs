@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use chrono::Utc;
 use serde_json::Value;
 
-use super::text::is_invisible;
+use super::text::{is_blank, is_invisible};
 use super::time::{date_in, short_date_in};
 use super::*;
 use crate::testing::section;
@@ -108,4 +108,30 @@ fn invisible_characters_match_javascript() {
     let expected: Vec<u32> = serde_json::from_value(rows("invisible")[0].clone()).unwrap();
     let ours: Vec<u32> = ('\0'..=char::MAX).filter(|character| is_invisible(*character)).map(u32::from).collect();
     assert_eq!(ours, expected);
+}
+
+#[test]
+fn blank_characters_match_javascript() {
+    let ranges: Vec<(u32, u32)> = rows("blank").into_iter().map(|row| serde_json::from_value(row).unwrap()).collect();
+    let expected: Vec<u32> = ranges.into_iter().flat_map(|(first, last)| first..=last).collect();
+    let is_only_blank = |character: &char| is_blank(*character) && !is_invisible(*character);
+    let ours: Vec<u32> = ('\0'..=char::MAX).filter(is_only_blank).map(u32::from).collect();
+    assert_eq!(ours, expected);
+}
+
+#[test]
+fn only_sol_has_the_tickers_of_sol() {
+    const SOL: &str = "So11111111111111111111111111111111111111112";
+    const OTHER: &str = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
+    let copies =
+        ["SOL", " wsol ", "$Sol", "$WSOL", "S\u{200b}OL", "S\u{fe0f}O\u{3164}L\u{2800}", "\u{ffa0}$SOL", "ＳＯＬ"];
+    for name in copies {
+        assert_eq!(own_ticker(name.into(), OTHER), "TOKEN_4VJ9JU1BJJE96FWSJKVHSMMFADCG4GPZQFF4P3BKLKI", "{name}");
+        for mint in [SOL, "SOL"] {
+            assert_eq!(own_ticker(name.into(), mint), name);
+        }
+    }
+    for name in ["", "SOLAR", "S OL", "SOL2", "$", "stSOL", "S-OL"] {
+        assert_eq!(own_ticker(name.into(), OTHER), name);
+    }
 }

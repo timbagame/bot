@@ -198,11 +198,12 @@ async fn only_sol_has_the_tickers_of_sol() {
     assert_eq!(world.stored(), []);
     for mint in &mints {
         let found = world.tokens.find(&mint.to_base58()).await;
-        assert_eq!(found, Ok(token(*mint, &nameless(mint), 6)));
+        assert_eq!(found, Ok(token(*mint, &address_ticker(&mint.to_base58()), 6)));
         // Also when an older version stored it.
         world.saw(*mint, "SOL");
         assert_eq!(world.tokens.find(&mint.to_base58()).await, found);
     }
+    assert_eq!(world.tokens.tickers(&holdings).await, HashMap::new());
     assert!(world.tokens.known()[LISTED.len()..].iter().all(|token| token.ticker.starts_with("TOKEN_")));
     let solar = tokens(chain(&[(WIF, 6, "solar")]));
     assert_eq!(solar.tokens.tickers(&[(WIF, 6)]).await, HashMap::from([(WIF, "SOLAR".into())]));
@@ -283,7 +284,7 @@ async fn a_command_without_a_token_uses_the_default_of_the_chat() {
     assert_eq!(choose(chat(WIF, "WIFHAT"), Some("bonk")).await, Ok(token(BONK, "BONK", 5)));
     assert_eq!(choose(chat(WRAPPED_SOL_MINT, "SOL"), None).await, Ok(sol()));
     assert_eq!(choose(chat(WRAPPED_SOL_MINT, "WSOL"), None).await, Ok(token(WRAPPED_SOL_MINT, "WSOL", 9)));
-    assert_eq!(choose(chat(WIF, "SOL"), None).await, Ok(token(WIF, "WIF", 6)), "only the mint makes it SOL");
+    assert_eq!(choose(chat(WIF, "SOL"), None).await, Ok(token(WIF, "SOL", 6)), "only the mint makes it native");
 }
 
 #[tokio::test]
@@ -340,7 +341,7 @@ async fn a_wallet_gets_the_tickers_of_its_tokens() {
 #[tokio::test]
 async fn a_token_without_a_symbol_is_asked_for_again() {
     let world = tokens(chain(&[(WIF, 6, "wif")]));
-    world.saw(WIF, &nameless(&WIF));
+    world.saw(WIF, &address_ticker(&WIF.to_base58()));
     assert_eq!(world.tokens.tickers(&[(WIF, 6)]).await, HashMap::from([(WIF, "WIF".into())]));
     assert_eq!(world.stored(), [(WIF.to_base58(), "WIF".into(), 6)]);
 }

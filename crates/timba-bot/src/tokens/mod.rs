@@ -23,7 +23,7 @@ use timba_runtime::{time, warn};
 pub use amount::{Amount, AmountProblem, MAX_GAME_AMOUNT};
 pub use verified::{Source, SNAPSHOT};
 
-use crate::format::{compare, symbol};
+use crate::format::{address_ticker, compare, has_ticker_of_sol};
 use crate::store::chats::ChatToken;
 use crate::store::tokens::{KnownToken, Tokens as Store};
 use crate::store::StoreError;
@@ -112,27 +112,16 @@ fn from_registry(listed: &Listed) -> Token {
 
 fn from_store(known: KnownToken) -> Option<Token> {
     let mint = Address::parse(&known.token_mint).ok()?;
-    let ticker = ticker_from(&known.token_ticker, &mint).unwrap_or_else(|| nameless(&mint));
-    Some(Token { mint, ticker, decimals: known.decimals, native: false })
+    Some(Token { mint, ticker: known.token_ticker, decimals: known.decimals, native: false })
 }
 
 fn listed(mint: &Address) -> Option<Token> {
     LISTED.iter().find(|listed| listed.mint == *mint).map(from_registry)
 }
 
-/// The ticker of a token without a usable symbol.
-fn nameless(mint: &Address) -> String {
-    format!("TOKEN_{}", mint.to_base58().to_uppercase())
-}
-
-/// SOL and WSOL are only names of the mint of wrapped SOL, however another token writes them.
-fn has_name_of_sol(ticker: &str, mint: &Address) -> bool {
-    *mint != WRAPPED_SOL_MINT && matches!(key(&symbol(ticker, &mint.to_base58())).as_str(), "SOL" | "WSOL")
-}
-
 fn ticker_from(symbol: &str, mint: &Address) -> Option<String> {
     let ticker = js_trim(symbol).to_uppercase();
-    (!ticker.is_empty() && ticker != "UNKNOWN" && !has_name_of_sol(&ticker, mint)).then_some(ticker)
+    (!ticker.is_empty() && ticker != "UNKNOWN" && !has_ticker_of_sol(&ticker, &mint.to_base58())).then_some(ticker)
 }
 
 /// A database error only hides what the bot remembers: the chain still knows every token.
@@ -252,7 +241,7 @@ impl Tokens {
                 })?;
                 let symbols = self.mints.symbols(&[*mint]).await;
                 let ticker = symbols.get(mint).and_then(|symbol| ticker_from(symbol, mint));
-                let ticker = ticker.unwrap_or_else(|| nameless(mint));
+                let ticker = ticker.unwrap_or_else(|| address_ticker(&mint.to_base58()));
                 let token = Token { mint: *mint, ticker, decimals, native: false };
                 if remember {
                     self.remember(&token);
@@ -303,11 +292,8 @@ impl Tokens {
         if mint == WRAPPED_SOL_MINT && chat.token_ticker == "SOL" {
             return Ok(sol());
         }
-        let mut token = self.by_mint(&mint, &chat.token_ticker, remember).await?;
-        if !has_name_of_sol(&chat.token_ticker, &mint) {
-            token.ticker.clone_from(&chat.token_ticker);
-        }
-        Ok(token)
+        let token = self.by_mint(&mint, &chat.token_ticker, remember).await?;
+        Ok(Token { ticker: chat.token_ticker.clone(), ..token })
     }
 
     /// The tickers of the tokens in a wallet, given with their decimals. Remembers new tokens.
@@ -316,7 +302,7 @@ impl Tokens {
         let mut tickers = HashMap::new();
         let mut new = Vec::new();
         for (mint, _) in holdings {
-            match self.stored(mint).filter(|token| token.ticker != nameless(mint)) {
+            match self.stored(mint).filter(|token| token.ticker != address_ticker(&mint.to_base58())) {
                 Some(token) => drop(tickers.insert(*mint, token.ticker)),
                 None => new.push(*mint),
             }

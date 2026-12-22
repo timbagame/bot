@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use icu_collator::options::CollatorOptions;
 use icu_collator::{Collator, CollatorBorrowed};
+use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_runtime::env::js_trim;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -50,6 +51,15 @@ pub(super) fn is_invisible(character: char) -> bool {
             | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
 }
 
+/// Other characters that show nothing. JavaScript: `[\p{Default_Ignorable_Code_Point}\u2800]`
+/// without the ones of [`is_invisible`].
+pub(super) fn is_blank(character: char) -> bool {
+    matches!(character,
+        '\u{34f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180d}' | '\u{180f}'
+        | '\u{2065}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}'
+        | '\u{e0000}' | '\u{e0002}'..='\u{e001f}' | '\u{e0080}'..='\u{e0fff}')
+}
+
 /// Keeps `max` characters as a person counts them. Longer text ends in `…`.
 fn cut(text: String, max: usize) -> String {
     if text.graphemes(true).nth(max).is_none() {
@@ -79,6 +89,28 @@ pub fn symbol(ticker: &str, mint: &str) -> String {
         short_mint(mint)
     } else {
         cut(words, MAX_SYMBOL)
+    }
+}
+
+/// The ticker of a token without a usable name.
+pub fn address_ticker(mint: &str) -> String {
+    format!("TOKEN_{}", mint.to_uppercase())
+}
+
+/// Whether another token has the ticker SOL or WSOL, in any spelling that looks like it. Only the
+/// mint of wrapped SOL has these tickers, and `SOL` stands for native SOL in the databases.
+pub fn has_ticker_of_sol(ticker: &str, mint: &str) -> bool {
+    let visible: String = ticker.chars().filter(|character| !is_blank(*character)).collect();
+    let name = symbol(&visible, mint).to_uppercase();
+    matches!(name.trim_start_matches('$'), "SOL" | "WSOL") && mint != "SOL" && mint != WRAPPED_SOL_MINT.to_base58()
+}
+
+/// The ticker to use for a token that a creator called `ticker`.
+pub fn own_ticker(ticker: String, mint: &str) -> String {
+    if has_ticker_of_sol(&ticker, mint) {
+        address_ticker(mint)
+    } else {
+        ticker
     }
 }
 

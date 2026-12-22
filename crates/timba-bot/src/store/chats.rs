@@ -5,6 +5,7 @@ use std::path::Path;
 use rusqlite::{named_params, params, Connection};
 
 use super::{add_columns, one, readable, reader, run, Amount, Db, Durability, Layout, Record, Result};
+use crate::format::own_ticker;
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS chat_token_configs (
@@ -127,10 +128,11 @@ pub struct BuyAlerts {
 }
 
 fn read_token(row: &Record) -> Result<ChatToken> {
+    let token_mint = row.text("token_mint")?;
     Ok(ChatToken {
         chat_id: row.int("chat_id")?,
-        token_mint: row.text("token_mint")?,
-        token_ticker: row.text("token_ticker")?,
+        token_ticker: own_ticker(row.text("token_ticker")?, &token_mint),
+        token_mint,
         set_by_telegram_id: row.text("set_by_telegram_id")?,
         set_at: row.int("set_at")?,
     })
@@ -165,10 +167,15 @@ fn read_game_settings(row: &Record) -> Result<GameSettings> {
 }
 
 fn read_buy_alerts(row: &Record) -> Result<BuyAlerts> {
+    let token_mint = row.opt_text("token_mint")?;
+    let token_ticker = row.opt_text("token_ticker")?;
     Ok(BuyAlerts {
         enabled: row.int::<i64>("enabled")? == 1,
-        token_mint: row.opt_text("token_mint")?,
-        token_ticker: row.opt_text("token_ticker")?,
+        token_ticker: match &token_mint {
+            Some(mint) => token_ticker.map(|ticker| own_ticker(ticker, mint)),
+            None => token_ticker,
+        },
+        token_mint,
         min_sol_lamports: row.opt_amount("min_sol_lamports")?,
         media_file_id: row.opt_text("media_file_id")?,
         media_type: read_media_type(row, "media_type")?,
@@ -327,5 +334,36 @@ impl Chats {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_ticker_of_sol_belongs_to_sol() {
+        let directory = tempfile::tempdir().unwrap();
+        let chats = Chats::open(&directory.path().join("chat-settings.sqlite")).unwrap();
+        let wrapped = "So11111111111111111111111111111111111111112";
+        for (mint, ticker, read) in [("Other", "$SOL", "TOKEN_OTHER"), (wrapped, "SOL", "SOL"), ("Wif", "$WIF", "$WIF")]
+        {
+            let (mint, ticker) = (mint.to_string(), ticker.to_string());
+            chats
+                .update_buy_alerts(1, 1, |alerts| {
+                    alerts.token_mint = Some(mint.clone());
+                    alerts.token_ticker = Some(ticker.clone());
+                })
+                .unwrap();
+            assert_eq!(chats.buy_alerts(1).unwrap().unwrap().token_ticker.as_deref(), Some(read));
+            let set_by_telegram_id = "7".into();
+            let token = ChatToken { chat_id: 1, token_mint: mint, token_ticker: ticker, set_by_telegram_id, set_at: 1 };
+            chats.set_default_token(&token).unwrap();
+            assert_eq!(chats.default_token(1).unwrap().unwrap().token_ticker, read);
+        }
+        chats
+            .update_buy_alerts(1, 1, |alerts| (alerts.token_mint, alerts.token_ticker) = (None, Some("SOL".into())))
+            .unwrap();
+        assert_eq!(chats.buy_alerts(1).unwrap().unwrap().token_ticker.as_deref(), Some("SOL"));
     }
 }

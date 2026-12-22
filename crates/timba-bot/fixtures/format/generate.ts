@@ -264,6 +264,16 @@ const invisible: number[] = [];
 for (let code = 0; code <= 0x10ffff; code++) {
   if (/[\p{Cc}\p{Cf}]/u.test(String.fromCodePoint(code))) invisible.push(code);
 }
+/** The first and last code of each range of other characters that show nothing. */
+const blank: [number, number][] = [];
+for (let code = 0; code <= 0x10ffff; code++) {
+  const character = String.fromCodePoint(code);
+  if (!/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(character)) continue;
+  if (/[\p{Cc}\p{Cf}]/u.test(character)) continue;
+  const last = blank.at(-1);
+  if (last?.[1] === code - 1) last[1] = code;
+  else blank.push([code, code]);
+}
 const escaped = times(20, () => text(9)).map((value) => [value, escapeHtml(value)]);
 
 const sections = {
@@ -277,6 +287,7 @@ const sections = {
   truncated,
   compared,
   invisible: [invisible],
+  blank,
   escaped,
 };
 const lines = Object.entries(sections).map(
