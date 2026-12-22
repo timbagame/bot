@@ -13,8 +13,7 @@ use timba_protocol::codec::{DecodeError, Reader};
 use timba_protocol::{Address, Instruction};
 use timba_runtime::solana::token::{TokenProgram, TOKEN_2022_PROGRAM_ID};
 
-use super::dflow;
-use crate::tokens::registry::{DFLOW_PROGRAM, JUPITER_PROGRAM, OKX_PROGRAM};
+use crate::tokens::registry::{JUPITER_PROGRAM, OKX_PROGRAM};
 
 /// More lamports than a new token account needs.
 pub const ACCOUNT_DEPOSIT: u64 = 2_039_280;
@@ -28,9 +27,6 @@ const ROUTE_V2: [u8; 8] = [0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14];
 const SHARED_ACCOUNTS_ROUTE_V2: [u8; 8] = [0xd1, 0x98, 0x53, 0x93, 0x7c, 0xfe, 0xd8, 0xe9];
 const SWAP_TOB: [u8; 8] = [0xaa, 0x29, 0x55, 0xb1, 0x84, 0x50, 0x1f, 0x35];
 const CREATE_TOKEN_ACCOUNT: [u8; 8] = [0x93, 0xf1, 0x7b, 0x64, 0xf4, 0x84, 0xae, 0x76];
-const SWAP: [u8; 8] = [0xf8, 0xc6, 0x9e, 0x91, 0xe1, 0x75, 0x87, 0xc8];
-const WRAP_SOL: [u8; 8] = [0x2f, 0x3e, 0x9b, 0xac, 0x83, 0xcd, 0x25, 0xc9];
-const UNWRAP_SOL: [u8; 8] = [0x63, 0x28, 0x0e, 0x69, 0x2d, 0x6b, 0xac, 0xc9];
 
 /// Where an instruction that swaps has its numbers and its accounts.
 struct Layout {
@@ -79,7 +75,7 @@ const LAYOUTS: [Layout; 3] = [
 pub(super) struct Allowed {
     pub taker: Address,
     pub sponsor: Option<Address>,
-    /// Whether DFlow and OKX may get the wallet.
+    /// Whether OKX may get the wallet too.
     pub all_routers: bool,
     pub input: Address,
     pub output: Address,
@@ -219,28 +215,10 @@ impl Allowed {
         if program != JUPITER_PROGRAM && !self.all_routers {
             return Ok(false);
         }
-        let Some((kind, parameters)) = instruction.data.split_first_chunk() else { return Ok(false) };
         let is_taker = |index: usize| account(instruction, index) == Some(self.taker);
-        let is_wrapped_sol = |index: usize| account(instruction, index) == Some(self.wrapped_sol());
-        match (program, *kind) {
-            (DFLOW_PROGRAM, WRAP_SOL) => {
-                let Ok(lamports) = parameters.try_into() else { return Ok(false) };
-                add(&mut spent.wrapped, u64::from_le_bytes(lamports));
-                return Ok(is_taker(0) && is_wrapped_sol(1));
-            }
-            (DFLOW_PROGRAM, UNWRAP_SOL) => return Ok(is_taker(0) && is_wrapped_sol(1)),
-            (OKX_PROGRAM, CREATE_TOKEN_ACCOUNT) => {
-                add(&mut spent.deposits, ACCOUNT_DEPOSIT);
-                return Ok(is_taker(0));
-            }
-            (DFLOW_PROGRAM, SWAP) => {
-                spent.swaps += 1;
-                // The amounts of its actions do not say which tokens they mean.
-                let (quote, slippage) = dflow::limit(parameters).map_err(|error| error.0)?;
-                self.check_least(quote, slippage)?;
-                return Ok(is_taker(3));
-            }
-            _ => {}
+        if has_kind(instruction, OKX_PROGRAM, CREATE_TOKEN_ACCOUNT) {
+            add(&mut spent.deposits, ACCOUNT_DEPOSIT);
+            return Ok(is_taker(0));
         }
         let Some(layout) = LAYOUTS.iter().find(|layout| has_kind(instruction, layout.program, layout.kind)) else {
             return Ok(false);
@@ -423,7 +401,7 @@ mod tests {
             }
             assert_unknown(&allowed, &call(ASSOCIATED_TOKEN_PROGRAM_ID, &[TAKER, wrapped, TAKER], &[1]));
             for data in [&[1; 40][..], &[1; 3], &[]] {
-                for program in [STRANGER, JUPITER_PROGRAM, DFLOW_PROGRAM, OKX_PROGRAM] {
+                for program in [STRANGER, JUPITER_PROGRAM, OKX_PROGRAM] {
                     assert_unknown(&allowed, &call(program, &[TAKER, usdc, wrapped], data));
                 }
             }
@@ -524,7 +502,7 @@ mod tests {
     }
 
     /// A swap through each program and instruction, with 1,000 units in.
-    fn swaps(allowed: &Allowed, quote: u64, slippage: u16) -> [Instruction; 4] {
+    fn swaps(allowed: &Allowed, quote: u64, slippage: u16) -> [Instruction; 3] {
         let (from, to) = (own(&allowed.input), own(&allowed.output));
         let limit = [&quote.to_le_bytes()[..], &slippage.to_le_bytes(), &[0; 8]].concat();
         let with_amount = |start: &[u8]| [start, &1_000_u64.to_le_bytes(), &limit].concat();
@@ -535,7 +513,6 @@ mod tests {
             call(JUPITER_PROGRAM, &v2, &with_amount(&ROUTE_V2)),
             call(JUPITER_PROGRAM, &shared, &with_amount(&[&SHARED_ACCOUNTS_ROUTE_V2[..], &[4]].concat())),
             call(OKX_PROGRAM, &[TAKER, from, to], &with_amount(&[&SWAP_TOB[..], &[9; 8]].concat())),
-            call(DFLOW_PROGRAM, &[STRANGER, STRANGER, STRANGER, TAKER], &[&SWAP[..], &[0; 4], &limit].concat()),
         ]
     }
 
@@ -570,12 +547,9 @@ mod tests {
             (1_010, Ok(())),
         ] {
             let allowed = Allowed { amount, ..sells_usdc() };
-            let [jupiter @ .., dflow] = swaps(&allowed, 995, 0);
-            for swap in jupiter {
+            for swap in swaps(&allowed, 995, 0) {
                 assert_eq!(allowed.check(&[swap]), result);
             }
-            // DFlow does not say it.
-            assert_eq!(allowed.check(&[dflow]), Ok(()));
         }
     }
 
@@ -589,7 +563,7 @@ mod tests {
             assert!(result.is_ok() || result == unknown(&swap), "{result:?}");
             result.is_ok()
         };
-        for (index, accounts) in [(0, &[0, 1, 2, 7][..]), (1, &[1, 2, 5]), (2, &[0, 1, 2]), (3, &[3])] {
+        for (index, accounts) in [(0, &[0, 1, 2, 7][..]), (1, &[1, 2, 5]), (2, &[0, 1, 2])] {
             for account in 0..swaps(&allowed, 995, 0)[index].accounts.len() {
                 let matters = accounts.contains(&account);
                 assert_eq!(is_known(index, account, Address([99; 32])), !matters, "{index} {account}");
@@ -636,24 +610,5 @@ mod tests {
             let expected = if index < 2 { Ok(()) } else { unknown(swap) };
             assert_eq!(allowed.check(std::slice::from_ref(swap)), expected);
         }
-    }
-
-    #[test]
-    fn dflow_wraps_and_unwraps_for_the_taker() {
-        let wrapped = own(&WRAPPED_SOL_MINT);
-        let wrap = |accounts: &[Address], lamports: u64| {
-            call(DFLOW_PROGRAM, accounts, &[&WRAP_SOL[..], &lamports.to_le_bytes()].concat())
-        };
-        let unwrap = |accounts: &[Address]| call(DFLOW_PROGRAM, accounts, &UNWRAP_SOL);
-        assert_eq!(check(&buys_usdc(), &[wrap(&[TAKER, wrapped], 1_000), unwrap(&[TAKER, wrapped])]), Ok(()));
-        let refused = "it wraps 1001 lamports and may use 1000";
-        let both = [wrap(&[TAKER, wrapped], 1), transfer_sol(&TAKER, &wrapped, 1_000)];
-        assert_eq!(check(&buys_usdc(), &both), Err(refused.into()));
-        for accounts in [&[TAKER, STRANGER][..], &[STRANGER, wrapped], &[TAKER]] {
-            assert_unknown(&buys_usdc(), &wrap(accounts, 1));
-            assert_unknown(&buys_usdc(), &unwrap(accounts));
-        }
-        assert_unknown(&buys_usdc(), &call(DFLOW_PROGRAM, &[TAKER, wrapped], &WRAP_SOL));
-        assert_unknown(&Allowed { all_routers: false, ..buys_usdc() }, &unwrap(&[TAKER, wrapped]));
     }
 }

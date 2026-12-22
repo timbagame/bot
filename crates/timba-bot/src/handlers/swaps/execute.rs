@@ -357,7 +357,7 @@ mod tests {
     use crate::store::history::Sponsor;
     use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
     use crate::telegram::{patience, MessageRef, LINE_LIMIT};
-    use crate::tokens::registry::{DFLOW_PROGRAM, USDC_MINT};
+    use crate::tokens::registry::{OKX_PROGRAM, USDC_MINT};
     use crate::wallet::testing::{status, OTHER_RPC, OWN_RPC};
 
     const EXPIRED: &str = "❌ Transaction expired or not found";
@@ -529,7 +529,7 @@ mod tests {
     async fn an_unknown_swap_of_another_router_becomes_one_of_jupiter() {
         for (amount_out, works) in [(100_000_000, true), (98_999_999, false)] {
             let market = Market::open();
-            market.jupiter().router = Some(DFLOW_PROGRAM);
+            market.jupiter().router = Some(OKX_PROGRAM);
             let button = quoted(&market, "SOL_USDC_50%").await;
             // The user confirmed a price, which counts for the second question too.
             (market.jupiter().amount_out, market.jupiter().least_out) = (100_000_000, 99_000_000);
@@ -538,7 +538,7 @@ mod tests {
             let orders = market.requests("/order?");
             let routers = |url: &str| url.split_once("&excludeRouters=").unwrap().1.to_string();
             let asked: Vec<String> = orders.iter().map(|order| routers(&order.url)).collect();
-            assert_eq!(asked, ["jupiterz", "jupiterz", "jupiterz,dflow,okx"]);
+            assert_eq!(asked, ["jupiterz,dflow", "jupiterz,dflow", "jupiterz,dflow,okx"]);
             assert_eq!(market.executions(), usize::from(works), "{amount_out}");
             let title = if works { "✅ <b>Swap Completed</b>" } else { "📊 Price moved" };
             assert!(market.text().starts_with(title), "{}", market.text());

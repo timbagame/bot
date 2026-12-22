@@ -276,8 +276,8 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
   - SOL of the user for its own wrapped SOL, up to the amount of the swap, and for the operator, up to the deposit or the network cost that it paid;
   - `SyncNative`, and the end of a token account whose SOL goes to the user;
   - new token accounts of the user, and new ones of others within the deposits above;
-  - one swap through Jupiter, DFlow or OKX, whose own limit is at least the least amount of the quote. Jupiter and OKX must name the token accounts of the user, and sell at most the amount.
-- The sizes of the actions of DFlow are in `wallet/dflow.rs`. When the bot does not sign a transaction because of what it does, it asks once more for a swap through Jupiter's own program. The price that the user confirmed counts there too.
+  - one swap through Jupiter or OKX, whose own limit is at least the least amount of the quote. It must name the token accounts of the user, and sell at most the amount.
+- When the bot does not sign a transaction because of what it does, it asks once more for a swap through Jupiter's own program. The price that the user confirmed counts there too.
 - The operator signs only for Jupiter's own program. So do the swaps that no user confirms.
 - The wallets use only the associated token accounts of the user. A swap may not name the program of the games or the referral program of Jupiter. Other accounts that give power to a wallet, such as a stake or a mint, stay as they are.
 - When the operator pays for the network, it also pays for new token accounts of the user, and gets that back in the same transaction. It opens only accounts that do not exist yet, so the simulation shows the whole cost. When the order of Jupiter opens one that exists, the bot asks for the instructions of the swap and leaves that part out.
@@ -285,7 +285,8 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - The last valid block of Jupiter counts up to 300 blocks after the newest one.
 - Three swaps have no user who confirms the price: the ones of the fee sweeper, of `sweep-to-sol`, and for the SOL of a game. They must give at least 90% of the value of the tokens by the last prices, after the network fee and all deposits. The SOL for a game must also be there after these costs. Tokens without a price are not swapped.
 - A confirm gets a new order. It runs only when the new order gives at least the least amount that the user saw.
-- Orders name `excludeRouters=jupiterz`, so the network fee always comes from a wallet of the bot and the signature is known before the swap is sent. Orders for the operator, orders that it pays for, and orders that no user confirms also exclude `dflow` and `okx`.
+- Orders name `excludeRouters=jupiterz,dflow`. Without `jupiterz`, the network fee always comes from a wallet of the bot and the signature is known before the swap is sent. The instructions of `dflow` do not say which token their limit is about. Orders for the operator, orders that it pays for, and orders that no user confirms also exclude `okx`.
+- Swaps that the operator pays for name `excludeDexes=Manifest`, because the payer also pays when a market of this exchange needs more space. The swap instruction of other exchanges, such as `Pump.fun Amm`, can still name the operator. What they take from it is limited by the simulation, not by the instruction.
 - With less than 0.01 SOL, the operator still pays for the network of its own swaps. Jupiter would pay and sign last, so the bot asks for the instructions of the swap and puts the transaction together.
 - The same rule for the SOL that must stay in the wallet applies to swaps of every size. `JUPITER_GASLESS_MIN_TRADE_USD` has no effect.
 - A missing token account is part of the swap. There is no transaction for it before the swap.

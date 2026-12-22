@@ -102,7 +102,7 @@ impl Jupiter {
             self.amount_out = amount * gets / pays;
             self.least_out = self.amount_out * 99 / 100;
         }
-        let is_only_jupiter = query["excludeRouters"].split(',').any(|router| router == "dflow");
+        let is_only_jupiter = query["excludeRouters"].split(',').any(|router| router == "okx");
         if let Some(later) = self.later.filter(|_| is_only_jupiter) {
             (self.amount_out, self.least_out) = later;
         }
@@ -302,8 +302,7 @@ impl Market {
             let accounts: Vec<Value> = instruction.accounts.iter().map(meta).collect();
             json!({ "programId": instruction.program_id.to_base58(), "accounts": accounts, "data": data })
         };
-        let mut swap = route_v2(&taker, (USDC_MINT, WRAPPED_SOL_MINT), 5_000_000, least_out);
-        swap.accounts.push(AccountMeta::writable_signer(payer));
+        let swap = route_v2(&taker, (USDC_MINT, WRAPPED_SOL_MINT), 5_000_000, least_out);
         let opens = [WRAPPED_SOL_MINT, WAY_MINT].map(|mint| written(&open(&payer, &taker, &mint)));
         let build = json!({
             "inputMint": USDC_MINT.to_base58(), "outputMint": WRAPPED_SOL_MINT.to_base58(), "swapMode": "ExactIn",

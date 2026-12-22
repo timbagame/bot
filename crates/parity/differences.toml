@@ -295,14 +295,20 @@ reason = "The swaps that are not finished, so that a restart can finish them"
 [[difference]]
 scenario = "*"
 place = "step * > jupiter: GET /swap/v2/order > query > excludeRouters"
-candidate = "jupiterz"
-reason = "The bot asks only for swaps whose network fee its own wallets pay"
+candidate = "jupiterz,dflow"
+reason = "The bot asks only for swaps whose network fee its own wallets pay, and whose limit names its token"
 
 [[difference]]
 scenario = "*"
 place = "step * > jupiter: GET /swap/v2/order > query > excludeRouters"
 candidate = "jupiterz,dflow,okx"
 reason = "The operator signs only for the program of Jupiter itself, and so do swaps that nobody confirms"
+
+[[difference]]
+scenario = "*"
+place = "step * > jupiter: GET /swap/v2/* > query > excludeDexes"
+candidate = "Manifest"
+reason = "The operator pays only for what a simulation shows"
 
 [[difference]]
 scenario = "*"

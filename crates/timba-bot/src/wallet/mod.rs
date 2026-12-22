@@ -30,7 +30,6 @@
 mod absence;
 mod balances;
 mod confirm;
-mod dflow;
 mod error;
 mod fees;
 mod game_transaction;
