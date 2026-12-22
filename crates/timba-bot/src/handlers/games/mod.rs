@@ -26,6 +26,7 @@ mod tests;
 use std::time::Duration;
 
 use timba_protocol::Address;
+use timba_runtime::time::now_ms;
 
 pub use challenge::invites_someone;
 pub use command::{coinflip, giveaway, is_amount};
@@ -87,6 +88,7 @@ impl Default for State {
 /// Lets the bot send again what it did not finish before it stopped.
 pub fn start(app: &App) -> anyhow::Result<()> {
     app.stores.games.release_deliveries()?;
+    app.stores.games.save_open_messages(now_ms())?;
     for at in app.stores.games.creating_messages()? {
         app.states.games.comebacks.insert(at, None);
     }

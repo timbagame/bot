@@ -195,8 +195,17 @@ async fn a_limit_of_a_chat_ends_its_round() {
     assert_eq!(calls_with(TROUBLES[2]).await, [edit.clone(), send]);
     assert_eq!(missing(&table), [GROUP, GROUP], "the other chat has its game");
     // Another trouble can be about one message only.
-    assert_eq!(calls_with(TROUBLES[1]).await, [edit.clone(), edit]);
+    assert_eq!(calls_with(TROUBLES[1]).await, [edit.clone(), edit.clone()]);
     assert_eq!(missing(&table), [GROUP]);
+    // Without trouble, a chat gets one message in each round.
+    assert_eq!(calls_with(|_, _| ()).await, [edit]);
+    assert_eq!(missing(&table), [GROUP]);
+    // A game with nothing to show takes nobody's place.
+    miss(&table, &Address([9; 32]), GROUP, 0);
+    table.test.app.stores.games.save_late_chat("x", GROUP, 1).unwrap();
+    table.test.tg.take_calls();
+    round(&table).await;
+    assert_eq!((calls(&table).len(), missing(&table)), (1, vec![]));
 }
 
 #[tokio::test(start_paused = true)]
@@ -448,4 +457,156 @@ async fn recovery_tells_at_once_what_the_answer_to_a_command_could_not() {
     table.idle().await;
     only_call(&table, "❌ Game creation failed. Please try again.");
     assert!(calls_are_over(&table) && table.test.app.stores.games.all_creations().unwrap().is_empty());
+}
+
+/// A game that user 7 makes in the group while the chat takes no message of it.
+async fn unseen_game(table: &Table, trouble: fn(&FakeTelegram, &str)) -> Address {
+    disturb(table, trouble, &["sendVideo"]);
+    coinflip(&said(table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
+    table.idle().await;
+    let games = &table.test.app.stores.games;
+    assert!(games.all_creations().unwrap().is_empty(), "nobody has to look after the game");
+    assert!(table.test.tg.calls("deleteMessage").is_empty(), "the chat still waits");
+    games::parse_address(&games.active_games("7").unwrap()[0].game_address).unwrap()
+}
+
+/// The game replies to its command, and replaces the message before it.
+fn assert_new_game(table: &Table) {
+    let (cards, deleted) = (table.test.tg.calls("sendVideo"), table.test.tg.calls("deleteMessage"));
+    assert_eq!((cards.len(), &cards[0]["reply_parameters"]["message_id"]), (1, &json!(5)));
+    assert_eq!((deleted.len(), &deleted[0]["message_id"]), (1, &json!(FIRST)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_gets_its_new_game_after_any_outage() {
+    for trouble in TROUBLES {
+        for restarts in [false, true] {
+            let mut table = table();
+            follow_public_games(&table, FEED);
+            unseen_game(&table, trouble).await;
+            round(&table).await;
+            assert_eq!(missing(&table), [FEED, GROUP]);
+            table.sql("UPDATE late_game_messages SET created_at = created_at - 900000000");
+            recover(&table);
+            if restarts {
+                table.test.restart();
+                start(&table.test.app).unwrap();
+            }
+            round(&table).await;
+            assert_new_game(&table);
+            assert_eq!(table.test.tg.calls("sendVideo")[0]["chat_id"], GROUP, "the other chat waits for a day");
+            round(&table).await;
+            assert_eq!((table.test.tg.methods().len(), missing(&table)), (2, vec![]));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unseen_game_goes_on_without_telegram() {
+    let table = table();
+    let game = unseen_game(&table, TROUBLES[1]).await;
+    games::expire(table.test.app.clone(), Shutdown::new()).await.unwrap();
+    // Refunds wait for payments from before the start, and the first one asks for the time.
+    for seconds in [2 * 86_400, 61] {
+        table.wait(Duration::from_secs(seconds)).await;
+        games::expire(table.test.app.clone(), Shutdown::new()).await.unwrap();
+        table.idle().await;
+    }
+    assert!(table.chain().game(&game).is_none(), "the stake is back");
+    recover(&table);
+    round(&table).await;
+    assert_new_game(&table);
+    assert!(table.test.tg.calls("sendVideo")[0]["caption"].as_str().unwrap().contains("Cancelled"));
+    round(&table).await;
+    assert!(missing(&table).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unseen_game_is_shown_with_its_winner() {
+    for refusals in [0, 1] {
+        let table = table();
+        let game = unseen_game(&table, TROUBLES[0]).await;
+        finish(&table, &game).await;
+        recover(&table);
+        (0..refusals).for_each(|_| table.test.tg.limit("sendVideo", 100));
+        round(&table).await;
+        assert_eq!(missing(&table).len(), refusals);
+        table.test.tg.take_calls();
+        for _ in 0..refusals {
+            round(&table).await;
+            assert_new_game(&table);
+        }
+        assert!(missing(&table).is_empty());
+        let winners = &table.test.app.stores.games;
+        assert!(winners.has_result(&game.to_base58(), GROUP).unwrap());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_that_refuses_its_new_game_is_left_alone() {
+    let table = table();
+    let game = unseen_game(&table, TROUBLES[0]).await;
+    finish(&table, &game).await;
+    recover(&table);
+    for method in ["sendVideo", "sendMessage"] {
+        table.test.tg.refuse(method, 403, "Forbidden: bot was kicked");
+    }
+    round(&table).await;
+    assert_eq!(table.test.tg.methods(), ["sendVideo", "sendMessage", "deleteMessage"]);
+    assert!(missing(&table).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_draws_the_open_games_again() {
+    let mut table = table();
+    let game = open_game(&table).await;
+    recover(&table);
+    // The process ends after it saved the new player, and before the chat sees them.
+    table.test.tg.hang("editMessageCaption");
+    join_without_an_end(&table, &game).await;
+    let players = |table: &Table| table.test.app.stores.games.participant_addresses(&game.to_base58()).unwrap().len();
+    assert_eq!((players(&table), missing(&table)), (2, vec![]));
+    recover(&table);
+    table.test.restart();
+    start(&table.test.app).unwrap();
+    round(&table).await;
+    assert_eq!(only_call(&table, "2/3 players"), ("editMessageCaption".into(), GROUP));
+    round(&table).await;
+    assert!(calls(&table).is_empty() && missing(&table).is_empty());
+
+    // After its time, a game keeps its message until the end is known.
+    table.sql("UPDATE games SET expires_at = 5");
+    start(&table.test.app).unwrap();
+    let account = table.chain().game(&game).unwrap();
+    let old = timba_protocol::contracts::GameAccount { created_at: 1, ..account };
+    table.chain().ledger.accounts.get_mut(&game).unwrap().data = old.encode();
+    round(&table).await;
+    assert!(calls(&table).is_empty());
+    assert_eq!(missing(&table), [GROUP]);
+}
+
+/// User 8 joins, and the edit of the message never ends.
+async fn join_without_an_end(table: &Table, game: &Address) {
+    let ctx = pressed(table, FIRST + 1, 8, GROUP, "join");
+    super::super::join(&ctx, &game.to_base58()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_shows_public_games_that_were_on_their_way() {
+    let mut table = table();
+    follow_public_games(&table, FEED);
+    table.test.tg.delay("sendVideo", Duration::ZERO);
+    let message = json!({ "message_id": FIRST + 1, "date": 1, "chat": { "id": GROUP, "type": "supergroup" } });
+    table.test.tg.answer("sendVideo", Ok(json!({ "ok": true, "result": message })));
+    table.test.tg.hang("sendVideo");
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(missing(&table), [FEED]);
+    recover(&table);
+    table.test.restart();
+    start(&table.test.app).unwrap();
+    round(&table).await;
+    let sent: Vec<_> = table.test.tg.calls("sendVideo").iter().map(|call| call["chat_id"].clone()).collect();
+    assert_eq!((sent, missing(&table)), (vec![json!(FEED)], vec![]));
 }

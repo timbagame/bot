@@ -12,10 +12,12 @@ use timba_runtime::{error, warn, Shutdown};
 
 use super::card::{is_over, Card};
 use super::comeback::bring_back;
-use super::messages::{edit_current, introduce, is_final, message_in, End, CHATS_AT_ONCE};
+use super::messages::{deliver, edit_current, introduce, is_final, End, CHATS_AT_ONCE};
+use super::show::delete_placeholder;
 use crate::app::App;
-use crate::games::{self, parse_address, Stage};
+use crate::games::{self, parse_address, Place, Stage};
 use crate::store::games::LateChat;
+use crate::store::StoreError;
 use crate::telegram::TgError;
 
 /// After a day, nobody waits for the state of a game any more.
@@ -34,7 +36,7 @@ pub fn note(app: &App, game: &Address, chat_id: i64, shown: &anyhow::Result<()>)
             if let Err(error) = shown {
                 warn!("Chat {chat_id} takes no message of game {address}: {error:#}");
             }
-            games.forget_late_chat(&address, chat_id)
+            forget(app, &address, chat_id)
         }
     };
     if let Err(error) = saved {
@@ -42,7 +44,16 @@ pub fn note(app: &App, game: &Address, chat_id: i64, shown: &anyhow::Result<()>)
     }
 }
 
-/// One round over all that is late. It starts nothing new once the bot stops.
+/// The chat misses nothing of a game any more. Its first message replaces the one before it.
+fn forget(app: &App, game_address: &str, chat_id: i64) -> Result<(), StoreError> {
+    if let Some(LateChat { request, placeholder, .. }) = app.stores.games.forget_late_chat(game_address, chat_id)? {
+        delete_placeholder(app, &Place { chat_id, request, placeholder });
+    }
+    Ok(())
+}
+
+/// One round over all that is late. A chat gets one message in each round, so that Telegram does not
+/// limit it. Nothing new starts once the bot stops.
 pub async fn catch_up(app: Arc<App>, stop: Shutdown) -> anyhow::Result<()> {
     bring_back(&app, &stop).await;
     let late = app.stores.games.late_chats(now_ms() - PATIENCE_MS)?;
@@ -51,9 +62,12 @@ pub async fn catch_up(app: Arc<App>, stop: Shutdown) -> anyhow::Result<()> {
             if stop.is_triggered() {
                 return;
             }
-            let Err(error) = show_again(&app, late).await else { continue };
-            // The limit counts for the other games of the chat too.
-            if error.downcast_ref().is_some_and(TgError::is_rate_limited) {
+            let is_enough = match show_again(&app, late).await {
+                Ok(is_shown) => is_shown,
+                // The limit counts for the other games of the chat too.
+                Err(error) => error.downcast_ref().is_some_and(TgError::is_rate_limited),
+            };
+            if is_enough {
                 return;
             }
         }
@@ -64,27 +78,35 @@ pub async fn catch_up(app: Arc<App>, stop: Shutdown) -> anyhow::Result<()> {
 }
 
 /// Shows the last state of a game in a chat that misses it. The chat gets a message only when it
-/// has none.
-async fn show_again(app: &Arc<App>, late: &LateChat) -> anyhow::Result<()> {
-    let LateChat { game_address, chat_id } = late;
+/// has none. Returns `false` when there is nothing to show now.
+async fn show_again(app: &Arc<App>, late: &LateChat) -> anyhow::Result<bool> {
+    let LateChat { game_address, chat_id, is_new, request, .. } = late;
     let view = match parse_address(game_address) {
         Some(game) => games::view(app, &game).await?,
         None => None,
     };
-    let Some(view) = view else { return Ok(app.stores.games.forget_late_chat(game_address, *chat_id)?) };
+    let has_message = app.stores.games.messages(game_address)?.iter().any(|message| message.chat_id == *chat_id);
+    // Nobody can join a game that is over.
+    let Some(view) = view.filter(|view| *is_new || has_message || !is_over(view)) else {
+        forget(app, game_address, *chat_id)?;
+        return Ok(false);
+    };
     if is_over(&view) {
-        return End::read(app, &view).await.show(app, *chat_id).await;
+        // Where somebody made the game, the chat sees it also after its end.
+        let delivered = if *is_new { deliver(app, &view, *chat_id, *request).await } else { Ok(()) };
+        delivered.or_else(|error| if is_final(&error) { Ok(()) } else { Err(error) })?;
+        return End::read(app, &view).await.show(app, *chat_id).await.map(|()| true);
     }
-    if view.stage == Stage::Unknown {
+    if view.stage == Stage::Unknown || !is_new && view.expires_at <= now_ms() {
         // Nobody can read the game now, or its end is on its way.
-        return Ok(());
+        return Ok(false);
     }
-    if message_in(app, &view.address, *chat_id)?.is_none() {
-        return introduce(app, &view, *chat_id, None).await;
+    if !has_message {
+        return introduce(app, &view, *chat_id, *request).await.map(|()| true);
     }
     let version = app.states.games.board.newest_or(view);
     let card = Card::draw(app, &version.game).await;
-    edit_current(app, &version, &card, *chat_id).await
+    edit_current(app, &version, &card, *chat_id).await.map(|()| true)
 }
 
 #[cfg(test)]

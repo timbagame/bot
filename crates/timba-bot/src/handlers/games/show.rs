@@ -13,7 +13,7 @@ use super::messages::{deliver, finish, introduce, is_final, update, CHATS_AT_ONC
 use super::names::Named;
 use crate::app::App;
 use crate::games::{self, GameEvent, GameView, Place, Player, Stage};
-use crate::store::games::GameMessage;
+use crate::store::games::{GameMessage, LateChat};
 use crate::telegram::{MessageRef, Outgoing, TgError};
 
 const CREATION_FAILED: &str = "❌ Game creation failed. Please try again.";
@@ -24,7 +24,8 @@ const LOOKS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(5), Du
 /// and players wait for it: start pauses between edits in a task.
 ///
 /// An error means that a chat still misses the message. The same event then comes again, also
-/// after a restart, and changes nothing where the message arrived.
+/// after a restart, and changes nothing where the message arrived. A game that is open never waits
+/// for Telegram: its chats get what they miss with [`catch_up`](super::catch_up).
 pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
     match event {
         GameEvent::Created { game, place } => created(app, game, place).await,
@@ -33,10 +34,7 @@ pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
             delete_placeholder(app, place);
             Ok(())
         }
-        GameEvent::Announced { game } => {
-            drop(app.tasks.spawn("announcement of a game", announce(app.clone(), game.clone())));
-            Ok(())
-        }
+        GameEvent::Announced { game } => announce(app, game),
         GameEvent::Joined { game, player } => {
             update(app, game.clone());
             if game.creator.as_ref().is_none_or(|creator| creator.address != player.address) {
@@ -58,7 +56,13 @@ pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
 async fn created(app: &Arc<App>, game: &GameView, place: &Place) -> anyhow::Result<()> {
     match deliver(app, game, place.chat_id, place.request).await {
         Err(error) if is_final(&error) => warn!("Chat {} cannot show game {}: {error}", place.chat_id, game.address),
-        delivered => delivered?,
+        Err(error) => {
+            warn!("Chat {} gets the message of game {} later: {error:#}", place.chat_id, game.address);
+            let Place { chat_id, request, placeholder } = *place;
+            let late = LateChat { game_address: game.address.to_base58(), chat_id, is_new: true, request, placeholder };
+            return Ok(app.stores.games.save_late_game(&late, now_ms())?);
+        }
+        Ok(()) => {}
     }
     if game.stage == Stage::Unknown {
         drop(app.tasks.spawn("state of a new game", look_again(app.clone(), game.address)));
@@ -118,15 +122,22 @@ async fn creation_failed(app: &App, place: &Place) -> anyhow::Result<()> {
     }
 }
 
-/// Shows a public game in the chats that follow all of them.
-async fn announce(app: Arc<App>, game: GameView) {
-    let chats = match app.stores.chats.public_feed_chats() {
-        Ok(chats) => chats,
-        Err(error) => return warn!("Could not find the chats that follow public games: {error}"),
+/// Shows a public game in the chats that follow all of them, also when the bot stops before that.
+fn announce(app: &Arc<App>, game: &GameView) -> anyhow::Result<()> {
+    let chats = app.stores.chats.public_feed_chats()?;
+    let others: Vec<i64> = chats.into_iter().filter(|chat_id| Some(*chat_id) != game.chat_id).collect();
+    app.stores.games.save_late_chats(&game.address.to_base58(), &others, now_ms())?;
+    let (bot, game) = (app.clone(), game.clone());
+    let work = async move {
+        let show = async |chat_id: i64| {
+            if let Err(error) = introduce(&bot, &game, chat_id, None).await {
+                warn!("Chat {chat_id} gets the public game {} later: {error:#}", game.address);
+            }
+        };
+        stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, show).await;
     };
-    let others = chats.into_iter().filter(|chat_id| Some(*chat_id) != game.chat_id);
-    let show = async |chat_id: i64| drop(introduce(&app, &game, chat_id, None).await);
-    stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, show).await;
+    drop(app.tasks.spawn("announcement of a game", work));
+    Ok(())
 }
 
 /// Tells the chats that want to know who joined.
@@ -211,18 +222,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_game_comes_again_until_the_chat_has_it() {
+    async fn a_new_game_does_not_wait_for_its_message() {
         let test = app();
         let game = coinflip(&[player(7, "@alice")]);
         save(&test, &game, &[]);
-        let created = GameEvent::Created { game, place: Place { placeholder: None, ..PLACE } };
-        test.tg.limit("sendVideo", 100);
-        assert!(tell(&test, created.clone()).await.is_err());
+        let created = GameEvent::Created { game, place: PLACE };
+        let late = || test.app.stores.games.late_chats(0).unwrap();
         for method in ["sendVideo", "sendMessage"] {
             test.tg.refuse(method, 403, "Forbidden: bot was kicked");
         }
-        tell(&test, created).await.unwrap();
-        assert_eq!(test.tg.methods(), ["sendVideo", "sendVideo", "sendMessage"]);
+        tell(&test, created.clone()).await.unwrap();
+        assert_eq!(test.tg.methods(), ["sendVideo", "sendMessage", "deleteMessage"]);
+        assert!(late().is_empty(), "the chat never takes it");
+        test.tg.limit("sendVideo", 100);
+        tell(&test, created.clone()).await.unwrap();
+        assert_eq!(test.tg.methods()[3..], ["sendVideo"]);
+        let (game_address, chat_id) = (GAME.to_base58(), GROUP);
+        assert_eq!(late(), [LateChat { game_address, chat_id, is_new: true, request: Some(5), placeholder: Some(6) }]);
+        // Without the database, the game would be lost.
+        damage(&test, "games.sqlite", "DROP TABLE late_game_messages");
+        test.tg.limit("sendVideo", 100);
+        assert!(tell(&test, created).await.is_err());
     }
 
     #[tokio::test(start_paused = true)]
@@ -432,7 +452,7 @@ mod tests {
         damage(&test, "chat-settings.sqlite", "DROP TABLE chat_game_settings");
         let game = coinflip(std::slice::from_ref(&alice));
         tell(&test, GameEvent::Created { game: game.clone(), place: PLACE }).await.unwrap();
-        tell(&test, GameEvent::Announced { game }).await.unwrap();
+        assert!(tell(&test, GameEvent::Announced { game }).await.is_err());
         tell(&test, GameEvent::Joined { game: coinflip(&[alice, bob.clone()]), player: bob }).await.unwrap();
         assert_eq!(test.tg.methods(), ["sendVideo", "deleteMessage", "editMessageCaption"]);
     }

@@ -511,6 +511,8 @@ impl Games {
                 "UPDATE pending_game_creations SET reply_to_message_id = NULL, creation_message_id = NULL
                 WHERE chat_id = ?",
                 "DELETE FROM creating_messages WHERE chat_id = ?",
+                "UPDATE late_game_messages SET request_message_id = NULL, placeholder_message_id = NULL
+                WHERE chat_id = ?",
             ] {
                 run(tx, sql, [old])?;
             }
@@ -841,7 +843,12 @@ mod tests {
     #[test]
     fn recovery_pauses_after_its_time() {
         let (games, ..) = store();
-        for (state, limit) in [(CreationState::Submitted, 15 * 60_000), (CreationState::Confirmed, 60 * 60_000)] {
+        for (state, limit) in [
+            (CreationState::Submitted, Some(15 * 60_000)),
+            (CreationState::Confirmed, Some(60 * 60_000)),
+            // The chat has to hear about it, however long that takes.
+            (CreationState::Failed, None),
+        ] {
             games.clear_creation("a").unwrap();
             games.prepare_creation(&creation("a"), NOW).unwrap();
             let update = CreationUpdate {
@@ -859,6 +866,11 @@ mod tests {
                 (creation.recovery_paused_at, creation.is_out_of_time(now))
             };
             assert_eq!(paused(NOW), (None, false));
+            let Some(limit) = limit else {
+                assert_eq!(paused(NOW + 900 * DAY), (None, false));
+                assert_eq!(games.due_creations(NOW + 900 * DAY, 25).unwrap().len(), 1);
+                continue;
+            };
             assert_eq!(paused(NOW + limit - 1), (None, false));
             assert_eq!(paused(NOW + limit), (Some(NOW + limit), true));
             assert_eq!(games.due_creations(NOW + limit, 25).unwrap().len(), 0);
@@ -1051,6 +1063,49 @@ mod tests {
         games.save_late_chat("a", -200, NOW + 5).unwrap();
         games.migrate_chat(-100, -200, NOW + 9).unwrap();
         assert_eq!(late(0), [row("a", -200)]);
+    }
+
+    #[test]
+    fn a_new_game_waits_for_its_chat_without_a_limit() {
+        let (games, _conn, _directory) = store();
+        let new = |chat_id| LateChat {
+            game_address: "a".into(),
+            chat_id,
+            is_new: true,
+            request: Some(5),
+            placeholder: Some(6),
+        };
+        games.save_late_chats("a", &[-100, -300], NOW).unwrap();
+        games.save_late_chats("b", &[-100], NOW - 9).unwrap();
+        games.save_late_game(&new(-100), NOW).unwrap();
+        assert!(!games.save_late_chat("a", -100, NOW + 1).unwrap());
+        let late = games.late_chats(0).unwrap();
+        let found: Vec<_> = late.iter().map(|late| (late.game_address.as_str(), late.chat_id, late.is_new)).collect();
+        assert_eq!(found, [("a", -300, false), ("a", -100, true), ("b", -100, false)]);
+        assert_eq!(games.late_chats(NOW + 900 * DAY).unwrap(), [new(-100)]);
+        // The numbers of the messages mean others in a supergroup.
+        games.migrate_chat(-100, -200, NOW).unwrap();
+        let moved = LateChat { request: None, placeholder: None, ..new(-200) };
+        assert_eq!(games.forget_late_chat("a", -200).unwrap(), Some(moved));
+        assert_eq!(games.forget_late_chat("a", -200).unwrap(), None);
+    }
+
+    #[test]
+    fn a_start_takes_the_messages_of_open_games_for_outdated() {
+        let (games, conn, _directory) = store();
+        for (address, status) in [("open", "active"), ("lost", "active"), ("over", "completed")] {
+            games.save_game(&new_game(address, NOW)).unwrap();
+            games.complete_delivery(address, message(), NOW).unwrap();
+            conn.execute("UPDATE games SET status = ? WHERE game_address = ?", [status, address]).unwrap();
+        }
+        games.complete_delivery("open", GameMessage { chat_id: -200, message_id: 9 }, NOW).unwrap();
+        conn.execute("UPDATE game_messages SET message_id = 0 WHERE game_address = 'lost'", ()).unwrap();
+        games.save_late_chat("open", -200, NOW).unwrap();
+        games.save_open_messages(NOW + 5).unwrap();
+        let late = games.late_chats(0).unwrap();
+        let found: Vec<_> = late.iter().map(|late| (late.game_address.as_str(), late.chat_id)).collect();
+        assert_eq!(found, [("open", -200), ("open", -100)]);
+        assert_eq!(games.late_chats(NOW + 1).unwrap().len(), 1, "one chat waits since earlier");
     }
 
     #[test]

@@ -11,7 +11,8 @@ use timba_runtime::env::js_trim;
 use super::Games;
 use crate::store::{clip, one, readable, run, Amount, Record, Result, Rows, StoreError};
 
-/// Automatic recovery stops this long after it started, before and after the game is on chain.
+/// Automatic recovery stops this long after it started, before and after the game is on chain. It
+/// tells a chat about a failure without a limit, because that waits only for Telegram.
 const RECOVERY_MS: i64 = 15 * 60_000;
 const DELIVERY_RECOVERY_MS: i64 = 60 * 60_000;
 
@@ -136,10 +137,12 @@ pub(super) fn read_creation(row: &Record) -> Result<PendingCreation> {
 impl PendingCreation {
     /// Whether the time of the automatic recovery is over. A new start does not renew it.
     pub fn is_out_of_time(&self, now: i64) -> bool {
-        let (started, limit) = if self.state.is_open() {
-            (self.recovery_started_at, RECOVERY_MS)
-        } else {
-            (self.delivery_recovery_started_at, DELIVERY_RECOVERY_MS)
+        let (started, limit) = match self.state {
+            CreationState::Failed => return false,
+            CreationState::Confirmed | CreationState::Delivered => {
+                (self.delivery_recovery_started_at, DELIVERY_RECOVERY_MS)
+            }
+            _ => (self.recovery_started_at, RECOVERY_MS),
         };
         started.is_some_and(|started| now - started >= limit)
     }
@@ -463,7 +466,9 @@ impl Games {
                     recovery_started_at = COALESCE(recovery_started_at, ?4),
                     delivery_recovery_started_at = CASE WHEN state IN ('confirmed', 'delivered', 'failed')
                         THEN COALESCE(delivery_recovery_started_at, ?4) ELSE delivery_recovery_started_at END,
-                    recovery_paused_at = CASE WHEN CASE WHEN state IN ('confirmed', 'delivered', 'failed')
+                    recovery_paused_at = CASE WHEN CASE
+                        WHEN state = 'failed' THEN FALSE
+                        WHEN state IN ('confirmed', 'delivered')
                         THEN ?4 - COALESCE(delivery_recovery_started_at, ?4) >= {DELIVERY_RECOVERY_MS}
                         ELSE ?4 - COALESCE(recovery_started_at, ?4) >= {RECOVERY_MS} END
                         THEN ?4 ELSE recovery_paused_at END
