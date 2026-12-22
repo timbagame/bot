@@ -457,8 +457,10 @@ impl Table {
         self.answers(|answers| answers.top_up = Some(Box::new(swap)));
     }
 
-    /// The real menus and swaps answer from now on, in the place of the [`Answers`].
+    /// The real menus and swaps answer from now on, in the place of the [`Answers`]. Jupiter finds
+    /// no route.
     pub fn with_menus(self) -> Self {
+        self.test.http.json("/swap/v2/", 400, json!({ "error": "Failed to get quotes" }));
         *self.test.app.games.stand_in.0.lock().unwrap() = None;
         self
     }
