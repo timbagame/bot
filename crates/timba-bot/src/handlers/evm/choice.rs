@@ -150,10 +150,10 @@ pub async fn press(ctx: &Ctx, evm: &Evm, id: &str, chosen: &str) -> anyhow::Resu
         ctx.answer("Only the creator can choose.").await;
         return Ok(());
     };
-    let network = choice.selected.unwrap_or(chosen);
+    // A command that already ran on one chain stays there.
+    let network = evm.store.command_network(id, at.chat_id, Some(choice.selected.unwrap_or(chosen)))?;
     evm.store.choose_token(id, network)?;
     let command = with_token(ctx, question, network).context("a command has no token to choose")?;
-    evm.store.command_network(id, command.chat_id().context("a command has no chat")?, Some(network))?;
     ctx.answer("").await;
     run(&command, evm, network).await?;
     remove_buttons(&ctx.app, at).await;

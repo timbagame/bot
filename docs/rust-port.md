@@ -235,6 +235,7 @@ The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_C
 - `/invite` takes the ID of a game in upper or lower case. The bot saves an invitation only with the end that it asked for.
 - The network and the token of a group move with it when it becomes a supergroup.
 - The answer to a command points to it, also after the user chose the chain of its token.
+- A command stays on the chain where it ran first. A later answer to the question for its token does not change that.
 - An edit that Telegram refuses for good is not tried again. The answer to a confirmed withdrawal does not depend on the edit of its buttons.
 - A menu that could not be drawn after a typed answer keeps the answer.
 - The bot looks at a game with an unknown token again after 30 seconds. It asks for the tokens only when it has a message to show.
