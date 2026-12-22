@@ -1,7 +1,7 @@
 //! What the commands that pay from a wallet share: the amount, its token, and the money for it.
 
 use timba_protocol::Address;
-use timba_runtime::error;
+use timba_runtime::{error, warn};
 
 use super::pay::{self, Order, Transfer};
 use crate::app::App;
@@ -89,7 +89,10 @@ pub(super) async fn pay(ctx: &Ctx, order: Order) -> anyhow::Result<()> {
     if let Err(error) = pay::run(ctx, order).await {
         error!("Could not start a payment: {error:#}");
         let fees = ctx.app.wallet.fee_budget().await;
-        return refuse(ctx, PaymentProblem::Unknown.text(&fees)).await;
+        // A chat that refuses the first message also refuses this one.
+        if let Err(error) = refuse(ctx, PaymentProblem::Unknown.text(&fees)).await {
+            warn!("Could not tell a user that a payment did not start: {error:#}");
+        }
     }
     Ok(())
 }

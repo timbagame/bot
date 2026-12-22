@@ -110,6 +110,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn nothing_is_paid_where_the_bot_cannot_write() {
+        let test = test_app();
+        fund(&test, SOL, &[]);
+        for _ in ["⏳", "an answer for one user", "an answer for all"] {
+            test.tg.refuse("sendMessage", 403, "Forbidden: bot was kicked from the supergroup chat");
+        }
+        let text = format!("/withdraw {} 0.5 SOL", unnamed(9));
+        command(&test.message(&text, true)).await.unwrap();
+        assert_eq!(test.tg.calls("sendMessage").len(), 3);
+        assert!(test.chain.sent().is_empty());
+        assert_eq!(test.app.stores.payments.open_actions().unwrap(), [""; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_token_shows_its_warnings_with_the_result() {
         let test = test_app();
         let delegate = 12;
