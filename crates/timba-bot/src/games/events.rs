@@ -235,8 +235,11 @@ mod tests {
         let game = table.play(table.wish(GameType::Coinflip)).await;
         table.join_outside(&game, &table.stranger("bob"));
         table.shown();
-        let until = async |count: usize| {
-            while table.answers(|answers| answers.events.len()) < count {
+        let next = async || {
+            for _ in 0..4_000 {
+                if table.answers(|answers| !answers.events.is_empty()) {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             table.shown()
@@ -244,7 +247,7 @@ mod tests {
         let talk = async {
             let request = requests.recv().await.unwrap();
             assert_eq!(request["params"][0], json!({ "mentions": [PROGRAM_ID.to_base58()] }));
-            assert_eq!(until(1).await, ["stranger joined [7 stranger]/3 for 10"], "nobody listened before");
+            assert_eq!(next().await, ["stranger joined [7 stranger]/3 for 10"], "nobody listened before");
             let LogsNotification { slot, signature, logs, .. } =
                 table.logs(&table.join_outside(&game, &table.stranger("eve")));
             let value = json!({ "signature": signature, "err": null, "logs": logs });
@@ -253,7 +256,7 @@ mod tests {
                 "params": { "subscription": 9, "result": { "context": { "slot": slot }, "value": value } },
             }))
             .unwrap();
-            assert_eq!(until(1).await, ["stranger joined [7 stranger stranger]/3 for 15"]);
+            assert_eq!(next().await, ["stranger joined [7 stranger stranger]/3 for 15"]);
             say.send(Value::Null).unwrap();
         };
         let (Err(error), ()) = tokio::join!(listen(&table.test.app), talk);
@@ -296,9 +299,14 @@ mod tests {
             let started = tokio::time::Instant::now();
             drop(listener.accept().await.unwrap());
             assert!(started.elapsed() >= RECONNECT, "{:?}", started.elapsed());
-            shutdown.trigger();
         };
-        let (followed, ()) = tokio::join!(follow(table.test.app.clone(), shutdown.clone()), node);
-        followed.unwrap();
+        let followed = follow(table.test.app.clone(), shutdown.clone());
+        tokio::pin!(followed);
+        tokio::select! {
+            _ = &mut followed => panic!("nobody stopped it"),
+            () = node => {}
+        }
+        shutdown.trigger();
+        followed.await.unwrap();
     }
 }

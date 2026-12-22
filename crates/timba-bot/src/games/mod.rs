@@ -3,7 +3,8 @@
 //! Nothing here writes to Telegram. Menus call these functions and draw a [`GameView`]:
 //!
 //! - [`create`] and [`join`] pay in a task of their own, so a dropped future stops no payment.
-//! - [`view`] reads one game, [`active_games`], [`chat_games`] and [`public_games`] read lists.
+//! - [`view`] reads one game, and [`refresh`] first shows and saves what the bot missed.
+//! - [`active_games`], [`chat_games`] and [`public_games`] read lists.
 //! - [`minimum`], [`Program`] and [`Oracle`] know the rules of new games.
 //!
 //! What a chat must see later comes to `handlers::games::show` as a [`GameEvent`]: a new game,
