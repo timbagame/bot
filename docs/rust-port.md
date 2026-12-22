@@ -90,6 +90,18 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `tokens`: after an error, the list of verified tokens is read again within 10 minutes. TypeScript waits 6 hours when it has an older list.
 - `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.
 
+### Messages of games
+
+The code is in `crates/timba-bot/src/handlers/games`.
+
+- Each chat gets the message of a new game, its last state and its result once, also after a rate limit or a restart. `game_message_deliveries.status` is `finished` once a chat has the result.
+- An open game changes at most every 5 seconds in each chat, and a busy chat does not hold back the others.
+- A message lists as many players as Telegram accepts: 1024 characters below media, 4096 without media. Tags do not count.
+- A name has up to 64 characters. A name that the last check before Telegram would take for a technical error is a link to the wallet.
+- The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
+- A chat that refuses media gets the game as text.
+- In chats that ask for join notices, a player without a name is a link to the wallet.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.

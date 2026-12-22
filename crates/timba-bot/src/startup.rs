@@ -9,7 +9,7 @@ use tokio::net::TcpListener;
 
 use crate::app::App;
 use crate::games;
-use crate::handlers::{evm, services};
+use crate::handlers::{self, evm, services};
 use crate::jobs::Jobs;
 use crate::router::commands::publish_menu;
 use crate::server;
@@ -66,6 +66,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
     publish_menu(&app.tg).await;
 
+    handlers::games::start(app)?;
     games::resume_recovery(app)?;
     jobs.now_and_every("game recovery", CREATION_RECOVERY, repeat(app, games::recover));
     jobs.run("game events", games::follow(app.clone(), shutdown.clone()));

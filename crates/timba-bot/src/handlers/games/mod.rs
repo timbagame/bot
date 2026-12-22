@@ -1,30 +1,56 @@
 //! Coinflips and giveaways on Solana, their setup menus and their lists.
 
-use std::sync::Arc;
+mod board;
+mod card;
+mod messages;
+mod names;
+mod show;
+#[cfg(test)]
+mod testing;
 
-use super::{not_ported, not_running};
+use std::time::Duration;
+
+use timba_protocol::Address;
+
+pub use show::show;
+
+use super::not_ported;
 use crate::app::App;
-use crate::games::GameEvent;
-use crate::telegram::Ctx;
+use crate::limits::RateLimiter;
+use crate::telegram::timed::Timed;
+use crate::telegram::{Ctx, EditQueue};
+use board::Board;
 
-#[derive(Default)]
-pub struct State {}
+pub struct State {
+    board: Board,
+    /// The edits of the message of a game in a chat.
+    edits: EditQueue<(Address, i64)>,
+    /// The people whose name the bot asked for.
+    asked_names: Timed<u64, ()>,
+    /// The messages about new players in each chat.
+    join_notices: RateLimiter<i64>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            board: Board::default(),
+            edits: EditQueue::default(),
+            asked_names: Timed::default(),
+            join_notices: RateLimiter::new(Duration::from_secs(60)),
+        }
+    }
+}
+
+/// Lets the bot send again what it did not finish before it stopped.
+pub fn start(app: &App) -> anyhow::Result<()> {
+    app.stores.games.release_deliveries()?;
+    Ok(())
+}
 
 /// The most players that a game can have.
 pub fn player_limit(app: &App) -> u32 {
     app.games.program.max_players()
-}
-
-/// Shows something that happened to a game in its chats. Only one event of a game runs at a time,
-/// and players wait for it: start pauses between edits in a task.
-///
-/// An error means that no chat has the message. The same event then comes again, also after a
-/// restart, so an event that a chat already has must be `Ok`.
-pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
-    let _ = app;
-    not_running("games::show")?;
-    timba_runtime::info!("Game {} changed", event.address());
-    Ok(())
 }
 
 /// `/coinflip`
