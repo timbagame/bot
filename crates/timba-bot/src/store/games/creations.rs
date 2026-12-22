@@ -227,6 +227,13 @@ impl Games {
         Ok(super::count(&self.0.conn(), sql, params![creator, chat_id, message_id])? == 1)
     }
 
+    /// Whether this message shows the progress of a creation that is not finished.
+    pub fn shows_creation(&self, creator: &str, chat_id: i64, message_id: i32) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM pending_game_creations
+            WHERE creator_telegram_id = ? AND chat_id = ? AND creation_message_id = ?)";
+        Ok(super::count(&self.0.conn(), sql, params![creator, chat_id, message_id])? == 1)
+    }
+
     /// Saves a creation before its first broadcast. Refuses a second game for the same message,
     /// and a second creation of the same game.
     pub fn prepare_creation(&self, creation: &NewCreation, now: i64) -> Result<()> {
@@ -339,14 +346,60 @@ impl Games {
         error: Option<&str>,
         now: i64,
     ) -> Result<bool> {
+        self.end_submission(game_address, lease_id, state, error, now, now)
+    }
+
+    /// Ends the caller's submission of a creation that no RPC took. Recovery reports it at
+    /// `report_at`, unless [`Games::forget_refused_request`] was faster. Returns `false` like
+    /// [`Games::finish_submission`].
+    pub fn refuse_submission(
+        &self,
+        game_address: &str,
+        lease_id: &str,
+        error: &str,
+        report_at: i64,
+        now: i64,
+    ) -> Result<bool> {
+        self.end_submission(game_address, lease_id, CreationState::Failed, Some(error), report_at, now)
+    }
+
+    fn end_submission(
+        &self,
+        game_address: &str,
+        lease_id: &str,
+        state: CreationState,
+        error: Option<&str>,
+        next_attempt_at: i64,
+        now: i64,
+    ) -> Result<bool> {
         let error = error.map(|error| clip(error, 500));
         let changed = self.0.run(
             "UPDATE pending_game_creations SET state = ?, last_error = ?, submission_lease_id = NULL,
                 submission_lease_expires_at = NULL, next_attempt_at = ?, updated_at = ?
             WHERE game_address = ? AND submission_lease_id = ? AND state IN ('submitted', 'unknown')",
-            params![state, error, now, now, game_address, lease_id],
+            params![state, error, next_attempt_at, now, game_address, lease_id],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Forgets a request together with its failed creation, so that the same message can ask
+    /// again. Any other request stays: it can have a game. Returns whether it forgot something.
+    pub fn forget_refused_request(&self, creator: &str, chat_id: i64, message_id: i32) -> Result<bool> {
+        self.0.write(|tx| {
+            let request = params![creator, chat_id, message_id];
+            let creations = run(
+                tx,
+                "DELETE FROM pending_game_creations WHERE state = 'failed' AND resolved_at IS NULL
+                AND game_address = (SELECT game_address FROM game_creation_requests
+                    WHERE creator = ? AND chat_id = ? AND message_id = ?)",
+                request,
+            )?;
+            if creations > 0 {
+                let sql = "DELETE FROM game_creation_requests WHERE creator = ? AND chat_id = ? AND message_id = ?";
+                run(tx, sql, request)?;
+            }
+            Ok(creations > 0)
+        })
     }
 
     /// Fails an expired creation that was never sent. Returns `false` when a sender was faster.

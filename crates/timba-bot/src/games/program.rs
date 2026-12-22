@@ -440,7 +440,9 @@ mod tests {
         assert_eq!(program.max_players(), 100, "0 is no limit");
         table.chain().ledger.accounts.remove(&program.oracle_address());
         assert!(program.oracle().await.is_err());
-        table.wait(RULES_LIFE).await;
+        table.wait(Duration::from_secs(590)).await;
+        assert_eq!(program.rules().await.unwrap().fee_percentage, 3, "known for 10 minutes");
+        table.wait(Duration::from_secs(10)).await;
         assert!(program.rules().await.is_err());
         assert_eq!(program.buffer_seconds(), BUFFER, "the last known value");
     }

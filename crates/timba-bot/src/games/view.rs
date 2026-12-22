@@ -274,6 +274,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_game_without_an_account_waits_for_its_result() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        table.chain().ledger.accounts.remove(&game);
+        let shown = view(&table.test.app, &game).await.unwrap().unwrap();
+        assert_eq!((shown.address, shown.stage, shown.pot), (game, Stage::Unknown, 5 * ONE));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn lists_have_the_open_games_of_a_user_and_of_a_chat() {
         let table = table();
         let app = &table.test.app;

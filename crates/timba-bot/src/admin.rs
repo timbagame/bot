@@ -11,7 +11,10 @@ use crate::handlers::{services, swaps, wallet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
-    /// End games on the chain that the database does not know.
+    /// End games on the chain that the database does not know. Stop the bot first.
+    ///
+    /// The running bot does the same every day. Only one process at a time can swap the tokens of a
+    /// player for the fees of a refund.
     CloseOrphanedGames,
     /// Create the accounts that receive the swap fees in these tokens.
     InitializeReferralTokenAccounts {
@@ -84,7 +87,7 @@ pub async fn run(app: &Arc<App>, command: Command) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::testing::test_app;
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
 
     #[derive(Parser)]
     struct Cli {
@@ -132,6 +135,12 @@ mod tests {
         let line = "bot resolve-pending-game-creation game --state unknown --confirm --reason seen";
         let error = run(&table.test.app, parse(line).unwrap()).await.unwrap_err();
         assert_eq!(error.to_string(), "No game creation intent found for game");
+    }
+
+    #[test]
+    fn the_help_says_that_the_bot_must_not_run() {
+        let help = Cli::command().find_subcommand("close-orphaned-games").unwrap().get_about().unwrap().to_string();
+        assert!(help.ends_with("Stop the bot first"), "{help}");
     }
 
     #[tokio::test]

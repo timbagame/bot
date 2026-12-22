@@ -42,7 +42,7 @@ impl PublicList {
 
 /// Every public game that takes players, also those of other apps. The first one ends first. The
 /// list is at most 8 seconds old.
-pub async fn public_games(app: &Arc<App>) -> anyhow::Result<Games> {
+pub async fn public_games(app: &Arc<App>) -> anyhow::Result<Vec<GameView>> {
     let (list, asked) = (&app.games.public, Instant::now());
     let mut last = list.last.lock().await;
     let version = list.version.load(Ordering::Relaxed);
@@ -61,10 +61,7 @@ pub async fn public_games(app: &Arc<App>) -> anyhow::Result<Games> {
     };
     drop(last);
     let (games, now) = (result?, app.wallet.chain_time().await * 1000);
-    if games.iter().all(|game| game.expires_at > now) {
-        return Ok(games);
-    }
-    Ok(Arc::new(games.iter().filter(|game| game.expires_at > now).cloned().collect()))
+    Ok(games.iter().filter(|game| game.expires_at > now).cloned().collect())
 }
 
 async fn scan(app: &Arc<App>) -> Result<Games, RpcError> {
@@ -143,6 +140,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_game_leaves_the_list_in_the_second_of_its_end() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(NewGame { timeout_seconds: 60, ..table.wish(GameType::Coinflip) }).await;
+        let wallet = &table.test.app.wallet;
+        let end = expires_at(&table.chain().game(&game).unwrap()) / 1000;
+        let left = end - wallet.chain_time().await;
+        table.wait(Duration::from_secs(u64::try_from(left).unwrap() - 1)).await;
+        assert_eq!(listed(&table).await, [game]);
+        table.wait(Duration::from_secs(1)).await;
+        assert!(listed(&table).await.is_empty());
+        assert_eq!(scans(&table), 1);
+
+        // A new scan does not read the token of a game that is over.
+        let strange = GameAccount { token_mint: Address([8; 32]), ..table.chain().game(&game).unwrap() };
+        table.chain().ledger.accounts.get_mut(&game).unwrap().data = strange.encode();
+        table.test.app.games.public.changed();
+        let reads = || table.test.chain.rpc.calls.lock().unwrap().len();
+        let before = reads();
+        assert!(listed(&table).await.is_empty());
+        assert_eq!((scans(&table), reads() - before), (2, 1), "only the scan itself");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn readers_share_a_scan_until_something_changes() {
         let table = table();
         let app = &table.test.app;
@@ -150,7 +171,7 @@ mod tests {
         app.wallet.chain_time().await;
         table.test.chain.rpc.delay(&endpoint, Duration::from_millis(500));
         let (first, second) = tokio::join!(public_games(app), public_games(app));
-        assert!(Arc::ptr_eq(&first.unwrap(), &second.unwrap()));
+        assert!(first.is_ok() && second.is_ok());
         assert_eq!(scans(&table), 1);
 
         table.wait(LIFE).await;
@@ -159,8 +180,8 @@ mod tests {
             app.games.public.changed();
         };
         let (first, (), second) = tokio::join!(public_games(app), change, public_games(app));
-        assert!(!Arc::ptr_eq(&first.unwrap(), &second.unwrap()), "the first scan is from before the change");
-        assert_eq!(scans(&table), 3);
+        assert!(first.is_ok() && second.is_ok());
+        assert_eq!(scans(&table), 3, "the first scan is from before the change");
     }
 
     #[tokio::test(start_paused = true)]
