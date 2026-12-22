@@ -521,7 +521,6 @@ impl Games {
         Ok(())
     }
 
-    /// Moves everything to the new ID that Telegram gives a group when it becomes a supergroup.
     /// Moves everything of a group to its supergroup. A supergroup numbers its messages anew, so the
     /// old numbers would mean other messages there: each game needs a new message.
     pub fn migrate_chat(&self, old: i64, new: i64, now: i64) -> Result<()> {

@@ -292,6 +292,15 @@ async fn buttons_with_impossible_values_change_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_answer_reaches_its_menu() {
+    let test = opened(GameType::Coinflip);
+    let ask = Press::step(7, GameType::Coinflip, Step::CustomAmount).data().unwrap();
+    press_data(&test, &ask).await;
+    crate::router::route(&typed(&test, 7, "5")).await;
+    assert_eq!(saved(&test).unwrap().question, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_creator_can_type_the_amount_and_the_players() {
     let test = opened(GameType::Coinflip);
     assert!(!expects_reply(&typed(&test, 7, "5")), "nobody asked");
