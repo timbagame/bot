@@ -39,7 +39,7 @@ const UNREADABLE: &str = "a signed transaction is unreadable";
 pub const SIGNATURE_LIFE: u64 = 300;
 
 pub const COINFLIP: u8 = 0;
-/// The states of a game in the contract.
+/// The states of a game in the contract. Zero is a game that does not exist.
 pub const OPEN: u8 = 1;
 pub const COMPLETED: u8 = 2;
 pub const CLOSED: u8 = 3;
@@ -129,8 +129,8 @@ impl Evm {
         self.save(action, &body)
     }
 
-    /// Ends an action whose transaction can never get into a block, because another one has its nonce.
-    /// The bytes stay in the database, and the action signs no others.
+    /// Ends an action whose transaction has no receipt and can never get into a block any more, because
+    /// its nonce is used. The bytes stay in the database, and the action signs no others.
     async fn end_replaced(
         &self,
         owner: Address,
@@ -146,10 +146,24 @@ impl Evm {
         let is_replaced = self.chain.is_replaced(owner, nonce, &signed.hash).await?;
         body.replaced_at = is_replaced.then(|| body.replaced_at.unwrap_or(now));
         if body.is_replaced_for(REPLACED_FOR, now) {
-            warn!("EVM action {} ends: another transaction has its nonce", action.id);
+            if self.has_created(action, &body).await? {
+                action.phase = ActionPhase::Done;
+                return Ok(self.store.finish(action)?);
+            }
+            warn!("EVM action {} ends without a receipt, and its nonce is used", action.id);
+            // An approval pays nothing, so its action surely did not happen.
+            body.replaced_at = body.replaced_at.filter(|_| action.phase != ActionPhase::Approval);
             action.phase = ActionPhase::Failed;
         }
         self.save(action, &body)
+    }
+
+    /// Whether the chain has the game that an action creates. Nodes keep games longer than receipts.
+    async fn has_created(&self, action: &Action, body: &Body) -> anyhow::Result<bool> {
+        match body.game.filter(|_| action.kind == ActionKind::Create) {
+            Some(id) => Ok(self.game(id).await?.status != 0),
+            None => Ok(false),
+        }
     }
 
     fn save(&self, action: &mut Action, body: &Body) -> anyhow::Result<()> {

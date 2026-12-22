@@ -278,6 +278,100 @@ async fn without_any_answer_nothing_is_sent_again() {
     assert_eq!((test.phase("1"), sent_by(&test, 7)), (Approval, 1));
 }
 
+/// The nonce of the transaction is used, and for ten minutes no node has a receipt.
+async fn end_without_receipt(test: &TestEvm, id: &str) {
+    test.break_down("eth_getTransactionReceipt", no_receipt());
+    test.age(id, TOO_LONG);
+    test.sign().await;
+    replaced_since(test, REPLACED_FOR + 1_000);
+    test.sign().await;
+    test.show().await;
+}
+
+fn unknown(test: &TestEvm, id: &str, subject: &str, advice: &str) -> String {
+    let hash = test.action(id).hash.unwrap();
+    format!(
+        "❓ <b>Result unknown</b>\n\nThe bot found no result for your {subject} on Anvil, so it stopped looking. \
+         {advice}\n\nTransaction: <code>{hash}</code>"
+    )
+}
+
+/// Nodes delete old receipts, for example while the bot is off.
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_without_a_receipt_has_an_unknown_result() {
+    let test = evm();
+    let (coin, bob) = (U256::from(10).pow(U256::from(18)), test.wallet_of(8));
+    test.say(1, 7, 7, &format!("/ewithdraw ETH 0.25 {bob}")).await;
+    test.press(2, 7, (7, 1001), "evm:w:1").await;
+    test.sign().await;
+    test.chain().mine(2);
+    end_without_receipt(&test, "1").await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7)), (Failed, 1));
+    assert_eq!(test.chain().state.coins(&bob), coin + coin / U256::from(4));
+    let told = test.tg.calls("editMessageText").pop().unwrap();
+    let advice = "Check the transaction and your wallet before you withdraw again.";
+    assert_eq!(told["text"], unknown(&test, "1", "withdrawal", advice));
+    assert_eq!((&told["parse_mode"], &told["message_id"]), (&json!("HTML"), &json!(1001)));
+}
+
+/// The approval is confirmed, and the transaction of the game is signed.
+async fn creation() -> TestEvm {
+    let test = evm();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    test.chain().mine(2);
+    test.sign().await;
+    test.sign().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7)), (Transaction, 2));
+    test
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_on_the_chain_needs_no_receipt() {
+    let test = creation().await;
+    test.chain().mine(2);
+    end_without_receipt(&test, "1").await;
+    assert_eq!((test.phase("1"), test.balance(7)), (Done, 15 * ONE));
+    assert!(test.last("editMessageText").contains("Status: ▰▱▱ Needs 1 more player to start"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_game_without_a_receipt_has_an_unknown_result() {
+    let test = creation().await;
+    let owner = test.wallet_of(7);
+    test.chain().replace(owner);
+    end_without_receipt(&test, "1").await;
+    assert_eq!(test.phase("1"), Failed);
+    let told = test.tg.calls("editMessageText").pop().unwrap();
+    let advice = "Check the game and your wallet before you create another one.";
+    assert_eq!(told["text"], unknown(&test, "1", "new game", advice));
+    let body: Value = serde_json::from_str(&test.action("1").body).unwrap();
+    let button = &told["reply_markup"]["inline_keyboard"][0][0];
+    assert_eq!(button["text"], "View game");
+    assert!(button["url"].as_str().unwrap().contains(body["game"].as_str().unwrap()), "{button}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_press_without_a_receipt_has_an_unknown_result() {
+    let test = evm();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.settle().await;
+    let id = test.game_id();
+    test.press(2, 8, (GROUP, 1001), &data("j", &id)).await;
+    test.sign().await;
+    test.chain().mine(2);
+    test.sign().await;
+    test.sign().await;
+    test.chain().mine(2);
+    end_without_receipt(&test, "2").await;
+    assert_eq!((test.phase("2"), test.balance(8)), (Failed, 15 * ONE));
+    let told = test.tg.calls("sendMessage").pop().unwrap();
+    let advice = "Check the game before you try again.";
+    assert_eq!((&told["chat_id"], &told["text"]), (&json!(8), &json!(unknown(&test, "2", "join", advice))));
+    let url = told["reply_markup"]["inline_keyboard"][0][0]["url"].as_str().unwrap();
+    assert!(url.contains(&id.to_string()), "{url}");
+}
+
 /// The first node is behind for the receipt of a withdrawal that did land.
 #[tokio::test(start_paused = true)]
 async fn a_withdrawal_that_landed_is_never_paid_again() {

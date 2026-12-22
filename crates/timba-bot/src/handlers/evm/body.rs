@@ -89,8 +89,8 @@ pub struct Body {
     /// The nonce after a transaction that is confirmed and no longer stored. The TypeScript bot
     /// keeps the fields that it does not know.
     pub next_nonce: Option<u64>,
-    /// Since when all nodes say that a block has another transaction with the same nonce, in
-    /// milliseconds.
+    /// Since when all nodes say that the nonce is used and that there is no receipt, in milliseconds.
+    /// A failed action keeps it when nobody knows whether its transaction did land.
     pub replaced_at: Option<i64>,
 }
 
@@ -117,7 +117,7 @@ impl Body {
         now.saturating_sub(self.created_at.unwrap_or_default()) > limit
     }
 
-    /// Whether another transaction has had the nonce for more than `limit` milliseconds before `now`.
+    /// Whether the nonce has been used without a receipt for more than `limit` milliseconds before `now`.
     pub fn is_replaced_for(&self, limit: i64, now: i64) -> bool {
         self.replaced_at.is_some_and(|since| now.saturating_sub(since) > limit)
     }

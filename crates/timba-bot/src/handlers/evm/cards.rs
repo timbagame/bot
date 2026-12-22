@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use alloy_primitives::B256;
 use timba_protocol::evm::abi::Game;
 use timba_protocol::evm::schema::parse_bytes32;
 use timba_protocol::games::{game_path, GameReference};
@@ -9,6 +10,7 @@ use timba_runtime::time::now_ms;
 use timba_runtime::Shutdown;
 
 use super::actions::data;
+use super::body::Body;
 use super::journal::{CLOSED, COINFLIP, COMPLETED, OPEN};
 use super::oracle::Win;
 use super::token::{find, Token};
@@ -34,7 +36,7 @@ pub async fn run(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
     let stop = shutdown.clone();
     let tg = app.tg.while_wanted(move || !stop.is_triggered());
     for action in readable(evm.store.unnotified()?) {
-        match tell(&tg, &evm.config.name, &action).await {
+        match evm.tell(&tg, &action).await {
             // Telegram does not take it, and will not take it later either.
             Err(error) if !error.is_refused() => evm.warn(&error.to_string()),
             _ => evm.store.mark_notified(&action.id)?,
@@ -64,30 +66,56 @@ pub async fn run(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tells the user how an action ended. The message of a game shows what worked.
-async fn tell(tg: &Telegram, network: &str, action: &Action) -> Result<(), TgError> {
-    let at = MessageRef { chat_id: action.chat, message_id: action.message };
-    let text = match (action.kind, action.phase) {
-        (ActionKind::Withdraw, ActionPhase::Done) => {
-            let hash = action.hash.as_deref().unwrap_or_default();
-            format!("Withdrawal confirmed on {network}. Transaction: {hash}")
-        }
-        (ActionKind::Withdraw, _) => "Withdrawal failed. Check your token and ETH balances.".into(),
-        (_, ActionPhase::Done) => return Ok(()),
-        (ActionKind::Create, _) => format!("Game creation failed. Check your {network} wallet balance."),
-        (kind, _) => {
-            let text = format!(
-                "Your {network} {} could not complete. Use /balance to check your wallet and try the game button \
-                 again.",
-                kind.as_str()
-            );
-            return tg.send(i64::try_from(action.user).unwrap_or_default(), text).await.map(drop);
-        }
-    };
-    tg.edit_menu(at, false, &text.into()).await
+fn failure(network: &str, kind: ActionKind) -> String {
+    match kind {
+        ActionKind::Withdraw => "Withdrawal failed. Check your token and ETH balances.".into(),
+        ActionKind::Create => format!("Game creation failed. Check your {network} wallet balance."),
+        kind => format!(
+            "Your {network} {} could not complete. Use /balance to check your wallet and try the game button again.",
+            kind.as_str()
+        ),
+    }
 }
 
 impl Evm {
+    /// Tells the user how an action ended. The message of a game shows what worked.
+    async fn tell(&self, tg: &Telegram, action: &Action) -> Result<(), TgError> {
+        let (network, hash) = (&self.config.name, action.hash.as_deref().unwrap_or_default());
+        let body = Body::parse(&action.body).unwrap_or_default();
+        let message = match (action.kind, action.phase) {
+            (ActionKind::Withdraw, ActionPhase::Done) => {
+                format!("Withdrawal confirmed on {network}. Transaction: {hash}").into()
+            }
+            (_, ActionPhase::Done) => return Ok(()),
+            _ if body.replaced_at.is_some() => self.unknown(action.kind, hash, body.game),
+            _ => failure(network, action.kind).into(),
+        };
+        if matches!(action.kind, ActionKind::Create | ActionKind::Withdraw) {
+            let at = MessageRef { chat_id: action.chat, message_id: action.message };
+            return tg.edit_menu(at, false, &message).await;
+        }
+        tg.send(i64::try_from(action.user).unwrap_or_default(), message).await.map(drop)
+    }
+
+    /// The end of an action when nobody knows whether its transaction did land. The user must look
+    /// before the next try, because that one would pay again.
+    fn unknown(&self, kind: ActionKind, hash: &str, game: Option<B256>) -> Outgoing {
+        let (subject, advice) = match kind {
+            ActionKind::Withdraw => ("withdrawal", "Check the transaction and your wallet before you withdraw again."),
+            ActionKind::Create => ("new game", "Check the game and your wallet before you create another one."),
+            kind => (kind.as_str(), "Check the game before you try again."),
+        };
+        let message = Outgoing::html(format!(
+            "❓ <b>Result unknown</b>\n\nThe bot found no result for your {subject} on {}, so it stopped looking. \
+             {advice}\n\nTransaction: <code>{hash}</code>",
+            self.config.name
+        ));
+        match game {
+            Some(game) => message.keyboard(Keyboard::new().url("View game", self.page(&game.to_string())).build()),
+            None => message,
+        }
+    }
+
     /// Makes the message of a game current. Returns the milliseconds until the next look at it.
     async fn show_game(&self, tg: &Telegram, tokens: &[Token], message: &GameMessage) -> anyhow::Result<i64> {
         let id = parse_bytes32(&message.game).ok_or_else(|| anyhow::anyhow!("a game message has no game"))?;
