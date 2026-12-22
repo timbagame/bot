@@ -49,7 +49,7 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
 mod tests {
     use std::time::Duration;
 
-    use serde_json::{json, Value};
+    use serde_json::json;
     use timba_runtime::solana::rpc::RpcError;
     use tokio::time::timeout;
 
@@ -98,6 +98,12 @@ mod tests {
         }
     }
 
+    /// How often the user read that the bot skipped something.
+    fn skipped(test: &TestApp) -> usize {
+        let sent = test.tg.calls("sendMessage");
+        sent.iter().filter(|call| call["text"].as_str().unwrap().contains("so it skipped this")).count()
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_command_that_waited_too_long_pays_nothing() {
         for (wait, payments) in [(LINE_LIMIT / 2, 3), (LINE_LIMIT + Duration::from_secs(1), 0)] {
@@ -108,6 +114,7 @@ mod tests {
                 json!({ "update_id": id, "message": crate::testing::message(id, &text, false) })
             };
             test.tg.answer("getUpdates", Ok(json!({ "ok": true, "result": [update(5), update(6), update(7)] })));
+            test.tg.answer("getUpdates", Ok(json!({ "ok": true, "result": [] })));
             test.tg.hang("getUpdates");
             let earlier = test.app.order.enqueue("7");
             let polling = poll::run(&test.app, &test.app.shutdown);
@@ -115,10 +122,43 @@ mod tests {
             drop(earlier);
             assert!(test.app.tasks.wait_idle(Duration::from_secs(60)).await);
             assert_eq!(test.chain.payments().len(), payments);
-            let sent = test.tg.calls("sendMessage");
-            assert_eq!(sent.len(), 3);
-            let is_late = |call: &&Value| call["text"].as_str().unwrap().contains("so it skipped this");
-            assert_eq!(sent.iter().filter(is_late).count(), 3 - payments);
+            assert_eq!((test.tg.calls("sendMessage").len(), skipped(&test)), (3, 3 - payments));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_waits_when_a_stop_starts_is_skipped_or_paid_after_it() {
+        for is_confirmed in [true, false] {
+            let mut test = test_app();
+            fund(&test, 9 * SOL, &[]);
+            let text = format!("/withdraw {} 1 SOL", unnamed(9));
+            let command = json!({ "update_id": 5, "message": crate::testing::message(5, &text, false) });
+            let send = |test: &TestApp| test.tg.answer("getUpdates", Ok(json!({ "ok": true, "result": [command] })));
+            send(&test);
+            test.tg.hang("getUpdates");
+            if !is_confirmed {
+                test.tg.refuse("getUpdates", 502, "Bad Gateway");
+            }
+            let earlier = test.app.order.enqueue("7");
+            let stop = async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                test.app.shutdown.trigger();
+            };
+            let (done, ()) = tokio::join!(poll::run(&test.app, &test.app.shutdown), stop);
+            done.unwrap();
+            assert!(test.app.tasks.wait_idle(Duration::from_secs(60)).await);
+            drop(earlier);
+            assert_eq!((test.chain.payments().len(), skipped(&test)), (0, usize::from(is_confirmed)));
+
+            test.restart();
+            if !is_confirmed {
+                send(&test);
+            }
+            test.tg.hang("getUpdates");
+            assert!(timeout(Duration::from_secs(20), poll::run(&test.app, &test.app.shutdown)).await.is_err());
+            assert!(test.app.tasks.wait_idle(Duration::from_secs(60)).await);
+            let expected = (usize::from(!is_confirmed), usize::from(is_confirmed));
+            assert_eq!((test.chain.payments().len(), skipped(&test)), expected);
         }
     }
 

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use frankenstein::types::{CallbackQuery, Chat, ChatType, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::api::OFFICIAL_API_ROOT;
@@ -44,6 +45,9 @@ pub struct Ctx {
     /// Whether the button press was answered. Telegram shows only the first answer.
     pub(super) answered: Arc<AtomicBool>,
     pub(super) graced: Arc<AtomicBool>,
+    /// Changes when Telegram knows that the bot has this update. `None` when the update does not
+    /// come from the polling.
+    confirmed: Option<watch::Receiver<()>>,
 }
 
 impl Ctx {
@@ -57,6 +61,21 @@ impl Ctx {
             tg,
             answered: Arc::default(),
             graced: Arc::default(),
+            confirmed: None,
+        }
+    }
+
+    /// The same update from the polling, which reports the confirmation here.
+    pub(super) fn confirmed_by(self, confirmed: watch::Receiver<()>) -> Self {
+        Self { confirmed: Some(confirmed), ..self }
+    }
+
+    /// Waits until Telegram has the confirmation of this update. Without one, which is `false`, the
+    /// update comes again after the next start.
+    pub async fn is_confirmed(&self) -> bool {
+        match self.confirmed.clone() {
+            Some(mut confirmed) => confirmed.changed().await.is_ok(),
+            None => true,
         }
     }
 
