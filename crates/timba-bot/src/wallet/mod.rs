@@ -16,7 +16,7 @@
 //! | `Refused` | no, it was never sent | show the problem |
 //! | `Failed` | no, only the network fee | show the problem |
 //! | `Expired` | no, and it cannot land any more | paying again is safe |
-//! | `OutcomeUnknown` | unknown | never pay again; ask [`Wallet::outcome`] later |
+//! | `OutcomeUnknown` | unknown | never pay again; ask [`Wallet::check`] later |
 //! | any other | no, it was never sent | show the problem |
 //!
 //! Dropping a payment future stops it halfway. Run payments with `app.tasks.spawn`, and never
@@ -40,6 +40,7 @@ mod payment;
 mod problem;
 mod submit;
 pub mod surcharge;
+mod swap_transaction;
 #[cfg(test)]
 pub mod testing;
 mod tokens;
@@ -62,10 +63,11 @@ pub use fees::{FeeBudget, FeePolicy};
 pub use game_transaction::GameTransaction;
 pub use keys::{EvmSigner, Mnemonic};
 pub use payment::{Payment, Prepared};
-pub use problem::{callback_text, shortfall_text, PaymentProblem};
+pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
 pub use submit::{Outcome, Probe};
+pub use swap_transaction::{network_fee, SwapProbe, SwapRefusal, SwapTerms, MAX_SWAP_UNITS};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
-pub use transfers::{Unwrap, Unwrapped, Withdrawal};
+pub use transfers::{Unwrap, UnwrapPayment, Unwrapped, Withdrawal};
 
 use crate::cache::Cache;
 use crate::config::Config;
@@ -192,6 +194,12 @@ impl Wallet {
     /// unless `ORACLE_OPERATOR_KEYPAIR_PATH` names another file.
     pub fn oracle_operator(&self) -> Result<Arc<Keypair>, WalletError> {
         self.operators.oracle_operator()
+    }
+
+    /// Uses this operator key instead of the one in the file.
+    #[cfg(test)]
+    pub fn set_operator(&self, keypair: Keypair) {
+        self.operators.set(keypair);
     }
 }
 

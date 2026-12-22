@@ -601,7 +601,7 @@ mod tests {
         let test = test_app();
         for kind in [
             PromptKind::SendAmount { token: "SOL".into(), decimals: None },
-            PromptKind::SwapToken { from: "SOL".into() },
+            PromptKind::WrapAmount,
             PromptKind::ChatSetting(ChatSetting::Timeout),
         ] {
             break_settings(&test);
@@ -727,9 +727,9 @@ mod tests {
             ("other_abc", "Game not found or has expired."),
             ("confirm_game_x", RETIRED_SETUP),
             ("active_list:noop", "Select a join button below to enter a game."),
-            ("cmd_swap", GENERIC_ERROR),
+            ("cmd_wrap", GENERIC_ERROR),
             ("finance:7d", "Unable to load finance report"),
-            ("buy_alert_x", "Couldn't open Swap"),
+            ("buy_alert_x", "This token isn't available to buy here."),
         ] {
             route(&test.press(data, true)).await;
             assert_eq!(texts(&test, "answerCallbackQuery").pop().as_deref(), Some(answer), "{data}");

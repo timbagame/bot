@@ -76,7 +76,8 @@ impl Ctx {
         if self.graced.swap(true, Ordering::Relaxed) {
             return work.await;
         }
-        tokio::pin!(work);
+        // On the heap, because every handler above this one holds its state too.
+        let mut work = Box::pin(work);
         let result = tokio::select! {
             biased;
             result = &mut work => result,

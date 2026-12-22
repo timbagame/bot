@@ -46,6 +46,7 @@ url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+parity.workspace = true
 tower.workspace = true
 proptest.workspace = true
 timba-runtime = { workspace = true, features = ["testing"] }

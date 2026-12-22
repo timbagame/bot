@@ -18,7 +18,7 @@ const BLOCKHASH_LIFE: Duration = Duration::from_secs(10);
 const BLOCKHASH_PACE: Address = Address([0; 32]);
 /// The network makes a new blockhash about every 400 ms, and requests are 500 ms apart.
 const BLOCKHASH_TRIES: usize = 5;
-const SIGNATURE_LIFE: Duration = Duration::from_secs(180);
+pub(super) const SIGNATURE_LIFE: Duration = Duration::from_secs(180);
 
 const MIN_UNIT_PRICE: u64 = 10_000;
 const MAX_UNIT_PRICE: u64 = 500_000;

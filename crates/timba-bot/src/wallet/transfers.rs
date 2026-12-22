@@ -33,6 +33,14 @@ pub struct Unwrapped {
     pub remaining: u64,
 }
 
+/// A payment that converts wrapped SOL to SOL.
+pub struct UnwrapPayment {
+    pub payment: Payment,
+    pub lamports: u64,
+    /// What stays wrapped.
+    pub remaining: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Withdrawal {
     pub signature: String,
@@ -136,6 +144,11 @@ impl Wallet {
 
     /// Converts SOL to wrapped SOL.
     pub async fn wrap_sol(&self, owner: &Arc<Keypair>, lamports: u64) -> Result<String, WalletError> {
+        self.pay(&self.wrap_payment(owner, lamports).await?).await
+    }
+
+    /// A payment that converts SOL to wrapped SOL.
+    pub async fn wrap_payment(&self, owner: &Arc<Keypair>, lamports: u64) -> Result<Payment, WalletError> {
         if lamports == 0 {
             return Err(WalletError::ZeroAmount);
         }
@@ -145,7 +158,7 @@ impl Wallet {
             .create
             .into_iter()
             .chain([transfer_sol(&address, &seat.address, lamports), sync_native(&seat.address)]);
-        self.pay(&Payment::new("Wrap SOL", owner, instructions.collect())).await
+        Ok(Payment::new("Wrap SOL", owner, instructions.collect()))
     }
 
     /// The wrapped SOL that a wallet can convert, in lamports. It counts SOL that somebody
@@ -213,6 +226,17 @@ impl Wallet {
         unwrap: Unwrap,
         sponsor: Option<&Arc<Keypair>>,
     ) -> Result<Unwrapped, WalletError> {
+        let planned = self.unwrap_payment(owner, unwrap, sponsor).await?;
+        let signature = self.pay(&planned.payment).await?;
+        Ok(Unwrapped { signature, lamports: planned.lamports, remaining: planned.remaining })
+    }
+
+    async fn unwrap_payment(
+        &self,
+        owner: &Arc<Keypair>,
+        unwrap: Unwrap,
+        sponsor: Option<&Arc<Keypair>>,
+    ) -> Result<UnwrapPayment, WalletError> {
         let address = owner.address();
         let payer = sponsor.unwrap_or(owner);
         let mut plan = self.plan_unwrap(&address, &payer.address(), unwrap).await?;
@@ -232,16 +256,27 @@ impl Wallet {
             payment.instructions.push(repay(fee.saturating_add(plan.payer_rent)));
             payment = payment.cosigned_by(owner);
         }
-        let signature = self.pay(&payment).await?;
-        Ok(Unwrapped { signature, lamports: plan.lamports, remaining: plan.remaining })
+        Ok(UnwrapPayment { payment, lamports: plan.lamports, remaining: plan.remaining })
     }
 
     /// Converts wrapped SOL of a user. The operator sponsors it when the user has too little
     /// SOL for the fee.
     pub async fn unwrap_user_sol(&self, owner: &Arc<Keypair>, unwrap: Unwrap) -> Result<Unwrapped, WalletError> {
+        let planned = self.user_unwrap_payment(owner, unwrap).await?;
+        let signature = self.pay(&planned.payment).await?;
+        Ok(Unwrapped { signature, lamports: planned.lamports, remaining: planned.remaining })
+    }
+
+    /// The payment of [`unwrap_user_sol`](Self::unwrap_user_sol), for a caller that saves its
+    /// signature.
+    pub async fn user_unwrap_payment(
+        &self,
+        owner: &Arc<Keypair>,
+        unwrap: Unwrap,
+    ) -> Result<UnwrapPayment, WalletError> {
         let shortfall = self.unwrap_shortfall(&owner.address(), unwrap).await?;
         let sponsor = if shortfall > 0 { Some(self.operator()?) } else { None };
-        self.unwrap_sol(owner, unwrap, sponsor.as_ref()).await
+        self.unwrap_payment(owner, unwrap, sponsor.as_ref()).await
     }
 }
 

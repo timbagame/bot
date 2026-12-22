@@ -64,12 +64,7 @@ fn internal_error() -> Response {
 fn completed_game(body: &Value) -> Option<CompletedGame> {
     let parsed = timba_protocol::schema::parse(&COMPLETED_GAME_NOTIFICATION, body).ok()?;
     let text = |key: &str| parsed.get(key).and_then(Value::as_str).map(str::to_string);
-    Some(CompletedGame {
-        game: text("gameAddress")?,
-        winner: text("winnerAddress")?,
-        pot: parsed.get("totalPot")?.as_f64()?,
-        signature: text("winnerTxSignature")?,
-    })
+    Some(CompletedGame { game: text("gameAddress")?, signature: text("winnerTxSignature")? })
 }
 
 async fn wrapped_identity(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -127,18 +122,15 @@ mod tests {
             "gameAddress": address, "winnerAddress": "So11111111111111111111111111111111111111112",
             "winnerTxSignature": signature, "totalPot": 1.5,
         });
-        let expected = CompletedGame {
-            game: address.into(),
-            winner: "So11111111111111111111111111111111111111112".into(),
-            pot: 1.5,
-            signature,
-        };
+        let expected = CompletedGame { game: address.into(), signature };
         assert_eq!(completed_game(&valid), Some(expected));
         let failed = (500, r#"{"error":"Internal server error"}"#.to_string());
-        assert_eq!(ask("POST", "/internal/completed", &valid.to_string()).await, failed, "not ported yet");
+        let done = (200, r#"{"success":true}"#.to_string());
+        let unknown = ask("POST", "/internal/completed", &valid.to_string()).await;
+        assert_eq!(unknown, done, "a game that the bot does not know has no chat");
         assert_eq!(ask("POST", "/internal/completed", "{").await, failed);
+        assert_eq!(read(completion_answer(Err(anyhow::anyhow!("no result")))).await, failed);
         let invalid = (400, r#"{"error":"Invalid completion notification"}"#.to_string());
         assert_eq!(ask("POST", "/internal/completed", "{}").await, invalid);
-        assert_eq!(read(completion_answer(Ok(()))).await, (200, r#"{"success":true}"#.into()));
     }
 }

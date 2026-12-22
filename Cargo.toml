@@ -13,6 +13,7 @@ publish = false
 # Shared with the TypeScript package. Pinned to a release tag, which Renovate bumps.
 timba-protocol = { git = "https://github.com/timbagame/protocol", tag = "v0.18.5" }
 timba-runtime = { path = "crates/timba-runtime" }
+parity = { path = "crates/parity" }
 aes-gcm = "0.11"
 alloy-primitives = "1"
 anyhow = "1"

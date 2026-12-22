@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_protocol::Address;
 use timba_runtime::env::js_trim;
@@ -36,7 +37,7 @@ const MAX_DECIMALS: u8 = 18;
 /// The shortest text of an address. Longer text is an address with a mistake, not a ticker.
 const SHORTEST_ADDRESS: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     /// The mint of wrapped SOL for native SOL.
     pub mint: Address,
@@ -189,6 +190,11 @@ impl Tokens {
         if let Err(error) = self.store.add(&mint, &token.ticker, token.decimals, time::now_ms()) {
             warn!("Token {mint} was not saved: {error}");
         }
+    }
+
+    /// The token with this address. Does not remember a new one: nobody of the bot chose it.
+    pub async fn by_address(&self, mint: &Address) -> Result<Token, TokenProblem> {
+        self.by_mint(mint, &mint.to_base58(), false).await
     }
 
     /// The token that a user names with a ticker or an address. Remembers a new one.

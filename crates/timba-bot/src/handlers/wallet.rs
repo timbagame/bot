@@ -190,7 +190,7 @@ pub async fn open_referral_accounts(app: &Arc<App>, mints: &[String]) -> anyhow:
 }
 
 #[cfg(test)]
-mod testing {
+pub(in crate::handlers) mod testing {
     use serde_json::{json, Map};
     use timba_protocol::address::TOKEN_PROGRAM_ID;
     use timba_protocol::Address;
