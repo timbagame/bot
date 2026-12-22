@@ -109,15 +109,20 @@ pub(crate) fn layout() -> Layout {
     Layout { upgrade, readers }
 }
 
+/// Opens the file so that a commit of this connection survives a power cut. The rest of the file
+/// can lose its last commits, and it keeps its permissions, so this is not [`Durability::Full`].
+pub(super) fn open_synced(path: &Path, upgrade: impl FnOnce(&Connection) -> Result<()>) -> Result<Db> {
+    let db = Db::open(path, Durability::Normal, upgrade)?;
+    db.conn().execute_batch("PRAGMA synchronous = FULL;")?;
+    Ok(db)
+}
+
 pub struct Payments(Db);
 
 impl Payments {
+    /// A claim that a power cut undoes could be paid twice.
     pub fn open(path: &Path) -> Result<Self> {
-        let db = Db::open(path, Durability::Normal, upgrade)?;
-        // A claim that a power cut undoes could be paid twice. The rest of the file can lose its
-        // last commits, and it keeps its permissions, so this is not `Durability::Full`.
-        db.conn().execute_batch("PRAGMA synchronous = FULL;")?;
-        Ok(Self(db))
+        open_synced(path, upgrade).map(Self)
     }
 
     /// Claims an action, which then has this progress. When it was claimed before, nothing changes

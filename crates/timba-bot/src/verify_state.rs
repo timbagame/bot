@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags};
 use timba_protocol::Address;
 use url::Url;
 
-use crate::store::{chats, count, evm, faucets, games, hold_marks, lightning, payments, rows, swaps, tokens};
+use crate::store::{chats, count, evm, faucets, games, hold_marks, key_messages, lightning, rows, swaps, tokens};
 use crate::store::{Layout, Record, Result, StoreError};
 use crate::telegram::is_shared_account;
 
@@ -72,7 +72,7 @@ fn verify(
         ("faucets.sqlite", faucets::layout()),
         ("chat-settings.sqlite", chats::layout()),
         ("tokens.sqlite", tokens::layout()),
-        ("transaction-history.sqlite", payments::layout()),
+        ("transaction-history.sqlite", key_messages::layout()),
         ("hold-marks.sqlite", hold_marks::layout()),
     ];
     if let Some(games) = check(&files.databases.join("games.sqlite"), &games::layout(), true, &mut report) {
@@ -310,7 +310,7 @@ pub(crate) fn problems(path: &Path, layout: &Layout) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::store::games::Games;
-    use crate::store::history;
+    use crate::store::{history, payments};
     use crate::testing::section;
 
     const SECRET: &str = "test-secret";
@@ -335,6 +335,7 @@ mod tests {
         drop(tokens::Tokens::open(&path("tokens.sqlite")).unwrap());
         drop(history::History::open(&path("transaction-history.sqlite")).unwrap());
         drop(payments::Payments::open(&path("transaction-history.sqlite")).unwrap());
+        drop(key_messages::KeyMessages::open(&path("transaction-history.sqlite")).unwrap());
         drop(hold_marks::HoldMarks::open(&path("hold-marks.sqlite")).unwrap());
         drop(lightning::Journal::open(&path("lightning.sqlite"), SECRET).unwrap());
         drop(evm::Evm::open(&path("evm-bot.sqlite"), "31337:proxy").unwrap());

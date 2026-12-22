@@ -1,28 +1,38 @@
 //! The private key of a user, for their private chat only.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use timba_runtime::warn;
+use timba_runtime::{error, time, warn};
 
+use crate::app::App;
 use crate::cache::Cache;
 use crate::error::UserError;
 use crate::format::copyable;
 use crate::keyboards::Keyboard;
 use crate::limits::RateLimiter;
-use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing};
+use crate::store::key_messages::KeyMessage;
+use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, TgError};
 
 /// How long the button under the warning works.
 const WARNING_LIFE: Duration = Duration::from_secs(60);
 /// How long the key stays in the chat.
 const KEY_LIFE: Duration = Duration::from_secs(60);
+/// The pause after Telegram had a problem with a deletion.
+const DELETE_AGAIN: Duration = Duration::from_secs(10);
 const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
 const MAX_EXPORTS: usize = 3;
 const KEPT: usize = 5_000;
 const WARNING: &str = "⚠️ <b>Reveal private key?</b>\n\nAnyone with this key controls the wallet. The key message \
                        will be deleted after one minute, but notifications, screenshots, and forwarded copies may \
                        remain.";
+
+const COMING: &str = "🔐 <b>Private Key</b>\n\n⏳ One moment…";
+const REMOVED: &str = "🔐 The private key was removed from this message.";
+const UNCLEAR: &str = "⚠️ Telegram did not confirm the message with your key. The bot deletes it after one minute. \
+                       If you still see it then, delete it yourself.";
 
 pub(super) struct Exports {
     /// The users who read the warning and did not confirm it yet.
@@ -77,17 +87,67 @@ pub(super) async fn show(ctx: &Ctx) -> anyhow::Result<()> {
         copyable(&keypair.address().to_base58()),
         copyable(&STANDARD.encode(keypair.to_bytes())),
     );
-    let sent = MessageRef::from(&ctx.reply(Outgoing::html(text)).await?);
-    let tg = ctx.app.tg.clone();
-    // A shutdown waits for this, so that no key stays in a chat.
-    drop(ctx.app.tasks.spawn("private key", async move {
-        tokio::time::sleep(KEY_LIFE).await;
-        if let Err(error) = after_rate_limits(|| tg.delete(sent)).await {
-            warn!("Could not delete the message with a private key: {error}");
+    // Only a rate limit repeats these requests, so there is never a second message. The key comes
+    // after the place of the message is stored: a lost answer or a crash cannot leave it there.
+    let app = &ctx.app;
+    let at = MessageRef::from(&ctx.while_wanted(|| true).reply(Outgoing::html(COMING)).await?);
+    if let Err(error) = app.stores.key_messages.add(&KeyMessage { at, shown_at: time::now_ms() }) {
+        delete_after(app, at, Duration::ZERO);
+        return Err(error.into());
+    }
+    let shown = app.tg.while_wanted(|| true).edit_text(at, &Outgoing::html(text)).await;
+    if let Err(error) = shown {
+        // Telegram refused it, so nobody saw a key.
+        if error.code().is_some_and(|code| code < 500) {
+            delete_after(app, at, Duration::ZERO);
+            return Err(error.into());
         }
-    }));
+        warn!("Telegram did not confirm a message with a private key: {error}");
+        delete_after(app, at, KEY_LIFE);
+        ctx.alert(UNCLEAR).await;
+        return Ok(());
+    }
+    delete_after(app, at, KEY_LIFE);
     ctx.answer("🔐 Private key shown").await;
     Ok(())
+}
+
+/// Deletes the messages with a key that an earlier process left, each a minute after it was shown.
+pub fn delete_shown_keys(app: &Arc<App>) -> anyhow::Result<()> {
+    for KeyMessage { at, shown_at } in app.stores.key_messages.all()? {
+        let age = Duration::from_millis(u64::try_from(time::now_ms() - shown_at).unwrap_or(0));
+        delete_after(app, at, KEY_LIFE.saturating_sub(age));
+    }
+    Ok(())
+}
+
+/// Deletes a message with a key after this time. A shutdown waits for it.
+fn delete_after(app: &Arc<App>, at: MessageRef, wait: Duration) {
+    let work = app.clone();
+    drop(app.tasks.spawn("private key", async move {
+        tokio::time::sleep(wait).await;
+        while let Err(error) = remove(&work, at).await {
+            warn!("Could not delete the message with a private key: {error}");
+            if error.is_refused() {
+                break;
+            }
+            tokio::time::sleep(DELETE_AGAIN).await;
+        }
+        if let Err(error) = work.stores.key_messages.remove(at) {
+            error!("Could not forget the message with a private key: {error}");
+        }
+    }));
+}
+
+async fn remove(app: &App, at: MessageRef) -> Result<(), TgError> {
+    match after_rate_limits(|| app.tg.delete(at)).await {
+        // Telegram deletes no message that is older than two days, but it still changes it.
+        Err(error) if error.is_refused() && !error.is_message_missing() => {
+            let removed = Outgoing::text(REMOVED);
+            after_rate_limits(|| app.tg.edit_text(at, &removed)).await
+        }
+        result => result,
+    }
 }
 
 #[cfg(test)]
@@ -97,6 +157,7 @@ mod tests {
     use tokio::time::{advance, sleep};
 
     use super::*;
+    use crate::error::GENERIC_ERROR;
     use crate::handlers::wallet::testing::{card, owner, press, said};
     use crate::router;
     use crate::testing::{test_app, TestApp};
@@ -121,7 +182,13 @@ mod tests {
         assert_eq!(card(&test), (WARNING.into(), buttons));
         advance(WARNING_LIFE - SECOND).await;
         assert_eq!(reveal(&test).await, "🔐 Private key shown");
-        let text = said(&test);
+        assert_eq!(said(&test), COMING);
+        let shown = &with_key(&test, "editMessageText")[0];
+        assert_eq!(
+            (&shown["chat_id"], &shown["message_id"], &shown["parse_mode"]),
+            (&json!(7), &json!(1001), &json!("HTML"))
+        );
+        let text = shown["text"].as_str().unwrap();
         assert!(text.contains(&format!("Address: <code>{}</code>", owner(&test))), "{text}");
         let key = text.split("tg-spoiler\"><code>").nth(1).unwrap().split('<').next().unwrap();
         let key = Keypair::from_bytes(&STANDARD.decode(key).unwrap()).unwrap();
@@ -136,7 +203,8 @@ mod tests {
         assert!(test.app.tasks.wait_idle(SECOND * 70).await);
         let deleted = test.tg.calls("deleteMessage");
         assert_eq!(deleted.len(), 2);
-        assert_eq!(deleted[1]["chat_id"], 7);
+        assert_eq!((&deleted[1]["chat_id"], &deleted[1]["message_id"]), (&json!(7), &json!(1001)));
+        assert!(test.app.stores.key_messages.all().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -187,13 +255,113 @@ mod tests {
         assert_eq!((messages(&test), test.tg.calls("editMessageText").len()), (0, 1));
     }
 
+    /// The calls of a method that show the key of user 7.
+    fn with_key(test: &TestApp, method: &str) -> Vec<serde_json::Value> {
+        let key = STANDARD.encode(test.app.wallet.signer(7).unwrap().to_bytes());
+        test.tg.calls(method).into_iter().filter(|call| call["text"].as_str().unwrap().contains(&key)).collect()
+    }
+
+    fn lost(method: &str) -> TgError {
+        TgError::NoAnswer { method: method.into(), reason: "connection reset".into() }
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn a_message_that_cannot_be_deleted_ends_the_work() {
+    async fn a_lost_answer_leaves_no_second_key() {
+        for method in ["sendMessage", "editMessageText"] {
+            let test = test_app();
+            press(&test, "cmd_privatekey").await;
+            test.tg.answer(method, Err(lost(method)));
+            reveal(&test).await;
+            let shown = with_key(&test, "sendMessage").len() + with_key(&test, "editMessageText").len();
+            assert!(shown <= 1, "{method}: {shown} messages");
+            assert!(test.app.tasks.wait_idle(KEY_LIFE + SECOND).await);
+            assert_eq!(test.tg.calls("deleteMessage").len(), shown, "{method}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unclear_answer_is_told_and_the_key_is_still_deleted() {
+        let test = test_app();
+        let trouble = Ok(json!({ "ok": false, "error_code": 502, "description": "Bad Gateway" }));
+        for (answer, deleted) in [(Err(lost("editMessageText")), 1), (trouble, 2)] {
+            press(&test, "cmd_privatekey").await;
+            test.tg.answer("editMessageText", answer);
+            assert_eq!(reveal(&test).await, UNCLEAR);
+            assert_eq!(test.tg.calls("answerCallbackQuery").pop().unwrap()["show_alert"], true);
+            sleep(KEY_LIFE - SECOND).await;
+            assert_eq!(test.tg.calls("deleteMessage").len(), deleted - 1);
+            assert!(test.app.tasks.wait_idle(SECOND * 2).await);
+            assert_eq!(test.tg.calls("deleteMessage").len(), deleted);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_without_its_key_is_deleted_at_once() {
+        let test = test_app();
+        press(&test, "cmd_privatekey").await;
+        test.tg.refuse("editMessageText", 400, "Bad Request: message can't be edited");
+        assert_eq!(reveal(&test).await, GENERIC_ERROR);
+        assert!(test.app.tasks.wait_idle(SECOND).await);
+        assert_eq!(test.tg.calls("deleteMessage").len(), 1);
+
+        test.sql("transaction-history.sqlite", "DROP TABLE key_messages");
+        press(&test, "cmd_privatekey").await;
+        assert_eq!(reveal(&test).await, GENERIC_ERROR);
+        assert_eq!(with_key(&test, "editMessageText").len(), 1, "only the refused one");
+        assert!(test.app.tasks.wait_idle(SECOND).await);
+        assert_eq!(test.tg.calls("deleteMessage").len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_next_start_deletes_the_keys_that_are_left() {
+        let test = test_app();
+        press(&test, "cmd_privatekey").await;
+        test.tg.hang("editMessageText");
+        assert!(tokio::time::timeout(SECOND, reveal(&test)).await.is_err(), "Telegram did not answer");
+        let left = test.app.stores.key_messages.all().unwrap();
+        assert_eq!(left.iter().map(|message| message.at.message_id).collect::<Vec<_>>(), [1001]);
+        let key = STANDARD.encode(test.app.wallet.signer(7).unwrap().to_bytes());
+        for file in ["transaction-history.sqlite", "transaction-history.sqlite-wal"] {
+            let database = std::fs::read(test.app.config.database(file)).unwrap();
+            assert!(!String::from_utf8_lossy(&database).contains(&key), "{file} never has the key");
+        }
+
+        let old = MessageRef { chat_id: 7, message_id: 50 };
+        test.app.stores.key_messages.add(&KeyMessage { at: old, shown_at: time::now_ms() - 60_000 }).unwrap();
+        delete_shown_keys(&test.app).unwrap();
+        sleep(SECOND).await;
+        let deleted = || test.tg.calls("deleteMessage").into_iter().map(|call| call["message_id"].clone());
+        assert_eq!(deleted().collect::<Vec<_>>(), [50]);
+        assert!(test.app.tasks.wait_idle(KEY_LIFE).await);
+        assert_eq!(deleted().collect::<Vec<_>>(), [50, 1001]);
+        assert!(test.app.stores.key_messages.all().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_leaves_a_message_that_cannot_be_deleted() {
+        let test = test_app();
+        press(&test, "cmd_privatekey").await;
+        reveal(&test).await;
+        let trouble = json!({ "ok": false, "error_code": 502, "description": "Bad Gateway" });
+        // The client asks 4 times before it gives up.
+        (0..4).for_each(|_| test.tg.answer("deleteMessage", Ok(trouble.clone())));
+        test.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted for everyone");
+        assert!(test.app.tasks.wait_idle(KEY_LIFE * 4).await);
+        assert_eq!(test.tg.calls("deleteMessage").len(), 5);
+        assert_eq!(test.tg.calls("editMessageText").pop().unwrap()["text"], REMOVED);
+        assert!(test.app.stores.key_messages.all().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_that_is_gone_ends_the_work() {
         let test = test_app();
         press(&test, "cmd_privatekey").await;
         test.tg.refuse("deleteMessage", 400, "Bad Request: message to delete not found");
         reveal(&test).await;
+        // Without the row there is nothing more to forget.
+        test.sql("transaction-history.sqlite", "DROP TABLE key_messages");
         assert!(test.app.tasks.wait_idle(KEY_LIFE + SECOND).await);
         assert_eq!(test.tg.calls("deleteMessage").len(), 1);
+        assert_eq!(with_key(&test, "editMessageText").len(), 1);
     }
 }

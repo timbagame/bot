@@ -67,6 +67,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     evm::start(app, jobs, shutdown).await?;
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
     publish_menu(&app.tg).await;
+    wallet::delete_shown_keys(app)?;
     jobs.now_and_every("payments of users", PAYMENT_CHECKS, repeat(app, wallet::follow_payments));
 
     handlers::games::start(app)?;
@@ -125,6 +126,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::key_messages::KeyMessage;
+    use crate::telegram::MessageRef;
     use crate::testing::{test_app, test_app_with, TestApp};
 
     fn on_free_port(sweep: bool) -> TestApp {
@@ -139,6 +142,8 @@ mod tests {
         for sweep in [true, false] {
             let test = on_free_port(sweep);
             test.tg.hang("getUpdates");
+            let at = MessageRef { chat_id: 7, message_id: 50 };
+            test.app.stores.key_messages.add(&KeyMessage { at, shown_at: 0 }).unwrap();
             let shutdown = Shutdown::new();
             let stop = async {
                 while test.tg.calls("getUpdates").is_empty() {
@@ -150,6 +155,7 @@ mod tests {
             ran.unwrap();
             assert_eq!(test.tg.methods()[..2], ["getMe", "setMyCommands"]);
             assert_eq!(test.app.tasks.running(), 0);
+            assert_eq!(test.tg.calls("deleteMessage").len(), 1, "a key that an earlier process left");
         }
     }
 
