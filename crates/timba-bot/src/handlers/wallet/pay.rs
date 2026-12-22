@@ -340,8 +340,8 @@ async fn notify(app: &App, tip: &Tip) -> bool {
 pub async fn follow_payments(app: Arc<App>) -> anyhow::Result<()> {
     let payments = &app.stores.payments;
     payments.forget_finished(time::now_ms() - REMEMBERED)?;
-    let actions = futures::stream::iter(payments.open_actions()?);
-    actions
+    let actions = app.while_running(payments.open_actions()?);
+    futures::stream::iter(actions)
         .for_each_concurrent(SEARCHES, |action| async {
             if let Err(error) = follow(&app, action, time::now_ms()).await {
                 error!("Could not follow a payment: {error:#}");
@@ -953,6 +953,24 @@ mod tests {
         test.chain.set_status(&sent.transaction.signature, status("confirmed", Value::Null));
         follow_all(&test).await;
         assert!(claim(&test).finished && test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_stop_the_search_leaves_the_next_payments_alone() {
+        let test = test_app();
+        let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+        let progress = Progress { ending, ..shown() };
+        for payment in 0..=SEARCHES {
+            test.app.stores.payments.claim(&format!("payment {payment}"), &progress, time::now_ms()).unwrap();
+            test.tg.delay("editMessageText", Duration::from_secs(2));
+        }
+        let stop = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            test.app.shutdown.trigger();
+        };
+        tokio::join!(follow_all(&test), stop);
+        assert_eq!(texts(&test, "editMessageText").len(), SEARCHES);
+        assert_eq!(test.app.stores.payments.open_actions().unwrap().len(), 1, "the next start shows it");
     }
 
     #[tokio::test(start_paused = true)]

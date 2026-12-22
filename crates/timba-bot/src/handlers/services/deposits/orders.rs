@@ -86,7 +86,7 @@ impl Lightning<'_> {
 
     /// Asks once about every deposit that is due, and shows what changed.
     pub(super) async fn follow(&self) -> anyhow::Result<()> {
-        for deposit in readable(self.journal.due(now_ms())?) {
+        for deposit in self.app.while_running(readable(self.journal.due(now_ms())?)) {
             match self.progress(&deposit).await {
                 Ok((state, order)) => {
                     let wait = match state {
@@ -106,7 +106,7 @@ impl Lightning<'_> {
                 }
             }
         }
-        for (deposit, message_id) in readable(self.journal.notifications()?) {
+        for (deposit, message_id) in self.app.while_running(readable(self.journal.notifications()?)) {
             if let Err(error) = self.notify(&deposit, message_id).await {
                 warn!("Could not show the Lightning deposit {}: {error:#}", deposit.id);
             }

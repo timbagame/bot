@@ -65,6 +65,11 @@ impl App {
         Self::with_transports(config, Telegram::new(Arc::new(telegram)), http, wallet)
     }
 
+    /// These items until a stop starts, so that a job begins nothing new after that.
+    pub fn while_running<I: IntoIterator>(&self, items: I) -> impl Iterator<Item = I::Item> + use<'_, I> {
+        items.into_iter().take_while(|_| !self.shutdown.is_triggered())
+    }
+
     /// An app on other transports, for tests.
     pub fn with_transports(config: Config, tg: Telegram, http: Http, wallet: Wallet) -> anyhow::Result<Self> {
         let (wallet, shutdown) = (Arc::new(wallet), Shutdown::new());

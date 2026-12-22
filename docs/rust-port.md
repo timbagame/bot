@@ -43,7 +43,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - At most 20 updates of one user wait. The bot drops the updates after that, without an answer.
 - The bot starts without an answer of Telegram: payments, swaps and games go on at once, and the polling asks who the bot is.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
-- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. Updates that wait in line end at once. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
+- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. Updates that wait in line end at once, and background jobs start with no other item. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
 
 ### Updates and answers
 
