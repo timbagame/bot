@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_protocol::Instruction;
-use timba_runtime::solana::instructions::{set_compute_unit_limit, sets_compute_unit_limit, transfer_sol};
 use timba_runtime::solana::lookup_table::LookupTable;
 use timba_runtime::solana::message::MessageV0;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{info, warn};
 
+use super::draft::{Draft, OWN_SLIPPAGE_BPS};
 use super::jupiter::{Build, Jupiter, Order, Terms, Trade, FEE_BPS};
 use super::problem::SwapError;
 use super::sponsor;
@@ -20,11 +20,10 @@ use crate::wallet::{network_fee, PaymentProblem, Prepared, SwapTerms, WalletErro
 
 /// The same question gets the same answer for this time.
 const OFFER_LIFE: Duration = Duration::from_secs(5);
-/// For a transaction that the bot puts together. Jupiter chooses it for its own.
-const OWN_SLIPPAGE_BPS: u64 = 50;
 /// Room for one more signature than Jupiter counted.
 const COST_MARGIN: u64 = 5_000;
-/// More compute units than the end of an own transaction uses. A probe leaves it out.
+/// More compute units than the end of an own transaction uses, and than each close before it. A
+/// probe leaves them out.
 const END_UNITS: u64 = 5_000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,25 +110,22 @@ impl Offer {
     /// A swap to SOL whose transaction the bot puts together. The operator lends a user the SOL for
     /// new accounts, and gets it back in the same transaction with the network fee.
     async fn build(app: &App, trade: &Trade, terms: Option<&Terms>) -> Result<Self, SwapError> {
-        let mut build = Jupiter::of(app).build(trade, terms, OWN_SLIPPAGE_BPS).await?;
-        let sponsor = terms.and_then(|terms| terms.sponsor);
-        let (payer, signers) = sponsor.map_or((trade.taker, 1), |sponsor| (sponsor, 2));
-        if let Some(sponsor) = sponsor {
-            build.swap.insert(0, transfer_sol(&sponsor, &trade.taker, LOAN));
-        }
+        let mut draft = Draft::find(app, trade, terms).await?;
+        let is_sponsored = terms.is_some_and(|terms| terms.sponsor.is_some());
         // The wrapped SOL stays in its account here. All other SOL that is missing is a cost.
-        let trial = assemble(&build, MAX_SWAP_UNITS, &[]);
-        if sponsor.is_some() {
-            sponsor::check_operator(app, network_fee(signers, &trial)).await?;
+        let trial = draft.trial(MAX_SWAP_UNITS);
+        if is_sponsored {
+            sponsor::check_operator(app, network_fee(draft.signers, &trial)).await?;
         }
-        let probe = app.wallet.probe_swap(&payer, &trade.taker, &trial, &build.tables).await?;
-        let units = probe.units.saturating_add(END_UNITS).saturating_mul(6).div_ceil(5).min(MAX_SWAP_UNITS);
-        let network_fee = network_fee(signers, &assemble(&build, units, &[]));
+        let closes = std::mem::take(&mut draft.closes);
+        let probe = app.wallet.probe_swap(&draft.payer, &trade.taker, &trial, &draft.build.tables, closes).await?;
+        let end_units = END_UNITS.saturating_mul(1 + probe.closes.len() as u64);
+        let units = probe.units.saturating_add(end_units).saturating_mul(6).div_ceil(5).min(MAX_SWAP_UNITS);
+        let network_fee = network_fee(draft.signers, &draft.trial(units));
 
         let (mut sponsored_cost, mut sponsor_cost, mut least_wallet) = (0, 0, 0);
         let (mut taker_cost, mut taker_deposits) = (network_fee, unnamed_deposits(app, network_fee));
-        if let Some(sponsor) = sponsor {
-            build.unwrap.push(transfer_sol(&trade.taker, &sponsor, LOAN.saturating_add(network_fee)));
+        if is_sponsored {
             let deposits = u64::try_from(i128::from(LOAN) - probe.taker_gain).unwrap_or(0);
             sponsored_cost = network_fee.saturating_add(deposits);
             sponsor_cost = network_fee.min(app.config.limits.swap_min_lamports);
@@ -142,8 +138,9 @@ impl Offer {
             let rest = lamports.checked_sub(sponsored_cost).filter(|rest| *rest > 0);
             rest.filter(|rest| probe.taker_had.saturating_add(*rest) >= least_wallet)
         };
-        let (Some(amount_out), Some(least_out)) = (rest(build.amount_out), rest(build.least_out)) else {
-            let reason = format!("the swap gives {} lamports and costs {sponsored_cost}", build.least_out);
+        let Build { amount_out, least_out, price_impact, .. } = draft.build;
+        let (Some(amount_out), Some(least_out)) = (rest(amount_out), rest(least_out)) else {
+            let reason = format!("the swap gives {least_out} lamports and costs {sponsored_cost}");
             return Err(SwapError::problem(PaymentProblem::AmountTooSmall, reason));
         };
         let fee_bps = terms.map(|_| FEE_BPS);
@@ -153,7 +150,7 @@ impl Offer {
             amount_out,
             least_out,
             slippage_bps: OWN_SLIPPAGE_BPS,
-            price_impact: build.price_impact,
+            price_impact,
             shown_fee_bps: fee_bps.unwrap_or_default(),
             fee: SwapFee { mint: Some(WRAPPED_SOL_MINT), amount: None, bps: fee_bps },
             sponsored_cost,
@@ -161,7 +158,10 @@ impl Offer {
             taker_cost,
             taker_deposits,
             sponsor_cost,
-            body: Body::Own { instructions: assemble(&build, units, &build.unwrap), tables: build.tables },
+            body: Body::Own {
+                instructions: draft.whole(units, network_fee, &probe.closes),
+                tables: draft.build.tables,
+            },
         })
     }
 
@@ -255,15 +255,6 @@ impl Offer {
     }
 }
 
-/// The instructions of an own transaction with this limit of compute units.
-fn assemble(build: &Build, units: u64, end: &[Instruction]) -> Vec<Instruction> {
-    // A limit is at most 1.4 million.
-    let limit = set_compute_unit_limit(u32::try_from(units).unwrap_or(u32::MAX));
-    let budget = build.budget.iter().filter(|instruction| !sets_compute_unit_limit(instruction));
-    let swap = build.swap.iter().chain(end).chain(&build.other);
-    std::iter::once(&limit).chain(budget).chain(swap).cloned().collect()
-}
-
 /// Lamports for new accounts of others that a swap needs, such as the fee account of a pool. With
 /// the other costs, a swap never takes more than the SOL that an amount leaves for fees.
 fn unnamed_deposits(app: &App, taker_cost: u64) -> u64 {
@@ -298,12 +289,13 @@ mod tests {
     use timba_protocol::address::{
         ASSOCIATED_TOKEN_PROGRAM_ID, COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID,
     };
+    use timba_protocol::transaction::Transaction;
     use timba_protocol::Address;
-    use timba_runtime::solana::instructions::set_compute_unit_price;
+    use timba_runtime::solana::instructions::{set_compute_unit_limit, set_compute_unit_price, transfer_sol};
 
     use super::*;
     use crate::handlers::swaps::jupiter::JupiterError;
-    use crate::handlers::swaps::testing::{Market, LEAST_WALLET, RENT, WAY_MINT};
+    use crate::handlers::swaps::testing::{account_of, Market, LEAST_WALLET, RENT, WAY_MINT};
     use crate::handlers::wallet::testing::SOL;
     use crate::store::swaps::SwapKind;
     use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
@@ -403,8 +395,8 @@ mod tests {
         assert_ne!(Offer::recent(app, &trade, &terms).await.unwrap(), first);
     }
 
-    /// Two signatures, and 205,000 units with a fifth more at 0.001 lamports.
-    const LENT_FEE: u64 = 10_246;
+    /// Two signatures, and 210,000 units with a fifth more at 0.001 lamports.
+    const LENT_FEE: u64 = 10_252;
 
     /// User 7 without SOL, and what Jupiter gives for the 5 USDC through another token.
     fn poor_market(amount_out: u64, least_out: u64) -> Market {
@@ -429,13 +421,12 @@ mod tests {
         let app = &market.test.app;
         let offer = find(&market, sponsored(&market)).await.unwrap();
         assert!(offer.is_sponsored());
-        // The deposit is for the token on the way. The one for the wrapped SOL comes back.
-        let cost = LENT_FEE + RENT;
-        assert_eq!((offer.network_fee, offer.sponsored_cost, offer.sponsor_cost), (LENT_FEE, cost, LENT_FEE));
-        assert_eq!((offer.amount_out, offer.least_out), (100_000_000 - cost, 99_000_000 - cost));
+        // The rent of both new accounts comes back.
+        assert_eq!((offer.network_fee, offer.sponsored_cost, offer.sponsor_cost), (LENT_FEE, LENT_FEE, LENT_FEE));
+        assert_eq!((offer.amount_out, offer.least_out), (100_000_000 - LENT_FEE, 99_000_000 - LENT_FEE));
         assert_eq!((offer.taker_cost, offer.taker_deposits, offer.own_network_fee()), (0, 0, 0));
         assert_eq!((offer.shown_fee_bps, offer.slippage_bps, offer.price_impact), (100, 50, Some(-0.1)));
-        assert_eq!((offer.least_value(), offer.least_gain()), (99_000_000, 99_000_000 - cost));
+        assert_eq!((offer.least_value(), offer.least_gain()), (99_000_000, 99_000_000 - LENT_FEE));
         assert_eq!(offer.fee, SwapFee { mint: Some(WRAPPED_SOL_MINT), amount: None, bps: Some(100) });
         assert!(market.requests("/order?").is_empty());
         let url = &market.requests("/build?")[0].url;
@@ -447,13 +438,15 @@ mod tests {
         let sent = message(&signed.wire);
         assert_eq!((sent.static_keys[0], sent.header.num_required_signatures), (market.operator, 2));
         let instructions = sent.instructions(&[]).unwrap();
-        assert_eq!(instructions[..2], [set_compute_unit_limit(246_000), set_compute_unit_price(1_000)]);
+        assert_eq!(instructions[..2], [set_compute_unit_limit(252_000), set_compute_unit_price(1_000)]);
         let has_data = |index: usize, other: &Instruction| instructions[index].data == other.data;
         assert!(has_data(2, &transfer_sol(&market.operator, &market.owner(), 5_000_000)));
         let programs: Vec<Address> = instructions[3..].iter().map(|instruction| instruction.program_id).collect();
         let (open, token) = (ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID);
-        assert_eq!(programs, [open, open, JUPITER_PROGRAM, token, SYSTEM_PROGRAM_ID, token]);
-        assert!(has_data(7, &transfer_sol(&market.owner(), &market.operator, 5_000_000 + LENT_FEE)));
+        assert_eq!(programs, [open, open, JUPITER_PROGRAM, token, token, SYSTEM_PROGRAM_ID, token]);
+        let closed = [6, 7].map(|index: usize| instructions[index].accounts[0].address);
+        assert_eq!(closed, [WAY_MINT, WRAPPED_SOL_MINT].map(|mint| account_of(&market.owner(), &mint)));
+        assert!(has_data(8, &transfer_sol(&market.owner(), &market.operator, 5_000_000 + LENT_FEE)));
         assert_eq!(after(&market, &signed).await, [2 * SOL, offer.amount_out]);
 
         offer.send(app, &signed).await.unwrap();
@@ -479,10 +472,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_cost_is_what_new_accounts_need() {
-        // What the exchange opens for itself, and whether the user has the other accounts.
-        for (opens, has_accounts, deposits) in
-            [(0, true, 0), (700_000, true, 700_000), (0, false, RENT), (921_440, false, RENT + 921_440)]
-        {
+        // Only what the exchange opens for itself. An account that the user has already stays open.
+        for (opens, has_accounts) in [(0, true), (700_000, true), (0, false), (921_440, false)] {
             let market = poor_market(100_000_000, 99_000_000);
             if has_accounts {
                 market.hold(WAY_MINT, 1);
@@ -490,7 +481,8 @@ mod tests {
             }
             market.jupiter().opens = opens;
             let offer = find(&market, sponsored(&market)).await.unwrap();
-            assert_eq!(offer.sponsored_cost, LENT_FEE + deposits, "{opens} {has_accounts}");
+            let fee = if has_accounts { 10_246 } else { LENT_FEE };
+            assert_eq!(offer.sponsored_cost, fee + opens, "{opens} {has_accounts}");
             let app = &market.test.app;
             let signed = offer.sign(app, &app.wallet.signer(7).unwrap(), offer.least_out).await.unwrap();
             // The wrapped SOL that was there becomes SOL too.
@@ -506,8 +498,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_network_fee_of_a_sponsored_swap_has_a_limit() {
-        // For 246,000 units, one of these prices makes the fee 0.01 SOL, and the other one more.
-        for (price, works) in [(40_609_756, true), (40_609_757, false)] {
+        // For 252,000 units, one of these prices makes the fee 0.01 SOL, and the other one more.
+        for (price, works) in [(39_642_857, true), (39_642_858, false)] {
             let market = poor_market(100_000_000, 99_000_000);
             let data = base64::engine::general_purpose::STANDARD.encode(set_compute_unit_price(price).data);
             let price = json!({ "programId": COMPUTE_BUDGET_PROGRAM_ID.to_base58(), "accounts": [], "data": data });
@@ -561,7 +553,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_sponsored_swap_that_gives_too_little_is_too_small() {
-        let cost = LENT_FEE + RENT;
+        let cost = LENT_FEE;
         for (had, more, works) in [
             // An empty wallet must get what the network asks for.
             (0, LEAST_WALLET, true),
@@ -598,6 +590,51 @@ mod tests {
             assert_eq!(result.is_ok(), works);
             assert!(result.err().is_none_or(|error| problem(error) == PaymentProblem::NotEnoughSolForFees));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_whole_transaction_of_an_offer_fits() {
+        let sizes = async |markets: [u8; 2]| {
+            let market = poor_market(100_000_000, 99_000_000);
+            market.jupiter().markets = markets;
+            let app = &market.test.app;
+            let size = match find(&market, sponsored(&market)).await {
+                Err(error) => Err(error),
+                Ok(offer) => {
+                    let signed = offer.sign(app, &app.wallet.signer(7).unwrap(), offer.least_out).await.unwrap();
+                    Ok(Transaction::from_base64(&signed.wire).unwrap().encode().len())
+                }
+            };
+            (size, market.requests("/build?").into_iter().map(|request| request.url).collect::<Vec<_>>())
+        };
+        // Each account of an exchange needs its address and one byte.
+        let small = sizes([0, 0]).await.0.unwrap();
+        let most = u8::try_from((1_232 - small) / 33).unwrap();
+        let (largest, questions) = sizes([most, 0]).await;
+        assert_eq!((largest, questions.len()), (Ok(small + usize::from(most) * 33), 1));
+        let (size, questions) = sizes([most + 1, 1]).await;
+        assert_eq!((size, questions.len()), (Ok(small + 33), 2));
+        assert_eq!(questions[1], format!("{}&maxAccounts=54&maxBytes=960", questions[0]));
+        let (size, questions) = sizes([most + 1, most + 1]).await;
+        assert_eq!((size, questions.len()), (Err(JupiterError::NoRoute.into()), 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_empty_accounts_are_closed() {
+        let market = poor_market(100_000_000, 99_000_000);
+        market.jupiter().leaves = 1;
+        let offer = find(&market, sponsored(&market)).await.unwrap();
+        assert_eq!((offer.network_fee, offer.sponsored_cost), (10_246, 10_246 + RENT));
+        let app = &market.test.app;
+        let taker = app.wallet.signer(7).unwrap();
+        let signed = offer.sign(app, &taker, offer.least_out).await.unwrap();
+        assert_eq!(after(&market, &signed).await, [2 * SOL, offer.amount_out]);
+        // One that is empty for the offer and not for the swap.
+        market.jupiter().leaves = 0;
+        let offer = find(&market, sponsored(&market)).await.unwrap();
+        market.jupiter().leaves = 1;
+        let error = offer.sign(app, &taker, offer.least_out).await.unwrap_err();
+        assert!(matches!(error, WalletError::SwapRefused(SwapRefusal::Fails(_))), "{error}");
     }
 
     #[tokio::test(start_paused = true)]

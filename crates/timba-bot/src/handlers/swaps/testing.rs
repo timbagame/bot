@@ -53,6 +53,10 @@ pub struct Jupiter {
     pub opens: u64,
     /// Whether a swap that the bot puts together goes through [`WAY_MINT`].
     pub has_way: bool,
+    /// The units of [`WAY_MINT`] that such a swap leaves in the account of the taker.
+    pub leaves: u64,
+    /// How many accounts the exchanges of such a swap need, without and with a limit for the route.
+    pub markets: [u8; 2],
     /// Fields of an order, or of the instructions of a swap, to change.
     pub fields: Value,
     /// An answer in place of the next orders.
@@ -113,7 +117,8 @@ impl Jupiter {
             return self.order(chain, &query);
         }
         let address = |name: &str| Address::parse(query[name]).unwrap();
-        self.build(&address("taker"), &address("inputMint"), query["amount"].parse().unwrap())
+        let markets = self.markets[usize::from(query.contains_key("maxBytes"))];
+        self.build(&address("taker"), &address("inputMint"), query["amount"].parse().unwrap(), markets)
     }
 
     fn order(&mut self, chain: &FakeChain, query: &HashMap<&str, &str>) -> Value {
@@ -223,6 +228,8 @@ impl Market {
             gives: None,
             opens: 0,
             has_way: false,
+            leaves: 0,
+            markets: [0, 0],
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),

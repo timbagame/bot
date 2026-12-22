@@ -231,6 +231,13 @@ struct RawExecution {
     code: Option<i64>,
 }
 
+/// What a route may use of a transaction, so that the bot has room for its own instructions.
+#[derive(Debug, Clone, Copy)]
+pub struct RouteLimits {
+    pub accounts: usize,
+    pub bytes: usize,
+}
+
 impl RawInstruction {
     fn read(self) -> Result<Instruction, JupiterError> {
         let accounts = self.accounts.into_iter();
@@ -257,6 +264,7 @@ fn failure(answer: &Response) -> Option<JupiterError> {
         return None;
     }
     let text: String = text.unwrap_or_default().chars().take(LOGGED_TEXT).collect();
+    let has = |text: &str, reasons: &[&str]| reasons.iter().any(|reason| text.contains(reason));
     Some(match (code, text.as_str()) {
         _ if answer.status == 429 || answer.status >= 500 => {
             JupiterError::Unavailable(format!("status {} {text}", answer.status))
@@ -264,8 +272,8 @@ fn failure(answer: &Response) -> Option<JupiterError> {
         (Some(1), _) => JupiterError::NotEnoughFunds,
         (Some(2), _) => JupiterError::NotEnoughSol,
         (Some(3), _) => JupiterError::TooSmall,
-        (_, text) if text.contains("Failed to get quotes") => JupiterError::NoRoute,
-        (_, text) if text.contains("not a valid token mint") || text.contains("not tradable") => {
+        (_, text) if has(text, &["Failed to get quotes", "No routes found"]) => JupiterError::NoRoute,
+        (_, text) if has(text, &["not a valid token mint", "not tradable", "Not tradable"]) => {
             JupiterError::NotTradable
         }
         _ => JupiterError::Refused(format!("status {}, code {code:?}: {text}", answer.status)),
@@ -406,7 +414,13 @@ impl<'a> Jupiter<'a> {
 
     /// The instructions of a swap to SOL, in which the taker pays for new accounts. The fee of the
     /// bot is in wrapped SOL. The operator swaps for itself without terms.
-    pub async fn build(&self, trade: &Trade, terms: Option<&Terms>, slippage_bps: u64) -> Result<Build, JupiterError> {
+    pub async fn build(
+        &self,
+        trade: &Trade,
+        terms: Option<&Terms>,
+        slippage_bps: u64,
+        limits: Option<RouteLimits>,
+    ) -> Result<Build, JupiterError> {
         let mut query = vec![
             ("inputMint", trade.input.to_base58()),
             ("outputMint", trade.output.to_base58()),
@@ -419,6 +433,9 @@ impl<'a> Jupiter<'a> {
             Some(_) => query
                 .extend([("platformFeeBps", FEE_BPS.to_string()), ("feeAccount", REFERRAL_WSOL_ACCOUNT.to_base58())]),
             None => query.push(("excludeDexes", EXCLUDED_DEXES.into())),
+        }
+        if let Some(limits) = limits {
+            query.extend([("maxAccounts", limits.accounts.to_string()), ("maxBytes", limits.bytes.to_string())]);
         }
         read::<RawBuild>(&self.get("build", &query).await?)?.read(trade)
     }
@@ -588,6 +605,8 @@ mod tests {
             (200, with_code(3), JupiterError::TooSmall),
             (200, with_code(4), refused("status 200, code Some(4): why")),
             (400, error("Failed to get quotes"), JupiterError::NoRoute),
+            (400, error("No routes found"), JupiterError::NoRoute),
+            (400, error("Not tradable"), JupiterError::NotTradable),
             (400, error(invalid), JupiterError::NotTradable),
             (400, error("The token X is not tradable"), JupiterError::NotTradable),
             (400, json!("odd"), refused("status 400, code None: ")),
@@ -615,7 +634,7 @@ mod tests {
         let test = test_app();
         test.http.json("/swap/v2/build", 200, json(BUILD));
         let terms = Terms { sponsor: Some(PAYER), all_routers: false };
-        let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
+        let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50, None).await.unwrap();
         assert_eq!((build.amount_out, build.least_out), (353_440_503, 351_673_301));
         assert_eq!((build.budget.len(), build.other.len()), (1, 0));
         let programs: Vec<String> = build.swap.iter().map(|ix| ix.program_id.to_base58()[..4].to_string()).collect();
@@ -633,8 +652,11 @@ mod tests {
         // Without another payer, the taker pays for the new accounts.
         let with_fee = format!("{expected}&platformFeeBps=100&feeAccount={REFERRAL_WSOL_ACCOUNT}");
         assert_eq!(last_request(&test).url, with_fee);
-        Jupiter::of(&test.app).build(&trade(), None, 50).await.unwrap();
+        Jupiter::of(&test.app).build(&trade(), None, 50, None).await.unwrap();
         assert_eq!(last_request(&test).url, format!("{expected}&excludeDexes=Manifest"));
+        let limits = Some(RouteLimits { accounts: 40, bytes: 900 });
+        Jupiter::of(&test.app).build(&trade(), Some(&terms), 50, limits).await.unwrap();
+        assert_eq!(last_request(&test).url, format!("{with_fee}&maxAccounts=40&maxBytes=900"));
     }
 
     #[tokio::test]
@@ -653,7 +675,7 @@ mod tests {
             build[name] = value;
             test.http.json("/swap/v2/build", 200, build);
             let terms = Terms { sponsor: Some(PAYER), all_routers: false };
-            let answer = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await;
+            let answer = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50, None).await;
             assert!(matches!(answer, Err(JupiterError::BadAnswer(_))), "{name}");
         }
         let test = test_app();
@@ -664,14 +686,14 @@ mod tests {
         build["priceImpactPct"] = json!("0.0125");
         test.http.json("/swap/v2/build", 200, build.clone());
         let terms = Terms { sponsor: Some(PAYER), all_routers: false };
-        let read = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
+        let read = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50, None).await.unwrap();
         assert_eq!((read.swap.len(), read.unwrap.len(), read.other.len(), read.tables.len()), (2, 0, 1, 0));
         // Negative for a loss, as in an order.
         assert_eq!(read.price_impact, Some(-1.25));
         for unknown in [Value::Null, json!("much")] {
             build["priceImpactPct"] = unknown;
             test.http.json("/swap/v2/build", 200, build.clone());
-            let read = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
+            let read = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50, None).await.unwrap();
             assert_eq!(read.price_impact, None);
         }
     }

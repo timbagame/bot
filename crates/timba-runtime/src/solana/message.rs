@@ -13,6 +13,8 @@ use super::lookup_table::LookupTable;
 
 /// The largest transaction that fits in one network packet.
 pub const MAX_TRANSACTION_BYTES: usize = 1232;
+/// The most accounts that one transaction can use, with the ones from lookup tables.
+const MAX_TRANSACTION_ACCOUNTS: usize = 64;
 /// Instructions name an account with one byte.
 const MAX_ACCOUNTS: usize = 256;
 const VERSION_0: u8 = 0x80;
@@ -126,6 +128,14 @@ fn short_bytes(reader: &mut Reader) -> Result<Vec<u8>, DecodeError> {
 }
 
 impl MessageV0 {
+    /// Whether the network takes a transaction with this message.
+    pub fn fits(&self) -> bool {
+        let from_tables = self.lookups.iter().map(|lookup| lookup.writable.len() + lookup.readonly.len());
+        let accounts = self.static_keys.len() + from_tables.sum::<usize>();
+        let size = self.clone().into_transaction().encode().len();
+        accounts <= MAX_TRANSACTION_ACCOUNTS && size <= MAX_TRANSACTION_BYTES
+    }
+
     /// Accounts that `tables` hold are read from there, the first table first.
     pub fn compile(
         fee_payer: &Address,
@@ -637,6 +647,25 @@ mod tests {
         assert_eq!(largest.encode().len(), 1232);
         assert_eq!(wire(&largest).unwrap(), largest.to_base64());
         assert_eq!(wire(&of_size(1233)), Err(MessageError::TooLarge(1233)));
+        let fits = |transaction: Transaction| MessageV0::decode(&transaction.message_bytes).unwrap().fits();
+        assert!(fits(largest) && !fits(of_size(1233)));
+    }
+
+    #[test]
+    fn a_transaction_can_use_64_accounts() {
+        let addresses: Vec<Address> = (100..200).map(|index| Address([index; 32])).collect();
+        let uses = |count: usize| {
+            let used = addresses.iter().take(count).enumerate();
+            let accounts = used.map(|(index, address)| match index % 3 {
+                0 => AccountMeta::writable(*address),
+                _ => AccountMeta::readonly(*address),
+            });
+            let table = LookupTable { address: Address([9; 32]), addresses: addresses.clone() };
+            MessageV0::compile(&Address([1; 32]), &HASH, &[call(accounts.collect(), vec![])], &[table]).unwrap()
+        };
+        // The payer and the program are not in the table.
+        assert_eq!(uses(62).static_keys.len(), 2);
+        assert!(uses(62).fits() && !uses(63).fits());
     }
 
     fn any_meta() -> impl Strategy<Value = AccountMeta> {
