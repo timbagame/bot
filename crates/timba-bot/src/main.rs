@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use timba_bot::{app::App, config::secret, config::Config, server, telegram::poll, verify_state};
+use timba_bot::{app::App, config::secret, config::Config, http::Network, server, telegram::poll};
+use timba_bot::{verify_state, wallet::Wallet};
 use timba_runtime::{error, http, http_client, info, signal::Termination, warn, Shutdown};
 
 /// Shorter than `StopTimeout` in the Quadlet, so the bot still ends by itself.
@@ -42,7 +43,8 @@ fn main() -> ExitCode {
             Command::Healthcheck => healthcheck().await,
             Command::VerifyState(files) => {
                 let secret = secret("FIXEDFLOAT_API_SECRET", "FixedFloat API secret")?;
-                verify_state::run(&files, secret.as_deref(), |_| anyhow::bail!("this build has no wallets yet"))
+                let wallet = Wallet::from_config(&Config::from_env()?, Arc::new(Network::new()?))?;
+                verify_state::run(&files, secret.as_deref(), |telegram_id| Ok(wallet.address(telegram_id)?))
             }
         }
     });

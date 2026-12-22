@@ -27,6 +27,7 @@ use crate::format::{compare, symbol};
 use crate::store::chats::ChatToken;
 use crate::store::tokens::{KnownToken, Tokens as Store};
 use crate::store::StoreError;
+use crate::wallet::Wallet;
 use registry::{Listed, LISTED};
 use verified::{key, Verified};
 
@@ -64,7 +65,7 @@ pub enum TokenProblem {
     Ambiguous(String),
 }
 
-/// What Solana says about mints. The wallet implements it.
+/// What Solana says about mints.
 pub trait Mints: Send + Sync {
     /// The decimals of a mint. An error also means that nobody knows them now: a guess would
     /// change the size of a payment.
@@ -72,6 +73,18 @@ pub trait Mints: Send + Sync {
 
     /// The symbols that the creators chose. Tokens without one are left out.
     fn symbols<'a>(&'a self, mints: &'a [Address]) -> BoxFuture<'a, HashMap<Address, String>>;
+}
+
+impl Mints for Wallet {
+    fn decimals<'a>(&'a self, mint: &'a Address) -> BoxFuture<'a, anyhow::Result<u8>> {
+        Box::pin(async move { Ok(self.token_facts(mint).await?.decimals) })
+    }
+
+    fn symbols<'a>(&'a self, mints: &'a [Address]) -> BoxFuture<'a, HashMap<Address, String>> {
+        Box::pin(
+            async move { self.token_names(mints).await.into_iter().map(|(mint, name)| (mint, name.symbol)).collect() },
+        )
+    }
 }
 
 pub struct TokenSettings {

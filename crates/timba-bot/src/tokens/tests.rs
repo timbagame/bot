@@ -2,11 +2,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use timba_runtime::solana::token::TOKEN_PROGRAM_ID;
 
 use super::testing::{chat_token, settings, tokens, tokens_with, Chain, World};
 use super::*;
 use crate::http::HttpError;
 use crate::testing::FakeHttp;
+use crate::wallet::testing::{mint_data, FakeChain};
 
 const TIMBA: Address = LISTED[0].mint;
 const BONK: Address = LISTED[7].mint;
@@ -220,6 +222,18 @@ async fn a_new_token_is_read_from_the_chain_and_remembered() {
     }
     let missing = Address([8; 32]).to_base58();
     assert_eq!(world.tokens.find(&missing).await, Err(TokenProblem::Unknown(missing.to_uppercase())));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wallet_reads_decimals_and_symbols() {
+    let chain = FakeChain::default();
+    chain.set_account(&WIF, &TOKEN_PROGRAM_ID, 1, &mint_data(9));
+    chain.http.json("tokens/v2/search", 200, json!([{ "id": WIF, "symbol": "$WIF", "name": "dogwifhat" }]));
+    let wallet = chain.wallet();
+    let mints: &dyn Mints = &wallet;
+    assert_eq!(mints.decimals(&WIF).await.unwrap(), 9);
+    assert!(mints.decimals(&TWIN).await.is_err());
+    assert_eq!(mints.symbols(&[WIF, TWIN]).await, HashMap::from([(WIF, "$WIF".into())]));
 }
 
 #[tokio::test]
