@@ -1,17 +1,16 @@
 //! A Jupiter for the tests. Its orders are real transactions, and the fake chain shows in a
 //! simulation what they do to the wallets.
 
+mod built;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use base64::Engine;
 use serde_json::{json, Value};
 use timba_protocol::address::{SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
 use timba_protocol::transaction::Transaction;
 use timba_protocol::{AccountMeta, Address, Instruction};
-use timba_runtime::solana::instructions::{
-    create_token_account, set_compute_unit_limit, set_compute_unit_price, sync_native,
-};
+use timba_runtime::solana::instructions::create_token_account;
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::rpc::RpcError;
 use timba_runtime::solana::token::TokenProgram;
@@ -24,9 +23,11 @@ use crate::router::route;
 use crate::store::history::Swap;
 use crate::store::swaps::OpenSwap;
 use crate::testing::{message, test_app_with, TestApp};
-use crate::tokens::registry::{REFERRAL_ACCOUNT, REFERRAL_WSOL_ACCOUNT, USDC_MINT};
+use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
 use crate::wallet::route as route_v2;
-use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
+use crate::wallet::testing::{self as chain, mint_data, status, token_data, FakeChain};
+
+pub use built::LEAST_WALLET;
 
 pub const RENT: u64 = 2_039_280;
 /// What the fake Jupiter names as the network fee: one signature and the priority.
@@ -48,11 +49,11 @@ pub struct Jupiter {
     pub rate: Option<(u64, u64)>,
     /// What a swap really gives, when that is not the amount of the order.
     pub gives: Option<u64>,
-    /// The fee that a sponsored swap really pays, when that is not the one of the order.
-    pub pays_fee: Option<u64>,
     /// Lamports that the taker pays for a new account of a pool. No order names them.
     pub opens: u64,
-    /// Fields of an order to change.
+    /// Whether a swap that the bot puts together goes through [`WAY_MINT`].
+    pub has_way: bool,
+    /// Fields of an order, or of the instructions of a swap, to change.
     pub fields: Value,
     /// An answer in place of the next orders.
     pub refusal: Option<(u16, Value)>,
@@ -91,6 +92,30 @@ fn parameters(query: &str) -> HashMap<&str, &str> {
 }
 
 impl Jupiter {
+    /// Sets what a swap of this amount gives.
+    fn price(&mut self, amount: u64) {
+        if let Some((gets, pays)) = self.rate {
+            self.amount_out = amount * gets / pays;
+            self.least_out = self.amount_out * 99 / 100;
+        }
+    }
+
+    fn change(&self, answer: &mut Value) {
+        for (name, value) in self.fields.as_object().unwrap() {
+            answer[name] = value.clone();
+        }
+    }
+
+    fn answer(&mut self, chain: &FakeChain, path: &str) -> Value {
+        let (kind, query) = path.split_once('?').unwrap();
+        let query = parameters(query);
+        if kind == "order" {
+            return self.order(chain, &query);
+        }
+        let address = |name: &str| Address::parse(query[name]).unwrap();
+        self.build(&address("taker"), &address("inputMint"), query["amount"].parse().unwrap())
+    }
+
     fn order(&mut self, chain: &FakeChain, query: &HashMap<&str, &str>) -> Value {
         let address = |name: &str| query.get(name).map(|text| Address::parse(text).unwrap());
         let (input, output) = (address("inputMint").unwrap(), address("outputMint").unwrap());
@@ -98,10 +123,7 @@ impl Jupiter {
         let is_poor = self.lamports < LITTLE_SOL;
         let payer = address("payer").unwrap_or(if is_poor { JUPITER_WALLET } else { taker });
         let amount: u64 = query["amount"].parse().unwrap();
-        if let Some((gets, pays)) = self.rate {
-            self.amount_out = amount * gets / pays;
-            self.least_out = self.amount_out * 99 / 100;
-        }
+        self.price(amount);
         let is_only_jupiter = query["excludeRouters"].split(',').any(|router| router == "okx");
         if let Some(later) = self.later.filter(|_| is_only_jupiter) {
             (self.amount_out, self.least_out) = later;
@@ -124,11 +146,6 @@ impl Jupiter {
         let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &instructions, &[]).unwrap();
         let fee: Option<u64> = query.get("referralFee").map(|fee| fee.parse().unwrap());
         self.simulate(chain, (input, output), amount, taker, payer);
-        if let Some(fee) = fee.filter(|_| payer != taker) {
-            let paid = self.pays_fee.unwrap_or(self.amount_out * fee / 10_000);
-            let data = token_data(&WRAPPED_SOL_MINT, &REFERRAL_ACCOUNT, paid, Some(RENT));
-            chain.simulate_account(&REFERRAL_WSOL_ACCOUNT, Some((&TOKEN_PROGRAM_ID, RENT + paid, &data)));
-        }
 
         let fee_mint = if output == WRAPPED_SOL_MINT { output } else { input };
         let mut order = json!({
@@ -140,9 +157,7 @@ impl Jupiter {
             "requestId": format!("request-{}", self.orders), "transaction": compiled.into_transaction().to_base64(),
             "lastValidBlockHeight": "1150",
         });
-        for (name, value) in self.fields.as_object().unwrap() {
-            order[name] = value.clone();
-        }
+        self.change(&mut order);
         order
     }
 
@@ -206,8 +221,8 @@ impl Market {
             least_out: 99_000_000,
             rate: None,
             gives: None,
-            pays_fee: None,
             opens: 0,
+            has_way: false,
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),
@@ -226,10 +241,15 @@ impl Market {
                 "execute" => jupiter.execute(&chain, request),
                 query => match &jupiter.refusal {
                     Some(refusal) => refusal.clone(),
-                    None => (200, jupiter.order(&chain, &parameters(query.strip_prefix("order?")?))),
+                    None => (200, jupiter.answer(&chain, query)),
                 },
             };
             Some(Ok(crate::http::Response { status, headers: Vec::new(), body: body.to_string().into_bytes() }))
+        });
+        let (rules, chain) = (jupiter.clone(), test.chain.clone());
+        test.chain.rpc.on(move |_, method, params| {
+            let is_simulation = method == "simulateTransaction";
+            is_simulation.then(|| rules.lock().unwrap().simulate_built(&chain, params)).flatten().map(Ok)
         });
         let market = Self { test, operator, jupiter };
         market.fund(2 * SOL);
@@ -293,29 +313,6 @@ impl Market {
         }
     }
 
-    /// Lets Jupiter answer with the instructions of a swap of 5 USDC, for 200,000 compute units.
-    /// They go through [`WAY_MINT`].
-    pub fn offer_build(&self, taker: Address, payer: Address, (amount_out, least_out): (u64, u64)) {
-        let meta = |meta: &AccountMeta| json!({ "pubkey": meta.address.to_base58(), "isSigner": meta.signer, "isWritable": meta.writable });
-        let written = |instruction: &Instruction| {
-            let data = base64::engine::general_purpose::STANDARD.encode(&instruction.data);
-            let accounts: Vec<Value> = instruction.accounts.iter().map(meta).collect();
-            json!({ "programId": instruction.program_id.to_base58(), "accounts": accounts, "data": data })
-        };
-        let swap = route_v2(&taker, (USDC_MINT, WRAPPED_SOL_MINT), 5_000_000, least_out);
-        let opens = [WRAPPED_SOL_MINT, WAY_MINT].map(|mint| written(&open(&payer, &taker, &mint)));
-        let build = json!({
-            "inputMint": USDC_MINT.to_base58(), "outputMint": WRAPPED_SOL_MINT.to_base58(), "swapMode": "ExactIn",
-            "inAmount": "5000000", "outAmount": amount_out, "otherAmountThreshold": least_out,
-            "computeBudgetInstructions": [written(&set_compute_unit_price(1_000)), written(&set_compute_unit_limit(77))],
-            "setupInstructions": opens,
-            "swapInstruction": written(&swap), "cleanupInstruction": null,
-            "otherInstructions": [written(&sync_native(&account_of(&taker, &WRAPPED_SOL_MINT)))],
-        });
-        self.test.http.json("/swap/v2/build?", 200, build);
-        self.test.chain.change(|settings| settings.units = Some(200_000));
-    }
-
     /// User 7 presses a button under message 5 in the private chat.
     pub async fn press(&self, data: &str) {
         route(&self.test.press(data, false)).await;
@@ -368,16 +365,30 @@ impl Market {
         requests.iter().filter(|request| request.url.contains(part)).cloned().collect()
     }
 
-    /// How many signed swaps Jupiter got.
-    pub fn executions(&self) -> usize {
-        self.requests("/execute").len()
+    /// The signed swaps that Jupiter or the chain got.
+    pub fn swaps(&self) -> Vec<String> {
+        let body = |request: Request| serde_json::from_slice::<Value>(&request.body.unwrap()).unwrap();
+        let of_jupiter = self.requests("/execute").into_iter().map(body);
+        let mut all: Vec<String> =
+            of_jupiter.map(|body| body["signedTransaction"].as_str().unwrap().to_string()).collect();
+        for wire in self.test.chain.sent() {
+            if !all.contains(&wire) && chain::message(&wire).static_keys.contains(&JUPITER_PROGRAM) {
+                all.push(wire);
+            }
+        }
+        all
     }
 
-    /// The signature of the last swap that Jupiter got.
+    pub fn executions(&self) -> usize {
+        self.swaps().len()
+    }
+
+    /// The signature of the last swap.
     pub fn signature(&self) -> String {
-        let request = self.requests("/execute").pop().unwrap();
-        let body: Value = serde_json::from_slice(&request.body.unwrap()).unwrap();
-        transaction_signature(&Transaction::from_base64(body["signedTransaction"].as_str().unwrap()).unwrap()).unwrap()
+        let swaps = self.swaps();
+        // Those of Jupiter come first, and the chain can have some of them too.
+        let last = self.requests("/execute").len().checked_sub(1).unwrap_or(swaps.len() - 1);
+        transaction_signature(&Transaction::from_base64(&swaps[last]).unwrap()).unwrap()
     }
 
     /// The swaps of user 7 in the history.
@@ -389,10 +400,11 @@ impl Market {
         self.test.app.stores.swaps.all().unwrap()
     }
 
-    /// From now on, no node knows any transaction.
+    /// From now on, no node knows any transaction, and new ones get lost.
     pub fn hide_results(&self) {
+        self.test.chain.lose();
         self.test.chain.rpc.on(|_, method, _| {
-            let is_about_results = ["getSignatureStatuses", "getTransaction", "sendTransaction"].contains(&method);
+            let is_about_results = ["getSignatureStatuses", "getTransaction"].contains(&method);
             is_about_results.then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
         });
     }

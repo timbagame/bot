@@ -46,6 +46,7 @@ pub struct State {
     retries: Timed<String, Ask>,
     offers: Cache<(Trade, Terms), Offer>,
     running: execute::Running,
+    failures: sponsor::Failures,
 }
 
 impl Default for State {
@@ -56,6 +57,7 @@ impl Default for State {
             retries: Timed::default(),
             offers: Cache::new(KEPT_OFFERS),
             running: execute::Running::default(),
+            failures: sponsor::Failures::default(),
         }
     }
 }

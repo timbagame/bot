@@ -15,7 +15,7 @@ use timba_protocol::Address;
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::pool::testing::FakeTransport;
 use timba_runtime::solana::pool::{RpcPool, MAINNET_GENESIS_HASH};
-use timba_runtime::solana::rpc::RpcError;
+use timba_runtime::solana::rpc::{AccountInfo, RpcError};
 use timba_runtime::solana::token::TokenProgram;
 use tokio::time::Instant;
 
@@ -246,6 +246,10 @@ impl FakeChain {
     pub fn simulate_account(&self, address: &Address, after: Option<(&Address, u64, &[u8])>) {
         let after = after.map_or(Value::Null, |(owner, lamports, data)| account(owner, lamports, data));
         self.chain().simulated.insert(address.to_base58(), after);
+    }
+
+    pub fn account_info(&self, address: &Address) -> Option<AccountInfo> {
+        AccountInfo::from_value(&self.chain().account(&json!(address.to_base58()), false)).unwrap()
     }
 
     pub fn remove_account(&self, address: &Address) {

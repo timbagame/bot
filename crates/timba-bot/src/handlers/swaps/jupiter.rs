@@ -18,9 +18,12 @@ use timba_runtime::solana::lookup_table::LookupTable;
 use crate::app::App;
 use crate::http::{Http, HttpError, Request, Response};
 use crate::tokens::registry::{REFERRAL_ACCOUNT, REFERRAL_WSOL_ACCOUNT};
-use crate::wallet::surcharge::MAX_FEE_BPS;
 use crate::wallet::Prepared;
 
+/// The fee of a user's swap, in hundredths of a percent. With a referral, Jupiter takes between
+/// this and [`MAX_FEE_BPS`].
+pub const FEE_BPS: u16 = 100;
+const MAX_FEE_BPS: u16 = 255;
 const QUOTE_LIMIT: Duration = Duration::from_secs(10);
 /// Jupiter answers after the confirmation. Without an answer the chain knows what happened.
 const EXECUTE_LIMIT: Duration = Duration::from_secs(45);
@@ -31,8 +34,8 @@ const EXCLUDED_ROUTERS: &str = "jupiterz,dflow";
 /// Leaves only [`JUPITER_PROGRAM`](crate::tokens::registry::JUPITER_PROGRAM). The other routers
 /// have programs of their own.
 const ALL_OTHER_ROUTERS: &str = "jupiterz,dflow,okx";
-/// The wallet that pays for the network also pays when a market of this exchange needs more space.
-/// The operator pays only for what a simulation shows, so its swaps leave the exchange out.
+/// The taker also pays when a market of this exchange needs more space. The operator pays only for
+/// what a simulation shows, so its own swaps leave the exchange out.
 const EXCLUDED_DEXES: &str = "Manifest";
 /// Text of Jupiter in the logs.
 const LOGGED_TEXT: usize = 200;
@@ -72,11 +75,11 @@ pub struct Trade {
     pub taker: Address,
 }
 
-/// The fee of the bot, who pays for the network, and who may swap.
+/// Who pays for the network in the swap of a user, and who may swap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Terms {
-    pub fee_bps: u16,
-    pub payer: Address,
+    /// The operator, when it pays for the network and lends the user SOL.
+    pub sponsor: Option<Address>,
     /// Whether the routers with programs of their own may swap too.
     pub all_routers: bool,
 }
@@ -115,13 +118,17 @@ impl Order {
 }
 
 /// The instructions of a swap, for a transaction that the bot puts together.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Build {
     pub amount_out: u64,
     pub least_out: u64,
+    /// In percent, as in an [`Order`].
+    pub price_impact: Option<f64>,
     /// The settings of the compute budget.
     pub budget: Vec<Instruction>,
     pub swap: Vec<Instruction>,
+    /// Turns the wrapped SOL that the swap gives into SOL.
+    pub unwrap: Vec<Instruction>,
     /// To run after everything else.
     pub other: Vec<Instruction>,
     pub tables: Vec<LookupTable>,
@@ -205,6 +212,8 @@ struct RawBuild {
     out_amount: Whole,
     other_amount_threshold: Whole,
     swap_mode: String,
+    /// A part of one, positive for a loss.
+    price_impact_pct: Option<String>,
     compute_budget_instructions: Vec<RawInstruction>,
     setup_instructions: Vec<RawInstruction>,
     swap_instruction: RawInstruction,
@@ -291,10 +300,8 @@ impl RawOrder {
         check(trade, (self.input_mint, self.output_mint), self.in_amount.0, &self.swap_mode, out)?;
         // The other rate also contains what Jupiter takes for the network fee.
         let fee_bps = self.platform_fee.as_ref().and_then(|fee| fee.fee_bps).or(self.fee_bps);
-        if let Some(terms) = terms {
-            if !fee_bps.is_some_and(|fee| (terms.fee_bps..=MAX_FEE_BPS).contains(&fee)) {
-                return Err(bad_answer(format!("the fee is {fee_bps:?} and not {}", terms.fee_bps)));
-            }
+        if terms.is_some() && !fee_bps.is_some_and(|fee| (FEE_BPS..=MAX_FEE_BPS).contains(&fee)) {
+            return Err(bad_answer(format!("the fee is {fee_bps:?} and not {FEE_BPS}")));
         }
         let lamports = |number: Option<Whole>| whole(number).unwrap_or(0);
         let network_fee = lamports(self.signature_fee_lamports).checked_add(lamports(self.prioritization_fee_lamports));
@@ -332,13 +339,14 @@ impl RawBuild {
         let table = |(address, addresses): (String, _)| {
             Ok(LookupTable { address: Address::parse(&address).map_err(bad_answer)?, addresses })
         };
+        let loss: Option<f64> = self.price_impact_pct.and_then(|part| part.parse().ok());
         Ok(Build {
             amount_out: out.0,
             least_out: out.1,
+            price_impact: loss.map(|part| part * -100.0),
             budget: read_all(self.compute_budget_instructions)?,
-            swap: read_all(
-                self.setup_instructions.into_iter().chain([self.swap_instruction]).chain(self.cleanup_instruction),
-            )?,
+            swap: read_all(self.setup_instructions.into_iter().chain([self.swap_instruction]))?,
+            unwrap: read_all(self.cleanup_instruction)?,
             other: read_all(self.other_instructions)?,
             tables: tables.map(table).collect::<Result<_, _>>()?,
         })
@@ -349,12 +357,6 @@ pub struct Jupiter<'a> {
     http: &'a Http,
     host: &'a str,
     key: Option<&'a str>,
-}
-
-/// The exchanges that a swap leaves out when the operator pays for it.
-fn excluded_dexes(trade: &Trade, terms: Option<&Terms>) -> Option<(&'static str, String)> {
-    let operator_pays = terms.is_none_or(|terms| terms.payer != trade.taker);
-    operator_pays.then(|| ("excludeDexes", EXCLUDED_DEXES.into()))
 }
 
 impl<'a> Jupiter<'a> {
@@ -385,24 +387,25 @@ impl<'a> Jupiter<'a> {
             ("amount", trade.amount.to_string()),
             ("taker", trade.taker.to_base58()),
         ];
-        if let Some(terms) = terms {
-            let payer = terms.payer.to_base58();
+        if terms.is_some() {
             query.extend([
                 ("referralAccount", REFERRAL_ACCOUNT.to_base58()),
-                ("referralFee", terms.fee_bps.to_string()),
-                ("payer", payer.clone()),
-                ("closeAuthority", payer),
+                ("referralFee", FEE_BPS.to_string()),
+                ("payer", trade.taker.to_base58()),
+                ("closeAuthority", trade.taker.to_base58()),
             ]);
         }
         let all_routers = terms.is_some_and(|terms| terms.all_routers);
         let excluded = if all_routers { EXCLUDED_ROUTERS } else { ALL_OTHER_ROUTERS };
         query.push(("excludeRouters", excluded.into()));
-        query.extend(excluded_dexes(trade, terms));
+        if terms.is_none() {
+            query.push(("excludeDexes", EXCLUDED_DEXES.into()));
+        }
         read::<RawOrder>(&self.get("order", &query).await?)?.read(trade, terms)
     }
 
-    /// The instructions of a swap to wrapped SOL, with the fee of the bot in wrapped SOL. The
-    /// operator swaps for itself without terms.
+    /// The instructions of a swap to SOL, in which the taker pays for new accounts. The fee of the
+    /// bot is in wrapped SOL. The operator swaps for itself without terms.
     pub async fn build(&self, trade: &Trade, terms: Option<&Terms>, slippage_bps: u64) -> Result<Build, JupiterError> {
         let mut query = vec![
             ("inputMint", trade.input.to_base58()),
@@ -412,14 +415,11 @@ impl<'a> Jupiter<'a> {
             ("swapMode", "ExactIn".into()),
             ("slippageBps", slippage_bps.to_string()),
         ];
-        if let Some(terms) = terms {
-            query.extend([
-                ("platformFeeBps", terms.fee_bps.to_string()),
-                ("feeAccount", REFERRAL_WSOL_ACCOUNT.to_base58()),
-                ("payer", terms.payer.to_base58()),
-            ]);
+        match terms {
+            Some(_) => query
+                .extend([("platformFeeBps", FEE_BPS.to_string()), ("feeAccount", REFERRAL_WSOL_ACCOUNT.to_base58())]),
+            None => query.push(("excludeDexes", EXCLUDED_DEXES.into())),
         }
-        query.extend(excluded_dexes(trade, terms));
         read::<RawBuild>(&self.get("build", &query).await?)?.read(trade)
     }
 
@@ -441,7 +441,7 @@ impl<'a> Jupiter<'a> {
 
 #[cfg(test)]
 mod tests {
-    use timba_protocol::address::WRAPPED_SOL_MINT;
+    use timba_protocol::address::{TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
     use timba_runtime::solana::message::MessageV0;
 
     use super::*;
@@ -505,22 +505,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_order_names_the_fee_and_the_payer() {
+    async fn an_order_names_the_fee_and_the_routers() {
         let test = test_app_with(|config| config.jupiter_key = Some("key".into()));
-        let platform = json!({ "feeBps": 150, "amount": "77" });
-        test.http.json("/swap/v2/order", 200, order_with(json!({ "platformFee": platform, "feeBps": 160 })));
-        // Another payer is the operator.
-        for (payer, all_routers, excluded) in [
-            (TAKER, true, "jupiterz,dflow"),
-            (TAKER, false, "jupiterz,dflow,okx"),
-            (PAYER, false, "jupiterz,dflow,okx&excludeDexes=Manifest"),
-        ] {
-            let terms = Terms { fee_bps: 150, payer, all_routers };
+        let platform = json!({ "feeBps": 100, "amount": "77" });
+        test.http.json("/swap/v2/order", 200, order_with(json!({ "platformFee": platform, "feeBps": 110 })));
+        for (all_routers, excluded) in [(true, "jupiterz,dflow"), (false, "jupiterz,dflow,okx")] {
+            let terms = Terms { sponsor: None, all_routers };
             let order = Jupiter::of(&test.app).order(&trade(), Some(&terms)).await.unwrap();
-            assert_eq!((order.fee_bps, order.fee_amount), (Some(150), Some(77)));
+            assert_eq!((order.fee_bps, order.fee_amount), (Some(100), Some(77)));
             let request = last_request(&test);
             let expected = format!(
-                "&taker={TAKER}&referralAccount={REFERRAL_ACCOUNT}&referralFee=150&payer={payer}&closeAuthority={payer}&excludeRouters={excluded}"
+                "&taker={TAKER}&referralAccount={REFERRAL_ACCOUNT}&referralFee=100&payer={TAKER}&closeAuthority={TAKER}&excludeRouters={excluded}"
             );
             assert!(request.url.ends_with(&expected), "{}", request.url);
             assert!(request.headers.contains(&("x-api-key".into(), "key".into())));
@@ -529,7 +524,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_fee_is_the_one_that_was_asked_for() {
-        let terms = Terms { fee_bps: 100, payer: TAKER, all_routers: true };
+        let terms = Terms { sponsor: None, all_routers: true };
         let fee = |platform: Value, total: Value| order_with(json!({ "platformFee": platform, "feeBps": total }));
         for (answer, fee_bps) in [
             (fee(json!({ "feeBps": 100 }), json!(120)), 100),
@@ -619,13 +614,14 @@ mod tests {
     async fn a_build_has_the_instructions_in_their_order() {
         let test = test_app();
         test.http.json("/swap/v2/build", 200, json(BUILD));
-        let terms = Terms { fee_bps: 150, payer: PAYER, all_routers: false };
+        let terms = Terms { sponsor: Some(PAYER), all_routers: false };
         let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
         assert_eq!((build.amount_out, build.least_out), (353_440_503, 351_673_301));
         assert_eq!((build.budget.len(), build.other.len()), (1, 0));
         let programs: Vec<String> = build.swap.iter().map(|ix| ix.program_id.to_base58()[..4].to_string()).collect();
-        assert_eq!(programs, ["ATok", "JUP6", "Toke"]);
-        assert_eq!(build.swap[2].data, [9]);
+        assert_eq!(programs, ["ATok", "JUP6"]);
+        assert_eq!((build.unwrap[0].program_id, build.unwrap[0].data.as_slice()), (TOKEN_PROGRAM_ID, &[9][..]));
+        assert_eq!((build.unwrap.len(), build.price_impact), (1, Some(0.0)));
         let first = build.swap[0].accounts[0];
         assert!(first.signer && first.writable && !build.swap[1].accounts[0].writable);
         assert_eq!(build.tables.len(), json(BUILD)["addressesByLookupTableAddress"].as_object().unwrap().len());
@@ -634,12 +630,9 @@ mod tests {
         let expected = format!(
             "https://api.jup.ag/swap/v2/build?inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&swapMode=ExactIn&slippageBps=50"
         );
-        let with_fee =
-            |payer: Address| format!("{expected}&platformFeeBps=150&feeAccount={REFERRAL_WSOL_ACCOUNT}&payer={payer}");
-        assert_eq!(last_request(&test).url, with_fee(PAYER) + "&excludeDexes=Manifest");
-        let own = Terms { payer: TAKER, ..terms };
-        Jupiter::of(&test.app).build(&trade(), Some(&own), 50).await.unwrap();
-        assert_eq!(last_request(&test).url, with_fee(TAKER));
+        // Without another payer, the taker pays for the new accounts.
+        let with_fee = format!("{expected}&platformFeeBps=100&feeAccount={REFERRAL_WSOL_ACCOUNT}");
+        assert_eq!(last_request(&test).url, with_fee);
         Jupiter::of(&test.app).build(&trade(), None, 50).await.unwrap();
         assert_eq!(last_request(&test).url, format!("{expected}&excludeDexes=Manifest"));
     }
@@ -659,7 +652,7 @@ mod tests {
             let mut build = json(BUILD);
             build[name] = value;
             test.http.json("/swap/v2/build", 200, build);
-            let terms = Terms { fee_bps: 100, payer: PAYER, all_routers: false };
+            let terms = Terms { sponsor: Some(PAYER), all_routers: false };
             let answer = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await;
             assert!(matches!(answer, Err(JupiterError::BadAnswer(_))), "{name}");
         }
@@ -668,10 +661,19 @@ mod tests {
         build["cleanupInstruction"] = Value::Null;
         build["addressesByLookupTableAddress"] = Value::Null;
         build["otherInstructions"] = json!([instruction]);
-        test.http.json("/swap/v2/build", 200, build);
-        let terms = Terms { fee_bps: 100, payer: PAYER, all_routers: false };
-        let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
-        assert_eq!((build.swap.len(), build.other.len(), build.tables.len()), (2, 1, 0));
+        build["priceImpactPct"] = json!("0.0125");
+        test.http.json("/swap/v2/build", 200, build.clone());
+        let terms = Terms { sponsor: Some(PAYER), all_routers: false };
+        let read = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
+        assert_eq!((read.swap.len(), read.unwrap.len(), read.other.len(), read.tables.len()), (2, 0, 1, 0));
+        // Negative for a loss, as in an order.
+        assert_eq!(read.price_impact, Some(-1.25));
+        for unknown in [Value::Null, json!("much")] {
+            build["priceImpactPct"] = unknown;
+            test.http.json("/swap/v2/build", 200, build.clone());
+            let read = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
+            assert_eq!(read.price_impact, None);
+        }
     }
 
     #[tokio::test]

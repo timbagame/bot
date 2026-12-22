@@ -308,7 +308,7 @@ reason = "The operator signs only for the program of Jupiter itself, and so do s
 scenario = "*"
 place = "step * > jupiter: GET /swap/v2/* > query > excludeDexes"
 candidate = "Manifest"
-reason = "The operator pays only for what a simulation shows"
+reason = "The own swaps of the operator pay for no space of a market"
 
 [[difference]]
 scenario = "*"

@@ -211,7 +211,7 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
 
 async fn offer(app: &App, order: &TopUp<'_>, amount: u64) -> Result<Offer, SwapError> {
     let trade = Trade { input: order.token.mint, output: WRAPPED_SOL_MINT, amount, taker: order.key.address() };
-    let terms = sponsor::terms(app, &trade.taker, order.token, &sol(), amount).await?;
+    let terms = sponsor::terms(app, &trade.taker, &sol()).await?;
     // Nobody confirms this swap, so it uses only the program whose limits the bot can read in full.
     Offer::find(app, &trade, Some(&Terms { all_routers: false, ..terms })).await
 }
@@ -224,6 +224,8 @@ fn scaled(amount: u64, lamports: u64, value: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use serde_json::{json, Value};
     use timba_protocol::Address;
     use tokio::time::advance;
@@ -250,6 +252,16 @@ mod tests {
         market
     }
 
+    /// What the network takes for a swap that the operator pays for.
+    const NETWORK: u64 = 10_246;
+
+    /// The same with 0.012 SOL. This wallet pays for its own swap, so Jupiter sends it.
+    fn wealthier_market() -> Market {
+        let market = market();
+        market.fund(12_000_000);
+        market
+    }
+
     fn token(mint: Address) -> Token {
         Token { mint, ticker: "ANY".into(), decimals: 6, native: false }
     }
@@ -260,10 +272,10 @@ mod tests {
         top_up(app, TopUp { key, token: &token(mint), spare, lamports }).await
     }
 
-    /// The amounts of all orders.
+    /// The amounts of all questions to Jupiter.
     fn amounts(market: &Market) -> Vec<u64> {
         let amount = |url: &str| url.split_once("&amount=").unwrap().1.split('&').next().unwrap().parse().unwrap();
-        market.requests("/order?").iter().map(|order| amount(&order.url)).collect()
+        market.requests("&amount=").iter().map(|question| amount(&question.url)).collect()
     }
 
     /// The tokens for the missing SOL at 150 dollars, with 5% more.
@@ -281,8 +293,7 @@ mod tests {
             let [amount] = amounts(&market)[..] else { panic!("one order") };
             assert!(amount.abs_diff(usdc_for(&market, lamports).await) <= 2, "{amount} for {lamports}");
             assert_eq!((market.executions(), market.open_swaps().len()), (1, 0));
-            let order = market.requests("/order?").pop().unwrap();
-            assert!(order.url.contains(&format!("&payer={}&", market.operator)), "the operator pays the network");
+            assert_eq!(message(&market.swaps()[0]).static_keys[0], market.operator, "it pays the network");
             let [swap] = &market.history()[..] else { panic!("one swap") };
             assert_eq!((&swap.signature, swap.amount_in), (&market.signature(), amount));
             assert_eq!((swap.input_ticker.as_str(), swap.output_ticker.as_str()), ("ANY", "SOL"));
@@ -304,8 +315,7 @@ mod tests {
     async fn twice_the_tokens_that_it_needs_are_not_too_much() {
         // This Jupiter gives the same for every amount, so a second order changes nothing.
         for (more, orders) in [(0, 1), (1_000, 3)] {
-            let market = market();
-            market.fund(12_000_000);
+            let market = wealthier_market();
             let wish = 9_000_000 + market.test.app.wallet.fee_budget().await.swap;
             assert_eq!(wish % 10, 0);
             // The bot plans with 5% more than the last offer asks for, and the network costs 10,100.
@@ -328,18 +338,17 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn swaps_never_more_than_the_spare_tokens() {
         let market = market();
-        // One more lamport than 99% of what 600,000 units give.
-        assert_eq!(ask(&market, USDC_MINT, 600_000, 1_000_000 + 3_960_001).await, Err(TOO_FEW.into()));
+        // One more lamport than 99% of what 600,000 units give, without the cost of the network.
+        assert_eq!(ask(&market, USDC_MINT, 600_000, 1_000_000 + 3_960_001 - NETWORK).await, Err(TOO_FEW.into()));
         assert_eq!((amounts(&market), market.executions()), (vec![600_000], 0));
-        assert_eq!(ask(&market, USDC_MINT, 600_000, 1_000_000 + 3_960_000).await, Ok(()));
+        assert_eq!(ask(&market, USDC_MINT, 600_000, 1_000_000 + 3_960_000 - NETWORK).await, Ok(()));
         assert_eq!((amounts(&market), market.executions()), (vec![600_000, 600_000], 1));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_better_amount_follows_from_the_last_offer() {
         // Jupiter gives 93% of what the prices promise, and at least 99% of that.
-        let market = market();
-        market.fund(12_000_000);
+        let market = wealthier_market();
         market.jupiter().rate = Some((62, 10));
         assert_eq!(ask(&market, USDC_MINT, 50_000_000, 212_000_000).await, Ok(()));
         let [first, second] = amounts(&market)[..] else { panic!("two orders") };
@@ -353,7 +362,8 @@ mod tests {
         market.jupiter().rate = Some((20, 1));
         assert_eq!(ask(&market, USDC_MINT, 5_000_000, 5_000_000).await, Ok(()));
         let [first, second] = amounts(&market)[..] else { panic!("two orders") };
-        assert!(second.abs_diff(first * 100 / 297) <= 5, "{first} {second}");
+        let network = NETWORK * 21 / 20 * 100 / 1_980;
+        assert!(second.abs_diff(first * 100 / 297 + network) <= 2, "{first} {second}");
 
         // An amount that is less than twice too large is good enough.
         let market = self::market();
@@ -364,8 +374,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_price_that_never_fits_stops_after_three_orders() {
-        let market = market();
-        market.fund(12_000_000);
+        let market = wealthier_market();
         market.jupiter().rate = None;
         (market.jupiter().amount_out, market.jupiter().least_out) = (900_000_000, 900_000_000);
         assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, Ok(()));
@@ -375,16 +384,23 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn swaps_only_close_to_the_known_price() {
         // One unit of USDC is worth 6.67 lamports.
-        for (gives, result, executions) in [(3_000_000, Ok(()), 1), (2_999_999, Err(BAD_PRICE.to_string()), 0)] {
+        let least = 3_000_000 + NETWORK;
+        let refused = || Err(BAD_PRICE.to_string());
+        for (opens, gives, result, executions) in [
+            (0, least, Ok(()), 1),
+            (0, least - 1, refused(), 0),
+            // A new account of the pool costs the user as much as the network does.
+            (700_000, least + 700_000, Ok(()), 1),
+            (700_000, least + 699_999, refused(), 0),
+        ] {
             let market = market();
-            market.jupiter().rate = None;
+            (market.jupiter().rate, market.jupiter().opens) = (None, opens);
             (market.jupiter().amount_out, market.jupiter().least_out) = (gives, gives);
             assert_eq!(ask(&market, USDC_MINT, 500_000, 1_000_000 + 3_000_000).await, result, "{gives}");
             assert_eq!((amounts(&market), market.executions()), (vec![500_000], executions));
         }
         // An offer that gives next to nothing never leads to all the spare tokens.
-        let market = self::market();
-        market.fund(12_000_000);
+        let market = wealthier_market();
         market.jupiter().rate = Some((1, 1_000));
         assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, Err(BAD_PRICE.into()));
         assert_eq!((amounts(&market).len(), market.executions()), (1, 0));
@@ -395,8 +411,7 @@ mod tests {
         // A wallet with 0.012 SOL pays for its own swap. It gets 99% of what the price promises for
         // 5% more than it wants, so that is 99% of 105%, and the network costs 5,100.
         let swap = async |need: u64, least_out: u64, opens: u64| {
-            let market = market();
-            market.fund(12_000_000);
+            let market = wealthier_market();
             (market.jupiter().gives, market.jupiter().opens) = (Some(least_out), opens);
             let result = ask(&market, USDC_MINT, 5_000_000, 12_000_000 + need).await;
             let order = market.requests("/order?").pop().unwrap().url;
@@ -429,7 +444,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_unknown_result_never_becomes_a_second_swap() {
         let market = market();
-        market.jupiter().execution = (503, None);
         market.hide_results();
         let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
         let signature = market.signature();
@@ -446,11 +460,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_word_of_jupiter_is_not_enough_for_a_game() {
-        let market = market();
+        let market = wealthier_market();
         market.jupiter().execution = (200, None);
         market.jupiter().claim = Some("Success");
         market.test.chain.lose();
-        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        let error = ask(&market, USDC_MINT, 5_000_000, 20_000_000).await.unwrap_err();
         assert!(error.starts_with("⏳ The bot does not know yet"), "{error}");
         assert_eq!((market.executions(), market.open_swaps().len(), market.history().len()), (1, 1, 0));
     }
@@ -458,7 +472,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_recovery_finds_the_result_without_a_message() {
         let market = market();
-        market.jupiter().execution = (503, None);
         market.hide_results();
         ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
         market.find_results();
@@ -469,46 +482,56 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_swap_that_changed_nothing_can_be_repeated() {
-        let market = market();
+        let market = wealthier_market();
         market.jupiter().execution = (503, None);
         market.test.chain.lose();
-        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        let error = ask(&market, USDC_MINT, 5_000_000, 20_000_000).await.unwrap_err();
         assert!(error.starts_with("⏳"), "{error}");
         // Now its blockhash is too old, so it can never arrive.
-        advance(std::time::Duration::from_secs(60)).await;
+        advance(Duration::from_secs(60)).await;
         market.jupiter().execution = (200, Some(status("confirmed", json!({ "InstructionError": [0, "Custom"] }))));
-        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Err(NOT_PREPARED.into()));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 20_000_000).await, Err(NOT_PREPARED.into()));
         assert_eq!((market.executions(), market.open_swaps().len(), market.history().len()), (2, 0, 0));
         market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
-        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 20_000_000).await, Ok(()));
         assert_eq!((market.executions(), market.history().len()), (3, 1));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_swap_without_a_result_blocks_the_wallet_for_a_day() {
-        let market = market();
+        let market = wealthier_market();
         market.jupiter().execution = (503, None);
         market.test.chain.lose();
-        ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        ask(&market, USDC_MINT, 5_000_000, 20_000_000).await.unwrap_err();
         market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
         let mut swap = market.open_swaps().remove(0);
         swap.created_at -= 24 * 60 * 60 * 1_000;
         market.test.app.stores.swaps.save(&swap).unwrap();
         // Its blockhash is too old, and still a missing transaction proves nothing.
-        advance(std::time::Duration::from_secs(60)).await;
-        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        advance(Duration::from_secs(60)).await;
+        let error = ask(&market, USDC_MINT, 5_000_000, 20_000_000).await.unwrap_err();
         assert!(error.starts_with("⏳ The bot does not know yet"), "{error}");
         assert_eq!((market.executions(), market.open_swaps().len()), (1, 0));
-        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 20_000_000).await, Ok(()));
         assert_eq!(market.executions(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_the_operator_pays_for_can_be_repeated() {
+        let market = market();
+        // The bot sends it alone, so it knows when it can no longer arrive.
+        market.test.chain.lose();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Err(NOT_PREPARED.into()));
+        assert_eq!((market.executions(), market.open_swaps().len(), market.history().len()), (1, 0, 0));
+        market.test.chain.land(Duration::ZERO, status("confirmed", Value::Null));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((market.executions(), market.history().len()), (2, 1));
     }
 
     /// A swap for fees whose result nobody knows, in a row whose plan nobody can read.
     async fn unreadable(market: &Market) -> rusqlite::Connection {
-        market.jupiter().execution = (503, None);
         market.hide_results();
         ask(market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
-        market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
         let file = rusqlite::Connection::open(market.test.dir.path().join("swaps.sqlite")).unwrap();
         file.execute("UPDATE open_swaps SET plan = '{}'", []).unwrap();
         file
@@ -527,7 +550,7 @@ mod tests {
             let error = ask(&market, mint, spare, 9_000_000).await.unwrap_err();
             assert!(error.contains(&format!("https://solscan.io/tx/{}", market.signature())), "{error}");
         }
-        assert_eq!((market.executions(), market.test.chain.payments().len(), rows(&file)), (1, 0, 1));
+        assert_eq!((market.executions(), market.test.chain.payments().len(), rows(&file)), (1, 1, 1));
         // It worked, so the game reads the balance again.
         market.find_results();
         assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));

@@ -47,7 +47,7 @@ impl Rate {
     pub fn check(self, offer: Offer) -> Result<Offer, SwapError> {
         let worth = u128::from(offer.trade.amount).saturating_mul(self.lamports) / UNITS;
         let least = (worth * LEAST_VALUE).div_ceil(100);
-        let (gives, fee) = (offer.least_value(), offer.own_network_fee());
+        let (gives, fee) = (offer.least_out, offer.own_network_fee());
         let spare = u64::try_from(least).ok().and_then(|least| gives.checked_sub(least));
         if let Some(spare) = spare.filter(|spare| *spare >= fee) {
             return Ok(offer.limit_costs(spare));

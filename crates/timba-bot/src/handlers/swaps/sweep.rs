@@ -228,10 +228,9 @@ mod tests {
         let market = Market::open();
         market.stock_operator(9_999_999, &[FIVE_DOLLARS]);
         let operator = market.operator;
-        market.offer_build(operator, operator, (33_333_333, 33_000_000));
         sweep_fees(market.test.app.clone()).await.unwrap();
 
-        assert_eq!((swapped(&market), market.executions()), (vec!["USDC"], 0));
+        assert_eq!((swapped(&market), market.requests("/execute").len()), (vec!["USDC"], 0));
         let url = &market.requests("/build?")[0].url;
         assert!(url.contains(&format!("&amount=5000000&taker={operator}&")), "{url}");
         assert!(!url.contains("payer=") && !url.contains("Fee"), "the bot pays itself no fee: {url}");

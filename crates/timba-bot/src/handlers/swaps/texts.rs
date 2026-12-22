@@ -137,8 +137,8 @@ fn offer_lines(offer: &Offer) -> Vec<String> {
     if offer.shown_fee_bps > 0 {
         lines.push(format!("<b>Fee:</b> {}.{:02}%", offer.shown_fee_bps / 100, offer.shown_fee_bps % 100));
     }
-    if offer.repayment > 0 {
-        let cost = amount(offer.repayment, 9);
+    if offer.sponsored_cost > 0 {
+        let cost = amount(offer.sponsored_cost, 9);
         lines.push(format!("<b>Sponsored network cost:</b> {cost} SOL (already deducted)"));
     }
     lines
@@ -229,7 +229,7 @@ mod tests {
         let usdc = side::read(&market.test.app, "USDC").await.unwrap();
         let mut quote = quote(&market, usdc).await;
         let Deal::Swap(offer) = &mut quote.deal else { panic!("a swap") };
-        (offer.repayment, offer.shown_fee_bps) = (2_049_520, 0);
+        (offer.sponsored_cost, offer.shown_fee_bps) = (2_049_520, 0);
         let text = confirmation(&quote, "tx").text;
         let lines = "<b>Slippage:</b> 0.5%\n<b>Sponsored network cost:</b> 0.00204952 SOL (already deducted)\n\n⚠️";
         assert!(text.contains(lines), "{text}");
