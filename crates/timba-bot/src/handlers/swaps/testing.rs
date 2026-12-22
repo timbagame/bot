@@ -20,7 +20,7 @@ use crate::router::route;
 use crate::store::history::Swap;
 use crate::store::swaps::OpenSwap;
 use crate::testing::{message, test_app_with, TestApp};
-use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
+use crate::tokens::registry::{JUPITER_PROGRAM, REFERRAL_ACCOUNT, REFERRAL_WSOL_ACCOUNT, USDC_MINT};
 use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
 
 pub const RENT: u64 = 2_039_280;
@@ -35,6 +35,8 @@ pub struct Jupiter {
     pub rate: Option<(u64, u64)>,
     /// What a swap really gives, when that is not the amount of the order.
     pub gives: Option<u64>,
+    /// The fee that a sponsored swap really pays, when that is not the one of the order.
+    pub pays_fee: Option<u64>,
     /// Fields of an order to change.
     pub fields: Value,
     /// An answer in place of the next orders.
@@ -85,9 +87,14 @@ impl Jupiter {
         accounts.extend([input, output].map(|mint| AccountMeta::writable(account_of(&taker, &mint))));
         let swap = Instruction { program_id: JUPITER_PROGRAM, accounts, data: vec![self.orders] };
         let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &[swap], &[]).unwrap();
-        self.simulate(chain, (input, output), amount, taker, payer);
-
         let fee: Option<u64> = query.get("referralFee").map(|fee| fee.parse().unwrap());
+        self.simulate(chain, (input, output), amount, taker, payer);
+        if payer != taker {
+            let paid = self.pays_fee.unwrap_or(self.amount_out * fee.unwrap() / 10_000);
+            let data = token_data(&WRAPPED_SOL_MINT, &REFERRAL_ACCOUNT, paid, Some(RENT));
+            chain.simulate_account(&REFERRAL_WSOL_ACCOUNT, Some((&TOKEN_PROGRAM_ID, RENT + paid, &data)));
+        }
+
         let fee_mint = if output == WRAPPED_SOL_MINT { output } else { input };
         let mut order = json!({
             "inputMint": input.to_base58(), "outputMint": output.to_base58(), "swapMode": "ExactIn",
@@ -164,6 +171,7 @@ impl Market {
             least_out: 99_000_000,
             rate: None,
             gives: None,
+            pays_fee: None,
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),

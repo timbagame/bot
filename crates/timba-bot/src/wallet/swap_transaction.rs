@@ -24,7 +24,7 @@ use timba_runtime::solana::Keypair;
 
 use super::payment::SIGNATURE_LIFE;
 use super::{Prepared, Wallet, WalletError};
-use crate::tokens::registry::{JUPITER_PROGRAM, REFERRAL_PROGRAM};
+use crate::tokens::registry::{JUPITER_PROGRAM, REFERRAL_ACCOUNT, REFERRAL_PROGRAM, REFERRAL_WSOL_ACCOUNT};
 
 const SIGNATURE_FEE: u64 = 5_000;
 const MICRO_LAMPORTS: u128 = 1_000_000;
@@ -86,6 +86,8 @@ pub struct SwapTerms<'a> {
     pub taker_cost: u64,
     /// Lamports that the sponsor may lose.
     pub sponsor_cost: u64,
+    /// Lamports that the bot gets at least as the fee of the swap, to pay the sponsor back.
+    pub least_fee: u64,
 }
 
 impl SwapTerms<'_> {
@@ -217,6 +219,15 @@ impl Watched {
         wealth
     }
 
+    /// The fees that wait for the bot, in lamports.
+    fn fees(&self, accounts: &[Option<AccountInfo>]) -> i128 {
+        let mut all = self.addresses.iter().zip(accounts);
+        let account =
+            all.find(|(address, _)| **address == REFERRAL_WSOL_ACCOUNT).and_then(|(_, account)| account.as_ref());
+        let of_bot = |token: &TokenAccount| token.owner == REFERRAL_ACCOUNT && token.mint == WRAPPED_SOL_MINT;
+        token_account(account).filter(of_bot).map_or(0, |token| token.amount.into())
+    }
+
     /// Checks that nobody else can use what the wallets have after the swap.
     fn check_control(&self, after: &[Option<AccountInfo>]) -> Result<(), WalletError> {
         let ours = &self.signers.all;
@@ -287,6 +298,10 @@ impl Watched {
         if lost > i128::from(terms.sponsor_cost) {
             return Err(unexpected(format!("it costs the sponsor {lost} lamports")));
         }
+        let (fee, least) = (self.fees(after) - self.fees(&self.before), terms.least_fee);
+        if fee < i128::from(least) {
+            return Err(unexpected(format!("the fee of the bot is {fee} lamports and not at least {least}")));
+        }
         match old.tokens.keys().find(|mint| new.token(mint) < old.token(mint)) {
             Some(mint) => Err(unexpected(format!("it takes {mint} from the sponsor"))),
             None => Ok(()),
@@ -325,7 +340,8 @@ impl Wallet {
             return Err(unexpected(format!("its network fee is {fee} lamports")));
         }
 
-        let watched = self.watch(&contents.instructions, signers).await?;
+        let fee_account = (terms.least_fee > 0).then_some(REFERRAL_WSOL_ACCOUNT);
+        let watched = self.watch(&contents.instructions, signers, fee_account).await?;
         let (_, after) = self.simulate_swap(&transaction, &watched.addresses).await?;
         watched.check(&after, terms)?;
 
@@ -403,17 +419,22 @@ impl Wallet {
         addresses.iter().zip(accounts).map(read).collect()
     }
 
-    /// Our wallets, and the writable accounts that are ours, that the operator controls, or that do
-    /// not exist yet.
-    async fn watch(&self, instructions: &[Instruction], signers: Signers) -> Result<Watched, WalletError> {
+    /// Our wallets, the account for the fee, and the writable accounts that are ours, that the
+    /// operator controls, or that do not exist yet.
+    async fn watch(
+        &self,
+        instructions: &[Instruction],
+        signers: Signers,
+        fee_account: Option<Address>,
+    ) -> Result<Watched, WalletError> {
         let metas = instructions.iter().flat_map(|instruction| &instruction.accounts);
         let writable = metas.filter(|meta| meta.writable).map(|meta| meta.address);
-        let addresses: Vec<Address> =
-            signers.all.iter().copied().chain(writable).collect::<BTreeSet<_>>().into_iter().collect();
+        let always: BTreeSet<Address> = signers.all.iter().copied().chain(fee_account).collect();
+        let addresses = Vec::from_iter(always.iter().copied().chain(writable).collect::<BTreeSet<_>>());
         let accounts = self.rpc.get_account_starts(&addresses, ACCOUNT_START).await?;
         let matters = |(address, account): &(Address, Option<AccountInfo>)| {
             let Some(account) = account else { return true };
-            signers.all.contains(address) || signers.own(account) || signers.control(account)
+            always.contains(address) || signers.own(account) || signers.control(account)
         };
         let (addresses, before) = addresses.into_iter().zip(accounts).filter(matters).unzip();
         Ok(Watched { signers, addresses, before })
@@ -480,6 +501,7 @@ mod tests {
                 least_out: SOL / 10,
                 taker_cost: 10_000,
                 sponsor_cost: 0,
+                least_fee: 0,
             }
         }
 
@@ -725,6 +747,43 @@ mod tests {
         world.leaves_tokens(&STRANGER, &of_sponsor(6));
         world.leaves_sol(&taker, SOL + SOL / 10 - 1);
         assert!(world.refusal(&terms(12_000)).await.contains("it gives 99999999 and not at least"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_fee_for_the_sponsor_arrives_with_the_swap() {
+        let world = world();
+        let (taker, sponsor) = (world.taker.address(), world.sponsor.address());
+        world.leaves_sol(&taker, 2 * SOL);
+        world.leaves_sol(&sponsor, 2 * SOL);
+        let sign = async |hash: u8, least_fee: u64| {
+            let terms =
+                SwapTerms { sponsor: Some(&world.sponsor), sponsor_cost: 10_000, least_fee, ..world.sells_usdc() };
+            let message = MessageV0::compile(&sponsor, &Address([hash; 32]), &[world.swap()], &[]).unwrap();
+            let signed = world.wallet.sign_swap(message.into_transaction(), None, &terms).await;
+            signed.map(|_| ()).map_err(|error| error.to_string())
+        };
+        let refused = |fee: i64| {
+            Err(format!("Swap transaction refused: the fee of the bot is {fee} lamports and not at least 7000"))
+        };
+        // Nobody needs a fee here, and the account does not exist yet.
+        assert_eq!(sign(1, 0).await, Ok(()));
+        assert_eq!(sign(2, 7_000).await, refused(0));
+
+        let fees = |owner: &Address, mint: &Address, amount| token_data(mint, owner, amount, Some(RENT));
+        let of_bot = |amount| fees(&REFERRAL_ACCOUNT, &WRAPPED_SOL_MINT, amount);
+        world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &of_bot(7_000));
+        assert_eq!(sign(2, 7_000).await, Ok(()));
+        world.chain.set_account(&REFERRAL_WSOL_ACCOUNT, &TOKEN_PROGRAM_ID, RENT, &of_bot(500));
+        assert_eq!(sign(3, 7_000).await, refused(6_500));
+        world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &of_bot(7_499));
+        assert_eq!(sign(3, 7_000).await, refused(6_999));
+        world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &of_bot(7_500));
+        assert_eq!(sign(3, 7_000).await, Ok(()));
+        // Only wrapped SOL of the bot counts.
+        for other in [fees(&STRANGER, &WRAPPED_SOL_MINT, 9_000), fees(&REFERRAL_ACCOUNT, &OTHER_MINT, 9_000)] {
+            world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &other);
+            assert_eq!(sign(4, 7_000).await, refused(-500));
+        }
     }
 
     #[tokio::test(start_paused = true)]

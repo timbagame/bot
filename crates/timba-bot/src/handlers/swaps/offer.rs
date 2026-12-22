@@ -50,6 +50,8 @@ pub struct Offer {
     taker_cost: u64,
     /// Lamports that the operator may lose.
     sponsor_cost: u64,
+    /// Lamports of the fee that pay the operator back.
+    least_fee: u64,
     body: Body,
 }
 
@@ -89,7 +91,7 @@ impl Offer {
         let trade = order.trade;
         // The payer spends what Jupiter named, and nothing else.
         let most = order.cost.saturating_add(COST_MARGIN);
-        let (mut taker_cost, mut sponsor_cost) = (most.min(app.config.limits.swap_min_lamports), 0);
+        let (mut taker_cost, mut sponsor_cost, mut least_fee) = (most.min(app.config.limits.swap_min_lamports), 0, 0);
         if terms.is_some_and(|terms| terms.payer != trade.taker) {
             if order.fee_mint != Some(WRAPPED_SOL_MINT) || order.cost == 0 {
                 let reason = format!("no way to pay the operator back: {:?}, cost {}", order.fee_mint, order.cost);
@@ -100,7 +102,7 @@ impl Offer {
                 let reason = format!("the fee returns {recovered} lamports and the swap costs {}", order.cost);
                 return Err(SwapError::problem(PaymentProblem::AmountTooSmall, reason));
             }
-            (taker_cost, sponsor_cost) = (0, most.min(recovered));
+            (taker_cost, sponsor_cost, least_fee) = (0, most.min(recovered), order.cost);
             sponsor::check_operator(app, sponsor_cost).await?;
         }
         Ok(Self {
@@ -116,6 +118,7 @@ impl Offer {
             network_fee: order.network_fee,
             taker_cost,
             sponsor_cost,
+            least_fee,
             body: Body::Order(Box::new(order)),
         })
     }
@@ -158,6 +161,7 @@ impl Offer {
             network_fee: network_fee_now,
             taker_cost: 0,
             sponsor_cost: network_fee_now,
+            least_fee: 0,
             body: Body::Own { instructions: assemble(units, repayment), tables: build.tables },
         })
     }
@@ -199,6 +203,7 @@ impl Offer {
             least_out,
             taker_cost: self.taker_cost,
             sponsor_cost: self.sponsor_cost,
+            least_fee: self.least_fee,
         };
         let (transaction, deadline) = match &self.body {
             Body::Order(order) => (order.transaction.clone(), order.last_valid_block_height),
@@ -323,6 +328,12 @@ mod tests {
         market.jupiter().fields = json!({ "feeBps": 265, "rentFeeLamports": 1_550_000 - 5_100 });
         let offer = find(&market, sponsored(&market)).await.unwrap();
         assert_eq!((offer.shown_fee_bps, offer.sponsor_cost), (265, 1_550_000), "no more than the fee returns");
+        let taker = market.test.app.wallet.signer(7).unwrap();
+        for (paid, works) in [(1_549_999, false), (1_550_000, true)] {
+            market.jupiter().pays_fee = Some(paid);
+            let offer = find(&market, sponsored(&market)).await.unwrap();
+            assert_eq!(offer.sign(&market.test.app, &taker, offer.least_out).await.is_ok(), works, "{paid}");
+        }
         market.jupiter().fields = json!({ "rentFeeLamports": 1_550_000 - 5_099 });
         assert_eq!(problem(find(&market, sponsored(&market)).await.unwrap_err()), PaymentProblem::AmountTooSmall);
         for fields in [
