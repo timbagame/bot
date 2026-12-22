@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -86,11 +87,13 @@ class RequiredCiTest(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             ).returncode == 0
 
+        jobs = re.findall(r"^      - ([\w-]+)$", required_job.split("    runs-on:", 1)[0], re.MULTILINE)
+        self.assertGreater(len(jobs), 1)
         states = ("success", "failure", "cancelled", "skipped")
-        for results in itertools.product(states, repeat=3):
+        for results in itertools.product(states, repeat=len(jobs)):
             with self.subTest(results=results):
                 self.assertEqual(passes(results), all(state == "success" for state in results))
-        for results in ([], ["success"], ["success"] * 4):
+        for results in ([], ["success"], ["success"] * (len(jobs) - 1), ["success"] * (len(jobs) + 1)):
             with self.subTest(results=results):
                 self.assertFalse(passes(results))
 
