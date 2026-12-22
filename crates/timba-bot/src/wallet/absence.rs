@@ -513,14 +513,20 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn odd_answers_prove_nothing() {
-        let head = recorded("dropped, long ago")["head"].as_u64().unwrap();
+        let state = recorded("dropped, long ago");
+        let head = state["head"].as_u64().unwrap();
+        // The slots of the chain and one more. The search itself never looks at the last one.
+        let slots_and = |last: u64| {
+            let slots = state["blocks"].as_array().unwrap().iter().map(|block| block[0].as_u64().unwrap());
+            json!(slots.chain([last]).collect::<Vec<u64>>())
+        };
         for (endpoint, method, result) in [
             (OWN_RPC, "getSlot", json!("x")),
             (OWN_RPC, "getBlock", json!({ "blockhash": "x" })),
             (OWN_RPC, "getBlocks", json!([])),
             (OWN_RPC, "getBlocks", json!("x")),
-            (OWN_RPC, "getBlocks", json!([5, 5])),
-            (OWN_RPC, "getBlocks", json!([head - 1, head + 1])),
+            (OWN_RPC, "getBlocks", slots_and(head)),
+            (OWN_RPC, "getBlocks", slots_and(head + 1)),
             (OTHER_RPC, "getBlock", Value::Null),
             (OWN_RPC, "getGenesisHash", json!(5)),
             (OWN_RPC, "isBlockhashValid", json!({ "context": { "slot": 1 }, "value": false })),
