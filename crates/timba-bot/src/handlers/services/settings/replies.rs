@@ -48,12 +48,14 @@ pub async fn change_setting(ctx: &Ctx, setting: ChatSetting, prompt: &Prompt, fi
         tell_in_time(&chat, done, filling).await;
         return Ok(());
     }
-    let done = match setting {
-        ChatSetting::Token => match chat.choose_token(text, || filling.is_current()).await? {
-            Some(done) => done.map_err(refuse)?,
-            None => return Ok(()),
-        },
-        _ => change_number(&chat, setting, text)?,
+    let done = if setting == ChatSetting::Token {
+        let token = chat.named_token(text).await;
+        if !filling.is_current() {
+            return Ok(());
+        }
+        chat.choose_token(token.map_err(refuse)?.as_ref())?
+    } else {
+        change_number(&chat, setting, text)?
     };
     ctx.reply(Outgoing::html(done)).await?;
     chat.show(Screen::Main).await

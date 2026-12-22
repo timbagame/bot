@@ -6,6 +6,7 @@ mod text;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use anyhow::Context;
 use timba_protocol::Address;
 use timba_runtime::time::now_ms;
 use timba_runtime::{error, warn};
@@ -354,18 +355,24 @@ fn place(faucet: &Faucet) -> Option<MessageRef> {
 }
 
 /// Shows the current state of a faucet in its message.
-async fn render(app: &App, id: i64) {
-    let progress = || app.stores.faucets.progress(id);
-    let edit = async |at| match progress() {
-        Ok(Some(progress)) => match app.tg.edit_text(at, &text::message(&progress)).await {
-            Err(error) if !error.is_not_modified() => warn!("Could not update faucet {id}: {error}"),
-            _ => {}
-        },
-        Ok(None) => {}
-        Err(error) => warn!("Could not read faucet {id}: {error}"),
+async fn show(app: &App, id: i64) -> anyhow::Result<()> {
+    let store = &app.stores.faucets;
+    let Some(at) = store.faucet(id)?.as_ref().and_then(place) else { return Ok(()) };
+    // An edit can wait for the one before, so it reads the state when it runs.
+    let edit = async {
+        let progress = store.progress(id)?.context("The faucet is gone")?;
+        match app.tg.edit_text(at, &text::message(&progress)).await {
+            Err(error) if !error.is_not_modified() => Err(error.into()),
+            _ => Ok(()),
+        }
     };
-    if let Some(at) = app.stores.faucets.faucet(id).ok().flatten().as_ref().and_then(place) {
-        app.states.services.faucets.edits.run(at, edit(at)).await;
+    app.states.services.faucets.edits.run(at, edit).await.unwrap_or(Ok(()))
+}
+
+/// The same, where nothing else depends on it.
+async fn render(app: &App, id: i64) {
+    if let Err(error) = show(app, id).await {
+        warn!("Could not show faucet {id}: {error:#}");
     }
 }
 

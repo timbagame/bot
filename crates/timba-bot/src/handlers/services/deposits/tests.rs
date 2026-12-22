@@ -367,6 +367,11 @@ async fn requests_stay_below_the_limit_of_the_provider() {
     show_lightning_deposit(&world.press("x", false)).await.unwrap();
     assert_eq!(world.card(), "Unable to get a quote right now. Please try again shortly.");
     assert_eq!(world.asked("ccies"), 0);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    world.app.states.services.deposits.budget.spend(198);
+    choose_lightning_amount(&world.press("x", false), "20").await.unwrap();
+    assert_eq!(world.card(), "Unable to get a quote right now. Please try again shortly.");
+    assert_eq!((world.asked("ccies"), world.asked("price")), (1, 1), "the limits need another request");
 }
 
 #[tokio::test]
@@ -591,6 +596,9 @@ async fn a_quote_must_be_for_the_chosen_amount() {
 #[tokio::test]
 async fn an_amount_can_be_typed() {
     let world = world();
+    choose_lightning_amount(&world.press("x", false), "4").await.unwrap();
+    let refused = "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount between $5.00 and $10,000.00.\n\nChoose";
+    assert!(world.card().starts_with(refused), "{}", world.card());
     ask_lightning_amount(&world.press("x", false)).await.unwrap();
     let page = world.last("editMessageText");
     assert_eq!(
@@ -622,7 +630,7 @@ async fn an_amount_can_be_typed() {
     assert!(world.card().contains("You pay: 20,000 sats"));
     world.tg.refuse("editMessageCaption", 400, no_caption);
     assert!(deposit_amount(&reply, &prompt, "30").await.unwrap(), "the open quote is shown instead");
-    assert_eq!((world.deposit().sats, world.asked("price")), (20_000, 4));
+    assert_eq!((world.deposit().sats, world.asked("price")), (20_000, 5));
 
     let off = test_app();
     assert!(deposit_amount(&off.message("20", false), &prompt, "20").await.unwrap());
@@ -956,8 +964,12 @@ async fn a_card_follows_its_deposit_while_the_message_shows_it() {
     world.follow().await;
     assert!(world.last("editMessageCaption")["caption"].as_str().unwrap().starts_with("⏳"));
 
-    // Another menu took over the message.
-    detach_deposit(&world.message("/wallet", false), OWNER, MessageRef { chat_id: 7, message_id: 5 });
+    // Another menu took over the message. It shows up even when the deposit cannot be read.
+    let detach = || detach_deposit(&world.message("/wallet", false), OWNER, MessageRef { chat_id: 7, message_id: 5 });
+    world.sql("ALTER TABLE lightning_deposits RENAME TO moved");
+    detach();
+    world.sql("ALTER TABLE moved RENAME TO lightning_deposits");
+    detach();
     world.provider(|provider| provider.status = "EMERGENCY");
     world.follow().await;
     assert_eq!((edits(), world.state().as_str()), (6, "emergency"));

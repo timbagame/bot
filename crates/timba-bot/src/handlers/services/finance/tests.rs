@@ -608,6 +608,8 @@ async fn the_deposits_are_the_rent_of_the_contract() {
     }
     world.chain.remove_account(&PROGRAM_ID);
     assert_eq!(deposits().await, unknown);
+    world.chain.rpc.on(|_, method, _| (method == "getProgramAccounts").then(|| Err(RpcError::json_rpc(-1, "no"))));
+    assert_eq!(ledger::claimable(&world.app).await, None);
 }
 
 #[tokio::test(start_paused = true)]

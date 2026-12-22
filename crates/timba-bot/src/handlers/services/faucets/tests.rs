@@ -438,6 +438,20 @@ async fn a_claim_that_cannot_be_saved_is_not_paid() {
     assert!(test.chain.sent().is_empty());
 }
 
+#[tokio::test]
+async fn the_message_of_a_faucet_shows_its_state() {
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 1").await;
+    test.tg.refuse("editMessageText", 400, "Bad Request: message is not modified");
+    show(&test.app, id).await.unwrap();
+    test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+    assert!(show(&test.app, id).await.is_err());
+    edit(&test, "DROP TABLE faucets");
+    assert!(show(&test.app, id).await.is_err());
+    render(&test.app, id).await;
+    assert_eq!(test.tg.calls("editMessageText").len(), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_faucet_ends_after_a_day() {
     let test = world();
