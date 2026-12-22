@@ -226,6 +226,16 @@ reason = "`/withdraw max` reads the balance at that moment"
 
 [[difference]]
 scenario = "wallet-menus"
+place = "step 9. ana presses \"Reveal private key\" > chat ana > 1 > sendMessage > text*"
+reason = "The key is edited into a message whose place is stored, so that the bot can always delete it"
+
+[[difference]]
+scenario = "wallet-menus"
+place = "step 9. ana presses \"Reveal private key\" > chat ana > 2 editMessageText*"
+reason = "The key is edited into a message whose place is stored, so that the bot can always delete it"
+
+[[difference]]
+scenario = "wallet-menus"
 place = "step 5. ana presses \"Cancel\" > *"
 candidate = "Settings"
 reason = "Cancel under the private key warning goes back to the settings"
