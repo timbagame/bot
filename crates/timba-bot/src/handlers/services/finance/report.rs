@@ -30,6 +30,8 @@ pub struct Report {
     pub claimable: Option<Claimable>,
     pub deposits: Deposits,
     pub progress: BackfillProgress,
+    /// Whether the events include the newest fees.
+    pub is_current: bool,
     /// By mint.
     pub tokens: HashMap<String, Known>,
     pub sol_usd: Option<f64>,
@@ -117,7 +119,8 @@ impl Report {
         if *total_sources == 0 {
             return "partial; historical backfill has not started".into();
         }
-        if completed_sources == total_sources && last_error.is_none() && self.claimable.is_some() {
+        let is_complete = completed_sources == total_sources && last_error.is_none();
+        if is_complete && self.is_current && self.claimable.is_some() {
             return "complete on-chain history".into();
         }
         let error = if last_error.is_some() { "; retrying after an RPC error" } else { "" };

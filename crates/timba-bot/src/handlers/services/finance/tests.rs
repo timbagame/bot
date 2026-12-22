@@ -81,6 +81,7 @@ fn report(case: &Value) -> Report {
             processed_transactions: count(2),
             last_error: case["sources"][3].as_str().map(str::to_string),
         },
+        is_current: true,
         tokens: case["tokens"].as_array().unwrap().iter().map(known).collect(),
         sol_usd: case["solUsd"].as_f64(),
     }
@@ -98,10 +99,14 @@ fn a_report_is_complete_only_when_all_is_known() {
     let cases = section(FIXTURE, "reports");
     let mut known = report(&cases[4]);
     assert!(known.html().contains("Data coverage: complete on-chain history."));
+    let partial = "Data coverage: partial; backfill 3/3 sources, 120 transactions indexed.";
     known.claimable = None;
-    assert!(known.html().contains("Data coverage: partial; backfill 3/3 sources, 120 transactions indexed."));
-    known.progress.last_error = Some("timeout".into());
+    assert!(known.html().contains(partial));
     known.claimable = Some(Claimable::default());
+    known.is_current = false;
+    assert!(known.html().contains(partial));
+    known.is_current = true;
+    known.progress.last_error = Some("timeout".into());
     assert!(known.html().contains("3/3 sources, 120 transactions indexed; retrying after an RPC error."));
 }
 
@@ -367,7 +372,7 @@ async fn the_history_has_every_fee_once() {
     known.sort();
     wanted.sort();
     assert_eq!(known, wanted);
-    assert_eq!(world.progress(), (4, 4, 12, false));
+    assert_eq!(world.progress(), (4, 4, 12 + 10, false), "the last one of each account is known");
 
     let events = world.app.stores.history.events(0, i64::MAX).unwrap();
     let find = |id: &str| events.iter().find(|event| event.event_id.contains(id)).unwrap();
@@ -401,7 +406,7 @@ async fn the_bot_finds_fees_that_come_after_the_old_history() {
     tokio::time::sleep(20 * SECOND).await;
     assert_eq!((world.progress(), read()), ((1, 2, 10, false), 10));
     tokio::time::sleep(MINUTE).await;
-    assert_eq!((world.progress(), read()), ((2, 2, 25, false), 25));
+    assert_eq!((world.progress(), read()), ((2, 2, 25 + 24, false), 25 + 24), "it looks for newer ones at once");
 
     // Another transaction, and an account for another token.
     world.play("later", time + 99, [created(1, USDC), completed(1, 40, 0)].concat());
@@ -416,6 +421,39 @@ async fn the_bot_finds_fees_that_come_after_the_old_history() {
     tokio::time::sleep(MINUTE).await;
     assert_eq!(world.progress().0, 3);
     world.shutdown.trigger();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_reads_the_newest_fees_first() {
+    let world = world();
+    let history = &world.app.stores.history;
+    let program = PROGRAM_ID.to_base58();
+    let time = seconds_ago(10_000);
+    let play = |number: u8| {
+        let logs = [created(number, USDC), completed(number, 40, 0)].concat();
+        world.play(&number.to_string(), time + i64::from(number), logs);
+    };
+    let catch_up = async || (ledger::catch_up(&world.app).await, world.known().len());
+    play(1);
+    history.add_backfill("program", BackfillType::Program, &program, time * 1_000, 1).unwrap();
+    assert_eq!(catch_up().await, (true, 0), "the report says that the old history is not complete");
+    history.advance_backfill("program", Some("1"), true, 0, 1).unwrap();
+    assert_eq!(catch_up().await, (true, 0));
+    play(2);
+    assert_eq!(catch_up().await, (true, 1));
+
+    (3..=60).for_each(play);
+    let start = tokio::time::Instant::now();
+    let (is_current, known) = catch_up().await;
+    assert_eq!((is_current, start.elapsed()), (false, 10 * SECOND), "a report does not wait for all of them");
+    assert!((30..59).contains(&known), "{known}");
+    assert_eq!(catch_up().await, (true, 59), "the next one goes on from there");
+
+    world.happen_with(&program, "lost", time + 61, Value::Null, Ok(Value::Null));
+    assert_eq!(catch_up().await, (false, 59));
+    assert!(world.progress().3);
+    let _reading = world.app.states.services.finance.reading.lock().await;
+    assert_eq!(catch_up().await, (false, 59), "the job reads now");
 }
 
 #[tokio::test(start_paused = true)]
@@ -471,7 +509,7 @@ async fn a_transaction_that_nobody_can_read_is_tried_again() {
     let answer = transaction(&["player"], created(1, USDC), Value::Null, Value::Null);
     world.ledger.lock().unwrap().get_mut(&program).unwrap()[0].answer = Ok(answer);
     tokio::time::sleep(16 * MINUTE).await;
-    assert_eq!((world.progress(), world.known().len()), ((2, 2, 2, false), 1));
+    assert_eq!((world.progress(), world.known().len()), ((2, 2, 2 + 1, false), 1));
 
     // One account with a problem does not stop the others.
     world.chain.hold(&REFERRAL_ACCOUNT, &TOKEN_PROGRAM_ID, &address(USDC), 5, 6);
