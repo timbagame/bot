@@ -175,7 +175,7 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
             Err(error) => {
                 if let Some(at) = progress.message {
                     // The menu can show the text although no answer came, so it also gets the end.
-                    app.states.wallet.presses.remove(&at);
+                    app.states.wallet.watch_menu(&at);
                     progress.unclear = true;
                     progress.ending = Some(Ending { paid: false, text: NOT_SENT.into() });
                     payments.save(&order.action, &progress)?;
@@ -260,7 +260,7 @@ pub(super) async fn explain(app: &App, error: &WalletError) -> String {
 async fn show_unclear(app: &App, progress: &Progress, text: String) {
     let Some(at) = progress.message else { return };
     // From now on, a press on the menu replaces this text.
-    app.states.wallet.presses.remove(&at);
+    app.states.wallet.watch_menu(&at);
     if let Err(error) = show(app, at, progress, &text).await {
         warn!("Could not show a payment without a result: {error}");
     }
@@ -308,7 +308,7 @@ async fn tell(app: &App, action: &str, progress: &Progress) {
 async fn show(app: &App, at: MessageRef, progress: &Progress, text: &str) -> Result<(), TgError> {
     let message = Outgoing::html(text).no_preview();
     let message = if progress.menu { message.keyboard(keyboards::back_to_wallet()) } else { message };
-    let is_replaced = progress.menu && progress.unclear && app.states.wallet.presses.get(&at).is_some();
+    let is_replaced = progress.menu && progress.unclear && app.states.wallet.is_menu_used(&at);
     if !is_replaced {
         match app.tg.edit_menu(at, progress.menu, &message).await {
             Err(error) if error.is_refused() => warn!("Could not edit the message of a payment: {error}"),
