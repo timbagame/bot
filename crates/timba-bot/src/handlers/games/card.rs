@@ -357,6 +357,9 @@ mod tests {
         );
         let cancelled = text(&test, &GameView { stage: Stage::Cancelled, ..game }).await;
         assert_eq!(cancelled, format!("{top}\n1. @alice\n2. Bob\nStatus: Cancelled"));
+        let nobody = GameView { kind: GameType::Giveaway, pot: 1_500_000, stage: Stage::Cancelled, ..coinflip(&[]) };
+        let cancelled = text(&test, &nobody).await;
+        assert!(cancelled.ends_with("\nCreator: @alice • 0/3 players\nStatus: Cancelled"), "{cancelled}");
     }
 
     #[tokio::test]
