@@ -20,7 +20,7 @@ use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, TgError};
 const WARNING_LIFE: Duration = Duration::from_secs(60);
 /// How long the key stays in the chat.
 const KEY_LIFE: Duration = Duration::from_secs(60);
-/// The pause after Telegram had a problem with a deletion.
+/// The pause after Telegram had a problem with the removal of a key.
 const DELETE_AGAIN: Duration = Duration::from_secs(10);
 const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
 const MAX_EXPORTS: usize = 3;
@@ -343,12 +343,17 @@ mod tests {
         press(&test, "cmd_privatekey").await;
         reveal(&test).await;
         let trouble = json!({ "ok": false, "error_code": 502, "description": "Bad Gateway" });
-        // The client asks 4 times before it gives up.
-        (0..4).for_each(|_| test.tg.answer("deleteMessage", Ok(trouble.clone())));
-        test.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted for everyone");
+        // A deletion waits for the end of an outage, and an edit gives up after 4 requests.
+        test.tg.answer("deleteMessage", Ok(trouble.clone()));
+        (0..4).for_each(|_| test.tg.answer("editMessageText", Ok(trouble.clone())));
+        for _ in 0..2 {
+            test.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted for everyone");
+        }
         assert!(test.app.tasks.wait_idle(KEY_LIFE * 4).await);
-        assert_eq!(test.tg.calls("deleteMessage").len(), 5);
-        assert_eq!(test.tg.calls("editMessageText").pop().unwrap()["text"], REMOVED);
+        assert_eq!(test.tg.calls("deleteMessage").len(), 3);
+        let edits = test.tg.calls("editMessageText");
+        assert_eq!(edits.iter().filter(|edit| edit["text"] == REMOVED).count(), 5);
+        assert_eq!(edits.last().unwrap()["text"], REMOVED);
         assert!(test.app.stores.key_messages.all().unwrap().is_empty());
     }
 

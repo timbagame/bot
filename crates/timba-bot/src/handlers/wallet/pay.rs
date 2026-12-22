@@ -284,14 +284,14 @@ async fn tell(app: &App, action: &str, progress: &Progress) {
     let tip = progress.tip.as_ref().zip(progress.sent.as_ref()).filter(|_| ending.paid);
     if let Some((tip, sent)) = tip {
         remember_tip(app, tip, &sent.transaction.signature);
+        // From now on, only the notice is missing. Without this row, each search would send it again.
+        let told = Progress { message: None, ..progress.clone() };
+        if !save(app, action, &told) || !notify(app, tip).await {
+            return;
+        }
     }
     if let Err(error) = app.stores.payments.finish(action) {
-        // The next search comes back here, and must not send the notice each time.
         error!("Could not finish payment {action}: {error}");
-        return;
-    }
-    if let Some((tip, _)) = tip {
-        notify(app, tip).await;
     }
 }
 
@@ -321,11 +321,12 @@ fn remember_tip(app: &App, tip: &Tip, signature: &str) {
     }
 }
 
-async fn notify(app: &App, tip: &Tip) {
-    let Ok(chat) = i64::try_from(tip.to) else { return };
-    if let Err(error) = app.tg.send(chat, Outgoing::html(&tip.notice)).await {
-        info!("Could not tell user {} about a tip: {error}", tip.to);
-    }
+/// Tells the recipient about a tip. Returns false when a later search must try it again.
+async fn notify(app: &App, tip: &Tip) -> bool {
+    let Ok(chat) = i64::try_from(tip.to) else { return true };
+    let Err(error) = app.tg.send(chat, Outgoing::html(&tip.notice)).await else { return true };
+    info!("Could not tell user {} about a tip: {error}", tip.to);
+    !error.is_outage() && !error.is_rate_limited()
 }
 
 /// Finds out what became of the payments that this process does not work on.
@@ -841,26 +842,27 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_database_that_takes_no_changes_does_not_hide_the_result() {
-        let test = test_app();
-        fund(&test, 2 * SOL, &[]);
-        test.sql("games.sqlite", "DROP TABLE wrapped_tips");
-        test.sql(
-            FILE,
-            "CREATE TRIGGER stuck BEFORE UPDATE OF finished ON wallet_payments BEGIN SELECT RAISE(FAIL, 'stuck'); END",
-        );
-        let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
-        assert!(matches!(
-            run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap(),
-            Answer::Paid
-        ));
-        assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
-        assert!(!claim(&test).finished);
-        follow_all(&test).await;
-        assert_eq!(texts(&test, "sendMessage"), [WAITING]);
-        test.sql(FILE, "DROP TRIGGER stuck");
-        follow_all(&test).await;
-        assert_eq!(texts(&test, "sendMessage"), [WAITING, "💸"]);
-        assert!(claim(&test).finished);
+        let tip = Tip { from: 7, to: 8, notice: "💸".into() };
+        for (tip, said) in [(None, vec![WAITING]), (Some(tip), vec![WAITING, "💸"])] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            test.sql("games.sqlite", "DROP TABLE wrapped_tips");
+            test.sql(
+                FILE,
+                "CREATE TRIGGER stuck BEFORE UPDATE ON wallet_payments WHEN OLD.progress -> 'ending' ->> 'paid' \
+                 BEGIN SELECT RAISE(FAIL, 'stuck'); END",
+            );
+            let answer = run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap();
+            assert!(matches!(answer, Answer::Paid));
+            assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
+            assert!(!claim(&test).finished);
+            follow_all(&test).await;
+            assert_eq!(texts(&test, "sendMessage"), [WAITING]);
+            test.sql(FILE, "DROP TRIGGER stuck");
+            follow_all(&test).await;
+            assert_eq!(texts(&test, "sendMessage"), said);
+            assert!(claim(&test).finished);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -934,6 +936,30 @@ mod tests {
         stopped(&test, 0, &failed);
         follow_all(&test).await;
         assert_eq!(test.tg.calls("sendMessage").len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_notice_about_a_tip_is_sent_after_an_outage() {
+        let lost = || Err(TgError::NoAnswer { method: "sendMessage".into(), reason: "connection reset".into() });
+        let limited = json!({ "ok": false, "error_code": 429, "parameters": { "retry_after": 90 } });
+        // One call repeats a lost request 3 times. It does not wait for a long rate limit.
+        for trouble in [vec![lost(), lost(), lost(), lost()], vec![Ok(limited)]] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            let requests = trouble.len();
+            test.tg.answer("sendMessage", Ok(json!({ "ok": true, "result": message(50, WAITING, false) })));
+            trouble.into_iter().for_each(|answer| test.tg.answer("sendMessage", answer));
+            let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
+            run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap();
+            assert_eq!(test.tg.calls("sendMessage").len(), 1 + requests);
+            for _ in 0..2 {
+                follow_all(&test).await;
+                let sent = test.tg.calls("sendMessage");
+                assert_eq!((sent.len(), &sent[requests + 1]["text"]), (requests + 2, &json!("💸")));
+            }
+            assert!(claim(&test).finished);
+            assert_eq!(texts(&test, "editMessageText").len(), 1, "the sender knew the result already");
+        }
     }
 
     #[tokio::test(start_paused = true)]
