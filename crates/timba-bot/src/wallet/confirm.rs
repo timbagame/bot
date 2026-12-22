@@ -653,24 +653,24 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_time_limit_leaves_one_last_poll() {
+    async fn the_time_limit_leaves_two_last_reads() {
         // With the second delay, the loop looks at the clock exactly at the limit.
         for delay in [0, 764].map(Duration::from_millis) {
             let chain = FakeChain::default();
             let wallet = chain.wallet();
             let prepared = slow(&chain, &wallet).await;
             chain.rpc.delay(OWN_RPC, delay);
-            let (started, late_polls) = (Instant::now(), Arc::new(AtomicU32::new(0)));
-            let count = late_polls.clone();
+            let (started, late_reads) = (Instant::now(), Arc::new(AtomicU32::new(0)));
+            let count = late_reads.clone();
             chain.rpc.on(move |endpoint, method, _| {
-                let late = (45_000..46_900).contains(&started.elapsed().as_millis());
+                let late = started.elapsed() >= LIMIT;
                 if late && endpoint == OWN_RPC && method == "getSignatureStatuses" {
                     count.fetch_add(1, Ordering::Relaxed);
                 }
                 None
             });
             assert!(is_unknown(&wallet.confirm(&prepared).await));
-            assert_eq!(late_polls.load(Ordering::Relaxed), 1, "{delay:?}");
+            assert_eq!(late_reads.load(Ordering::Relaxed), 2, "the last poll and the last look, {delay:?}");
         }
     }
 
