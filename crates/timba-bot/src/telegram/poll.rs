@@ -61,7 +61,8 @@ async fn poll(app: &Arc<App>, shutdown: &Shutdown, offset: &mut i64) -> Result<(
                 for update in updates.as_array().into_iter().flatten() {
                     // Without an ID the update cannot be confirmed, but it cannot be skipped either.
                     if let Some(id) = update.get("update_id").and_then(Value::as_i64) {
-                        *offset = (*offset).max(id + 1);
+                        // Not the highest ID: after a quiet week Telegram continues at a random one.
+                        *offset = id + 1;
                     }
                     handle(app, update);
                 }
@@ -106,7 +107,7 @@ mod tests {
     async fn a_bad_update_is_skipped_and_confirmed() {
         let test = test_app();
         let updates = json!([
-            { "update_id": 10, "message": { "message_id": "not a number" } },
+            { "update_id": 90, "message": { "message_id": "not a number" } },
             { "update_id": 11, "message": message(5, "hi", false) },
         ]);
         test.tg.answer("getUpdates", Ok(json!({ "ok": true, "result": updates })));
