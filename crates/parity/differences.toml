@@ -232,6 +232,34 @@ candidate = "Updated"
 reason = "The age of the balances depends on how long each bot worked on the steps before"
 
 [[difference]]
+scenario = "wallet-pages"
+place = "step 3. * > chat ana > 2 editMessageCaption"
+candidate = "Solana address"
+reason = "Balances older than 30 seconds are read again, and then the menu no longer shows their age"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step *. ana presses \"25%\" > * > reply_markup > *"
+candidate = "swap_to_SOL_"
+reason = "Every button of a swap names the token that the user picked"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step *. ana presses \"25%\" > * > editMessageText > text > line 11"
+candidate = "Contract:"
+reason = "A swap to a token that is not in the registry shows its contract"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step *. ana presses \"25%\" > * > editMessageText > text > line 12"
+reason = "A swap to a token that is not in the registry shows its contract"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "database > tokens.sqlite > known_tokens > *"
+reason = "The tokens of the registry have no rows, and the token program is not stored because the chain names it"
+
+[[difference]]
 scenario = "trouble-telegram"
 place = "step 7. The menu message is gone > chat ana > 2 editMessageText"
 reference = "there is no text in the message to edit"
