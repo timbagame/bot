@@ -22,6 +22,7 @@ use crate::setup::{
     players_text, Action, Options, Press, Step,
 };
 use crate::store::evm::{ActionKind, ActionPhase};
+use crate::store::StoreError;
 use crate::telegram::{author, Ctx, MessageRef, Outgoing};
 
 /// The amounts of the first menu, as multiples of the minimum.
@@ -161,10 +162,15 @@ pub async fn press(ctx: &Ctx, evm: &Evm, id: &str, generation: &str, index: &str
     Ok(())
 }
 
+/// The setup that asked the question which this message replies to.
+pub fn answered(evm: &Evm, message: &Message) -> Result<Option<String>, StoreError> {
+    let Some((user, question)) = author(message).zip(message.reply_to_message.as_ref()) else { return Ok(None) };
+    evm.store.asking_setup(user.id, message.chat.id, question.message_id)
+}
+
 /// Takes the reply to a question of a setup. Returns whether this message is one.
 pub async fn reply(ctx: &Ctx, evm: &Evm, message: &Message, text: &str) -> anyhow::Result<bool> {
-    let Some((user, question)) = author(message).zip(message.reply_to_message.as_ref()) else { return Ok(false) };
-    let Some(setup) = evm.store.asking_setup(user.id, message.chat.id, question.message_id)? else { return Ok(false) };
+    let Some(setup) = answered(evm, message)? else { return Ok(false) };
     let mut setup = Setup::parse(&setup)?;
     if setup.fill(text) {
         setup.change(ctx, evm).await?;

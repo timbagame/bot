@@ -20,7 +20,7 @@ mod shared_accounts;
 
 pub use answer::BusyChats;
 pub use api::{Telegram, Upload};
-pub use ctx::{answered, author, Ctx};
+pub use ctx::{answered, author, Ctx, LINE_LIMIT};
 pub use error::TgError;
 pub use guard::contains_raw_error_details;
 pub use media::EditQueue;

@@ -49,6 +49,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - When Telegram does not answer, a call ends within 50 seconds. Payment notices, swap results, claims and messages of games are sent later. The answer to a command is not: the user repeats the command.
 - A rate limit of Telegram holds up the updates of one user for at most a minute, all waits of an update together. After that, the update goes on without the messages that Telegram refuses. Payment notices, swap results, claims and messages of games are sent later.
+- A command, a press or an answer to a question that waited in line for more than 2 minutes does nothing. Its user reads that, and can try again. The limit is longer than a slow payment or swap before it, which takes up to a minute and a half. The move of a group is never too late.
 - Once a stop starts, the bot repeats no request to Telegram. What is stored goes on after the next start.
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.

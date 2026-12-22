@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::format::escape_html;
 use crate::keyboards;
 use crate::store::payments::{Ending, Progress, Sent, Tip};
-use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
+use crate::telegram::{Ctx, MessageRef, Outgoing, TgError, LINE_LIMIT};
 use crate::wallet::{Outcome, Payment, Prepared, Unwrap, UnwrapPayment, Wallet, WalletError};
 
 const MINUTE: i64 = 60 * 1_000;
@@ -355,8 +355,8 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
     }
     let now = time::now_ms();
     let Some(sent) = &progress.sent else {
-        // Until then, the same update can come again and make the payment.
-        let patience = i64::try_from(app.config.max_message_age.as_millis())?.saturating_add(MINUTE);
+        // Until then, the same update can come again, wait in line and make the payment.
+        let patience = i64::try_from(app.config.max_message_age.saturating_add(LINE_LIMIT).as_millis())?;
         if now - claim.claimed_at > patience {
             end(app, &action, progress, Ending { paid: false, text: NOT_SENT.into() }).await;
         }
@@ -603,7 +603,7 @@ mod tests {
     async fn a_payment_that_was_never_sent_ends_as_not_sent() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);
-        stopped(&test, 3, &shown());
+        stopped(&test, 4, &shown());
         follow_all(&test).await;
         assert_eq!(texts(&test, "editMessageText"), [NOT_SENT]);
         assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
@@ -804,11 +804,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_payment_that_never_had_a_message_ends_without_one() {
-        let test = test_app();
-        stopped(&test, 3, &Progress::default());
-        follow_all(&test).await;
-        assert!(claim(&test).finished);
-        assert!(test.tg.methods().is_empty());
+        // The update can be a minute old when it comes again, and then wait in line for two.
+        for (age, is_over) in [(3 * MINUTE - 5_000, false), (3 * MINUTE + 1, true)] {
+            let test = test_app();
+            test.app.stores.payments.claim(ACTION, &Progress::default(), time::now_ms() - age).unwrap();
+            follow_all(&test).await;
+            assert_eq!(claim(&test).finished, is_over, "{age}");
+            assert!(test.tg.methods().is_empty());
+        }
     }
 
     #[tokio::test(start_paused = true)]
