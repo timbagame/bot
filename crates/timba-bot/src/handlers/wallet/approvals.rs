@@ -89,8 +89,14 @@ impl Approvals {
 pub(super) async fn take(ctx: &Ctx, id: &str) -> anyhow::Result<Option<Request>> {
     let toast = match ctx.app.states.wallet.approvals.take(ctx, id) {
         Ok(request) => return Ok(Some(request)),
-        // This press came before. The message of the payment says what became of it.
-        Err(_) if ctx.app.stores.payments.get(&action(id))?.is_some() => "",
+        // This press came before. It opens no other menu, so its message still belongs to the
+        // payment and says what became of it.
+        Err(_) if ctx.app.stores.payments.get(&action(id))?.is_some() => {
+            if let Some(at) = ctx.at() {
+                ctx.app.states.wallet.presses.remove(&at);
+            }
+            ""
+        }
         Err(toast) => toast,
     };
     ctx.answer(toast).await;
@@ -226,6 +232,14 @@ mod tests {
             assert_eq!(test.tg.calls("answerCallbackQuery").pop().unwrap()["text"].as_str().unwrap_or_default(), toast);
         }
         assert_eq!(test.chain.payments().len(), 1);
+        // A second press on Confirm shows no other menu, so the message still belongs to the payment.
+        let ctx = press(&test, 7);
+        let at = ctx.at().unwrap();
+        super::super::menu_used(&ctx, at);
+        assert_eq!(take(&ctx, "b").await.unwrap(), None);
+        assert!(test.app.states.wallet.presses.get(&at).is_some());
+        assert_eq!(take(&ctx, "a").await.unwrap(), None);
+        assert!(test.app.states.wallet.presses.get(&at).is_none());
     }
 
     #[tokio::test(start_paused = true)]
