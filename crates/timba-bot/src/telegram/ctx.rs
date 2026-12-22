@@ -6,6 +6,7 @@ use std::sync::Arc;
 use frankenstein::types::{CallbackQuery, Chat, ChatType, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
 
+use super::api::OFFICIAL_API_ROOT;
 use super::outgoing::{MessageRef, Outgoing};
 use super::{Telegram, TgError};
 use crate::app::App;
@@ -151,6 +152,18 @@ impl Ctx {
         }
     }
 
+    /// Replies in a group with something that nobody but the sender may see. Sends nothing where
+    /// Telegram cannot hide it.
+    pub async fn reply_in_secret(&self, message: impl Into<Outgoing>) -> Result<(), TgError> {
+        // A server of someone else can ignore that the message is for one user.
+        let Some(user_id) = self.ephemeral_receiver().filter(|_| self.app.config.telegram_root == OFFICIAL_API_ROOT)
+        else {
+            return Ok(());
+        };
+        let (chat_id, message) = self.addressed(message.into())?;
+        self.tg.send_secret(chat_id, user_id, message).await.map(drop)
+    }
+
     /// Replies under the pressed button with something that concerns only who pressed it.
     pub(super) async fn reply_to_press(&self, text: &str) -> Result<(), TgError> {
         let message = Outgoing::text(text).silent();
@@ -192,7 +205,7 @@ impl Ctx {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{alice, message, test_app};
+    use crate::testing::{alice, message, test_app, test_app_with};
     use frankenstein::types::InaccessibleMessage;
     use serde_json::{json, Value};
 
@@ -300,6 +313,24 @@ mod tests {
         let audiences: Vec<_> =
             test.tg.calls("sendMessage").iter().map(|call| call.get("ephemeral_message_parameters").cloned()).collect();
         assert_eq!(audiences, [Some(json!({ "receiver_user_id": 7 })), None, None]);
+    }
+
+    #[tokio::test]
+    async fn a_secret_reply_has_one_reader_or_none() {
+        let test = test_app();
+        test.message("/balance", true).reply_in_secret("5 SOL").await.unwrap();
+        let sent = json!({
+            "chat_id": -100, "text": "5 SOL", "reply_parameters": { "message_id": 5 },
+            "ephemeral_message_parameters": { "receiver_user_id": 7 },
+        });
+        assert_eq!(test.tg.calls("sendMessage"), [sent]);
+        test.tg.refuse("sendMessage", 400, "Bad Request: BOT_NOT_ADMIN");
+        assert!(test.message("/balance", true).reply_in_secret("5 SOL").await.unwrap_err().needs_admin());
+        test.message("/balance", false).reply_in_secret("5 SOL").await.unwrap();
+        assert_eq!(test.tg.calls("sendMessage").len(), 2);
+        let own_server = test_app_with(|config| config.telegram_root = "http://localhost:8081".into());
+        own_server.message("/balance", true).reply_in_secret("5 SOL").await.unwrap();
+        assert!(own_server.tg.methods().is_empty());
     }
 
     #[tokio::test]
