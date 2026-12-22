@@ -305,7 +305,8 @@ mod tests {
         let refuse = |account: u64| answer_sends(&chain, [0; 3].map(|_| refusal(poor(account), &[])));
         for least in [1_000_000, LEAST_BALANCE] {
             refuse(1);
-            let answer = if least == LEAST_BALANCE { Err(RpcError::json_rpc(-32602, "broken")) } else { Ok(json!(least)) };
+            let answer =
+                if least == LEAST_BALANCE { Err(RpcError::json_rpc(-32602, "broken")) } else { Ok(json!(least)) };
             chain.rpc.push("getMinimumBalanceForRentExemption", answer);
             let error = wallet.pay(&payment(&wallet)).await.unwrap_err();
             assert_eq!(error.problem(), PaymentProblem::TooLittleForNewWallet { lamports: least });
@@ -317,10 +318,7 @@ mod tests {
 
         // Account 0 is the payer. In other payments, account 1 can also be a wallet that pays.
         refuse(0);
-        assert_eq!(
-            wallet.pay(&payment(&wallet)).await.unwrap_err().problem(),
-            PaymentProblem::NotEnoughSolForRent
-        );
+        assert_eq!(wallet.pay(&payment(&wallet)).await.unwrap_err().problem(), PaymentProblem::NotEnoughSolForRent);
         let (user, friend) = (wallet.signer(7).unwrap(), wallet.signer(8).unwrap());
         let transfer = |from: &Address| transfer_sol(from, &FRIEND, 5);
         for payment in [

@@ -8,7 +8,7 @@ use frankenstein::updates::{Update, UpdateContent};
 
 use super::api::OFFICIAL_API_ROOT;
 use super::outgoing::{MessageRef, Outgoing};
-use super::{Telegram, TgError};
+use super::{is_shared_account, Telegram, TgError};
 use crate::app::App;
 use crate::error::UserError;
 
@@ -16,7 +16,7 @@ const MISSING_IDENTITY: &str = "❌ Telegram did not say who you are. Write as y
 
 /// The person who wrote a message. One in the name of a group or a channel has none.
 pub fn author(message: &Message) -> Option<&User> {
-    message.from.as_deref().filter(|_| message.sender_chat.is_none())
+    message.from.as_deref().filter(|user| message.sender_chat.is_none() && !is_shared_account(user.id))
 }
 
 /// The message that this one answers. In a forum, one that answers nothing names the start of its
@@ -106,7 +106,7 @@ impl Ctx {
 
     /// The person who owns the wallet and the games of this update, or the error to show.
     pub fn require_user(&self) -> anyhow::Result<u64> {
-        let user = self.message().map_or_else(|| self.from(), author);
+        let user = self.message().map_or_else(|| self.from(), author).filter(|user| !is_shared_account(user.id));
         user.map(|user| user.id).ok_or_else(|| UserError::err(MISSING_IDENTITY))
     }
 
@@ -301,6 +301,17 @@ mod tests {
         let ctx = test.ctx(update(message(5, "/tip", true), group));
         assert_eq!(ctx.require_user().unwrap_err().to_string(), MISSING_IDENTITY);
         assert!(author(ctx.message().unwrap()).is_none() && ctx.user_id() == Some(7));
+
+        // Telegram uses these accounts for many people.
+        for id in [1_087_968_824u64, 136_817_688, 777_000] {
+            let shared = json!({ "id": id, "is_bot": false, "first_name": "Telegram" });
+            let ctx = test.ctx(update(message(5, "/tip", true), json!({ "from": shared })));
+            assert_eq!(ctx.require_user().unwrap_err().to_string(), MISSING_IDENTITY);
+            assert!(author(ctx.message().unwrap()).is_none());
+            let press = json!({ "id": "cb1", "from": shared, "chat_instance": "1", "data": "noop" });
+            let ctx = test.ctx(json!({ "update_id": 1, "callback_query": press }));
+            assert_eq!(ctx.require_user().unwrap_err().to_string(), MISSING_IDENTITY);
+        }
     }
 
     #[tokio::test]

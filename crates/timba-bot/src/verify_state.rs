@@ -17,6 +17,7 @@ use url::Url;
 
 use crate::store::{chats, count, evm, faucets, games, hold_marks, lightning, payments, rows, swaps, tokens};
 use crate::store::{Layout, Record, Result, StoreError};
+use crate::telegram::is_shared_account;
 
 #[derive(Debug, clap::Args)]
 pub struct Files {
@@ -276,16 +277,20 @@ fn check_wallets(
     // A player of another app has no Telegram account: both columns have the wallet.
     let sql = "SELECT telegram_id, public_key FROM player_mappings WHERE telegram_id <> public_key";
     let players = rows(games, "player_mappings", sql, [], read)?;
-    let (mut same, mut different, mut failed) = (0, 0, 0);
+    let (mut same, mut different, mut failed, mut shared) = (0, 0, 0, 0);
     for player in &players {
         match player.as_ref().map(|(id, stored)| (address_of(*id), stored)) {
+            _ if player.as_ref().is_ok_and(|(id, _)| is_shared_account(*id)) => shared += 1,
             Ok((Ok(address), stored)) if address.to_string() == *stored => same += 1,
             Ok((Ok(_), _)) => different += 1,
             Ok((Err(_), _)) | Err(_) => failed += 1,
         }
     }
     let line = format!("wallets: {same} match, {different} differ, {failed} cannot be checked");
-    if same == players.len() {
+    if shared > 0 {
+        report.note(format!("wallets: {shared} belong to accounts of many people, which have no wallet"));
+    }
+    if same + shared == players.len() {
         report.note(line);
     } else {
         report.problem(line);
@@ -401,8 +406,11 @@ mod tests {
         }
         let elsewhere = Address([5; 32]).to_string();
         games.save_player(&elsewhere, &elsewhere, None).unwrap();
+        // Telegram uses this account for many people, so it has no wallet.
+        games.save_player(&Address([4; 32]).to_string(), "777000", None).unwrap();
         let problem = "PROBLEM: wallets: 3 match, 1 differ, 2 cannot be checked";
-        assert_eq!(about(directory.path(), "games.sqlite").last().unwrap(), problem);
+        let shared = "wallets: 1 belong to accounts of many people, which have no wallet";
+        assert!(about(directory.path(), "games.sqlite").ends_with(&[shared.into(), problem.into()]));
         let error = run(&files(directory.path()), Some(SECRET), wallet).unwrap_err();
         assert_eq!(error.to_string(), "The databases have 1 problem(s)");
     }

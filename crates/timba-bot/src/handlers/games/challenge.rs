@@ -222,7 +222,8 @@ mod tests {
         let mut channel = answering(json!({ "id": 9, "is_bot": false, "first_name": "Channel" }));
         channel["reply_to_message"]["sender_chat"] = json!({ "id": -5, "type": "channel", "title": "News" });
         let bot = json!({ "id": 9, "is_bot": true, "first_name": "Bot" });
-        for open_to_all in [channel, answering(bot), answering(alice())] {
+        let shared = answering(json!({ "id": 777_000, "is_bot": false, "first_name": "Telegram" }));
+        for open_to_all in [channel, answering(bot), answering(alice()), shared] {
             assert_eq!(invited(&test, "/cf 10 TIMBA", open_to_all.clone()).await, everybody, "{open_to_all}");
         }
         assert_eq!(invited(&test, "/cf", answering(alice())).await, Ok(invitation(&["/cf"], Vec::new())));

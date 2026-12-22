@@ -47,6 +47,8 @@ pub enum WalletError {
     MissingTelegramId,
     #[error("Invalid Telegram wallet identity")]
     InvalidIdentity,
+    #[error("This Telegram account is shared by many people and has no wallet")]
+    SharedAccount,
     #[error("Failed to load operator keypair {0}")]
     OperatorKey(String),
 

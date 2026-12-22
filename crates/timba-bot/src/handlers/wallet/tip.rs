@@ -208,6 +208,7 @@ mod tests {
         let test = test_app();
         for (from, words, answer) in [
             (json!({ "id": 9, "is_bot": true, "first_name": "Bot" }), "1", TO_BOT),
+            (json!({ "id": 777_000, "is_bot": false, "first_name": "Telegram" }), "1", TO_CHANNEL),
             (crate::testing::alice(), "1", TO_SELF),
             (bob(), "", USAGE),
             (bob(), "0", "Please provide a valid amount greater than 0."),

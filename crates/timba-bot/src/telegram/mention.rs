@@ -11,7 +11,7 @@ use timba_runtime::env::js_trim;
 use timba_runtime::error;
 
 use super::display::escape_html;
-use super::Ctx;
+use super::{is_shared_account, Ctx};
 use crate::store::games::Games;
 
 /// Someone a command names.
@@ -246,6 +246,7 @@ pub enum Resolved {
         username: String,
     },
     Sender,
+    /// Also an account that Telegram uses for many people.
     Bot,
 }
 
@@ -275,7 +276,7 @@ pub async fn resolve(ctx: &Ctx, named: &Named, sender: u64, directory: &dyn User
     if id == sender {
         return Resolved::Sender;
     }
-    if matches!(&named.who, Who::Picked(user) if user.is_bot) {
+    if is_shared_account(id) || matches!(&named.who, Who::Picked(user) if user.is_bot) {
         return Resolved::Bot;
     }
     let member = match ctx.chat_id() {
@@ -501,6 +502,20 @@ mod tests {
         }}));
         let found = resolve(&nowhere, &picked(&ana), 7, &Directory::default()).await;
         assert_eq!(found, Resolved::User { id: 50, user: Some(ana), is_member: false });
+    }
+
+    #[tokio::test]
+    async fn an_account_of_many_people_is_like_a_bot() {
+        let test = test_app();
+        let ctx = test.message("/tip Telegram 5", true);
+        let games = &test.app.stores.games;
+        for (id, name) in [(1_087_968_824, "GroupAnonymousBot"), (136_817_688, "Channel_Bot"), (777_000, "news")] {
+            let picked = Named { who: Who::Picked(user(id, None, false)), label: None };
+            assert_eq!(resolve(&ctx, &picked, 7, games).await, Resolved::Bot, "{id}");
+            games.save_username(name, &id.to_string(), None, 1).unwrap();
+            assert_eq!(resolve(&ctx, &typed(&format!("@{name}")), 7, games).await, Resolved::Bot, "{id}");
+        }
+        assert!(test.tg.methods().is_empty(), "Telegram knows nothing more about it");
     }
 
     #[tokio::test]

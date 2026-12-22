@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use super::error::WalletError;
 use crate::cache::Cache;
 use crate::config::secret;
+use crate::telegram::is_shared_account;
 
 const EVM_PATH: &str = "m/44'/60'/0'/0/0";
 /// JavaScript represents larger integers inexactly, and Telegram stays far below.
@@ -109,6 +110,9 @@ impl Keys {
         if telegram_id == 0 {
             return Err(WalletError::MissingTelegramId);
         }
+        if is_shared_account(telegram_id) {
+            return Err(WalletError::SharedAccount);
+        }
         if let Some(keypair) = self.cache.get(&telegram_id) {
             return Ok(keypair);
         }
@@ -120,6 +124,9 @@ impl Keys {
     pub fn evm(&self, telegram_id: u64) -> Result<EvmSigner, WalletError> {
         if telegram_id == 0 || telegram_id > MAX_EVM_TELEGRAM_ID {
             return Err(WalletError::InvalidIdentity);
+        }
+        if is_shared_account(telegram_id) {
+            return Err(WalletError::SharedAccount);
         }
         self.mnemonic.evm_key(telegram_id)
     }
@@ -190,6 +197,15 @@ mod tests {
         assert!(matches!(keys.evm(0), Err(WalletError::InvalidIdentity)));
         assert!(keys.evm(MAX_EVM_TELEGRAM_ID).is_ok());
         assert!(matches!(keys.evm(MAX_EVM_TELEGRAM_ID + 1), Err(WalletError::InvalidIdentity)));
+    }
+
+    #[test]
+    fn an_account_of_many_people_has_no_wallet() {
+        let keys = keys(PHRASE);
+        for id in [1_087_968_824, 136_817_688, 777_000] {
+            assert!(keys.solana(id).is_err() && keys.evm(id).is_err(), "{id}");
+            assert!(keys.solana(id + 1).is_ok() && keys.evm(id + 1).is_ok(), "{id}");
+        }
     }
 
     #[test]
