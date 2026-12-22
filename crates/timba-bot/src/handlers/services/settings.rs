@@ -41,10 +41,9 @@ pub async fn settings(ctx: &Ctx) -> anyhow::Result<()> {
         return Ok(());
     }
     let chat = Chat { ctx, id, user };
-    match chat.choose_token(token, || true).await? {
-        Some(Ok(done)) => ctx.reply(Outgoing::html(done)).await?,
-        Some(Err(refusal)) => ctx.reply_to_sender(Outgoing::html(refusal)).await?,
-        None => return Ok(()),
+    match chat.named_token(token).await {
+        Ok(token) => ctx.reply(Outgoing::html(chat.choose_token(token.as_ref())?)).await?,
+        Err(refusal) => ctx.reply_to_sender(Outgoing::html(refusal)).await?,
     };
     Ok(())
 }
@@ -127,7 +126,7 @@ impl Chat<'_> {
 
     fn set_token(&self, token: Option<&Token>) -> Result<()> {
         let chats = &self.ctx.app.stores.chats;
-        match token {
+        let stored = match token {
             Some(token) => chats.set_default_token(&ChatToken {
                 chat_id: self.id,
                 token_mint: token.mint.to_base58(),
@@ -136,7 +135,8 @@ impl Chat<'_> {
                 set_at: self.ctx.received_at,
             }),
             None => chats.remove_default_token(self.id),
-        }?;
+        };
+        stored?;
         self.ctx.app.states.services.buy_alerts.changed();
         Ok(())
     }
@@ -187,29 +187,21 @@ impl Chat<'_> {
         }
     }
 
-    /// The token that a user names becomes the default, or `clear` restores the one of the bot.
-    /// Gives the HTML that says what happened, or why the token is refused. `None` when the answer
-    /// is no longer wanted.
-    async fn choose_token(
-        &self,
-        named: &str,
-        is_wanted: impl Fn() -> bool,
-    ) -> Result<Option<std::result::Result<String, String>>> {
+    /// The token that a user names, or `None` for the one of the bot. An error says in HTML why the
+    /// token is refused.
+    async fn named_token(&self, named: &str) -> std::result::Result<Option<Token>, String> {
         if is_reset(named) {
-            self.set_token(None)?;
-            return Ok(Some(Ok("✅ Default token cleared for this chat. Using bot default token now.".into())));
-        }
-        let found = self.ctx.app.tokens.find(named).await;
-        if !is_wanted() {
             return Ok(None);
         }
-        Ok(Some(match found {
-            Ok(token) => {
-                self.set_token(Some(&token))?;
-                Ok(replies::token_set(&token))
-            }
-            Err(problem) => Err(replies::token_refused(&problem, &self.ctx.app.tokens.for_games())),
-        }))
+        let tokens = &self.ctx.app.tokens;
+        tokens.find(named).await.map(Some).map_err(|problem| replies::token_refused(&problem, &tokens.for_games()))
+    }
+
+    /// Stores the default token, and says so in HTML.
+    fn choose_token(&self, token: Option<&Token>) -> Result<String> {
+        self.set_token(token)?;
+        let cleared = || "✅ Default token cleared for this chat. Using bot default token now.".into();
+        Ok(token.map_or_else(cleared, replies::token_set))
     }
 
     /// Does what a button says. Gives the screen to show then, and the answer to the press.

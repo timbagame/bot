@@ -67,7 +67,7 @@ impl Lightning<'_> {
                     // The token is the only way back to the order, so it is stored before all checks.
                     let stored = self.journal.update(id, DepositState::Unknown, Some(&order), 0, 0);
                     stored.with_context(|| format!("The FixedFloat order {} could not be stored", order.id))?;
-                    if is_payable(&order, deposit) {
+                    if is_payable(&order, deposit, now_ms()) {
                         DepositState::Active
                     } else {
                         DepositState::Unknown
@@ -185,11 +185,11 @@ fn is_for(order: &Order, deposit: &Deposit) -> bool {
 }
 
 /// Whether the user can pay the invoice of a new order.
-fn is_payable(order: &Order, deposit: &Deposit) -> bool {
+pub(super) fn is_payable(order: &Order, deposit: &Deposit, now: i64) -> bool {
     is_for(order, deposit)
         && order.kind == OrderType::Float
         && invoice_asks_for(&order.from.address, deposit.sats)
-        && order.time.expiration.saturating_mul(1000) > now_ms()
+        && order.time.expiration.saturating_mul(1000) > now
 }
 
 /// The lamports that a successful transaction added to an account.

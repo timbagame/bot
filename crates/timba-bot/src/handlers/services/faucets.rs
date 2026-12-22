@@ -6,6 +6,7 @@ mod text;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use anyhow::Context;
 use timba_protocol::Address;
 use timba_runtime::time::now_ms;
 use timba_runtime::{error, warn};
@@ -354,18 +355,24 @@ fn place(faucet: &Faucet) -> Option<MessageRef> {
 }
 
 /// Shows the current state of a faucet in its message.
-async fn render(app: &App, id: i64) {
-    let progress = || app.stores.faucets.progress(id);
-    let edit = async |at| match progress() {
-        Ok(Some(progress)) => match app.tg.edit_text(at, &text::message(&progress)).await {
-            Err(error) if !error.is_not_modified() => warn!("Could not update faucet {id}: {error}"),
-            _ => {}
-        },
-        Ok(None) => {}
-        Err(error) => warn!("Could not read faucet {id}: {error}"),
+async fn show(app: &App, id: i64) -> anyhow::Result<()> {
+    let store = &app.stores.faucets;
+    let Some(at) = store.faucet(id)?.as_ref().and_then(place) else { return Ok(()) };
+    // An edit can wait for the one before, so it reads the state when it runs.
+    let edit = async {
+        let progress = store.progress(id)?.context("The faucet is gone")?;
+        match app.tg.edit_text(at, &text::message(&progress)).await {
+            Err(error) if !error.is_not_modified() => Err(error.into()),
+            _ => Ok(()),
+        }
     };
-    if let Some(at) = app.stores.faucets.faucet(id).ok().flatten().as_ref().and_then(place) {
-        app.states.services.faucets.edits.run(at, edit(at)).await;
+    app.states.services.faucets.edits.run(at, edit).await.unwrap_or(Ok(()))
+}
+
+/// The same, where nothing else depends on it.
+async fn render(app: &App, id: i64) {
+    if let Err(error) = show(app, id).await {
+        warn!("Could not show faucet {id}: {error:#}");
     }
 }
 
@@ -399,7 +406,7 @@ async fn finish(app: &App, claim: &Claim, running: &Running) -> anyhow::Result<(
         let result = match app.stores.faucets.transaction(claim)? {
             // This also sends it again while it can still land.
             Some(transaction) => app.wallet.confirm(&transaction).await.map(|()| signature.clone()),
-            None => look_up(app, claim, signature).await?,
+            None => look_up(app, claim, signature, now_ms()).await?,
         };
         if matches!(settle(app, running.claim, result)?, Ending::Unknown) {
             return Ok(());
@@ -410,7 +417,7 @@ async fn finish(app: &App, claim: &Claim, running: &Running) -> anyhow::Result<(
 }
 
 /// What the chain says about a payment of which only the signature is known.
-async fn look_up(app: &App, claim: &Claim, signature: &str) -> anyhow::Result<Result<String, WalletError>> {
+async fn look_up(app: &App, claim: &Claim, signature: &str, now: i64) -> anyhow::Result<Result<String, WalletError>> {
     let signature = signature.to_string();
     let ended = app.stores.faucets.faucet(claim.faucet_id)?.is_none_or(|faucet| faucet.status != FaucetStatus::Active);
     Ok(match app.wallet.outcome(&signature).await? {
@@ -418,7 +425,7 @@ async fn look_up(app: &App, claim: &Claim, signature: &str) -> anyhow::Result<Re
         Outcome::Failed { failure, finalized: true } => Err(WalletError::Failed { signature, failure }),
         // A node can lack an old payment. Nobody can claim from this faucet again, so a wrong
         // answer pays nothing twice.
-        Outcome::Unknown if ended && now_ms() - claim.updated_at > LANDED_WITHIN_MS => {
+        Outcome::Unknown if ended && now - claim.updated_at > LANDED_WITHIN_MS => {
             Err(WalletError::Expired { signature })
         }
         Outcome::Failed { .. } | Outcome::Unknown => {
