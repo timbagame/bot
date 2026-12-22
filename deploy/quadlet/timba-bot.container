@@ -14,14 +14,14 @@ Environment=MNEMONIC_FILE=/run/secrets/bot_mnemonic
 Environment=OPERATOR_KEYPAIR_PATH=/run/secrets/operator_keypair.json
 Environment=ORACLE_API_URL=http://oracle:3001
 Environment=ORACLE_API_TOKEN_FILE=/run/secrets/oracle_api_token
+# SQLite keeps its -wal and -shm files next to each database, so mount the directory. With
+# single-file mounts they lived in the container, and a kill lost every commit since the last
+# checkpoint.
+Environment=BOT_DB_DIR=/app/data
 Volume=%h/timba/bot/operator-keypair.json:/run/secrets/operator_keypair.json:ro,Z
 Volume=%h/timba/bot/secrets/bot-mnemonic:/run/secrets/bot_mnemonic:ro,Z
 Volume=%h/timba/bot/secrets/oracle-api-token:/run/secrets/oracle_api_token:ro,Z
-Volume=%h/timba/bot/chat-settings.sqlite:/app/chat-settings.sqlite:Z
-Volume=%h/timba/bot/games.sqlite:/app/games.sqlite:Z
-Volume=%h/timba/bot/faucets.sqlite:/app/faucets.sqlite:Z
-Volume=%h/timba/bot/tokens.sqlite:/app/tokens.sqlite:Z
-Volume=%h/timba/bot/transaction-history.sqlite:/app/transaction-history.sqlite:Z
+Volume=%h/timba/bot/data:/app/data:Z
 PublishPort=3000:3000
 # Keep internal API bound to loopback on host; Oracle and Wrapped use timba.network.
 PublishPort=127.0.0.1:3002:3002
@@ -37,7 +37,8 @@ HealthStartPeriod=20s
 HealthOnFailure=kill
 
 [Service]
-ExecStartPre=/usr/bin/touch %h/timba/bot/faucets.sqlite
+# Refuse to start with empty databases on a host that has not run scripts/move-databases.sh yet.
+ExecStartPre=/usr/bin/test ! -e %h/timba/bot/games.sqlite
 Restart=always
 TimeoutStartSec=300
 TimeoutStopSec=90

@@ -24,6 +24,7 @@ The production checkout is expected at `~/timba/bot`. Install the Oracle service
 
 ```bash
 mkdir -p ~/.config/containers/systemd
+install -d -m 700 ~/timba/bot/data
 cp deploy/quadlet/timba-bot.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start timba-bot.service
@@ -51,6 +52,18 @@ For coordinated deployment order, privileged chain commands, upgrades, and incid
 
 Bot-specific database and wallet maintenance runs inside the container with `podman exec bot bun scripts/service-admin.ts <command>`. The image has no shell, so package scripts such as `bun run service-admin` don't work there. Contract configuration does not belong to the Bot service.
 
-Keep `faucets.sqlite` alongside the other Bot databases on the host. It stores
-claim reservations and transaction signatures used to reconcile payments after
-an ambiguous RPC response.
+## Databases
+
+The bot keeps every database in `~/timba/bot/data` (`BOT_DB_DIR=/app/data` in the container). Mount the whole directory, never single files: SQLite keeps recent commits in a `-wal` file next to each database, and a file inside the container is deleted with it.
+
+`games.sqlite` and `faucets.sqlite` hold pending transactions and claim reservations, which reconcile payments after an ambiguous RPC response. Back up the whole directory while the service is stopped, so the copy includes commits still in the `-wal` files.
+
+Hosts that still have `~/timba/bot/games.sqlite` run this once. It saves a copy in `backups/`, stops the bot, moves the databases, installs the new Quadlet and starts the bot again:
+
+```bash
+scripts/move-databases.sh deploy/quadlet/timba-bot.container
+```
+
+Until then, the new Quadlet refuses to start instead of starting with empty databases.
+
+To go back, stop the bot cleanly, move `data/*.sqlite` to `~/timba/bot`, and install the `timba-bot.container` that the script saved in `backups/`.

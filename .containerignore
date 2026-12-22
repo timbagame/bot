@@ -7,6 +7,8 @@ tests
 coverage
 *.log
 *.sqlite
+data
+backups
 docs
 tmp
 scripts/smoke-image.sh
