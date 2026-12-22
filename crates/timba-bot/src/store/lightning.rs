@@ -166,9 +166,9 @@ const BY_ID: &str = "SELECT * FROM lightning_deposits WHERE id = ?";
 
 /// Deposits in one round. Unreadable ones come on top: after a change of the secret they would
 /// fill every round, and no new deposit would get its turn.
-fn first_page(rows: Rows<Deposit>) -> Rows<Deposit> {
+fn first_page<T>(rows: Rows<T>) -> Rows<T> {
     let mut left = 20;
-    let mut takes_place = |row: &Result<Deposit>| {
+    let mut takes_place = |row: &Result<T>| {
         left -= i32::from(row.is_ok());
         left >= 0 || row.is_err()
     };
@@ -393,12 +393,13 @@ impl Journal {
         self.rows(sql, params![now - EXPIRED_CHECK_MS, now]).map(first_page)
     }
 
-    /// Deposits whose message shows an old state.
-    pub fn notifications(&self) -> Result<Rows<Deposit>> {
+    /// Deposits whose message shows an old state, each with the ID of that message.
+    pub fn notifications(&self) -> Result<Rows<(Deposit, i32)>> {
         let sql = "SELECT * FROM lightning_deposits
             WHERE state IN ('active', 'settling', 'completed', 'expired', 'emergency') AND notified <> state
                 AND messageId IS NOT NULL";
-        self.rows(sql, []).map(first_page)
+        let read = |row: &Record| Ok((self.deposit_from(row)?, row.int("messageId")?));
+        self.db.rows("lightning_deposits", sql, [], read).map(first_page)
     }
 
     /// Stores that the user sees `shown`. A deposit that changed in the meantime still needs its
@@ -570,9 +571,11 @@ mod tests {
         (1..21).for_each(|owner| drop(add(&old, owner)));
         let (new, _) = open("new", &directory);
         (21..43).for_each(|owner| drop(add(&new, owner)));
-        for rows in [new.due(NOW).unwrap(), new.notifications().unwrap()] {
-            assert_eq!(rows.iter().filter(|row| row.is_err()).count(), 21);
-            assert_eq!(rows.iter().filter(|row| row.is_ok()).count(), 20);
+        let due = new.due(NOW).unwrap().iter().map(|row| row.is_ok()).collect::<Vec<_>>();
+        let shown = new.notifications().unwrap().iter().map(|row| row.is_ok()).collect::<Vec<_>>();
+        for rows in [due, shown] {
+            assert_eq!(rows.iter().filter(|is_readable| !**is_readable).count(), 21);
+            assert_eq!(rows.iter().filter(|is_readable| **is_readable).count(), 20);
         }
         let error = new.deposit(&first).unwrap_err().to_string();
         assert_eq!(error, "unreadable lightning_deposits.payload: an order that this secret does not open");

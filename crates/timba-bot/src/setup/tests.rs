@@ -123,6 +123,7 @@ fn other_data_is_not_a_step() {
         "players_coinflip_5_4294967296_7",
         "custom_amount_coinflip__7",
         "amount_coinflip_7",
+        "amount_coinflip_.5_7",
     ] {
         assert_eq!(Press::parse(data), None, "{data}");
     }

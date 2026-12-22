@@ -633,7 +633,10 @@ fn lightning(journal: &Journal, file: &Path, now: i64, method: &str, args: &Args
             answer(journal.update(args.text(0), state, order.as_ref(), args.int(3), args.to(4)))
         }
         "due" => all(journal.due(args.int(0))),
-        "notifications" => all(journal.notifications()),
+        "notifications" => {
+            let rows = journal.notifications()?.into_iter().map(|row| row.map(|(deposit, _)| deposit));
+            all(Ok(rows.collect()))
+        }
         "markNotified" => {
             journal.deposit(args.text(0))?.map(|deposit| journal.mark_notified(&deposit)).transpose()?;
             Ok(Value::Null)

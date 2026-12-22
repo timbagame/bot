@@ -122,7 +122,7 @@ impl WalletError {
     }
 
     /// The number of the account that would keep less SOL than the network asks for.
-    pub(super) fn account_below_rent(&self) -> Option<u64> {
+    pub fn account_below_rent(&self) -> Option<u64> {
         match self {
             Self::Refused { reason, .. } => reason.transaction_failure()?.account_below_rent(),
             Self::Failed { failure, .. } => failure.account_below_rent(),

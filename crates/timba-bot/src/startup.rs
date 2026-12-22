@@ -62,6 +62,8 @@ async fn finish(app: &App, jobs: &Jobs, ran: anyhow::Result<()>) -> anyhow::Resu
 /// Never waits for Telegram: also during an outage, payments get their checks and the bot answers
 /// the health probe. A shutdown can stop this at any `await`, so payments run as jobs.
 async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Result<()> {
+    // First, because a key must not stay in a chat when a later step waits or fails.
+    wallet::delete_shown_keys(app)?;
     games::start(app).await.context("Failed to set up the program client")?;
     info!("Starting bot...");
     jobs.run("verified tokens", follow_verified_tokens(app.clone(), shutdown.clone()));
@@ -70,7 +72,6 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     let tg = app.tg.clone();
     // Not even a stop waits for it.
     drop(tokio::spawn(async move { publish_menu(&tg).await }));
-    wallet::delete_shown_keys(app)?;
     jobs.now_and_every("payments of users", PAYMENT_CHECKS, repeat(app, wallet::follow_payments));
 
     handlers::games::start(app)?;
@@ -220,6 +221,26 @@ mod tests {
         ran.unwrap();
         assert!(!test.chain.rpc.calls.lock().unwrap().is_empty());
         assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keys_do_not_wait_for_the_rest_of_the_start() {
+        let at = MessageRef { chat_id: 7, message_id: 50 };
+        let hangs = test_app();
+        hangs.chain.rpc.delay(OWN_RPC, Duration::from_secs(500));
+        let fails = test_app_with(|config| config.evm_file = Some("no such file".into()));
+        for (test, is_error) in [(hangs, false), (fails, true)] {
+            test.app.stores.key_messages.add(&KeyMessage { at, shown_at: 0 }).unwrap();
+            let shutdown = Shutdown::new();
+            let stop = async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let deleted = test.tg.calls("deleteMessage").len();
+                shutdown.trigger();
+                deleted
+            };
+            let (ran, deleted) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop);
+            assert_eq!((ran.is_err(), deleted), (is_error, 1));
+        }
     }
 
     #[tokio::test]

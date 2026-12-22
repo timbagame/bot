@@ -4,8 +4,10 @@ use serde_json::{json, Value};
 use timba_runtime::time::now_ms;
 
 use super::super::testing::GROUP;
-use super::super::tests::{break_rpc, game, press_join, pressed, said, table, toasts, FIRST, SEND_TRIES};
-use super::super::{coinflip, giveaway, setup_press, start};
+use super::super::tests::{
+    break_rpc, coinflip, game, giveaway, press_join, pressed, said, table, toasts, FIRST, SEND_TRIES,
+};
+use super::super::{setup_press, start};
 use super::*;
 use crate::games::testing::{Fate, Table};
 use crate::setup::{Press, Step};

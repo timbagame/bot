@@ -145,7 +145,7 @@ impl PendingCreation {
     }
 
     fn has_other_lease(&self, lease_id: &str, now: i64) -> bool {
-        let held = self.submission_lease_id.as_deref().is_some_and(|holder| !holder.is_empty() && holder != lease_id);
+        let held = self.submission_lease_id.as_deref().is_some_and(|holder| holder != lease_id);
         held && self.submission_lease_expires_at.is_none_or(|expiry| expiry > now)
     }
 }

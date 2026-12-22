@@ -236,6 +236,13 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_is_a_number_with_an_end() {
+        for text in ["1e999", "inf", "NaN", "-1", "many"] {
+            assert_eq!(FeePolicy::read(|_| Some(text.into())), FeePolicy::default(), "{text}");
+        }
+    }
+
+    #[test]
     fn settings_come_from_the_environment() {
         let test = "wallet::fees::tests::settings_come_from_the_environment";
         let variables = [("FEE_CACHE_TTL_MS", "0"), ("FEE_FALLBACK_SINGLE_TX_LAMPORTS", " 7 ")];

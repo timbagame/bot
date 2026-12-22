@@ -4,6 +4,7 @@
 //! limit of the service get 413 before any route or bearer check runs.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -84,11 +85,10 @@ async fn serve_with(
     builder.timer(TokioTimer::new()).header_read_timeout(idle);
     tokio::pin!(shutdown);
     loop {
-        let accepted = tokio::select! {
-            accepted = listener.accept() => accepted,
+        let stream = tokio::select! {
+            stream = next_stream(|| listener.accept()) => stream,
             () = &mut shutdown => break,
         };
-        let Some(stream) = accepted_stream(accepted).await else { continue };
         let service = TowerToHyperService::new(router.clone());
         let connection = builder.serve_connection(TokioIo::new(stream), service);
         let connection = graceful.watch(connection);
@@ -101,19 +101,22 @@ async fn serve_with(
     Ok(())
 }
 
-/// The accepted stream, or `None` after an accept failure. Per-connection failures
-/// (e.g. a reset before accept) must not stop the server; anything else (out of file
-/// descriptors) backs off instead of spinning.
-async fn accepted_stream<S>(accepted: std::io::Result<(S, std::net::SocketAddr)>) -> Option<S> {
-    let error = match accepted {
-        Ok((stream, _)) => return Some(stream),
-        Err(error) => error,
-    };
-    if !is_connection_error(&error) {
-        crate::warn!("HTTP accept failed: {error}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+/// Waits for the next stream. Per-connection failures (e.g. a reset before accept) must not
+/// stop the server; anything else (out of file descriptors) backs off instead of spinning.
+async fn next_stream<S, A>(accept: impl Fn() -> A) -> S
+where
+    A: Future<Output = std::io::Result<(S, SocketAddr)>>,
+{
+    loop {
+        match accept().await {
+            Ok((stream, _)) => return stream,
+            Err(error) if is_connection_error(&error) => {}
+            Err(error) => {
+                crate::warn!("HTTP accept failed: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
     }
-    None
 }
 
 fn is_connection_error(error: &std::io::Error) -> bool {
@@ -166,13 +169,17 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn accept_failures_back_off_only_when_they_are_not_per_connection() {
         use std::io::{Error, ErrorKind};
-        let started = tokio::time::Instant::now();
+        let wait_after = async |error: Error| {
+            let started = tokio::time::Instant::now();
+            let answers = std::sync::Mutex::new(vec![Ok(("next", SocketAddr::from(([127, 0, 0, 1], 80)))), Err(error)]);
+            let stream = next_stream(|| std::future::ready(answers.lock().unwrap().pop().unwrap())).await;
+            assert_eq!(stream, "next");
+            started.elapsed()
+        };
         for kind in [ErrorKind::ConnectionRefused, ErrorKind::ConnectionAborted, ErrorKind::ConnectionReset] {
-            assert_eq!(accepted_stream::<()>(Err(Error::from(kind))).await, None);
+            assert_eq!(wait_after(kind.into()).await, Duration::ZERO);
         }
-        assert_eq!(started.elapsed(), Duration::ZERO);
-        assert_eq!(accepted_stream::<()>(Err(Error::other("Too many open files"))).await, None);
-        assert_eq!(started.elapsed(), Duration::from_millis(100));
+        assert_eq!(wait_after(Error::other("Too many open files")).await, Duration::from_millis(100));
     }
 
     #[tokio::test]

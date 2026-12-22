@@ -101,6 +101,8 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
 - `/faucet`: when a group becomes a supergroup, its open faucets get a new message there within a minute.
 - `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
+- `/faucet`: after a day the bot only looks for such a payment and never sends it again. While the faucet is open, a missing transaction proves nothing, because nodes delete their history, so the claim stays reserved.
+- `/faucet`: when the wallet of the person who collects cannot take the payment, only that claim ends. The faucet stays open.
 - `/faucet`: a payment without a result stays reserved after the end of its faucet.
 - Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
 - Lightning deposits: dollars become sats with whole numbers, always rounded up.
@@ -187,6 +189,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 
 - A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
+- When Telegram gives no answer to the message that announces a payment, nothing is paid, and a menu says "Not sent". When the user opened another menu there since, this comes in a new message.
 - A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows stays without a result, because nodes delete their history.
 - The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then.
 - An amount is a part of what a payment can use: the tokens in the associated account, unless their issuer froze them. The send menu also shows the whole balance.
@@ -200,7 +203,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - Only the user who opened a wrap or an unwrap can confirm it.
 - The message that starts a forum topic is not a message that `/tip` or a prompt answers.
 - Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
-- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. A stop waits for the deletion.
+- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. A stop waits for the deletion. When Telegram refuses it, for example because the user blocked the bot, each start tries it again for 30 days.
 
 ### Games
 

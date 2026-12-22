@@ -22,7 +22,7 @@ pub struct Details {
 }
 
 fn above_zero(value: Option<f64>) -> Option<f64> {
-    value.filter(|value| value.is_finite() && *value > 0.0)
+    value.filter(|value| *value > 0.0)
 }
 
 /// `1.5M`, `12.34K` or `0.05`.

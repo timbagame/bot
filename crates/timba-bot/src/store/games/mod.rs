@@ -855,11 +855,12 @@ mod tests {
             assert!(games.update_creation("a", &update, NOW).unwrap());
             let paused = |now| {
                 games.schedule_recovery("a", "sig", "timeout", now, None, now).unwrap();
-                games.creation("a").unwrap().unwrap().recovery_paused_at
+                let creation = games.creation("a").unwrap().unwrap();
+                (creation.recovery_paused_at, creation.is_out_of_time(now))
             };
-            assert_eq!(paused(NOW), None);
-            assert_eq!(paused(NOW + limit - 1), None);
-            assert_eq!(paused(NOW + limit), Some(NOW + limit));
+            assert_eq!(paused(NOW), (None, false));
+            assert_eq!(paused(NOW + limit - 1), (None, false));
+            assert_eq!(paused(NOW + limit), (Some(NOW + limit), true));
             assert_eq!(games.due_creations(NOW + limit, 25).unwrap().len(), 0);
         }
     }
