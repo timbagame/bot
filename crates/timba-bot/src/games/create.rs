@@ -76,10 +76,9 @@ pub fn refusal_told(app: &App, creator: u64, chat_id: i64, request: i32) -> anyh
 }
 
 /// The creator could not read why [`create`] made no game: recovery tells it now, and tries again
-/// until the chat has it.
-pub fn refusal_untold(app: &App, creator: u64, chat_id: i64, request: i32) -> anyhow::Result<()> {
-    app.stores.games.report_refused_request(&creator.to_string(), chat_id, request, now_ms())?;
-    Ok(())
+/// until the chat has it. Returns `false` when the creation ended before anything was saved.
+pub fn refusal_untold(app: &App, creator: u64, chat_id: i64, request: i32) -> anyhow::Result<bool> {
+    Ok(app.stores.games.report_refused_request(&creator.to_string(), chat_id, request, now_ms())?)
 }
 
 async fn create_now(app: &Arc<App>, game: &NewGame) -> Result<GameView, CreateError> {

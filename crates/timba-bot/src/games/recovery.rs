@@ -21,6 +21,8 @@ use crate::wallet::{Absence, ExpiredCreation, GameTransaction, Outcome, Prepared
 const ROWS_PER_RUN: u32 = 25;
 /// How long a chat sees the placeholder of a creation without a result.
 const PLACEHOLDER_MS: i64 = 180_000;
+/// A chat without the placeholder hears only about failures that are not older than this.
+const NEWS_MS: i64 = 2 * 24 * 60 * 60 * 1000;
 /// The pause between two tries to tell the chat.
 const DELIVERY_PAUSE_MS: i64 = 15_000;
 const FIRST_PAUSE_MS: i64 = 3_000;
@@ -46,7 +48,10 @@ pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
 }
 
 fn recover_at(app: &Arc<App>, now: i64) -> anyhow::Result<()> {
-    for row in readable(app.stores.games.due_creations(now, ROWS_PER_RUN)?) {
+    let games = &app.stores.games;
+    let mut rows = games.due_creations(now, ROWS_PER_RUN)?;
+    rows.extend(games.untold_failures(now - NEWS_MS, now, ROWS_PER_RUN)?);
+    for row in readable(rows) {
         let bot = app.clone();
         app.tasks.spawn("recovery of a game", async move { recover_one(&bot, &row.game_address, now).await });
     }
@@ -239,15 +244,15 @@ async fn fail(app: &Arc<App>, game: &Address, row: &PendingCreation, reason: &st
     report_failure(app, game, row).await
 }
 
-/// Tells the chat that there is no game. The row stays until the chat has the message.
+/// Tells the chat that there is no game, in the message before the game or in a new one. The row
+/// stays until the chat has it.
 async fn report_failure(app: &Arc<App>, game: &Address, row: &PendingCreation) -> anyhow::Result<()> {
     let (address, games) = (&row.game_address, &app.stores.games);
-    if row.creation_message_id.is_some() {
-        progress::show(app, GameEvent::CreationFailed { game: *game, place: place(row) }).await?;
-        games.set_creation_message(address, None)?;
-    }
+    progress::show(app, GameEvent::CreationFailed { game: *game, place: place(row) }).await?;
     // The decision of an operator stays as a record.
-    if row.resolved_at.is_none() {
+    if row.resolved_at.is_some() {
+        games.set_creation_message(address, None)?;
+    } else {
         games.clear_creation_in(address, &[CreationState::Failed])?;
     }
     Ok(())
@@ -331,7 +336,6 @@ async fn deliver_ended(app: &Arc<App>, game: &Address, row: &PendingCreation) ->
     progress::save_players(app, address, &history::players(app, game).await?)?;
     let saved = games.game(address)?.ok_or_else(|| anyhow::anyhow!("the game is not saved"))?;
     hand_over(app, row, stored_view(app, &saved, Stage::Open).await?).await?;
-    // Later looks try again when this one cannot tell the chat.
     progress::look(app, game).await.map(drop)
 }
 
@@ -503,8 +507,7 @@ mod tests {
             wish.place.placeholder = placeholder;
             let (game, _) = prepare(&table.test.app, &wish).await.unwrap();
             table.wait(MINUTE + MINUTE).await;
-            let expected: &[&str] = if placeholder.is_some() { &["failed in -100 Some(10) Some(11)"] } else { &[] };
-            assert_eq!(round(&table, 1).await, expected);
+            assert_eq!(round(&table, 1).await, [format!("failed in -100 Some(10) {placeholder:?}")]);
             assert_eq!((row(&table, &game), table.payments().len()), (None, 0));
             let again = create(&table.test.app, wish).await;
             assert!(matches!(again, Err(CreateError::Refused(_))), "the message has its answer: {again:?}");
@@ -670,6 +673,32 @@ mod tests {
         }
         assert_eq!(round(&table, 49 * 60 * 60).await, ["failed in -100 Some(10) Some(11)"]);
         assert_eq!(app.stores.games.all_creations().unwrap(), []);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_hears_about_a_failure_without_the_message_before_it() {
+        // The bot deletes the message after a while, and a supergroup numbers its messages anew.
+        for is_moved in [false, true] {
+            let table = table_for(ContractVersion::V0_2_0);
+            let games = &table.test.app.stores.games;
+            let wish = table.wish(GameType::Coinflip);
+            let expected = if is_moved {
+                let refused = super::super::NewGame { amount: 1, ..wish };
+                assert!(create(&table.test.app, refused).await.is_err());
+                games.migrate_chat(-100, -200, now_ms()).unwrap();
+                "failed in -200 None None"
+            } else {
+                unclear(&table, wish, Fate::Lost).await;
+                assert_eq!(round(&table, 181).await, ["delayed in -100 Some(10) Some(11)"]);
+                table.sql("UPDATE pending_game_creations SET state = 'failed', next_attempt_at = 0");
+                "failed in -100 Some(10) None"
+            };
+            let day = 24 * 60 * 60;
+            table.answers(|answers| answers.refusals = 1);
+            assert!(round(&table, day).await.is_empty(), "the chat does not answer");
+            assert_eq!(round(&table, day + 15).await, [expected]);
+            assert_eq!(games.all_creations().unwrap(), []);
+        }
     }
 
     #[tokio::test(start_paused = true)]
