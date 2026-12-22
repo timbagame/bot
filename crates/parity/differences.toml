@@ -1052,6 +1052,13 @@ place = "database > evm.sqlite > game_messages > * > next_check"
 reason = "When the bot looks at a game again is its own business"
 
 [[difference]]
+scenario = "evm-*"
+place = "step * > transactions > * > highest fee"
+reference = "13000000000"
+candidate = "21000000000"
+reason = "A transaction leaves room for twice the base fee, and the network returns what a block does not take"
+
+[[difference]]
 scenario = "evm-settings"
 place = "step 4. ana says \"/settings\" > chat ana > 1 > sendMessage > parse_mode"
 reference = "HTML"
