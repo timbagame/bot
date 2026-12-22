@@ -277,8 +277,9 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - A quote shows its price impact when it costs 1% or more.
 - An amount that leaves too little SOL for the fees is refused with that reason.
 - After a swap that fails, the message has the reason, and the answer to the button is empty.
+- The end of a swap whose result was not known, or that did not start, comes in a new message when someone used the menu since.
 - Another menu closes the question for an amount or a token.
-- SOL for the fees of a game comes from one swap. While its result is not known, or its row cannot be read, the wallet starts no second one.
+- SOL for the fees of a game comes from one swap. While its result is not known, the wallet starts no second one. When its row cannot be read, the signature and the time of the row decide: after a day the transaction can no longer arrive.
 - The fee sweeper asks for a new price of SOL in each run and compares it with the last one that the bot had. Without a new price, or after a change above `FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO`, it swaps nothing. `FEE_SWEEP_SOL_PRICE_MAX_AGE_MS` has no effect. `sweep-to-sol` follows the same rule.
 - Swap fees are claimed for up to 3 tokens in one transaction, without a lookup table. A transaction that fails does not stop the others.
 
