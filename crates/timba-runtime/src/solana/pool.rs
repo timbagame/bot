@@ -1223,6 +1223,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_read_does_not_wait_out_a_rate_limit() {
+        let transport = FakeTransport::new();
+        transport.on(|endpoint, _, _| Some(if endpoint == A { Err(rate_limited()) } else { Ok(json!(5)) }));
+        let start = Instant::now();
+        assert_eq!(pool(&[A, B], &transport).request("getSlot", json!([])).await, Ok(json!(5)));
+        assert_eq!(start.elapsed(), READ_ATTEMPT_LIMIT);
+        assert_eq!(endpoints_of(&transport, "getSlot"), [A, A, A, B]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_silent_endpoint_holds_a_send_for_three_seconds() {
         let timed_out = Err(SendError::Unclear(RpcError::timed_out()));
         for (endpoints, slow, millis, expected, seconds) in [
