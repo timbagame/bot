@@ -354,6 +354,7 @@ mod tests {
             match wallet.prove_absent(&creation(), checkpoints.last().map(String::as_str)).await {
                 Absence::Unfinished { checkpoint, retry_after } => {
                     assert_eq!(retry_after, CONTINUE_AFTER);
+                    assert!(checkpoints.len() < 20, "the proof never ends");
                     checkpoints.push(checkpoint.unwrap());
                     tokio::time::sleep(retry_after).await;
                 }
