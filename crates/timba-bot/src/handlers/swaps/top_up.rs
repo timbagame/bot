@@ -357,6 +357,17 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_word_of_jupiter_is_not_enough_for_a_game() {
+        let market = market();
+        market.jupiter().execution = (200, None);
+        market.jupiter().claim = Some("Success");
+        market.test.chain.lose();
+        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        assert!(error.starts_with("⏳ The bot does not know yet"), "{error}");
+        assert_eq!((market.executions(), market.open_swaps().len(), market.history().len()), (1, 1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_recovery_finds_the_result_without_a_message() {
         let market = market();
         market.jupiter().execution = (503, None);

@@ -218,7 +218,8 @@ impl Offer {
         match &self.body {
             Body::Own { .. } => find_unknown(app, signed, app.wallet.submit(signed).await).await,
             Body::Order(order) => match Jupiter::of(app).execute(&order.request_id, signed).await {
-                Ok(()) => Ok(()),
+                // Only the chain knows the result.
+                Ok(()) => app.wallet.settle(signed, None).await,
                 Err(error) => {
                     warn!("Jupiter did not confirm the swap {}, asking the chain: {error}", signed.signature);
                     find_result(app, signed).await

@@ -390,8 +390,8 @@ impl<'a> Jupiter<'a> {
         read::<RawBuild>(&self.get("build", &query).await?)?.read(trade)
     }
 
-    /// Sends the signed transaction of an order and waits until it is confirmed. An error does
-    /// not mean that the swap failed: only the chain knows.
+    /// Sends the signed transaction of an order and waits until it is confirmed. No answer is a
+    /// result: only the chain knows it.
     pub async fn execute(&self, request_id: &str, signed: &Prepared) -> Result<(), JupiterError> {
         let body = json!({ "requestId": request_id, "signedTransaction": signed.wire });
         let request = Request::post_json(format!("{}/swap/v2/execute", self.host), &body, EXECUTE_LIMIT);

@@ -42,6 +42,8 @@ pub struct Jupiter {
     pub refusal: Option<(u16, Value)>,
     /// The status of the answer to a signed swap, and what then happens on the chain.
     pub execution: (u16, Option<Value>),
+    /// What that answer says, when it is not what happened.
+    pub claim: Option<&'static str>,
     /// So many orders have the same bytes as the one before them.
     pub repeats: u8,
     pub lamports: u64,
@@ -139,7 +141,7 @@ impl Jupiter {
             chain.set_status(&signature, status.clone());
         }
         let works = *answer == 200 && landing.as_ref().is_some_and(|status| status["err"].is_null());
-        let word = if works { "Success" } else { "Failed" };
+        let word = self.claim.unwrap_or(if works { "Success" } else { "Failed" });
         (*answer, json!({ "status": word, "signature": signature, "code": 0 }))
     }
 }
@@ -166,6 +168,7 @@ impl Market {
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),
+            claim: None,
             repeats: 0,
             lamports: 0,
             tokens: HashMap::new(),
