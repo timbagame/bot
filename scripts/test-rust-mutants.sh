@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks scripts/rust-mutants.sh with a fake cargo, so no build is involved.
+# Checks scripts/rust-mutants.sh and scripts/merge-rust-mutants.sh with a fake cargo, so no build
+# is involved.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work=$(mktemp -d)
@@ -14,6 +15,7 @@ printf 'a\n' > "$repo/src/a.ts"
 cat > "$work/bin/cargo" <<'CARGO'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$CALLS"
+if [[ " $* " == *' --list '* ]]; then seq "$MUTANTS"; exit; fi
 env | grep '_RUNNER=' > "$CALLS.runner" || true
 while [[ $# -gt 0 ]]; do [[ $1 == --output ]] && out=$2; shift; done
 mkdir -p "$out/mutants.out"
@@ -28,13 +30,14 @@ commit() { git -C "$repo" add -A; git -C "$repo" -c user.name=t -c user.email=t@
 printf 'build\n' > "$repo/.gitignore"
 commit base
 git -C "$repo" switch -q -c change
-# mutants <expected exit code> <exit code of cargo> [environment...]
+# mutants <expected exit code> <exit code of cargo> [environment...], and the part in $part
+part=
 mutants() {
   local want=$1 status=0
   export STATUS=$2
   shift 2
   : > "$work/calls"
-  (cd "$repo" && env -u CI PATH="$work/bin:$PATH" CALLS="$work/calls" "$@" scripts/rust-mutants.sh main) > "$work/output" 2>&1 || status=$?
+  (cd "$repo" && env -u CI PATH="$work/bin:$PATH" CALLS="$work/calls" "$@" scripts/rust-mutants.sh main ${part:+"$part"}) > "$work/output" 2>&1 || status=$?
   [[ $status == "$want" ]] || { cat "$work/output" >&2; fail "exit $status, wanted $want"; }
 }
 out="$repo/build/rust-mutants"
@@ -46,6 +49,8 @@ commit other
 mutants 0 0
 grep -q 'No Rust changes' "$work/output" || fail 'no message without changes'
 [[ ! -s $work/calls ]] || fail 'cargo ran with nothing to mutate'
+part=parts mutants 0 0
+[[ $(<"$work/output") == '[]' ]] || fail 'a part with nothing to mutate'
 
 printf 'fn b() {}\n' | tee -a "$repo/crates/a/src/a.rs" "$repo/crates/a/src/nested/n.rs" >/dev/null
 commit rust
@@ -71,4 +76,23 @@ mutants 0 0
 [[ ! -s $out/lived.txt ]] || fail 'an old result stayed'
 mutants 1 1
 [[ ! -e $out/tally.txt ]] || fail 'a broken run has a result'
-echo 'PASS Rust mutation script'
+
+# Many mutants run in parts.
+part=1/3 mutants 0 0
+grep -Fq -- '--shard 1/3' "$work/calls" || fail 'not only the part'
+part=parts mutants 0 0 MUTANTS=300
+[[ $(<"$work/output") == '["0/1"]' ]] || fail 'the parts of 300 mutants'
+part=parts mutants 0 0 MUTANTS=601
+[[ $(<"$work/output") == '["0/3","1/3","2/3"]' ]] || fail 'the parts of 601 mutants'
+
+mkdir -p "$work"/results/{0,2}
+echo '2 of 3' > "$work/results/0/tally.txt"
+echo 'a.rs:1: lived' > "$work/results/0/lived.txt"
+echo '4 of 4' > "$work/results/2/tally.txt"
+: > "$work/results/2/lived.txt"
+scripts/merge-rust-mutants.sh "$work/results" '["0/3","1/3","2/3"]' "$work/merged"
+[[ $(<"$work/merged/tally.txt") == '6 of 7' ]] || fail 'the parts do not add up'
+[[ $(<"$work/merged/lived.txt") == $'a.rs:1: lived\nPart 1/3 has no results. Run its job again.' ]] || fail 'a lost part is not listed'
+scripts/merge-rust-mutants.sh "$work/none" '[]' "$work/merged"
+[[ $(<"$work/merged/tally.txt") == '0 of 0' && ! -s $work/merged/lived.txt ]] || fail 'results without parts'
+echo 'PASS Rust mutation scripts'

@@ -2,18 +2,28 @@
 # Mutation testing of the Rust crates: cargo-mutants changes the code in small ways, such as
 # flipping a comparison or emptying a function, and runs the tests for each change. A change no
 # test notices is code whose behavior nothing checks. scripts/mutants.ts does the same for src/.
-# Usage: scripts/rust-mutants.sh BASE   mutants in the lines of crates/*/src changed since BASE
+# Usage: scripts/rust-mutants.sh BASE         mutants in the lines of crates/*/src changed since BASE
+#        scripts/rust-mutants.sh BASE K/N     part K of N of them, counted from 0
+#        scripts/rust-mutants.sh BASE parts   the parts to run, as a JSON list such as ["0/2","1/2"]
 # Results land in build/rust-mutants, or MUTANTS_OUTPUT: lived.txt and tally.txt for
 # scripts/mutants-comment.sh, and everything else in mutants.out. Exits 0 when the run finished,
 # whatever it found.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-base=${1:?Usage: scripts/rust-mutants.sh BASE}
+base=${1:?Usage: scripts/rust-mutants.sh BASE [K/N | parts]}
+part=${2:-}
 output=${MUTANTS_OUTPUT:-build/rust-mutants}
 mkdir -p "$output"
 rm -rf "$output/lived.txt" "$output/tally.txt" "$output/mutants.out"
 diff="$output/changes.diff"
 git diff "$(git merge-base "$base" HEAD)" HEAD -- 'crates/*/src/*.rs' > "$diff"
+if [[ $part == parts ]]; then
+  count=0
+  [[ ! -s $diff ]] || count=$(cargo mutants --list --workspace --in-diff "$diff" | grep -c . || true)
+  # A part of 300 takes up to a few hours on a GitHub runner, which stops a job after six.
+  jq -cn --argjson count "$count" '($count / 300 | ceil) as $parts | [range($parts) | "\(.)/\($parts)"]'
+  exit 0
+fi
 if [[ ! -s $diff ]]; then
   echo 'No Rust changes to mutate.'
   exit 0
@@ -25,6 +35,7 @@ args=(--workspace --test-workspace true --no-shuffle --output "$output" --in-dif
 # A CI checkout is disposable: mutate it in place, so the restored build cache serves every
 # mutant. Elsewhere cargo-mutants works on a copy.
 if [[ -n ${CI:-} ]]; then args+=(--in-place); fi
+if [[ -n $part ]]; then args+=(--shard "$part"); fi
 # A mutant can allocate forever and shut the runner down, which loses every result. With a limit
 # the test aborts and the mutant counts as caught. Only test programs get it, not rustc.
 if command -v prlimit >/dev/null; then
