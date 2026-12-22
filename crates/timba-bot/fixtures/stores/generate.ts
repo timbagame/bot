@@ -280,8 +280,24 @@ const gameStore: Store = {
   },
 };
 
+/** Recovery of a failed creation never ends in the Rust bot, because its chat has to hear about it. */
+const withEndlessFailures = (games: GameDatabase): GameDatabase => {
+  const schedule = games.scheduleGameCreationRecovery.bind(games);
+  games.scheduleGameCreationRecovery = (name, ...rest) => {
+    const before = games.getPendingGameCreation(name);
+    schedule(name, ...rest);
+    if (before?.state !== "failed" || before.recovery_paused_at) return;
+    const file = new Database(join(process.env["BOT_DB_DIR"]!, "games.sqlite"));
+    file.run("UPDATE pending_game_creations SET recovery_paused_at = NULL WHERE game_address = ?", [
+      name,
+    ]);
+    file.close();
+  };
+  return games;
+};
 const creationStore: Store = {
   ...gameStore,
+  open: () => withEndlessFailures(gameStore.open() as GameDatabase),
   onlyTraces: true,
   often: [
     "savePendingGameCreation",
