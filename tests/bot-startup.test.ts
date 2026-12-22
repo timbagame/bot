@@ -207,6 +207,7 @@ describe("startBot", () => {
     botModule.__test_setEvmRuntime({ stop: evmStop } as any);
     const waits: number[] = [];
     botModule.__test_setSleepImplementation(async (ms) => {
+      if (ms === 70_000) return new Promise(() => {});
       waits.push(ms);
       env.signals.get("SIGINT")!();
       if (waits.length === 3) finishPayment();
@@ -218,32 +219,60 @@ describe("startBot", () => {
       env.signals.get("SIGTERM")!();
       await Bun.sleep(20);
       expect(steps).toEqual(["payment finished", "services stopped", "exit 0"]);
-      expect(waits.slice(0, 3)).toEqual([100, 100, 100]);
+      expect(waits).toEqual([100, 100, 100]);
       expect(logged(logSpy, "Received SIGINT")).toBe(false);
-      expect(logged(errorSpy, "did not finish")).toBe(false);
+      expect(logged(errorSpy, "in progress")).toBe(false);
     } finally {
       botModule.__test_resetSleepImplementation();
       botModule.__test_setEvmRuntime(undefined);
     }
   });
 
-  test("a stop gives up on updates that never finish, before Podman kills the bot", async () => {
-    let waited = 0;
+  test.each([
+    ["updates that never finish", async () => {}, 2],
+    ["a runner that never stops", () => new Promise<void>(() => {}), 0],
+  ])("a stop gives up on %s, before Podman kills the bot", async (_name, stop, size) => {
+    const { promise: limit, resolve: reachLimit } = Promise.withResolvers<void>();
+    const limits: number[] = [];
+    let checks = 0;
     botModule.__test_setSleepImplementation(async (ms) => {
-      waited += ms;
+      if (ms !== 100) {
+        limits.push(ms);
+        return limit;
+      }
+      checks += 1;
+      await Bun.sleep(0);
     });
     const env = createRuntime({
-      runBot: () => ({ stop: async () => {}, task: () => undefined, size: () => 2 }),
+      runBot: () => ({ stop, task: () => undefined, size: () => size }),
     });
     try {
       await botModule.startBot(env.runtime);
       env.signals.get("SIGTERM")!();
       await Bun.sleep(20);
-      expect(waited).toBe(70_000);
-      expect(lines(errorSpy)).toContain("⚠️ 2 update(s) did not finish in time");
+      expect(env.exits).toEqual([]);
+      reachLimit();
+      await Bun.sleep(20);
+      expect(limits).toEqual([70_000]);
+      expect(lines(errorSpy)).toContain(`⚠️ Stopping with ${size} update(s) in progress`);
       expect(env.exits).toEqual([0]);
+      const checked = checks;
+      await Bun.sleep(20);
+      expect(checks).toBe(checked);
     } finally {
       botModule.__test_resetSleepImplementation();
+    }
+  });
+
+  test("a second signal still reaches the bot instead of ending it", () => {
+    const handler = mock(() => {});
+    botModule.__test_onSignal("SIGTERM", handler);
+    try {
+      process.emit("SIGTERM");
+      process.emit("SIGTERM");
+      expect(handler).toHaveBeenCalledTimes(2);
+    } finally {
+      process.off("SIGTERM", handler);
     }
   });
 

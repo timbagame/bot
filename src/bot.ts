@@ -6397,19 +6397,27 @@ const defaultStartupRuntime: BotStartupRuntime = {
   exit: process.exit.bind(process),
   feeSweeperEnabled: ENABLE_FEE_SWEEPER,
 };
+export const __test_onSignal = defaultStartupRuntime.onSignal;
 
 /** How long a stop waits for updates in progress. Keep it below StopTimeout in the Quadlet. */
 const UPDATE_DRAIN_LIMIT_MS = 70_000;
 const UPDATE_DRAIN_CHECK_MS = 100;
 
-/** Stops polling, then waits for updates in progress: the runner's own stop does not. */
+/**
+ * Stops polling and waits for updates in progress: the runner's own stop does not. One limit
+ * covers both, because after an error the runner can sleep for minutes before it stops.
+ */
 const stopUpdates = async (handle: ReturnType<BotStartupRuntime["runBot"]>): Promise<void> => {
-  await handle.stop();
-  for (let waited = 0; waited < UPDATE_DRAIN_LIMIT_MS; waited += UPDATE_DRAIN_CHECK_MS) {
-    if (handle.size() === 0) return;
-    await sleep(UPDATE_DRAIN_CHECK_MS);
-  }
-  console.error(`⚠️ ${handle.size()} update(s) did not finish in time`);
+  let late = false;
+  const finishUpdates = async () => {
+    await handle.stop();
+    while (!late && handle.size() > 0) await sleep(UPDATE_DRAIN_CHECK_MS);
+  };
+  const limit = sleep(UPDATE_DRAIN_LIMIT_MS).then(() => {
+    late = true;
+  });
+  await Promise.race([finishUpdates(), limit]);
+  if (late) console.error(`⚠️ Stopping with ${handle.size()} update(s) in progress`);
 };
 
 /** Set up the program client, background jobs, internal API and update polling. */
