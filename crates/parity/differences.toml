@@ -704,3 +704,224 @@ reason = "There is one faucet"
 scenario = "updates-again"
 place = "database > faucets.sqlite > faucet*"
 reason = "There is one faucet"
+
+# --- Faucets, deposits, settings and reports ---
+
+[[difference]]
+scenario = "*"
+place = "database > faucets.sqlite > faucet_transactions*"
+reason = "The signed payments of claims, so that a restart can finish them"
+
+[[difference]]
+scenario = "*"
+place = "database > faucets.sqlite > faucet_commands*"
+reason = "The commands that started a faucet, so that each one starts one faucet"
+
+[[difference]]
+scenario = "*"
+place = "database > transaction-history.sqlite > finance_backfill_state > * > updated_at"
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "step 3. bot: start > *"
+reason = "After a start, the bot finishes a claim and shows it"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "step * beto presses \"Collect\" in club > button answers > *"
+candidate = "true"
+reason = "A person who was paid reads that they already collected"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "step * beto presses \"Collect\" in club > button answers > *"
+candidate = "You already collected from this faucet."
+reason = "A person who was paid reads that they already collected"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "step * > chat club > 1 > editMessageText > *"
+reason = "The faucet shows all three claims"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "step 15. 25h pass > chat club > 1 editMessageText"
+reference = "⌛ Expired"
+reason = "The faucet is complete before its time is over"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "step * ana says \"/balance\" > chat ana > 1 > sendVideo > caption > *"
+reason = "The balances after three claims"
+
+[[difference]]
+scenario = "faucet-restart"
+place = "database > faucets.sqlite > faucet*"
+reason = "All three claims are paid, and the faucet is complete"
+
+[[difference]]
+scenario = "lightning-trouble"
+place = "database > lightning.sqlite > lightning_deposits > * > nextPoll"
+reason = "The bot asks at other moments, but not more often"
+
+[[difference]]
+scenario = "buy-alerts"
+place = "step * > reads > * dexscreener: GET /latest/dex/tokens/{TIMBA mint}"
+reason = "The pools of a token are read again after exactly 30 seconds"
+
+[[difference]]
+scenario = "settings-buttons"
+place = "step * > reads > * dexscreener: GET /latest/dex/tokens/{TIMBA mint}"
+reason = "The pools of a token are read again after exactly 30 seconds"
+
+[[difference]]
+scenario = "buy-alerts"
+place = "step 13. * > reads > * geckoterminal: *"
+reason = "The bot asks again 10 seconds after a request without an answer"
+
+[[difference]]
+scenario = "settings-buttons"
+place = "step 41. ana says \"/config\" > chat ana > 1 > sendMessage > parse_mode"
+reference = "HTML"
+reason = "A text without tags is sent as plain text"
+
+[[difference]]
+scenario = "settings-buttons"
+place = "database > chat-settings.sqlite > *"
+candidate = "null"
+reason = "A chat without its own media has no value there"
+
+[[difference]]
+scenario = "settings-prompts"
+place = "step 4. ana replies \"NOPE\" in club > chat club > 1 > sendMessage > text > line 1"
+candidate = "Check it, or paste the address of the token."
+reason = "Every command answers an unknown token with the same text"
+
+[[difference]]
+scenario = "settings-prompts"
+place = "step * > chat club > * > sendMessage > text > line 5"
+candidate = "@ana_parity"
+reason = "The bot knows the name of the person from the message before"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "step * ana says * > chat ana > 1 > sendVideo > caption > line 8"
+candidate = "{ODD mint, 4…4}"
+reason = "A token without a name shows its short address"
+
+[[difference]]
+scenario = "admin"
+place = "step 5. root says \"/status\" > chat root > 1 > sendMessage > text > line *"
+reference = "heap"
+reason = "This program has no separate heap to show"
+
+[[difference]]
+scenario = "admin"
+place = "step 5. root says \"/status\" > chat root > 1 > sendMessage > text > line *"
+reference = "Callback answer queue"
+reason = "Buttons are answered at once, without a queue"
+
+[[difference]]
+scenario = "lightning"
+place = "step * > reads > * fixedfloat: POST /api/v2/order"
+reason = "The bot asks at other moments, but not more often"
+
+[[difference]]
+scenario = "lightning"
+place = "step 11. * > chat ana > 1 editMessageText"
+reference = "message is not modified"
+reason = "The bot does not send the same text twice"
+
+[[difference]]
+scenario = "lightning"
+place = "step 12. * > chat ana > 1 editMessageText"
+candidate = "✅ <b>Deposit received</b>"
+reason = "A deposit is complete when its transaction is on the chain"
+
+[[difference]]
+scenario = "lightning"
+place = "step 15. ana presses \"Lightning\" > *"
+reason = "The deposit before is complete, so a new one can start"
+
+[[difference]]
+scenario = "lightning"
+place = "database > lightning.sqlite > lightning_deposits > 1 > *"
+reason = "A deposit is complete when its transaction is on the chain"
+
+[[difference]]
+scenario = "finance"
+place = "step * > reads > *"
+candidate = "{USDC mint},{SOL mint}"
+reason = "A report asks once for all prices"
+
+[[difference]]
+scenario = "finance"
+place = "step 17. boss says \"/finance\" > chat boss > 2 > editMessageText > text > line *"
+reason = "The report counts the fees of both games"
+
+[[difference]]
+scenario = "finance"
+place = "database > transaction-history.sqlite > finance_*"
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "step 13. * > transactions > 1"
+reference = "landed"
+reason = "An amount in dollars needs a current price"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "step 13. * > chat *"
+reason = "An amount in dollars needs a current price"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "database > games.sqlite > wrapped_tips > 2"
+reference = "signature"
+reason = "There is one tip"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "step 16. * > chat club > 1 > sendMessage > parse_mode"
+candidate = "HTML"
+reason = "Every text about a new game is HTML"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "step 21. * > chat club > *"
+reason = "The answer names the reason"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "step 21. * oracle: *"
+reason = "The bot checks the rules before it prepares a game"
+
+[[difference]]
+scenario = "admin"
+place = "step * > reply_markup > *"
+candidate = "wrapped:"
+reason = "The buttons of a Wrapped post have shorter IDs"
+
+[[difference]]
+scenario = "admin"
+place = "step * > presses > *"
+candidate = "wrapped:"
+reason = "The buttons of a Wrapped post have shorter IDs"
+
+[[difference]]
+scenario = "admin"
+place = "step * root picks the group* > chat root > 1 > sendPhoto > reply_parameters"
+reason = "The picture answers the choice of the group"
+
+[[difference]]
+scenario = "*"
+place = "database > hold-marks.sqlite"
+candidate = "\"hold_marks\": []"
+reason = "The bot makes every database when it starts"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "database > games.sqlite > player_mappings > *"
+reason = "The first wallet in the list belongs to the person who used the bot first"

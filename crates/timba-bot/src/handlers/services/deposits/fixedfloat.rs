@@ -79,7 +79,6 @@ struct Answer {
 #[derive(Deserialize)]
 struct Currency {
     code: String,
-    coin: String,
     recv: Value,
     send: Value,
 }
@@ -156,8 +155,8 @@ impl<'a> FixedFloat<'a> {
         let currencies: Vec<Currency> = self.call("ccies", json!({}), 1).await?;
         // FixedFloat writes these flags as numbers, and documents them as booleans.
         let is_on = |flag: &Value| *flag == json!(1) || *flag == json!(true);
-        let takes = currencies.iter().any(|c| c.code == "BTCLN" && c.coin == "BTC" && is_on(&c.recv));
-        let gives = currencies.iter().any(|c| c.code == "SOL" && c.coin == "SOL" && is_on(&c.send));
+        let takes = currencies.iter().any(|c| c.code == "BTCLN" && is_on(&c.recv));
+        let gives = currencies.iter().any(|c| c.code == "SOL" && is_on(&c.send));
         if !(takes && gives) {
             return Err(Problem::Refused("Lightning deposits are temporarily unavailable.".into()));
         }
@@ -224,17 +223,12 @@ fn sign(secret: &str, body: &[u8]) -> Result<String, Problem> {
 
 /// FixedFloat writes an amount as text or as a number. Only text keeps every digit.
 fn write_amounts(answer: &mut Value) {
-    match answer {
-        Value::Object(fields) => {
-            for (name, field) in fields {
-                if field.is_number() && ["amount", "min", "max", "usd"].contains(&name.as_str()) {
-                    *field = json!(field.to_string());
-                }
-                write_amounts(field);
-            }
+    for (name, field) in answer.as_object_mut().into_iter().flatten() {
+        let number = field.as_f64().filter(|_| ["amount", "min", "max", "usd"].contains(&name.as_str()));
+        match number {
+            Some(number) => *field = json!(number.to_string()),
+            None => write_amounts(field),
         }
-        Value::Array(items) => items.iter_mut().for_each(write_amounts),
-        _ => {}
     }
 }
 

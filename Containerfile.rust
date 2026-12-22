@@ -10,8 +10,10 @@ COPY crates crates
 # Both bots post this picture.
 COPY src/bot/wrapped-2026.png src/bot/wrapped-2026.png
 
+# Cargo compares the dates of files, and another worktree can have filled the cache with newer ones.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
+    find crates -name '*.rs' -exec touch {} + && \
     cargo build --release --locked --bin timba-bot && \
     install -D -m 0755 -t /out target/release/timba-bot
 

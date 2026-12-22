@@ -25,6 +25,8 @@ const FIRST_STEP: Duration = Duration::from_secs(10);
 const STEP: Duration = Duration::from_secs(15);
 /// How often the bot looks for new fees once it knows the old ones.
 const NEW_FEES: Duration = Duration::from_secs(60 * 60);
+/// How long a report waits for the newest fees.
+const CATCH_UP: Duration = Duration::from_secs(10);
 const FIRST_PAUSE: Duration = Duration::from_secs(30);
 const MAX_PAUSE: Duration = Duration::from_secs(15 * 60);
 /// Between two transactions, so that players keep the RPC to themselves.
@@ -77,7 +79,7 @@ async fn fee_accounts(app: &App) -> Result<Vec<OwnedTokenAccount>, RpcError> {
 
 /// Fills the finance history with old transactions, and then with new ones, until the shutdown.
 pub async fn fill_finance_history(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
-    let ledger = Ledger { start: now_ms() - HISTORY_DAYS * DAY_MS, app };
+    let ledger = Ledger::new(&app);
     // This only reads the chain, so the shutdown can stop it anywhere.
     tokio::select! {
         () = shutdown.wait() => {}
@@ -86,13 +88,31 @@ pub async fn fill_finance_history(app: Arc<App>, shutdown: Shutdown) -> anyhow::
     Ok(())
 }
 
-struct Ledger {
-    app: Arc<App>,
+/// Reads the fees that came since the last look, for a report. `false` when some can be missing,
+/// because an RPC failed or needed too long. Without the old history, the report already says so.
+pub async fn catch_up(app: &App) -> bool {
+    let ledger = Ledger::new(app);
+    match tokio::time::timeout(CATCH_UP, ledger.catch_up()).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            warn!("Could not read the newest fees for a report: {error:#}");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+struct Ledger<'a> {
+    app: &'a App,
     /// How far back the history goes, in milliseconds.
     start: i64,
 }
 
-impl Ledger {
+impl<'a> Ledger<'a> {
+    fn new(app: &'a App) -> Self {
+        Self { start: now_ms() - HISTORY_DAYS * DAY_MS, app }
+    }
+
     async fn follow(&self) {
         let (mut pause, mut failures) = (FIRST_STEP, 0_u32);
         loop {
@@ -116,9 +136,19 @@ impl Ledger {
         }
     }
 
+    async fn catch_up(&self) -> anyhow::Result<()> {
+        let _reading = self.app.states.services.finance.reading.lock().await;
+        let history = &self.app.stores.history;
+        match history.next_backfill()? {
+            Some(_) => Ok(()),
+            None => self.read_all(history.backfills()?, false).await,
+        }
+    }
+
     /// Reads a part of the old history, or all that is new once the old history is complete. Tells
-    /// whether nothing old is left.
+    /// whether nothing is left.
     async fn step(&self) -> anyhow::Result<bool> {
+        let _reading = self.app.states.services.finance.reading.lock().await;
         let history = &self.app.stores.history;
         let program = PROGRAM_ID.to_base58();
         self.add("discovery:jupiter", BackfillType::Discovery, &REFERRAL_ACCOUNT.to_base58())?;
@@ -127,20 +157,25 @@ impl Ledger {
             Some(source) => (vec![source], true),
             None => (history.backfills()?, false),
         };
-        let mut result = Ok(());
-        for source in sources {
-            // The others go on without a source that fails.
-            if let Err(error) = self.read(&source, is_old).await {
-                history.record_backfill_error(&source.source_key, &format!("{error:#}"), now_ms())?;
-                result = Err(error);
-            }
-        }
-        result?;
+        self.read_all(sources, is_old).await?;
         let progress = history.backfill_progress()?;
         let (completed, total) = (progress.completed_sources, progress.total_sources);
         let transactions = progress.processed_transactions;
         info!("Finance backfill: {completed}/{total} sources complete, {transactions} transactions indexed");
-        Ok(completed == total)
+        Ok(!is_old && completed == total)
+    }
+
+    async fn read_all(&self, sources: Vec<BackfillSource>, is_old: bool) -> anyhow::Result<()> {
+        let mut result = Ok(());
+        for source in sources {
+            // The others go on without a source that fails.
+            if let Err(error) = self.read(&source, is_old).await {
+                let text = format!("{error:#}");
+                self.app.stores.history.record_backfill_error(&source.source_key, &text, now_ms())?;
+                result = Err(error);
+            }
+        }
+        result
     }
 
     fn add(&self, key: &str, kind: BackfillType, address: &str) -> anyhow::Result<()> {
@@ -150,7 +185,7 @@ impl Ledger {
     async fn read(&self, source: &BackfillSource, is_old: bool) -> anyhow::Result<()> {
         match source.source_type {
             BackfillType::Discovery => {
-                for account in fee_accounts(&self.app).await? {
+                for account in fee_accounts(self.app).await? {
                     let address = account.address.to_base58();
                     self.add(&format!("jupiter:{address}"), BackfillType::Jupiter, &address)?;
                 }

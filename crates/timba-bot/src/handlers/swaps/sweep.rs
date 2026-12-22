@@ -237,6 +237,13 @@ mod tests {
         market.wrap_for(&market.operator, SOL / 25);
         sweep_everything(&market.test.app).await.unwrap();
         assert_eq!(market.test.chain.payments().len(), 1);
+
+        // $5 is enough.
+        let market = Market::open();
+        price(&market.test, &[(WRAPPED_SOL_MINT, 100.0)]);
+        market.wrap_for(&market.operator, SOL / 20);
+        sweep_everything(&market.test.app).await.unwrap();
+        assert_eq!(market.test.chain.payments().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

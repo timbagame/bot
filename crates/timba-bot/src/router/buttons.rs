@@ -565,6 +565,13 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_without_a_text_of_its_own_says_what_did_not_open() {
+        assert_eq!(Button::BuyAlertSwap("mint").failure(), "Couldn't open Swap");
+        assert_eq!(Button::Finance("7d").failure(), "Unable to load finance report");
+        assert_eq!(Button::DepositMenu.failure(), GENERIC_ERROR);
+    }
+
+    #[test]
     fn money_buttons_of_the_wallet_ignore_age_and_the_others_do_not() {
         for data in ["wallet_deposit", "ln_custom", "main_wallet", "confirm_send_x", "join_x", "faucet:claim:1"] {
             assert!(Button::parse(data).unwrap().ignores_age(), "{data}");

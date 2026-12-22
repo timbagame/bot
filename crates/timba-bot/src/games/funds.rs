@@ -253,6 +253,8 @@ mod tests {
         assert_eq!((table.tokens(&owner, &WRAPPED_SOL_MINT), table.payments().len()), (SOL / 10, 1));
         assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 10, SOL / 10).await, Ok(()), "it is wrapped already");
         assert_eq!(table.payments().len(), 1);
+        assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 5, SOL / 10).await, Ok(()));
+        assert_eq!(table.tokens(&owner, &WRAPPED_SOL_MINT), SOL / 5, "only the missing part is wrapped");
 
         let table = super::super::testing::table();
         table.user(7, SOL, 0);

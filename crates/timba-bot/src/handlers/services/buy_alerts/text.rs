@@ -37,12 +37,12 @@ fn short(value: f64) -> String {
 }
 
 fn change(percent: f64) -> String {
-    let size = to_fixed(percent.abs(), 2);
-    let sign = if percent > 0.0 { "+" } else { "-" };
-    if percent == 0.0 {
-        return "0%".into();
-    }
-    format!("{sign}{}%", trim_zeros(&size))
+    let sign = match percent {
+        0.0 => "",
+        0.0.. => "+",
+        _ => "-",
+    };
+    format!("{sign}{}%", trim_zeros(&to_fixed(percent.abs(), 2)))
 }
 
 fn link(url: Option<String>, label: &str) -> String {

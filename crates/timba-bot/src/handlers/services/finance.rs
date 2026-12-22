@@ -27,9 +27,13 @@ use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
 const DAY_MS: i64 = 86_400_000;
 const FAILED: &str = "❌ Unable to build the finance report right now. Please try again later.";
 
-/// The admins whose report is being built.
 #[derive(Default)]
-pub struct State(Mutex<HashSet<u64>>);
+pub struct State {
+    /// The admins whose report is being built.
+    building: Mutex<HashSet<u64>>,
+    /// Held by whoever adds to the history, because two at once would read the same transactions.
+    reading: tokio::sync::Mutex<()>,
+}
 
 /// Ends with the report, in any way.
 struct Building {
@@ -40,16 +44,16 @@ struct Building {
 impl Building {
     /// `None` while another report for this admin is being built.
     fn start(app: &Arc<App>, admin: u64) -> Option<Self> {
-        let State(admins) = &app.states.services.finance;
-        let is_first = admins.lock().unwrap_or_else(PoisonError::into_inner).insert(admin);
+        let building = &app.states.services.finance.building;
+        let is_first = building.lock().unwrap_or_else(PoisonError::into_inner).insert(admin);
         is_first.then(|| Self { app: app.clone(), admin })
     }
 }
 
 impl Drop for Building {
     fn drop(&mut self) {
-        let State(admins) = &self.app.states.services.finance;
-        admins.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.admin);
+        let building = &self.app.states.services.finance.building;
+        building.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.admin);
     }
 }
 
@@ -119,9 +123,9 @@ async fn show(app: &App, days: u16, at: MessageRef) -> anyhow::Result<()> {
 }
 
 async fn build(app: &App, days: u16) -> anyhow::Result<String> {
-    let (claimable, deposits) = tokio::join!(ledger::claimable(app), capital::deposits(app));
-    let now = now_ms();
-    let (start, end) = (now - i64::from(days) * DAY_MS, now + 1);
+    let (claimable, deposits, is_current) =
+        tokio::join!(ledger::claimable(app), capital::deposits(app), ledger::catch_up(app));
+    let (start, end) = (now_ms() - i64::from(days) * DAY_MS, i64::MAX);
     let mut report = Report {
         days,
         events: app.stores.history.events(start, end)?,
@@ -129,6 +133,7 @@ async fn build(app: &App, days: u16) -> anyhow::Result<String> {
         claimable,
         deposits,
         progress: app.stores.history.backfill_progress()?,
+        is_current,
         tokens: HashMap::new(),
         sol_usd: None,
     };

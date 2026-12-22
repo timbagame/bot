@@ -27,7 +27,8 @@ struct Provider {
     /// What `create` and `order` answer instead of an order.
     answer: Option<Result<Response, HttpError>>,
     price: Value,
-    is_open: Value,
+    /// Whether the provider takes Lightning payments and pays in SOL.
+    is_open: [Value; 2],
     created: usize,
 }
 
@@ -66,8 +67,8 @@ impl Provider {
         let amount = params["amount"].as_str().unwrap_or("0.00020000").to_string();
         match method {
             "ccies" => data(json!([
-                { "code": "BTCLN", "coin": "BTC", "network": "LN", "recv": self.is_open, "send": 1 },
-                { "code": "SOL", "coin": "SOL", "network": "SOL", "recv": 1, "send": true },
+                { "code": "BTCLN", "coin": "BTC", "network": "LN", "recv": self.is_open[0], "send": 1 },
+                { "code": "SOL", "coin": "SOL", "network": "SOL", "recv": 1, "send": self.is_open[1] },
             ])),
             "price" => {
                 let usd = amount.parse::<f64>().unwrap() * 100_000.0;
@@ -108,7 +109,7 @@ fn world() -> World {
         status: "NEW",
         answer: None,
         price: json!({}),
-        is_open: json!(1),
+        is_open: [json!(1), json!(true)],
         created: 0,
     }));
     let answers = provider.clone();
@@ -185,6 +186,13 @@ impl World {
     async fn follow(&self) {
         self.sql("UPDATE lightning_deposits SET nextPoll = 0");
         Lightning::new(&self.app).unwrap().follow().await.unwrap();
+    }
+
+    /// The next look at the deposit is `wait` milliseconds after a change since `before`.
+    #[track_caller]
+    fn assert_next(&self, before: i64, wait: i64) {
+        let next: i64 = self.read("SELECT CAST(nextPoll AS TEXT) FROM lightning_deposits").parse().unwrap();
+        assert!((before + wait..=now_ms() + wait).contains(&next), "{next}");
     }
 
     /// The chain has the payment of FixedFloat, with these balances of the wallet.
@@ -390,7 +398,11 @@ async fn a_market_that_makes_no_sense_gives_no_quote() {
         show_lightning_deposit(&world.press("x", false)).await.unwrap();
         assert!(world.card().ends_with("Limits: $5.00 to $10,000.00"), "{error}");
     }
-    for is_open in [json!(0), json!(false), json!("1"), json!(null)] {
+    world.provider(|provider| provider.price = json!({ "from": { "min": 0.000005 } }));
+    show_lightning_deposit(&world.press("x", false)).await.unwrap();
+    assert!(world.card().ends_with("Limits: $0.50 to $10,000.00"), "{}", world.card());
+    let on = || json!(1);
+    for is_open in [[json!(0), on()], [on(), json!(0)], [json!(false), on()], [on(), json!("1")], [json!(null), on()]] {
         world.provider(|provider| provider.is_open = is_open);
         show_lightning_deposit(&world.press("x", false)).await.unwrap();
         assert_eq!(world.card(), "Lightning deposits are temporarily unavailable.");
@@ -464,7 +476,10 @@ async fn the_address_is_also_a_picture() {
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     reader.next_frame(&mut pixels).unwrap();
     let side = reader.info().width as usize;
-    assert!(pixels[..side * 48].iter().all(|pixel| *pixel == 255), "no margin");
+    let dark = (0..pixels.len()).filter(|at| pixels[*at] == 0);
+    let (rows, columns) = (dark.clone().map(|at| at / side), dark.map(|at| at % side));
+    let margin = (Some(48), Some(side - 49));
+    assert_eq!([(rows.clone().min(), rows.max()), (columns.clone().min(), columns.max())], [margin; 2]);
     let mut picture = rqrr::PreparedImage::prepare_from_greyscale(side, side, |x, y| pixels[y * side + x]);
     assert_eq!(picture.detect_grids()[0].decode().unwrap().1, wallet);
 }
@@ -519,7 +534,7 @@ async fn a_chosen_amount_becomes_a_quote() {
     world.quote().await;
     let deposit = world.deposit();
     assert_eq!((deposit.owner, deposit.sats, deposit.destination), (OWNER, 20_000, world.wallet()));
-    assert_eq!((deposit.quoted_sol.as_str(), deposit.pay_usd.as_deref()), ("0.13200000", Some("20.0")));
+    assert_eq!((deposit.quoted_sol.as_str(), deposit.pay_usd.as_deref()), ("0.13200000", Some("20")));
     assert_eq!(deposit.message_id, Some(5));
     assert!(world.card().contains("You pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL\n"));
 
@@ -642,7 +657,9 @@ async fn another_quote_can_come_first() {
 #[tokio::test]
 async fn an_accepted_quote_becomes_one_invoice() {
     let world = world();
+    let before = now_ms();
     world.invoice().await;
+    world.assert_next(before, 30_000);
     let card = world.last("editMessageText");
     let text = "⚡ <b>Pay with Lightning</b>\n\nYou pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL\n\
         Fee: 1%\n\n<code>lnbc200u1invoice</code>\n\nTap the invoice to copy. Pay once before 07:06 UTC.";
@@ -857,8 +874,7 @@ async fn an_order_can_end_in_other_ways() {
         assert_eq!(world.state(), state);
         assert!(world.card().starts_with(card), "{}", world.card());
         let wait = if state == "active" { 30_000 } else { 300_000 };
-        let next: i64 = world.read("SELECT CAST(nextPoll AS TEXT) FROM lightning_deposits").parse().unwrap();
-        assert!((before + wait..=now_ms() + wait).contains(&next), "{status}");
+        world.assert_next(before, wait);
         // A late payment opens it again.
         world.done();
         world.pay(json!({}));
@@ -888,8 +904,7 @@ async fn an_answer_about_something_else_changes_nothing() {
         let wait = [30_000, 60_000, 120_000, 240_000, 300_000][attempts];
         attempts += 1;
         assert_eq!((world.state().as_str(), world.deposit().attempts), ("active", attempts as u32), "{change}");
-        let next: i64 = world.read("SELECT CAST(nextPoll AS TEXT) FROM lightning_deposits").parse().unwrap();
-        assert!((before + wait..=now_ms() + wait).contains(&next), "{change}");
+        world.assert_next(before, wait);
     }
     world.done();
     world.follow().await;

@@ -198,6 +198,7 @@ async fn a_command_says_why_there_is_no_game() {
     assert!(table.payments().is_empty());
 
     // Everything looked fine, and then the network refused the game.
+    table.test.http.json("/swap/v2/order", 400, json!({ "error": "No routes found" }));
     table.user(9, 10_000, 20 * ONE);
     let in_group = refused(5, 9, GROUP, "/cf 5 TIMBA").await;
     let text = "❌ Failed to create game: insufficient funds. Please add more funds and try again.";
@@ -317,6 +318,7 @@ async fn a_menu_without_a_game_comes_back_with_the_reason() {
     );
     assert_ne!(button(&table, "🔒 Private"), "noop", "a group can still change the visibility");
     // The network refuses the game, and the wallet does not appear in the group.
+    table.test.http.json("/swap/v2/order", 400, json!({ "error": "No routes found" }));
     table.user(7, 10_000, 20 * ONE);
     let refused = shown(confirm("5", true)).await;
     assert!(refused.starts_with("<b>❌ Failed to create game: insufficient funds."), "{refused}");

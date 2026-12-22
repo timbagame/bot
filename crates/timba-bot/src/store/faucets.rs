@@ -96,6 +96,9 @@ names! {
     }
 }
 
+/// The `token_mint` of SOL itself, which has no mint.
+pub const NATIVE: &str = "SOL";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize))]
 pub struct Faucet {
@@ -104,10 +107,10 @@ pub struct Faucet {
     pub chat_id: i64,
     pub message_id: Option<i32>,
     pub creator_display_name: Option<String>,
+    /// [`NATIVE`] for a faucet of SOL itself.
     pub token_mint: String,
     pub token_ticker: String,
     pub decimals: u8,
-    /// Pays SOL itself. `token_mint` is then the wrapped SOL mint.
     pub is_sol: bool,
     pub amount_per_claim: u64,
     pub max_claims: u32,
@@ -172,7 +175,7 @@ pub struct Claim {
     pub telegram_id: u64,
     pub status: ClaimStatus,
     pub transaction_signature: Option<String>,
-    /// The claimant still has to get the message about the payment.
+    /// The claimant is paid and does not have the message about it yet.
     pub needs_notification: bool,
     pub notification_attempts: u32,
     pub updated_at: i64,

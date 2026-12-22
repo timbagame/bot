@@ -381,9 +381,9 @@ async fn a_problem_in_one_chat_does_not_stop_the_others() {
     post(&world.app, &swap("signature", None)).await.unwrap();
     assert_eq!(world.tg.calls("sendMessage").len(), 2);
 
-    // An alert that waits too long is no news.
+    // An alert that waits for 2 minutes is no news.
     world.alerts(CHAT, |alerts| alerts.enabled = false);
-    (0..3).for_each(|_| world.tg.limit("sendMessage", 50));
+    [50, 50, 20].into_iter().for_each(|wait| world.tg.limit("sendMessage", wait));
     post(&world.app, &swap("late", None)).await.unwrap();
     assert_eq!(world.posted(-200), ["signature", "late", "late", "late"]);
 

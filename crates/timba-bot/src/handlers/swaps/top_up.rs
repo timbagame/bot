@@ -151,11 +151,12 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
         let offer = offer(app, order, amount).await?;
         let gain = offer.least_gain();
         let better = scaled(amount, gap.wish, gain).min(order.spare);
+        let is_enough = gain >= gap.need;
         let is_too_much = amount / 2 > better && tries_left > 0;
-        if gain >= gap.need && !is_too_much {
+        if is_enough && !is_too_much {
             return Ok(offer);
         }
-        if amount == order.spare && gain < gap.need {
+        if !is_enough && amount == order.spare {
             break;
         }
         amount = better;
@@ -194,7 +195,7 @@ mod tests {
     use super::*;
     use crate::handlers::swaps::execute::recover;
     use crate::handlers::swaps::testing::Market;
-    use crate::handlers::wallet::testing::SOL;
+    use crate::handlers::wallet::testing::{SOL, TIMBA};
     use crate::tokens::registry::USDC_MINT;
     use crate::wallet::testing::{message, status};
 
@@ -248,6 +249,34 @@ mod tests {
             assert_eq!((&swap.signature, swap.amount_in), (&market.signature(), amount));
             assert_eq!((swap.input_ticker.as_str(), swap.output_ticker.as_str()), ("ANY", "SOL"));
             assert!(market.test.tg.methods().is_empty(), "the menu of the game talks to the user");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cheap_token_needs_more_units() {
+        let market = market();
+        // $0.002 for one TIMBA.
+        market.jupiter().rate = Some((1, 75));
+        assert_eq!(ask(&market, TIMBA, 10_000_000_000, 9_000_000).await, Ok(()));
+        let [amount] = amounts(&market)[..] else { panic!("one order") };
+        assert!(amount.abs_diff(500 * usdc_for(&market, 9_000_000).await) <= 500, "{amount}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn twice_the_tokens_that_it_needs_are_not_too_much() {
+        // This Jupiter gives the same for every amount, so a second order changes nothing.
+        for (more, orders) in [(0, 1), (1_000, 3)] {
+            let market = market();
+            market.fund(12_000_000);
+            let unknown = Address([5; 32]);
+            market.hold(unknown, 4_200_000);
+            let wish = 9_000_000 + market.test.app.wallet.fee_budget().await.swap;
+            // The bot plans with 5% more than the last offer asks for, and the network costs 10,100.
+            let gives = wish / 10 * 21 + 10_100 + more;
+            market.jupiter().rate = None;
+            (market.jupiter().amount_out, market.jupiter().least_out) = (gives, gives);
+            assert_eq!(ask(&market, unknown, 4_200_000, 21_000_000).await, Ok(()));
+            assert_eq!(amounts(&market).len(), orders, "{more}");
         }
     }
 

@@ -131,6 +131,7 @@ async fn a_faucet_reserves_its_whole_amount() {
     let made = test.app.stores.faucets.faucet(id).unwrap().unwrap();
     assert_eq!(made.creator_display_name.as_deref(), Some("@alice"));
     assert_eq!((made.amount_per_claim, made.max_claims, made.is_sol), (SOL / 4, 4, true));
+    assert_eq!(made.token_mint, "SOL");
     assert_eq!(made.expires_at - made.created_at, 24 * 60 * 60 * 1000);
 
     let poor = "❌ Not enough SOL. The faucet needs the full amount for all 1 claims.";
