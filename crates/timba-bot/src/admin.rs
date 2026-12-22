@@ -49,9 +49,9 @@ pub struct Resolution {
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum LightningCommand {
-    /// Print the deposits that are not finished.
+    /// Print the deposits that are unknown, settling or in an emergency.
     List,
-    /// Close a request whose answer never came, so that the user can ask again. Moves no money.
+    /// Close one of them, so that the user can start a new deposit. Moves no money.
     Abandon {
         id: String,
         /// Say that you asked the provider.

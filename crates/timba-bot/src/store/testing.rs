@@ -643,8 +643,20 @@ fn lightning(journal: &Journal, file: &Path, now: i64, method: &str, args: &Args
         }
         "detachMessage" => answer(journal.detach_message(owner(0), args.to(1))),
         "rememberMessage" => answer(journal.remember_message(args.text(0), args.to(1))),
-        "unresolved" => all(journal.unresolved()),
-        "abandonUnknown" => answer(journal.abandon_unknown(args.text(0), args.text(1), now)),
+        // TypeScript only closes unknown requests.
+        "unresolved" => {
+            let mut deposits = readable(journal.unresolved()?);
+            deposits.retain(|deposit| deposit.state == DepositState::Unknown);
+            answer(Ok(deposits))
+        }
+        "abandonUnknown" => {
+            let (id, reason) = (args.text(0), args.text(1));
+            let is_unknown = journal.deposit(id)?.is_some_and(|deposit| deposit.state == DepositState::Unknown);
+            if !is_unknown && !reason.trim().is_empty() {
+                return Err(StoreError::Refused("Only unknown requests can be resolved"));
+            }
+            answer(journal.abandon(id, reason, now))
+        }
         _ => panic!("no Rust call for {method}"),
     }
 }

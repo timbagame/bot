@@ -252,7 +252,7 @@ pub fn print_open_deposits(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The requests with an unclear result, as JSON without anything that gives access to an order.
+/// The deposits that need a person, as JSON without anything that gives access to an order.
 fn open_deposits(app: &App) -> anyhow::Result<String> {
     let journal = app.stores.lightning.as_ref().context(NOT_CONFIGURED)?;
     let deposits: Vec<_> = readable(journal.unresolved()?)
@@ -267,10 +267,10 @@ fn open_deposits(app: &App) -> anyhow::Result<String> {
     Ok(serde_json::to_string_pretty(&deposits)?)
 }
 
-/// `lightning abandon`: closes a request whose answer never came.
+/// `lightning abandon`: closes a deposit that cannot end by itself.
 pub fn abandon_deposit(app: &App, id: &str, reason: &str) -> anyhow::Result<()> {
     let journal = app.stores.lightning.as_ref().context(NOT_CONFIGURED)?;
-    journal.abandon_unknown(id, reason, now_ms())?;
-    println!("Unknown request closed; no funds were moved. The user can request a new quote.");
+    journal.abandon(id, reason, now_ms())?;
+    println!("Deposit closed; no funds were moved. The user can request a new quote.");
     Ok(())
 }

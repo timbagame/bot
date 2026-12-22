@@ -1032,7 +1032,7 @@ async fn the_job_follows_deposits_until_the_shutdown() {
 // -- operators ------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn an_operator_sees_and_closes_unclear_requests() {
+async fn an_operator_sees_and_closes_unclear_deposits() {
     let world = world();
     print_open_deposits(&world.app).unwrap();
     assert_eq!(open_deposits(&world.app).unwrap(), "[]");
@@ -1046,5 +1046,29 @@ async fn an_operator_sees_and_closes_unclear_requests() {
     abandon_deposit(&world.app, &id, "support says no payment").unwrap();
     assert_eq!((world.state().as_str(), open_deposits(&world.app).unwrap().as_str()), ("failed", "[]"));
     let error = abandon_deposit(&world.app, &id, "again").unwrap_err();
-    assert_eq!(error.to_string(), "Only unknown requests can be resolved");
+    assert_eq!(error.to_string(), "Only unknown, settling and emergency deposits can be closed");
+}
+
+#[tokio::test]
+async fn an_operator_can_close_a_deposit_whose_payment_never_arrives() {
+    let world = world();
+    world.invoice().await;
+    world.done();
+    world.chain.rpc.on(|_, method, _| (method == "getTransaction").then_some(Ok(Value::Null)));
+    world.follow().await;
+    assert_eq!(world.state(), "settling");
+    let id = world.id();
+    assert!(open_deposits(&world.app).unwrap().contains(&id));
+    // The operator does it while the bot looks for the payment again.
+    let (app, closed) = (world.app.clone(), id.clone());
+    world.chain.rpc.on(move |_, method, _| {
+        (method == "getTransaction").then(|| {
+            let _ = abandon_deposit(&app, &closed, "support says it was refunded");
+            Ok(Value::Null)
+        })
+    });
+    world.follow().await;
+    assert_eq!((world.state().as_str(), open_deposits(&world.app).unwrap().as_str()), ("failed", "[]"));
+    world.quote().await;
+    assert_ne!(world.id(), id);
 }

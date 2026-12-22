@@ -339,22 +339,48 @@ impl Journal {
         next_poll: i64,
         attempts: u32,
     ) -> Result<()> {
-        let payload = order.map(|order| self.seal(order)).transpose()?;
-        self.db.write(|tx| {
-            let is_news = order.is_some_and(|order| {
-                // An unreadable old order must not stop the new one.
-                let old = self.one(tx, BY_ID, [id]).ok().flatten().and_then(|deposit| deposit.order);
-                old.map(|old| old.status) != Some(order.status)
-            });
-            run(
-                tx,
-                "UPDATE lightning_deposits SET state = ?, payload = COALESCE(?, payload), nextPoll = ?, attempts = ?,
-                    notified = CASE WHEN ? THEN '' ELSE notified END
-                WHERE id = ?",
-                params![state, payload, next_poll, attempts, is_news, id],
-            )?;
-            Ok(())
+        self.db.write(|tx| self.store(tx, id, state, order, next_poll, attempts))
+    }
+
+    /// The same for a deposit that the bot checked. One that changed in the meantime stays as it
+    /// is, because an operator can close it from another process.
+    pub fn update_checked(
+        &self,
+        checked: &Deposit,
+        state: DepositState,
+        order: Option<&Order>,
+        next_poll: i64,
+        attempts: u32,
+    ) -> Result<()> {
+        self.db.write(|tx| match self.one(tx, BY_ID, [&checked.id])? {
+            Some(now) if now.state == checked.state => self.store(tx, &checked.id, state, order, next_poll, attempts),
+            _ => Ok(()),
         })
+    }
+
+    fn store(
+        &self,
+        tx: &Connection,
+        id: &str,
+        state: DepositState,
+        order: Option<&Order>,
+        next_poll: i64,
+        attempts: u32,
+    ) -> Result<()> {
+        let payload = order.map(|order| self.seal(order)).transpose()?;
+        let is_news = order.is_some_and(|order| {
+            // An unreadable old order must not stop the new one.
+            let old = self.one(tx, BY_ID, [id]).ok().flatten().and_then(|deposit| deposit.order);
+            old.map(|old| old.status) != Some(order.status)
+        });
+        run(
+            tx,
+            "UPDATE lightning_deposits SET state = ?, payload = COALESCE(?, payload), nextPoll = ?, attempts = ?,
+                notified = CASE WHEN ? THEN '' ELSE notified END
+            WHERE id = ?",
+            params![state, payload, next_poll, attempts, is_news, id],
+        )?;
+        Ok(())
     }
 
     /// Orders to check, the longest wait first.
@@ -400,21 +426,22 @@ impl Journal {
         Ok(())
     }
 
-    /// Requests with an unclear result, for the operator.
+    /// Deposits that only an operator can close, because no new one can start before.
     pub fn unresolved(&self) -> Result<Rows<Deposit>> {
-        self.rows("SELECT * FROM lightning_deposits WHERE state = 'unknown'", [])
+        self.rows("SELECT * FROM lightning_deposits WHERE state IN ('unknown', 'settling', 'emergency')", [])
     }
 
-    /// Closes an unclear request, so its owner can start again. `reason` is the evidence of the
-    /// operator that no payment is open.
-    pub fn abandon_unknown(&self, id: &str, reason: &str, now: i64) -> Result<()> {
+    /// Closes one of them, so its owner can start again. `reason` is the evidence of the operator
+    /// that no payment is open.
+    pub fn abandon(&self, id: &str, reason: &str, now: i64) -> Result<()> {
         if js_trim(reason).is_empty() {
             return Err(StoreError::Refused("Recovery reason is required"));
         }
         self.db.write(|tx| {
-            let sql = "UPDATE lightning_deposits SET state = 'failed' WHERE id = ? AND state = 'unknown'";
+            let sql = "UPDATE lightning_deposits SET state = 'failed'
+                WHERE id = ? AND state IN ('unknown', 'settling', 'emergency')";
             if run(tx, sql, [id])? != 1 {
-                return Err(StoreError::Refused("Only unknown requests can be resolved"));
+                return Err(StoreError::Refused("Only unknown, settling and emergency deposits can be closed"));
             }
             let audit = "INSERT INTO lightning_recovery_audit (deposit, reason, created) VALUES (?, ?, ?)";
             run(tx, audit, params![id, reason, now])?;
@@ -614,20 +641,45 @@ mod tests {
     }
 
     #[test]
-    fn closing_an_unclear_request_leaves_a_record() {
+    fn closing_a_deposit_leaves_a_record() {
         let directory = tempfile::tempdir().unwrap();
         let (journal, conn) = open("secret", &directory);
         let id = journal.quote(&new_deposit(7), NOW).unwrap().id;
-        let abandon = |reason| journal.abandon_unknown(&id, reason, NOW).map_err(|error| error.to_string());
-        assert_eq!(abandon(" \n").unwrap_err(), "Recovery reason is required");
-        assert_eq!(abandon("evidence").unwrap_err(), "Only unknown requests can be resolved");
-        journal.update(&id, DepositState::Unknown, None, NOW, 0).unwrap();
-        abandon("evidence").unwrap();
-        assert_eq!(journal.deposit(&id).unwrap().unwrap().state, DepositState::Failed);
-        let audit = conn.query_row("SELECT deposit || reason || created FROM lightning_recovery_audit", [], |row| {
-            row.get::<_, String>(0)
-        });
-        assert_eq!(audit.unwrap(), format!("{id}evidence{NOW}"));
+        let abandon = |id: &str, reason| journal.abandon(id, reason, NOW).map_err(|error| error.to_string());
+        let refused = "Only unknown, settling and emergency deposits can be closed";
+        assert_eq!(abandon(&id, " \n").unwrap_err(), "Recovery reason is required");
+        assert_eq!(abandon(&id, "evidence").unwrap_err(), refused);
+        for state in [DepositState::Unknown, DepositState::Settling, DepositState::Emergency] {
+            journal.update(&id, state, None, NOW, 0).unwrap();
+            assert_eq!(journal.unresolved().unwrap().len(), 1, "{state:?}");
+            abandon(&id, "evidence").unwrap();
+            assert_eq!(journal.deposit(&id).unwrap().unwrap().state, DepositState::Failed);
+            assert_eq!(journal.active(7, NOW).unwrap(), None, "the owner can start again");
+        }
+        for state in [DepositState::Active, DepositState::Completed] {
+            journal.update(&id, state, None, NOW, 0).unwrap();
+            assert_eq!(journal.unresolved().unwrap().len(), 0, "{state:?}");
+            assert_eq!(abandon(&id, "evidence").unwrap_err(), refused);
+        }
+        let audit = "SELECT group_concat(deposit || reason || created) FROM lightning_recovery_audit";
+        let audit = conn.query_row(audit, [], |row| row.get::<_, String>(0)).unwrap();
+        assert_eq!(audit, vec![format!("{id}evidence{NOW}"); 3].join(","));
+    }
+
+    #[test]
+    fn a_deposit_that_was_closed_during_a_check_stays_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (journal, _) = open("secret", &directory);
+        let id = journal.quote(&new_deposit(7), NOW).unwrap().id;
+        let state = || journal.deposit(&id).unwrap().unwrap().state;
+        journal.update(&id, DepositState::Settling, None, NOW, 0).unwrap();
+        let checked = journal.deposit(&id).unwrap().unwrap();
+        let store = |new| journal.update_checked(&checked, new, None, NOW, 0).unwrap();
+        store(DepositState::Settling);
+        assert_eq!(state(), DepositState::Settling);
+        journal.abandon(&id, "evidence", NOW).unwrap();
+        store(DepositState::Settling);
+        assert_eq!(state(), DepositState::Failed);
     }
 
     #[test]
