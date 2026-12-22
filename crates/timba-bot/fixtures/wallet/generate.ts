@@ -41,6 +41,7 @@ import {
   TOKEN_PROGRAM_ID,
   getAssociatedTokenAddress,
 } from "../../../../src/utils/token-kit";
+import { MAINNET_GENESIS_HASH } from "../../../../src/utils/rpc-endpoints";
 import { WalletManager } from "../../../../src/utils/wallet";
 
 console.log = () => {};
@@ -551,7 +552,7 @@ function chainRpc(chain: ProofChain, isWitness: boolean): RecoveryRpc {
   return async (method, params: any[]) => {
     switch (method) {
       case "getGenesisHash":
-        return "genesis";
+        return MAINNET_GENESIS_HASH;
       case "getSlot":
         return chain.head;
       case "getBlocks":

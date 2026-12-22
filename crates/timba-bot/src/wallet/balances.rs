@@ -116,3 +116,93 @@ impl Wallet {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+    use timba_runtime::solana::rpc::RpcError;
+    use timba_runtime::solana::token::{TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID};
+
+    use super::super::testing::FakeChain;
+    use super::*;
+
+    const OWNER: Address = Address([1; 32]);
+
+    fn broken() -> RpcError {
+        RpcError::json_rpc(-32602, "broken")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sol_is_read_again_after_20_seconds() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        assert_eq!(wallet.last_sol_balance(&OWNER), None);
+        assert_eq!(wallet.sol_balance(&OWNER).await.unwrap(), 0);
+        chain.fund(&OWNER, 5);
+        tokio::time::advance(Duration::from_secs(19)).await;
+        assert_eq!(wallet.sol_balance(&OWNER).await.unwrap(), 0);
+        assert_eq!(wallet.fresh_sol_balance(&OWNER).await.unwrap(), 5);
+        chain.fund(&OWNER, 6);
+        tokio::time::advance(Duration::from_secs(20)).await;
+        assert_eq!(wallet.sol_balance(&OWNER).await.unwrap(), 6);
+        // The RPC fails, and the menu still shows the last balance.
+        tokio::time::advance(Duration::from_secs(20)).await;
+        chain.rpc.push("getBalance", Err(broken()));
+        assert_eq!(wallet.sol_balance(&OWNER).await, Err(WalletError::Rpc(broken())));
+        assert_eq!(wallet.last_sol_balance(&OWNER), Some(6));
+        chain.fund(&OWNER, 7);
+        assert_eq!(wallet.sol_balance(&OWNER).await.unwrap(), 7);
+        wallet.forget(&OWNER);
+        assert_eq!(wallet.last_sol_balance(&OWNER), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn holdings_add_up_the_accounts_of_a_mint() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let (a, b, c) = (Address([40; 32]), Address([30; 32]), Address([20; 32]));
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &a, 5, 6);
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &b, 0, 6);
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &a, u64::MAX - 5, 6);
+        chain.hold(&OWNER, &TOKEN_2022_PROGRAM_ID, &c, 7, 0);
+        let holdings = wallet.holdings(&OWNER).await.unwrap();
+        let holding = |mint, amount, decimals, program| Holding { mint, amount, decimals, program };
+        assert_eq!(
+            holdings,
+            [holding(c, 7, 0, TokenProgram::Token2022), holding(a, u64::MAX, 6, TokenProgram::Token)],
+            "in the order of the addresses {c} and {a}"
+        );
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &b, 1, 6);
+        assert_eq!(wallet.holdings(&OWNER).await.unwrap(), holdings);
+        assert_eq!(wallet.fresh_holdings(&OWNER).await.unwrap().len(), 3);
+        // Half an answer would look like lost tokens.
+        chain.rpc.push("getTokenAccountsByOwner", Err(broken()));
+        assert_eq!(wallet.fresh_holdings(&OWNER).await, Err(WalletError::Rpc(broken())));
+        assert_eq!(wallet.last_holdings(&OWNER).unwrap().len(), 3);
+        tokio::time::advance(Duration::from_secs(20)).await;
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &Address([9; 32]), 1, 6);
+        assert_eq!(wallet.holdings(&OWNER).await.unwrap().len(), 4);
+        wallet.forget(&OWNER);
+        assert_eq!(wallet.last_holdings(&OWNER), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_chain_has_its_own_clock() {
+        let chain = FakeChain::default();
+        chain.rpc.on(|_, method, params| {
+            (method == "getBlockTime").then(|| Ok(json!(1_000_000 + params[0].as_i64().unwrap())))
+        });
+        let wallet = chain.wallet();
+        assert_eq!(wallet.chain_time().await, 1_005_000);
+        tokio::time::advance(Duration::from_millis(4_900)).await;
+        assert_eq!(wallet.chain_time().await, 1_005_004, "without another request");
+        assert_eq!(chain.rpc.calls_for("getBlockTime").len(), 1);
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert_eq!(wallet.chain_time().await, 1_005_012, "12 blocks later");
+        for answer in [Ok(Value::Null), Ok(json!(0)), Err(broken())] {
+            tokio::time::advance(Duration::from_secs(5)).await;
+            chain.rpc.push("getBlockTime", answer);
+            assert!((wallet.chain_time().await - time::now_secs()).abs() <= 1);
+        }
+    }
+}

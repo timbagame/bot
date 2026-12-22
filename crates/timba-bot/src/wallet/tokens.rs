@@ -255,3 +255,274 @@ impl Wallet {
         Ok(TokenSeat { address, program, create })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use timba_runtime::solana::metaplex::METAPLEX_PROGRAM_ID;
+    use timba_runtime::solana::rpc::BoxFuture;
+    use timba_runtime::solana::rpc::RpcError;
+    use timba_runtime::solana::token::{MintExtensions, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID};
+
+    use super::super::testing::{mint_data, token_data, FakeChain};
+    use super::*;
+    use crate::http::{HttpError, HttpTransport, Response};
+
+    const OWNER: Address = Address::from_static("AaFSjyXjYqZWwjkYEaf3oCBfJuJ7sb1nVqGtuxZ9pxnt");
+    const MINT: Address = Address([3; 32]);
+
+    fn metaplex_data(name: &str, symbol: &str) -> Vec<u8> {
+        let mut data = vec![4; 65];
+        for text in [name, symbol] {
+            data.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+            data.extend(text.as_bytes());
+        }
+        data
+    }
+
+    fn set_metaplex(chain: &FakeChain, mint: &Address, name: &str, symbol: &str) {
+        let address = metaplex::metadata_address(mint).unwrap();
+        chain.set_account(&address, &METAPLEX_PROGRAM_ID, 1, &metaplex_data(name, symbol));
+    }
+
+    fn named(name: &str, symbol: &str) -> Option<TokenName> {
+        Some(TokenName { name: name.into(), symbol: symbol.into() })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn facts_come_from_the_mint_and_are_kept() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        assert_eq!(wallet.token_facts(&MINT).await, Err(WalletError::MintNotFound(MINT)));
+        chain.set_account(&MINT, &TOKEN_2022_PROGRAM_ID, 1, &mint_data(9));
+        tokio::time::advance(Duration::from_secs(19)).await;
+        assert_eq!(wallet.token_facts(&MINT).await, Err(WalletError::MintNotFound(MINT)), "asked a moment ago");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let facts = TokenFacts { program: TokenProgram::Token2022, decimals: 9 };
+        assert_eq!(wallet.token_facts(&MINT).await, Ok(facts));
+        chain.rpc.on(|_, _, _| Some(Err(RpcError::json_rpc(-32602, "broken"))));
+        tokio::time::advance(Duration::from_secs(80_000)).await;
+        assert_eq!(wallet.token_facts(&MINT).await, Ok(facts));
+        // Without the mint the scale of an amount is unknown. The old bot guessed 6 decimals.
+        tokio::time::advance(Duration::from_secs(6_400)).await;
+        assert!(matches!(wallet.token_facts(&MINT).await, Err(WalletError::Rpc(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_mint_is_a_mint() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let mut unfinished = mint_data(6);
+        unfinished[45] = 0;
+        chain.set_account(&MINT, &TOKEN_PROGRAM_ID, 1, &unfinished);
+        assert_eq!(wallet.review_token(&MINT).await, Err(WalletError::MintNotFound(MINT)));
+        chain.set_account(&MINT, &TOKEN_PROGRAM_ID, 1, &token_data(&MINT, &OWNER, 5, None));
+        assert!(matches!(wallet.review_token(&MINT).await, Err(WalletError::Account(_))));
+        chain.fund(&MINT, 5);
+        assert!(matches!(wallet.token_facts(&MINT).await, Err(WalletError::Account(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_review_reads_the_mint_each_time() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        for decimals in [6, 9] {
+            chain.set_account(&MINT, &TOKEN_PROGRAM_ID, 1, &mint_data(decimals));
+            let review = wallet.review_token(&MINT).await.unwrap();
+            assert_eq!(review, TokenReview { decimals, warnings: Vec::new(), blocked: None });
+        }
+    }
+
+    #[test]
+    fn a_review_warns_about_what_a_transfer_does() {
+        const DELEGATE: &str = "This token has a permanent delegate that can transfer or burn balances.";
+        const FROZEN: &str = "New accounts for this token are frozen by default.";
+        const HOOK: &str = "Transfers for this token use a hook that the wallet does not support.";
+        const STUCK: &str = "This token is non-transferable.";
+        let none = MintExtensions::default;
+        let fee = |points| MintExtensions { transfer_fee_bps: Some(points), ..none() };
+        let everything = MintExtensions {
+            permanent_delegate: true,
+            transfer_hook: true,
+            transfer_fee_bps: Some(5),
+            non_transferable: true,
+            default_state: Some(AccountState::Frozen),
+        };
+        for (extensions, warnings, blocked) in [
+            (none(), vec![], None),
+            (MintExtensions { permanent_delegate: true, ..none() }, vec![DELEGATE], None),
+            (MintExtensions { transfer_hook: true, ..none() }, vec![], Some(HOOK)),
+            (fee(0), vec![], None),
+            (fee(1), vec!["This token charges a transfer fee of up to 0.01%."], None),
+            (fee(150), vec!["This token charges a transfer fee of up to 1.5%."], None),
+            (fee(10_000), vec!["This token charges a transfer fee of up to 100%."], None),
+            (MintExtensions { non_transferable: true, ..none() }, vec![], Some(STUCK)),
+            (MintExtensions { default_state: Some(AccountState::Frozen), ..none() }, vec![FROZEN], None),
+            (MintExtensions { default_state: Some(AccountState::Initialized), ..none() }, vec![], None),
+            (everything.clone(), vec![DELEGATE], Some(HOOK)),
+            (
+                MintExtensions { transfer_hook: false, ..everything },
+                vec![DELEGATE, "This token charges a transfer fee of up to 0.05%."],
+                Some(STUCK),
+            ),
+        ] {
+            let mint = Mint {
+                program: TokenProgram::Token2022,
+                mint_authority: None,
+                supply: 1,
+                decimals: 6,
+                initialized: true,
+                freeze_authority: None,
+                extensions,
+            };
+            let review = review(&mint);
+            assert_eq!((review.warnings, review.blocked), (warnings.into_iter().map(String::from).collect(), blocked));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn names_come_from_metaplex_first() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        set_metaplex(&chain, &MINT, "Timba", "TMB");
+        assert_eq!(wallet.token_name(&MINT).await, named("Timba", "TMB"));
+        set_metaplex(&chain, &MINT, "", "NEW");
+        tokio::time::advance(NAME_LIFE - Duration::from_secs(1)).await;
+        assert_eq!(wallet.token_name(&MINT).await, named("Timba", "TMB"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(wallet.token_name(&MINT).await, named("NEW", "NEW"), "the symbol stands in for the name");
+        assert!(chain.http.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn names_come_from_jupiter_next() {
+        let id = MINT.to_base58();
+        for (tokens, name) in [
+            (
+                json!([{ "id": "other", "symbol": "NO" }, { "id": id, "symbol": "TMB", "name": "Timba" }]),
+                named("Timba", "TMB"),
+            ),
+            (json!([{ "id": format!(" {id} "), "symbol": "TMB" }]), named("TMB", "TMB")),
+            (json!([{ "id": id, "symbol": "TMB", "name": "" }]), named("TMB", "TMB")),
+            (json!([{ "id": id, "symbol": "", "name": "Timba" }]), None),
+            (json!([]), None),
+        ] {
+            for metaplex in [None, Some(""), Some("UNKNOWN")] {
+                let chain = FakeChain::default();
+                if let Some(symbol) = metaplex {
+                    set_metaplex(&chain, &MINT, "x", symbol);
+                }
+                chain.http.json("jupiter.example", 200, tokens.clone());
+                assert_eq!(chain.wallet().token_name(&MINT).await, name, "{tokens}");
+                let requests = chain.http.requests.lock().unwrap();
+                assert_eq!(requests[0].url, format!("https://jupiter.example/tokens/v2/search?query={id}"));
+                let headers = [("accept", "application/json"), ("x-api-key", "jupiter-key")];
+                assert_eq!(requests[0].headers, headers.map(|(name, value)| (name.to_string(), value.to_string())));
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_name_is_asked_again_sooner() {
+        let chain = FakeChain::default();
+        let mut wallet = chain.wallet();
+        wallet.settings.jupiter_key = None;
+        let asked = || chain.http.requests.lock().unwrap().len();
+        chain.http.json("jupiter", 200, json!([]));
+        assert_eq!(wallet.token_name(&MINT).await, None);
+        assert_eq!(chain.http.requests.lock().unwrap()[0].headers.len(), 1, "no empty key");
+        tokio::time::advance(NO_NAME_LIFE - Duration::from_secs(1)).await;
+        assert_eq!((wallet.token_name(&MINT).await, asked()), (None, 1));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!((wallet.token_name(&MINT).await, asked()), (None, 2));
+        // A lookup that failed is not an answer.
+        tokio::time::advance(NO_NAME_LIFE).await;
+        for (status, body) in [(500, json!([])), (200, json!({ "error": 1 }))] {
+            chain.http.json("jupiter", status, body);
+            assert_eq!(wallet.token_name(&MINT).await, None);
+        }
+        chain.http.json("jupiter", 200, json!([{ "id": MINT.to_base58(), "symbol": "TMB" }]));
+        assert_eq!(wallet.token_name(&MINT).await, named("TMB", "TMB"));
+        assert_eq!(asked(), 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_broken_metaplex_account_does_not_stop_the_lookup() {
+        let chain = FakeChain::default();
+        chain.http.json("jupiter", 200, json!([{ "id": MINT.to_base58(), "symbol": "TMB" }]));
+        let address = metaplex::metadata_address(&MINT).unwrap();
+        chain.set_account(&address, &METAPLEX_PROGRAM_ID, 1, &[4; 70]);
+        assert_eq!(chain.wallet().token_name(&MINT).await, named("TMB", "TMB"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_name_lookup_ends_after_5_seconds() {
+        struct Silent;
+        impl HttpTransport for Silent {
+            fn send(&self, _: Request) -> BoxFuture<'_, Result<Response, HttpError>> {
+                Box::pin(std::future::pending())
+            }
+        }
+        let mut wallet = FakeChain::default().wallet();
+        wallet.http = Arc::new(Silent);
+        let started = tokio::time::Instant::now();
+        assert_eq!(wallet.token_name(&MINT).await, None);
+        assert_eq!(started.elapsed(), NAME_LIMIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn names_of_a_wallet_have_a_limit() {
+        let chain = FakeChain::default();
+        chain.http.json("jupiter", 200, json!([]));
+        let mints: Vec<Address> = (0..70).map(|n| Address([n; 32])).collect();
+        for mint in [&mints[0], &mints[63], &mints[64]] {
+            set_metaplex(&chain, mint, "Timba", "TMB");
+        }
+        let names = chain.wallet().token_names(&[&mints[..1], &mints[..]].concat()).await;
+        let mut found: Vec<u8> = names.keys().map(|mint| mint.0[0]).collect();
+        found.sort_unstable();
+        assert_eq!(found, [0, 63], "64 different mints");
+        assert_eq!(names[&mints[63]], named("Timba", "TMB").unwrap());
+        assert_eq!(chain.rpc.calls_for("getAccountInfo").len(), 64);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_balance_is_the_one_of_the_associated_account() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(0), "no mint");
+        tokio::time::advance(MISSING_LIFE).await;
+        chain.set_account(&MINT, &TOKEN_2022_PROGRAM_ID, 1, &mint_data(9));
+        assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(0), "no account");
+        let account = TokenProgram::Token2022.account_of(&OWNER, &MINT);
+        chain.set_account(&account, &TOKEN_2022_PROGRAM_ID, 1, &token_data(&MINT, &OWNER, 77, None));
+        assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(77));
+        chain.set_account(&account, &TOKEN_2022_PROGRAM_ID, 1, &token_data(&MINT, &Address([5; 32]), 77, None));
+        assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(0), "somebody else owns it");
+        chain.rpc.push("getAccountInfo", Err(RpcError::json_rpc(-32602, "broken")));
+        assert!(matches!(wallet.token_balance(&OWNER, &MINT).await, Err(WalletError::Rpc(_))));
+        let other = Address([6; 32]);
+        chain.rpc.push("getAccountInfo", Err(RpcError::json_rpc(-32602, "broken")));
+        assert!(matches!(wallet.token_balance(&OWNER, &other).await, Err(WalletError::Rpc(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_seat_is_created_only_when_it_is_missing() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let payer = Address([7; 32]);
+        assert_eq!(wallet.token_seat(&OWNER, &MINT, &payer).await, Err(WalletError::MintNotFound(MINT)));
+        tokio::time::advance(MISSING_LIFE).await;
+        chain.set_account(&MINT, &TOKEN_PROGRAM_ID, 1, &mint_data(9));
+        let seat = wallet.token_seat(&OWNER, &MINT, &payer).await.unwrap();
+        let account = TokenProgram::Token.account_of(&OWNER, &MINT);
+        assert_eq!((seat.address, seat.program), (account, TokenProgram::Token));
+        assert_eq!(seat.create.unwrap(), create_token_account(&payer, &account, &OWNER, &MINT, &TOKEN_PROGRAM_ID));
+        chain.set_account(&account, &TOKEN_PROGRAM_ID, 1, &token_data(&MINT, &OWNER, 0, None));
+        assert_eq!(wallet.token_seat(&OWNER, &MINT, &payer).await.unwrap().create, None);
+        // Tokens in the account of a program address would be lost.
+        assert_eq!(wallet.token_seat(&account, &MINT, &payer).await, Err(WalletError::OwnerOffCurve(account)));
+    }
+}

@@ -281,3 +281,261 @@ impl Wallet {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{FakeChain, OTHER_RPC, OWN_RPC};
+    use super::*;
+    use timba_runtime::solana::pool::MAINNET_GENESIS_HASH;
+
+    /// Written by `fixtures/wallet/generate.ts` with the TypeScript proof.
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../../fixtures/wallet/absence-proofs.json")).unwrap()
+    }
+
+    fn creation() -> ExpiredCreation {
+        ExpiredCreation {
+            signature: "creation".into(),
+            blockhash: "hash-1000".into(),
+            last_valid_block_height: 1_150,
+            game_address: "game".into(),
+        }
+    }
+
+    /// The recorded chain with this name.
+    fn recorded(name: &str) -> Value {
+        let fixture = fixture();
+        let found = fixture["proofs"].as_array().unwrap().iter().find(|proof| proof["name"] == name);
+        found.unwrap()["chain"].clone()
+    }
+
+    fn answer(state: &Value, endpoint: &str, method: &str, params: &Value) -> Value {
+        let head = &state["head"];
+        let blocks = state["blocks"].as_array().unwrap();
+        let with_slot = |value: Value| json!({ "context": { "slot": head }, "value": value });
+        match method {
+            "getGenesisHash" => json!(MAINNET_GENESIS_HASH),
+            "getSlot" => head.clone(),
+            "getBlocks" => {
+                let range = params[0].as_u64().unwrap()..=params[1].as_u64().unwrap();
+                blocks.iter().map(|block| block[0].clone()).filter(|s| range.contains(&s.as_u64().unwrap())).collect()
+            }
+            "getBlock" => {
+                let Some(index) = blocks.iter().position(|block| block[0] == params[0]) else { return Value::Null };
+                let block = &blocks[index];
+                let forked = endpoint == OTHER_RPC && state["fork"] == block[0];
+                json!({
+                    "blockhash": if forked { json!("fork") } else { block[1].clone() },
+                    "previousBlockhash": index.checked_sub(1).map_or(json!("before"), |before| blocks[before][1].clone()),
+                    "parentSlot": block[2], "blockHeight": block[3], "signatures": [block[4]],
+                })
+            }
+            "isBlockhashValid" => with_slot(state["validBlockhash"].clone()),
+            "getSignatureStatuses" => {
+                with_slot(json!([state["status"].as_bool().unwrap().then_some(json!({ "slot": 1, "err": null }))]))
+            }
+            "getAccountInfo" => {
+                with_slot(json!(state["account"].as_bool().unwrap().then_some(json!({ "data": ["", "base64"] }))))
+            }
+            _ => panic!("no answer for {method}"),
+        }
+    }
+
+    /// A wallet whose RPCs serve a recorded chain.
+    fn serve(state: Value) -> (FakeChain, Wallet) {
+        let chain = FakeChain::default();
+        chain.rpc.on(move |endpoint, method, params| Some(Ok(answer(&state, endpoint, method, params))));
+        let wallet = chain.wallet();
+        (chain, wallet)
+    }
+
+    /// Runs until the proof ends, and returns every checkpoint.
+    async fn run(wallet: &Wallet) -> (Absence, Vec<String>) {
+        let mut checkpoints: Vec<String> = Vec::new();
+        loop {
+            match wallet.prove_absent(&creation(), checkpoints.last().map(String::as_str)).await {
+                Absence::Unfinished { checkpoint, retry_after } => {
+                    assert_eq!(retry_after, CONTINUE_AFTER);
+                    checkpoints.push(checkpoint.unwrap());
+                    tokio::time::sleep(retry_after).await;
+                }
+                absence => return (absence, checkpoints),
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn proofs_are_the_ones_of_the_typescript_bot() {
+        let fixture = fixture();
+        for proof in fixture["proofs"].as_array().unwrap() {
+            let (_, wallet) = serve(proof["chain"].clone());
+            let (absence, checkpoints) = run(&wallet).await;
+            let proven = if proof["proven"].as_bool().unwrap() { Absence::Proven } else { Absence::NotProven };
+            assert_eq!(absence, proven, "{}", proof["name"]);
+            // A creation can start in one bot and end in the other, so the text must be equal.
+            assert_eq!(json!(checkpoints), proof["checkpoints"], "{}", proof["name"]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_checkpoint_that_does_not_fit_starts_again() {
+        let (_, wallet) = serve(recorded("dropped, just past the deadline"));
+        let Absence::Unfinished { checkpoint, .. } = wallet.prove_absent(&creation(), None).await else { panic!() };
+        let first: Checkpoint = serde_json::from_str(&checkpoint.clone().unwrap()).unwrap();
+        assert_eq!(first.checked_blocks, 20);
+        let checked = |checkpoint: Checkpoint| {
+            let (wallet, text) = (&wallet, serde_json::to_string(&checkpoint).unwrap());
+            async move {
+                match wallet.prove_absent(&creation(), Some(&text)).await {
+                    Absence::Unfinished { checkpoint, .. } => {
+                        serde_json::from_str::<Checkpoint>(&checkpoint.unwrap()).unwrap().checked_blocks
+                    }
+                    Absence::Proven => panic!("proven"),
+                    Absence::NotProven => 0,
+                }
+            }
+        };
+        assert_eq!(checked(first.clone()).await, 40, "it goes on");
+        let change = |change: &dyn Fn(&mut Checkpoint)| {
+            let mut changed = first.clone();
+            change(&mut changed);
+            changed
+        };
+        for changed in [
+            change(&|c| c.key.push('x')),
+            change(&|c| c.genesis = "other".into()),
+            change(&|c| c.checked_blocks += 1),
+            change(&|c| c.cursor.slot = c.anchor.slot + 1),
+            change(&|c| (c.anchor.height, c.cursor.height) = (1_150, 1_130)),
+            change(&|c| (c.checked_blocks, c.cursor.height) = (256, c.anchor.height - 256)),
+            change(&|c| (c.checked_blocks, c.cursor.height) = (2, u64::MAX)),
+        ] {
+            assert_eq!(checked(changed.clone()).await, 20, "{changed:?}");
+        }
+        assert_eq!(wallet.prove_absent(&creation(), Some("not json")).await, {
+            Absence::Unfinished { checkpoint, retry_after: CONTINUE_AFTER }
+        });
+        // It fits, but the chain has other blocks there.
+        for changed in [
+            change(&|c| c.anchor.hash = "other".into()),
+            change(&|c| c.cursor.hash = "other".into()),
+            change(&|c| (c.anchor.height, c.checked_blocks) = (c.anchor.height + 1, c.checked_blocks + 1)),
+            change(&|c| (c.cursor.height, c.checked_blocks) = (c.cursor.height + 1, c.checked_blocks - 1)),
+        ] {
+            assert_eq!(checked(changed.clone()).await, 0, "{changed:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_after_256_blocks() {
+        // The blockhash of the transaction is in none of these blocks.
+        let with_blocks = |first_height: u64, count: u64| {
+            let mut state = recorded("dropped, just past the deadline");
+            let block = |i: u64| json!([10_000 + i, format!("h{i}"), 9_999 + i, first_height + i, "x"]);
+            state["blocks"] = (0..count).map(block).collect();
+            state["head"] = json!(10_000 + count - 1);
+            state
+        };
+        let (_, wallet) = serve(with_blocks(1_000, 161));
+        let (absence, checkpoints) = run(&wallet).await;
+        assert_eq!((absence, checkpoints.len()), (Absence::NotProven, 8), "the node has no older blocks");
+
+        let (_, wallet) = serve(with_blocks(760, 400));
+        let (absence, checkpoints) = run(&wallet).await;
+        assert_eq!((absence, checkpoints.len()), (Absence::NotProven, 12));
+        assert!(checkpoints[11].ends_with("\"checkedBlocks\":240}"));
+        // A run that was cut short can end exactly at the last block.
+        let mut late: Checkpoint = serde_json::from_str(&checkpoints[11]).unwrap();
+        late.checked_blocks = 236;
+        late.cursor = Position { slot: 10_163, hash: "h163".into(), height: 923 };
+        let late = serde_json::to_string(&late).unwrap();
+        assert_eq!(wallet.prove_absent(&creation(), Some(&late)).await, Absence::NotProven);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_node_that_does_not_answer_gets_another_run() {
+        let checkpoint = {
+            let (_, wallet) = serve(recorded("dropped, just past the deadline"));
+            run(&wallet).await.1.remove(0)
+        };
+        for (error, retry_after) in [
+            (RpcError::timed_out(), Some(RETRY_AFTER_FAILURE)),
+            (RpcError::http(502, "Bad Gateway", None), Some(RETRY_AFTER_FAILURE)),
+            (RpcError::decode("odd"), Some(RETRY_AFTER_FAILURE)),
+            (RpcError::json_rpc(-32603, "upstream timed out"), Some(RETRY_AFTER_FAILURE)),
+            (RpcError::http(429, "Too Many Requests", Some(60_000)), Some(Duration::from_secs(60))),
+            // The node says that it does not have the block, and that will not change.
+            (RpcError::json_rpc(-32009, "Slot was skipped"), None),
+        ] {
+            let (chain, wallet) = serve(recorded("dropped, just past the deadline"));
+            wallet.rpc.search_endpoints().await;
+            chain.rpc.push("getBlock", Err(error.clone()));
+            let absence = wallet.prove_absent(&creation(), Some(&checkpoint)).await;
+            let expected = retry_after.map_or(Absence::NotProven, |retry_after| Absence::Unfinished {
+                checkpoint: Some(checkpoint.clone()),
+                retry_after,
+            });
+            assert_eq!(absence, expected, "{error}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_has_a_time_limit() {
+        let (chain, wallet) = serve(recorded("dropped, just past the deadline"));
+        wallet.rpc.search_endpoints().await;
+        chain.rpc.delay(OWN_RPC, Duration::from_secs(7));
+        let started = tokio::time::Instant::now();
+        let Absence::Unfinished { checkpoint, retry_after } = wallet.prove_absent(&creation(), None).await else {
+            panic!("finished")
+        };
+        assert_eq!((started.elapsed(), retry_after), (LIMIT, RETRY_AFTER_FAILURE));
+        assert_eq!(checkpoint, None, "it did not reach the first parent");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn needs_two_providers_on_one_chain() {
+        let (_, wallet) = serve(recorded("dropped, just past the deadline"));
+        assert!(matches!(wallet.prove_absent(&creation(), None).await, Absence::Unfinished { .. }));
+        // The public RPC serves another cluster.
+        let (chain, wallet) = serve(recorded("dropped, just past the deadline"));
+        chain.rpc.on(|_, method, _| (method == "getGenesisHash").then(|| Ok(json!("devnet"))));
+        assert_eq!(wallet.prove_absent(&creation(), None).await, Absence::NotProven);
+        // Two RPCs of the bot serve different clusters.
+        let state = recorded("dropped, just past the deadline");
+        let chain = FakeChain::default();
+        chain.rpc.on(move |endpoint, method, params| Some(Ok(answer(&state, endpoint, method, params))));
+        chain.rpc.on(|endpoint, method, _| {
+            (endpoint == "https://b.example" && method == "getGenesisHash").then(|| Ok(json!("devnet")))
+        });
+        let wallet = chain.wallet_on(&[OWN_RPC, "https://b.example"]);
+        assert_eq!(wallet.prove_absent(&creation(), None).await, Absence::NotProven);
+        assert!(chain.rpc.calls_for("getBlock").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn odd_answers_prove_nothing() {
+        let head = recorded("dropped, long ago")["head"].as_u64().unwrap();
+        for (endpoint, method, result) in [
+            (OWN_RPC, "getSlot", json!("x")),
+            (OWN_RPC, "getBlock", json!({ "blockhash": "x" })),
+            (OWN_RPC, "getBlocks", json!([])),
+            (OWN_RPC, "getBlocks", json!("x")),
+            (OWN_RPC, "getBlocks", json!([5, 5])),
+            (OWN_RPC, "getBlocks", json!([head - 1, head + 1])),
+            (OTHER_RPC, "getBlock", Value::Null),
+            (OWN_RPC, "getGenesisHash", json!(5)),
+            (OWN_RPC, "isBlockhashValid", json!({ "context": { "slot": 1 }, "value": false })),
+            (OTHER_RPC, "isBlockhashValid", json!({ "context": { "slot": head }, "value": null })),
+            (OTHER_RPC, "getSignatureStatuses", json!({ "value": [] })),
+            (OTHER_RPC, "getSignatureStatuses", json!({ "value": [{ "slot": 5 }] })),
+            (OTHER_RPC, "getAccountInfo", json!({ "context": { "slot": head } })),
+            (OTHER_RPC, "getAccountInfo", json!({ "context": { "slot": 1 }, "value": null })),
+        ] {
+            let (chain, wallet) = serve(recorded("dropped, long ago"));
+            wallet.rpc.search_endpoints().await;
+            let answer = result.clone();
+            chain.rpc.on(move |asked, called, _| (asked == endpoint && called == method).then(|| Ok(answer.clone())));
+            assert_eq!(wallet.prove_absent(&creation(), None).await, Absence::NotProven, "{method} {result}");
+        }
+    }
+}

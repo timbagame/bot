@@ -189,3 +189,57 @@ impl Wallet {
         self.operators.oracle_operator()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{in_child, write_secret, FakeChain, PHRASE};
+    use super::*;
+    use crate::testing::test_config;
+
+    #[test]
+    fn the_network_is_the_one_of_the_first_rpc() {
+        let network = |endpoints: &[&str]| FakeChain::default().wallet_on(endpoints).network();
+        assert_eq!(network(&["https://rpc.example"]), Network::Mainnet);
+        assert_eq!(network(&["https://api.devnet.solana.com", "https://rpc.example"]), Network::Devnet);
+    }
+
+    #[test]
+    fn settings_come_from_the_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let test = "wallet::tests::settings_come_from_the_environment";
+        let phrase = dir.path().join("phrase");
+        write_secret(&phrase, PHRASE);
+        let variables = [
+            ("MNEMONIC_FILE", phrase.to_str().unwrap()),
+            ("JUPITER_API_KEY", " key "),
+            ("WALLET_RPC_CACHE_TTL_MS", "1500"),
+            ("SOLANA_NETWORK", "ignored"),
+        ];
+        if in_child(test, dir.path(), &variables) {
+            let mut config = test_config(".".into());
+            config.solana_endpoints = Some("https://api.devnet.solana.com, https://rpc.example".into());
+            config.hosts.jupiter = "https://jupiter.example".into();
+            let load = |config: &Config| Wallet::from_config(config, Arc::new(crate::testing::FakeHttp::default()));
+            let wallet = load(&config).unwrap();
+            assert_eq!(wallet.rpc().endpoints(), ["https://api.devnet.solana.com", "https://rpc.example"]);
+            assert_eq!(wallet.settings.jupiter, "https://jupiter.example");
+            assert_eq!(wallet.settings.jupiter_key.as_deref(), Some("key"));
+            assert_eq!(wallet.settings.balance_life, Duration::from_millis(1_500));
+            assert_eq!(
+                wallet.address(7).unwrap(),
+                FakeChain::default().wallet().address(7).unwrap(),
+                "the key of the phrase in the file"
+            );
+            config.solana_endpoints = None;
+            assert_eq!(load(&config).unwrap().rpc().endpoints(), ["https://api.mainnet-beta.solana.com"]);
+            config.solana_endpoints = Some("[]".into());
+            assert!(load(&config).is_err());
+            for (text, life) in [("0", 20_000), ("-5", 20_000), ("soon", 20_000), ("1", 1)] {
+                std::env::set_var("WALLET_RPC_CACHE_TTL_MS", text);
+                assert_eq!(WalletSettings::from_env("x").balance_life, Duration::from_millis(life), "{text}");
+            }
+            std::env::set_var("MNEMONIC_FILE", "missing");
+            assert!(load(&config).is_err());
+        }
+    }
+}
