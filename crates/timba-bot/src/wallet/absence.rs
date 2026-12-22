@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use timba_runtime::solana::pool::rpc_provider;
+use timba_runtime::solana::pool::{rpc_provider, SearchEndpoints};
 use timba_runtime::solana::rpc::{RpcError, RpcErrorKind, NEWEST_TRANSACTION_VERSION};
 
 use super::Wallet;
@@ -253,14 +253,13 @@ impl Wallet {
     /// Tries to prove that a game creation never landed. One run reads at most 20 blocks in
     /// 45 seconds, so a proof takes several. `checkpoint` is what the last run returned.
     pub async fn prove_absent(&self, creation: &ExpiredCreation, checkpoint: Option<&str>) -> Absence {
-        let endpoints = self.rpc.search_endpoints().await.endpoints;
-        let Some((own, others)) = endpoints.split_first() else { return Absence::NotProven };
-        let Some(other) = others.iter().find(|other| rpc_provider(other) != rpc_provider(own)) else {
+        let SearchEndpoints { own, others, .. } = self.rpc.search_endpoints().await;
+        let Some(other) = others.iter().find(|other| rpc_provider(other) != rpc_provider(&own)) else {
             return Absence::NotProven;
         };
         let mut progress: Option<Checkpoint> = checkpoint.and_then(|text| serde_json::from_str(text).ok());
         let saved = progress.clone();
-        let primary = Source { wallet: self, endpoint: own };
+        let primary = Source { wallet: self, endpoint: &own };
         let witness = Source { wallet: self, endpoint: other };
         // Only reads, so the limit may drop them.
         let walk = walk(creation, &primary, &witness, &mut progress);
@@ -453,6 +452,19 @@ mod tests {
                 0 => block("h398", "h397", 10_398, 1_158),
                 _ => block("h397", "h396", 10_396, 1_157),
             }))
+        });
+        assert_eq!(wallet.prove_absent(&creation(), None).await, Absence::NotProven);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_parent_has_the_hash_that_its_child_names() {
+        let (chain, wallet) = serve(with_blocks(760, 400));
+        chain.rpc.on(move |endpoint, method, params| {
+            let is_parent = (endpoint, method, &params[0]) == (OWN_RPC, "getBlock", &json!(10_398));
+            // A block of a fork, at the right height.
+            is_parent.then(|| {
+                Ok(json!({ "blockhash": "fork", "previousBlockhash": "h397", "parentSlot": 10_397, "blockHeight": 1_158, "signatures": [] }))
+            })
         });
         assert_eq!(wallet.prove_absent(&creation(), None).await, Absence::NotProven);
     }

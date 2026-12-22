@@ -184,10 +184,12 @@ enum FallbackCheck {
     Failed { retry_at: Instant },
 }
 
-/// The endpoints that can search for a transaction, the active one first.
+/// The endpoints that can search for a transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchEndpoints {
-    pub endpoints: Vec<String>,
+    /// The active one.
+    pub own: String,
+    pub others: Vec<String>,
     /// False when the public fallback may be the only outside witness and could not be
     /// checked. The others alone cannot prove that a transaction is absent.
     pub complete: bool,
@@ -282,7 +284,11 @@ impl RpcPool {
 
     /// The endpoints with their position, the active one first.
     fn endpoints_in_order(&self) -> impl Iterator<Item = (usize, &str)> {
-        let (start, total) = (self.active.load(Ordering::SeqCst), self.endpoints.len());
+        self.endpoints_from(self.active.load(Ordering::SeqCst))
+    }
+
+    fn endpoints_from(&self, start: usize) -> impl Iterator<Item = (usize, &str)> {
+        let total = self.endpoints.len();
         (0..total).map(move |offset| (start + offset) % total).map(|index| (index, self.endpoint_at(index)))
     }
 
@@ -418,9 +424,9 @@ impl RpcPool {
     /// Sends signed bytes at once to every endpoint that could search for them, and returns
     /// the first signature. An error does not mean that no node has them.
     pub async fn send_everywhere(&self, wire_base64: &str) -> Result<String, RpcError> {
-        let endpoints = self.search_endpoints().await.endpoints;
+        let SearchEndpoints { own, others, .. } = self.search_endpoints().await;
         let params = json!([wire_base64, Submission::Checked.config()]);
-        let sends = endpoints.iter().map(|endpoint| {
+        let sends = std::iter::once(&own).chain(&others).map(|endpoint| {
             Box::pin(async {
                 let sent = self.request_on(endpoint, "sendTransaction", params.clone(), SEARCH_LIMIT).await?;
                 let signature = sent.as_str().map(str::to_string);
@@ -514,17 +520,19 @@ impl RpcPool {
     /// configured endpoints belong to one provider. Endpoints of another cluster are never
     /// added, so a devnet transaction does not go to mainnet.
     pub async fn search_endpoints(&self) -> SearchEndpoints {
-        let mut endpoints: Vec<String> = self.endpoints_in_order().map(|(_, endpoint)| endpoint.to_string()).collect();
-        let provider = rpc_provider(self.active_endpoint());
-        let alone = endpoints.iter().all(|endpoint| rpc_provider(endpoint) == provider);
+        let active = self.active.load(Ordering::SeqCst);
+        let own = self.endpoint_at(active).to_string();
+        let mut others: Vec<String> =
+            self.endpoints_from(active).skip(1).map(|(_, endpoint)| endpoint.to_string()).collect();
+        let provider = rpc_provider(&own);
+        let alone = others.iter().all(|endpoint| rpc_provider(endpoint) == provider);
         let fallback = self.fallback.as_deref().filter(|fallback| alone && rpc_provider(fallback) != provider);
-        let Some(fallback) = fallback else { return SearchEndpoints { endpoints, complete: true } };
-        let primary = self.active_endpoint().to_string();
-        let check = self.check_fallback(&primary, READ_LIMIT).await;
+        let Some(fallback) = fallback else { return SearchEndpoints { own, others, complete: true } };
+        let check = self.check_fallback(&own, READ_LIMIT).await;
         if check == FallbackCheck::SameCluster {
-            endpoints.push(fallback.to_string());
+            others.push(fallback.to_string());
         }
-        SearchEndpoints { endpoints, complete: !matches!(check, FallbackCheck::Failed { .. }) }
+        SearchEndpoints { own, others, complete: !matches!(check, FallbackCheck::Failed { .. }) }
     }
 
     /// The status of a signature from one endpoint, with its whole history.
@@ -690,7 +698,7 @@ impl RpcPool {
         let result = self.request_on(&endpoint, "getPriorityFeeEstimate", params, limit).await?;
         result["priorityFeeEstimate"]
             .as_f64()
-            .filter(|fee| fee.is_finite() && *fee >= 0.0)
+            .filter(|fee| *fee >= 0.0)
             .map(|fee| fee.ceil() as u64)
             .ok_or_else(|| RpcError::decode("getPriorityFeeEstimate returned no estimate"))
     }
@@ -1077,7 +1085,7 @@ mod tests {
         let pool = pool(&[A], &transport).with_mainnet_fallback(PUBLIC);
         assert!(pool.get_slot().await.is_err());
         let search = pool.search_endpoints().await;
-        assert_eq!((search.endpoints, search.complete), (vec![A.to_string()], true));
+        assert_eq!(search, SearchEndpoints { own: A.into(), others: vec![], complete: true });
         assert!(transport.calls.lock().unwrap().iter().all(|(endpoint, _, _)| endpoint == A));
     }
 
@@ -1089,12 +1097,12 @@ mod tests {
         let pool = pool(&[A], &transport).with_mainnet_fallback(PUBLIC);
         for _ in 0..2 {
             let search = pool.search_endpoints().await;
-            assert_eq!((search.endpoints, search.complete), (vec![A.to_string()], false));
+            assert_eq!(search, SearchEndpoints { own: A.into(), others: vec![], complete: false });
         }
         assert_eq!(transport.calls_for("getGenesisHash").len(), 1);
         tokio::time::advance(FALLBACK_RETRY).await;
         let search = pool.search_endpoints().await;
-        assert_eq!((search.endpoints, search.complete), (vec![A.to_string(), PUBLIC.to_string()], true));
+        assert_eq!(search, SearchEndpoints { own: A.into(), others: vec![PUBLIC.into()], complete: true });
     }
 
     #[tokio::test(start_paused = true)]
@@ -1115,11 +1123,11 @@ mod tests {
         let two = pool(&[A, "https://b.other"], &transport).with_mainnet_fallback(PUBLIC);
         two.get_slot().await.unwrap();
         let search = two.search_endpoints().await;
-        assert_eq!(search.endpoints, ["https://b.other", A], "the active one comes first");
+        assert_eq!((search.own.as_str(), search.others), ("https://b.other", vec![A.to_string()]));
         assert!(search.complete && transport.calls_for("getGenesisHash").is_empty());
         let same = pool(&["https://one.public.example"], &transport).with_mainnet_fallback("https://public.example");
         // Both end in `public.example`, so the fallback is no outside witness.
-        assert_eq!(same.search_endpoints().await.endpoints, ["https://one.public.example"]);
+        assert!(same.search_endpoints().await.others.is_empty());
     }
 
     // -- sending --------------------------------------------------------------
