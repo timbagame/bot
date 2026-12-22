@@ -126,9 +126,9 @@ async fn earlier(app: &App, id: &str) -> Result<Option<Result<(), SwapError>>, S
         Ok(Some(swap)) => return Ok(Some(finish(app, swap).await)),
         Err(problem) => problem,
     };
+    error!("Cannot read the open swap for the fees of {id}: {problem}");
     // Its signature still tells what happened, and its age whether it can still arrive.
-    let Some(trace) = swaps.trace(id)? else { return Ok(None) };
-    error!("Cannot read the open swap {trace:?} for the fees of {id}: {problem}");
+    let trace = swaps.trace(id)?.ok_or(problem)?;
     let result = match trace.signature {
         None => Err(SwapError::NotSent),
         Some(signature) => {
