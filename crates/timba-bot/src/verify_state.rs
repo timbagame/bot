@@ -273,7 +273,9 @@ fn check_wallets(
     report: &mut Report,
 ) -> Result<()> {
     let read = |row: &Record| Ok((row.parsed::<u64>("telegram_id")?, row.text("public_key")?));
-    let players = rows(games, "player_mappings", "SELECT telegram_id, public_key FROM player_mappings", [], read)?;
+    // A player of another app has no Telegram account: both columns have the wallet.
+    let sql = "SELECT telegram_id, public_key FROM player_mappings WHERE telegram_id <> public_key";
+    let players = rows(games, "player_mappings", sql, [], read)?;
     let (mut same, mut different, mut failed) = (0, 0, 0);
     for player in &players {
         match player.as_ref().map(|(id, stored)| (address_of(*id), stored)) {
@@ -397,6 +399,8 @@ mod tests {
         for (id, owner) in [("7", 7), ("8", 8), ("9", 8 + 1), ("10", 77), ("13", 13), ("Ann", 6)] {
             games.save_player(&Address([owner; 32]).to_string(), id, None).unwrap();
         }
+        let elsewhere = Address([5; 32]).to_string();
+        games.save_player(&elsewhere, &elsewhere, None).unwrap();
         let problem = "PROBLEM: wallets: 3 match, 1 differ, 2 cannot be checked";
         assert_eq!(about(directory.path(), "games.sqlite").last().unwrap(), problem);
         let error = run(&files(directory.path()), Some(SECRET), wallet).unwrap_err();
