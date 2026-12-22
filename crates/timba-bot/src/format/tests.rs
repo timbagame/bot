@@ -1,0 +1,111 @@
+//! Compares every function with what the TypeScript bot wrote, see `fixtures/format/generate.ts`.
+
+use std::cmp::Ordering;
+
+use chrono::Utc;
+use serde_json::Value;
+
+use super::text::is_invisible;
+use super::time::{date_in, short_date_in};
+use super::*;
+
+fn rows(section: &str) -> Vec<Value> {
+    let fixture: Value = serde_json::from_str(include_str!("../../fixtures/format/format.json")).unwrap();
+    fixture[section].as_array().unwrap().clone()
+}
+
+fn float(bits: &Value) -> f64 {
+    f64::from_bits(u64::from_str_radix(bits.as_str().unwrap(), 16).unwrap())
+}
+
+fn size(value: &Value) -> usize {
+    value.as_u64().unwrap() as usize
+}
+
+#[test]
+fn numbers_match_javascript() {
+    for row in rows("numbers") {
+        let value = float(&row[0]);
+        assert_eq!(number(value), row[1], "number {value:e}");
+        assert_eq!(to_fixed(value, size(&row[2])), row[3], "to_fixed {value:e}");
+        assert_eq!(localized(value, size(&row[4]), size(&row[5])), row[6], "localized {value:e} {row}");
+        assert_eq!(token_amount(value, size(&row[7]) as u8), row[8], "token_amount {value:e} {row}");
+        assert_eq!(usd(value), row[9], "usd {value:e}");
+        assert_eq!(signed_percent(value), row[10], "signed_percent {value:e}");
+        assert_eq!(rate(value), row[11], "rate {value:e}");
+        if let Some(expected) = row[12].as_str() {
+            assert_eq!(compact_amount(value), expected, "compact_amount {value:e}");
+        }
+    }
+}
+
+#[test]
+fn integers_have_grouped_thousands() {
+    let text = [0, 12, 999, 1000, 123_456, u64::MAX].map(grouped);
+    assert_eq!(text, ["0", "12", "999", "1,000", "123,456", "18,446,744,073,709,551,615"]);
+}
+
+#[test]
+fn amounts_match_typescript() {
+    for row in rows("amounts") {
+        let (raw, decimals) = (row[0].as_str().unwrap().parse().unwrap(), size(&row[1]) as u8);
+        assert_eq!(amount(raw, decimals), row[2]);
+        assert_eq!(amount_number(raw, decimals), float(&row[3]), "{row}");
+    }
+}
+
+#[test]
+fn short_amounts_match_typescript() {
+    for row in rows("compact") {
+        assert_eq!(compact(row[0].as_str().unwrap()), row[1], "{row}");
+    }
+    for row in rows("trimmed") {
+        assert_eq!(trim_zeros(row[0].as_str().unwrap()), row[1], "{row}");
+    }
+}
+
+#[test]
+fn times_match_typescript() {
+    for row in rows("durations") {
+        assert_eq!(duration(row[0].as_i64().unwrap()), row[1]);
+    }
+    for row in rows("dates") {
+        let ms = row[0].as_i64().unwrap();
+        assert_eq!(date_in(&Utc, ms), row[1]);
+        assert_eq!(short_date_in(&Utc, ms), row[2]);
+    }
+    assert_eq!(date(i64::MAX), "Invalid Date");
+    assert_eq!(short_date(i64::MAX), "Invalid Date");
+}
+
+#[test]
+fn names_match_typescript() {
+    for row in rows("symbols") {
+        let pairs: Vec<(String, String)> = serde_json::from_value(row[0].clone()).unwrap();
+        let tokens: Vec<(&str, &str)> = pairs.iter().map(|(ticker, mint)| (ticker.as_str(), mint.as_str())).collect();
+        assert_eq!(Value::from(symbols(&tokens)), row[1], "{row}");
+    }
+    for row in rows("truncated") {
+        assert_eq!(truncate(row[0].as_str().unwrap(), size(&row[1])), row[2], "{row}");
+    }
+    for row in rows("escaped") {
+        let text = row[0].as_str().unwrap();
+        assert_eq!(escape_html(text), row[1]);
+        assert_eq!(copyable(text), format!("<code>{}</code>", row[1].as_str().unwrap()));
+    }
+}
+
+#[test]
+fn sorting_matches_javascript() {
+    for row in rows("compared") {
+        let expected = [Ordering::Less, Ordering::Equal, Ordering::Greater][(row[2].as_i64().unwrap() + 1) as usize];
+        assert_eq!(compare(row[0].as_str().unwrap(), row[1].as_str().unwrap()), expected, "{row}");
+    }
+}
+
+#[test]
+fn invisible_characters_match_javascript() {
+    let expected: Vec<u32> = serde_json::from_value(rows("invisible")[0].clone()).unwrap();
+    let ours: Vec<u32> = ('\0'..=char::MAX).filter(|character| is_invisible(*character)).map(u32::from).collect();
+    assert_eq!(ours, expected);
+}

@@ -3,6 +3,7 @@
 pub mod app;
 pub mod config;
 pub mod error;
+pub mod format;
 pub mod http;
 pub mod router;
 pub mod server;

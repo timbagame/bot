@@ -28,6 +28,7 @@ futures = "0.3"
 hex = "0.4"
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["http1", "server", "server-graceful", "service", "tokio"] }
+icu_collator = "2.4"
 indexmap = "2"
 rand = "0.10"
 regex = "1"
@@ -42,6 +43,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tower = "0.5"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.14"
 url = "2"
 zeroize = "1"
 
