@@ -10,11 +10,14 @@ use timba_runtime::Shutdown;
 use crate::handlers::evm::actions::data;
 use crate::handlers::evm::testing::{evm, evm_with, TestEvm, Trouble, CONTRACT, GROUP, NODE, ONE};
 use crate::handlers::evm::{journal, UNAVAILABLE};
+use crate::http::Request;
 use crate::store::evm::ActionPhase::{Approval, Done, Failed, New, Proposal, Transaction};
 
 const CREATED: &str = "/ecf 5 TEST 3";
 /// Longer than an action without a transaction may take, in milliseconds.
 const TOO_LONG: i64 = 121_000;
+/// How long all nodes must say that another transaction has the nonce, in milliseconds.
+const REPLACED_FOR: i64 = 600_000;
 
 fn refused(code: i64, message: &str) -> Trouble {
     Trouble::Answer(200, json!({ "id": 1, "error": { "code": code, "message": message } }))
@@ -100,32 +103,190 @@ async fn a_wallet_waits_for_its_transaction_as_long_as_it_takes() {
     assert_eq!((test.phase("1"), test.balance(7)), (Done, 15 * ONE));
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_replaced_transaction_keeps_its_wallet_waiting() {
-    let test = evm();
+/// When the bot saw first that the nonce of a transaction belongs to another one.
+fn replaced_at(test: &TestEvm) -> Option<i64> {
+    let body: Value = serde_json::from_str(&test.action("1").body).unwrap();
+    body.get("replacedAt").map(|at| at.as_i64().unwrap())
+}
+
+/// The bot saw it so long ago, in milliseconds.
+fn replaced_since(test: &TestEvm, since: i64) {
+    let at = now_ms() - since;
+    test.sql("evm.sqlite", &format!("UPDATE actions SET body = json_set(body, '$.replacedAt', {at})"));
+}
+
+/// The approval of a game whose nonce another program used.
+async fn replaced(second: &str) -> TestEvm {
+    let test = evm_with(|settings| settings["rpcUrls"] = json!([NODE, format!("{NODE}{second}")]));
     test.say(1, 7, GROUP, CREATED).await;
     test.sign().await;
     let owner = test.wallet_of(7);
     test.chain().replace(owner);
-    test.age("1", 10 * TOO_LONG);
+    test
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transaction_ends_when_another_one_has_its_nonce() {
+    let test = replaced("second").await;
+    let asked = || {
+        let requests = test.http.requests.lock().unwrap();
+        let body = |request: &Request| String::from_utf8(request.body.clone().unwrap_or_default()).unwrap();
+        requests.iter().filter(|request| body(request).contains("eth_getTransactionCount")).count()
+    };
+    let before = asked();
+    test.sign().await;
+    assert_eq!((asked(), replaced_at(&test)), (before, None), "it is still young");
+    test.age("1", TOO_LONG);
+    test.sign().await;
+    assert_eq!(asked(), before + 2, "every node has to say it");
+    let first = replaced_at(&test).unwrap();
+    assert!((0..5_000).contains(&(now_ms() - first)));
+    // A node can be behind for the receipt, so the bot looks again for some time.
+    test.sign().await;
+    assert_eq!((test.phase("1"), replaced_at(&test)), (Approval, Some(first)));
+    replaced_since(&test, REPLACED_FOR - 5_000);
+    test.sign().await;
+    assert_eq!(test.phase("1"), Approval);
+    replaced_since(&test, REPLACED_FOR + 1_000);
+    test.sign().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Failed, 1, 20 * ONE));
+    test.show().await;
+    assert_eq!(test.last("editMessageText"), "Game creation failed. Check your Anvil wallet balance.");
+    // The wallet can play again.
+    test.say(2, 7, GROUP, CREATED).await;
     test.settle().await;
-    assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Approval, 1, 20 * ONE));
+    assert_eq!((test.phase("1"), test.phase("2"), test.balance(7)), (Failed, Done, 15 * ONE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transaction_stays_while_one_node_is_not_sure() {
+    let count = "eth_getTransactionCount";
+    let receipt = json!({ "result": { "status": "0x1", "blockNumber": "0x65" } });
+    for (name, trouble, is_doubt) in [
+        (count, Trouble::Answer(200, json!({ "result": "0x0" })), true),
+        ("eth_getTransactionReceipt", Trouble::Answer(200, receipt), true),
+        (count, Trouble::Silence, false),
+        ("eth_getTransactionReceipt", Trouble::Silence, false),
+        // A node of another chain knows nothing about it.
+        ("eth_chainId", Trouble::Answer(200, json!({ "result": "0x1" })), false),
+        // Not even an answer that there is no receipt.
+        ("eth_getTransactionReceipt", Trouble::Answer(200, json!({})), false),
+    ] {
+        let test = replaced("second").await;
+        test.age("1", TOO_LONG);
+        test.sign().await;
+        replaced_since(&test, 2 * REPLACED_FOR);
+        test.break_down(&format!("second {name}"), trouble.clone());
+        test.sign().await;
+        assert_eq!((test.phase("1"), test.action("1").raw.is_some()), (Approval, true), "{name} {trouble:?}");
+        // A doubt starts the time again. Silence says nothing.
+        assert_eq!(replaced_at(&test).is_none(), is_doubt, "{name} {trouble:?}");
+        test.sign().await;
+        assert_eq!((test.phase("1"), sent_by(&test, 7)), (Approval, 1));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_receipt_ends_every_doubt() {
+    let test = evm();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    test.chain().mine(1);
+    test.age("1", TOO_LONG);
+    replaced_since(&test, 2 * REPLACED_FOR);
+    test.sign().await;
+    assert_eq!((test.phase("1"), replaced_at(&test)), (Approval, None), "it has too few confirmations");
+    test.break_down("eth_getTransactionReceipt", Trouble::Answer(200, json!({ "result": null })));
+    test.sign().await;
+    assert_eq!((test.phase("1"), replaced_at(&test).is_some()), (Approval, true));
+    test.repair();
+    test.settle().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Done, 2, 15 * ONE));
+}
+
+/// The first node is behind for the receipt of a withdrawal that did land.
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_that_landed_is_never_paid_again() {
+    let test = evm();
+    let (coin, bob) = (U256::from(10).pow(U256::from(18)), test.wallet_of(8));
+    test.say(1, 7, 7, &format!("/ewithdraw ETH 0.25 {bob}")).await;
+    test.press(2, 7, (7, 1001), "evm:w:1").await;
+    test.sign().await;
+    test.chain().mine(2);
+    test.age("1", TOO_LONG);
+    test.break_down("eth_getTransactionReceipt", Trouble::Answer(200, json!({ "result": null })));
+    test.sign().await;
+    assert_eq!(test.phase("1"), Transaction);
+    test.repair();
+    test.settle().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7)), (Done, 1));
+    assert_eq!(test.chain().state.coins(&bob), coin + coin / U256::from(4));
+}
+
+fn nodes_say_nonce(test: &TestEvm, nonce: &str) {
+    test.break_down("eth_getTransactionCount", Trouble::Answer(200, json!({ "id": 1, "result": nonce })));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_node_that_is_behind_gives_no_nonce() {
+    for restarts in [false, true] {
+        let mut test = evm();
+        test.say(1, 7, GROUP, CREATED).await;
+        test.sign().await;
+        test.chain().mine(2);
+        test.sign().await;
+        assert_eq!((test.phase("1"), test.action("1").raw), (New, None));
+        if restarts {
+            test.restart();
+        }
+        // The approval had the nonce 0.
+        nodes_say_nonce(&test, "0x0");
+        test.sign().await;
+        assert_eq!((test.phase("1"), sent_by(&test, 7)), (New, 1));
+        // The nonce outlives the action, too.
+        test.age("1", TOO_LONG);
+        test.sign().await;
+        test.say(2, 7, GROUP, CREATED).await;
+        test.sign().await;
+        assert_eq!((test.phase("1"), test.phase("2"), sent_by(&test, 7)), (Failed, New, 1));
+        test.repair();
+        test.settle().await;
+        assert_eq!((test.phase("2"), sent_by(&test, 7), test.balance(7)), (Done, 2, 15 * ONE));
+    }
+}
+
+/// The journal of the TypeScript bot has the same signed transactions.
+#[tokio::test(start_paused = true)]
+async fn the_signed_transactions_of_the_journal_count() {
+    let mut test = evm();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.settle().await;
+    let nonces: Vec<u64> = test.chain().sent.iter().map(|transaction| transaction.nonce).collect();
+    assert_eq!((nonces, test.phase("1")), (vec![0, 1], Done));
+    assert!(!test.action("1").body.contains("nextNonce"), "the transaction has it");
+    test.restart();
+    nodes_say_nonce(&test, "0x1");
+    for (update, user) in [(2, 7), (3, 8)] {
+        test.say(update, user, GROUP, CREATED).await;
+    }
+    test.sign().await;
+    assert_eq!((test.phase("2"), test.phase("3")), (New, Approval), "each wallet has its own nonces");
+    // Rows that nobody can read say nothing.
+    test.repair();
+    test.sql("evm.sqlite", "UPDATE actions SET raw = '0x02', body = 'no JSON' WHERE id = '1'");
+    test.sign().await;
+    assert_eq!(test.phase("2"), Approval);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_transaction_is_not_erased() {
     let test = evm();
     test.say(1, 7, GROUP, CREATED).await;
     test.sign().await;
     test.chain().mine(2);
+    test.sql("evm.sqlite", "UPDATE actions SET raw = '0x02'");
     test.sign().await;
-    // The approval had the nonce 0.
-    test.break_down("eth_getTransactionCount", Trouble::Answer(200, json!({ "id": 1, "result": "0x0" })));
-    test.sign().await;
-    assert_eq!((test.phase("1"), sent_by(&test, 7)), (New, 1));
-    test.repair();
-    test.settle().await;
-    assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Done, 2, 15 * ONE));
+    assert_eq!((test.phase("1"), test.action("1").raw), (Approval, Some("0x02".into())));
 }
 
 #[tokio::test(start_paused = true)]

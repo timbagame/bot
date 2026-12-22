@@ -86,6 +86,12 @@ pub struct Body {
     pub approval_amount: Option<Decimal>,
     /// The signed transaction only pays the first player back. The game closes after it.
     pub refunding_player: Option<bool>,
+    /// The nonce after a transaction that is confirmed and no longer stored. The TypeScript bot
+    /// keeps the fields that it does not know.
+    pub next_nonce: Option<u64>,
+    /// Since when all nodes say that a block has another transaction with the same nonce, in
+    /// milliseconds.
+    pub replaced_at: Option<i64>,
 }
 
 impl Body {

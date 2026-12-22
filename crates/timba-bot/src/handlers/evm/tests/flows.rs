@@ -65,7 +65,8 @@ fn cell(value: ValueRef<'_>) -> Value {
     }
 }
 
-/// The database as the fixture has it: without times, and with JSON for JSON.
+/// The database as the fixture has it: without times and what only the Rust bot stores, and with JSON
+/// for JSON.
 fn database(test: &TestApp) -> BTreeMap<String, Rows> {
     let database = Connection::open(test.dir.path().join("evm.sqlite")).unwrap();
     let read = |(table, order): (&str, &str)| {
@@ -80,7 +81,7 @@ fn database(test: &TestApp) -> BTreeMap<String, Rows> {
             let body = row.get("body").and_then(Value::as_str).filter(|_| table != "game_messages");
             if let Some(body) = body {
                 let mut body: Map<String, Value> = serde_json::from_str(body).unwrap();
-                body.retain(|name, _| !["createdAt", "update"].contains(&name.as_str()));
+                body.retain(|name, _| !["createdAt", "nextNonce", "update"].contains(&name.as_str()));
                 row.insert("body".into(), body.into());
             }
             Value::Object(row)
