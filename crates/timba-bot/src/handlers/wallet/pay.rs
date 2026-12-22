@@ -25,7 +25,7 @@ const MINUTE: i64 = 60 * 1_000;
 const TRANSACTION_LIFE: i64 = 2 * MINUTE;
 /// An unknown result stays unknown after this time. Nodes delete old transactions, so a missing one
 /// proves nothing then.
-const FOLLOWED: i64 = 24 * 60 * MINUTE;
+pub const FOLLOWED: i64 = 24 * 60 * MINUTE;
 /// Telegram repeats an update for up to a day.
 const REMEMBERED: i64 = 7 * 24 * 60 * MINUTE;
 /// Payments whose result is searched at the same time.

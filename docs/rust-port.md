@@ -244,6 +244,7 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - **A swap keeps the mints of both tokens from the pick to the end.** Its buttons carry the ID of the pick or of the quote, and only the user who opened the menu can use them.
 - **A quote is confirmed once**, also when the press comes twice. `swaps.sqlite` is a new database with the swaps that are not finished. A row holds the signed transaction before it is sent.
 - After a restart, and then every minute, the bot looks up each open swap. It writes the result in the message that waits and in the history.
+- An open swap that is older than a day is only looked up. A transaction that no node knows then proves nothing, so the message says that the result is unknown, and the bot stops looking. While no node answers, it looks again.
 - A signed swap that Jupiter does not send is sent by the bot. The chain decides whether a swap worked, not the answer of Jupiter.
 - When the result is not known yet, the message says so and links to the transaction. It offers no new try until the chain has the result.
 - Before the bot signs a transaction of Jupiter, it checks the fee payer, the signers, the network fee and the blockhash. A simulation must show that each wallet of the bot loses at most what the quote named, and that the user gets at least the least amount. The payer may lose the network cost of the quote and 5,000 lamports more.
@@ -260,7 +261,7 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - An amount that leaves too little SOL for the fees is refused with that reason.
 - After a swap that fails, the message has the reason, and the answer to the button is empty.
 - Another menu closes the question for an amount or a token.
-- SOL for the fees of a game comes from one swap. While its result is not known, the wallet starts no second one.
+- SOL for the fees of a game comes from one swap. While its result is not known, or its row cannot be read, the wallet starts no second one.
 - The fee sweeper asks for a new price of SOL in each run and compares it with the last one that the bot had. Without a new price, or after a change above `FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO`, it swaps nothing. `FEE_SWEEP_SOL_PRICE_MAX_AGE_MS` has no effect. `sweep-to-sol` follows the same rule.
 - Swap fees are claimed for up to 3 tokens in one transaction, without a lookup table. A transaction that fails does not stop the others.
 

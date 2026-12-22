@@ -7,7 +7,7 @@ pub mod picker;
 pub mod receipt;
 
 pub use key::delete_shown_keys;
-pub use pay::follow_payments;
+pub use pay::{follow_payments, FOLLOWED};
 
 mod command;
 mod key;
