@@ -24,12 +24,16 @@ use crate::wallet::Prepared;
 const QUOTE_LIMIT: Duration = Duration::from_secs(10);
 /// Jupiter answers after the confirmation. Without an answer the chain knows what happened.
 const EXECUTE_LIMIT: Duration = Duration::from_secs(45);
-/// Market makers of this router pay the network fee and sign last, so nobody knows the signature
-/// before the transaction is sent. The bot saves the signature first.
-const EXCLUDED_ROUTERS: &str = "jupiterz";
+/// Market makers of JupiterZ pay the network fee and sign last, so nobody knows the signature
+/// before the transaction is sent. The bot saves the signature first. The instructions of DFlow do
+/// not say which token their limit is about.
+const EXCLUDED_ROUTERS: &str = "jupiterz,dflow";
 /// Leaves only [`JUPITER_PROGRAM`](crate::tokens::registry::JUPITER_PROGRAM). The other routers
 /// have programs of their own.
 const ALL_OTHER_ROUTERS: &str = "jupiterz,dflow,okx";
+/// The wallet that pays for the network also pays when a market of this exchange needs more space.
+/// The operator pays only for what a simulation shows, so its swaps leave the exchange out.
+const EXCLUDED_DEXES: &str = "Manifest";
 /// Text of Jupiter in the logs.
 const LOGGED_TEXT: usize = 200;
 
@@ -347,6 +351,12 @@ pub struct Jupiter<'a> {
     key: Option<&'a str>,
 }
 
+/// The exchanges that a swap leaves out when the operator pays for it.
+fn excluded_dexes(trade: &Trade, terms: Option<&Terms>) -> Option<(&'static str, String)> {
+    let operator_pays = terms.is_none_or(|terms| terms.payer != trade.taker);
+    operator_pays.then(|| ("excludeDexes", EXCLUDED_DEXES.into()))
+}
+
 impl<'a> Jupiter<'a> {
     pub fn of(app: &'a App) -> Self {
         Self { http: &app.http, host: &app.config.hosts.jupiter, key: app.config.jupiter_key.as_deref() }
@@ -387,6 +397,7 @@ impl<'a> Jupiter<'a> {
         let all_routers = terms.is_some_and(|terms| terms.all_routers);
         let excluded = if all_routers { EXCLUDED_ROUTERS } else { ALL_OTHER_ROUTERS };
         query.push(("excludeRouters", excluded.into()));
+        query.extend(excluded_dexes(trade, terms));
         read::<RawOrder>(&self.get("order", &query).await?)?.read(trade, terms)
     }
 
@@ -408,6 +419,7 @@ impl<'a> Jupiter<'a> {
                 ("payer", terms.payer.to_base58()),
             ]);
         }
+        query.extend(excluded_dexes(trade, terms));
         read::<RawBuild>(&self.get("build", &query).await?)?.read(trade)
     }
 
@@ -485,7 +497,7 @@ mod tests {
 
         let request = last_request(&test);
         let query = format!(
-            "inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&excludeRouters=jupiterz,dflow,okx"
+            "inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&excludeRouters=jupiterz,dflow,okx&excludeDexes=Manifest"
         );
         assert_eq!(request.url, format!("https://api.jup.ag/swap/v2/order?{query}"));
         assert_eq!(request.timeout, Duration::from_secs(10));
@@ -497,13 +509,18 @@ mod tests {
         let test = test_app_with(|config| config.jupiter_key = Some("key".into()));
         let platform = json!({ "feeBps": 150, "amount": "77" });
         test.http.json("/swap/v2/order", 200, order_with(json!({ "platformFee": platform, "feeBps": 160 })));
-        for (all_routers, excluded) in [(true, "jupiterz"), (false, "jupiterz,dflow,okx")] {
-            let terms = Terms { fee_bps: 150, payer: PAYER, all_routers };
+        // Another payer is the operator.
+        for (payer, all_routers, excluded) in [
+            (TAKER, true, "jupiterz,dflow"),
+            (TAKER, false, "jupiterz,dflow,okx"),
+            (PAYER, false, "jupiterz,dflow,okx&excludeDexes=Manifest"),
+        ] {
+            let terms = Terms { fee_bps: 150, payer, all_routers };
             let order = Jupiter::of(&test.app).order(&trade(), Some(&terms)).await.unwrap();
             assert_eq!((order.fee_bps, order.fee_amount), (Some(150), Some(77)));
             let request = last_request(&test);
             let expected = format!(
-                "&taker={TAKER}&referralAccount={REFERRAL_ACCOUNT}&referralFee=150&payer={PAYER}&closeAuthority={PAYER}&excludeRouters={excluded}"
+                "&taker={TAKER}&referralAccount={REFERRAL_ACCOUNT}&referralFee=150&payer={payer}&closeAuthority={payer}&excludeRouters={excluded}"
             );
             assert!(request.url.ends_with(&expected), "{}", request.url);
             assert!(request.headers.contains(&("x-api-key".into(), "key".into())));
@@ -617,10 +634,14 @@ mod tests {
         let expected = format!(
             "https://api.jup.ag/swap/v2/build?inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&swapMode=ExactIn&slippageBps=50"
         );
-        let with_fee = format!("{expected}&platformFeeBps=150&feeAccount={REFERRAL_WSOL_ACCOUNT}&payer={PAYER}");
-        assert_eq!(last_request(&test).url, with_fee);
+        let with_fee =
+            |payer: Address| format!("{expected}&platformFeeBps=150&feeAccount={REFERRAL_WSOL_ACCOUNT}&payer={payer}");
+        assert_eq!(last_request(&test).url, with_fee(PAYER) + "&excludeDexes=Manifest");
+        let own = Terms { payer: TAKER, ..terms };
+        Jupiter::of(&test.app).build(&trade(), Some(&own), 50).await.unwrap();
+        assert_eq!(last_request(&test).url, with_fee(TAKER));
         Jupiter::of(&test.app).build(&trade(), None, 50).await.unwrap();
-        assert_eq!(last_request(&test).url, expected);
+        assert_eq!(last_request(&test).url, format!("{expected}&excludeDexes=Manifest"));
     }
 
     #[tokio::test]
