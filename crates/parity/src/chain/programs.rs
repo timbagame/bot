@@ -20,7 +20,8 @@ use super::token::{
 pub const MEMO_PROGRAM_ID: Address = Address::from_static("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 /// The real address of the Jupiter aggregator. The code behind it is a fake with endless liquidity.
 pub const EXCHANGE_PROGRAM_ID: Address = Address::from_static("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
-pub const EXCHANGE_SWAP: [u8; 8] = *b"fakeswap";
+/// The number of its instruction `route_v2`.
+pub const EXCHANGE_SWAP: [u8; 8] = [0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14];
 pub const LAMPORTS_PER_BYTE: u64 = 6960;
 /// `TransferHookError::IncorrectAccount` of the transfer hook interface.
 const TRANSFER_HOOK_ACCOUNT_MISSING: u32 = 2_110_272_652;

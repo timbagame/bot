@@ -19,7 +19,7 @@ use crate::world::World;
 
 /// What Jupiter takes when no referral fee is asked for.
 const DEFAULT_FEE_BPS: u64 = 10;
-const SLIPPAGE_BPS: u64 = 50;
+const SLIPPAGE_BPS: u16 = 50;
 
 struct Quote {
     input: Address,
@@ -92,11 +92,15 @@ fn legs(world: &World, quote: &Quote, taker: &Address, payer: &Address) -> Resul
     let mut data = EXCHANGE_SWAP.to_vec();
     data.extend_from_slice(&quote.amount_in.to_le_bytes());
     data.extend_from_slice(&quote.amount_out.to_le_bytes());
-    let swap = Instruction {
-        program_id: EXCHANGE_PROGRAM_ID,
-        accounts: vec![AccountMeta::readonly_signer(*taker), AccountMeta::writable(from), AccountMeta::writable(to)],
-        data,
-    };
+    data.extend_from_slice(&SLIPPAGE_BPS.to_le_bytes());
+    // Two fees and an empty route.
+    data.extend_from_slice(&[0; 8]);
+    let mut accounts =
+        vec![AccountMeta::readonly_signer(*taker), AccountMeta::writable(from), AccountMeta::writable(to)];
+    // The program itself in the last place means that nobody else gets the output.
+    let others = [quote.input, quote.output, program(&quote.input)?, program(&quote.output)?, EXCHANGE_PROGRAM_ID];
+    accounts.extend(others.map(AccountMeta::readonly));
+    let swap = Instruction { program_id: EXCHANGE_PROGRAM_ID, accounts, data };
     // Wrapped SOL goes back to plain SOL on both sides.
     let wrapped =
         if quote.input == WRAPPED_SOL_MINT { Some(from) } else { (quote.output == WRAPPED_SOL_MINT).then_some(to) };
@@ -113,7 +117,7 @@ fn legs(world: &World, quote: &Quote, taker: &Address, payer: &Address) -> Resul
 }
 
 fn quote_json(quote: &Quote) -> Map<String, Value> {
-    let least = quote.amount_out * (10_000 - SLIPPAGE_BPS) / 10_000;
+    let least = quote.amount_out * (10_000 - u64::from(SLIPPAGE_BPS)) / 10_000;
     let mut out = Map::new();
     let route = json!([{
         "swapInfo": {

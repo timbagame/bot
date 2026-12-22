@@ -16,7 +16,7 @@ use super::problem::SwapError;
 use super::sponsor;
 use crate::app::App;
 use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
-use crate::wallet::{network_fee, PaymentProblem, Prepared, SwapTerms, WalletError, MAX_SWAP_UNITS};
+use crate::wallet::{network_fee, PaymentProblem, Prepared, SwapTerms, WalletError, ACCOUNT_DEPOSIT, MAX_SWAP_UNITS};
 
 /// The same question gets the same answer for this time.
 const OFFER_LIFE: Duration = Duration::from_secs(5);
@@ -195,6 +195,22 @@ impl Offer {
         self.least_out.saturating_add(self.repayment.saturating_sub(self.network_fee))
     }
 
+    /// The lamports that the taker pays for the network.
+    pub fn own_network_fee(&self) -> u64 {
+        if self.is_sponsored() {
+            0
+        } else {
+            self.network_fee
+        }
+    }
+
+    /// The same offer for a taker who may lose at most `lamports` besides the swap.
+    pub fn limit_costs(self, lamports: u64) -> Self {
+        let taker_cost = self.taker_cost.min(lamports);
+        let taker_deposits = self.taker_deposits.min(lamports - taker_cost);
+        Self { taker_cost, taker_deposits, ..self }
+    }
+
     /// Puts what this offer gives into the plan of a swap.
     pub fn update(&self, plan: SwapPlan) -> SwapPlan {
         let sponsor = SwapSponsor { estimate: self.network_fee, repayment: self.repayment };
@@ -218,8 +234,14 @@ impl Offer {
             output: self.trade.output,
             amount: self.trade.amount,
             least_out,
+            promised_out: self.least_out.saturating_add(self.repayment),
             taker_cost: self.taker_cost,
             taker_deposits: self.taker_deposits,
+            repayment: match self.body {
+                // The deposit of an account that the swap closes.
+                Body::Order(_) => ACCOUNT_DEPOSIT,
+                Body::Own { .. } => self.repayment,
+            },
             sponsor_cost: self.sponsor_cost,
             least_fee: self.least_fee,
         };
@@ -295,7 +317,7 @@ mod tests {
     use crate::handlers::swaps::testing::{account_of, Market, RENT};
     use crate::handlers::wallet::testing::SOL;
     use crate::store::swaps::SwapKind;
-    use crate::tokens::registry::USDC_MINT;
+    use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
     use crate::tokens::Token;
     use crate::wallet::testing::{message, status, token_data};
 
@@ -304,11 +326,11 @@ mod tests {
     }
 
     fn sponsored(market: &Market) -> Terms {
-        Terms { fee_bps: 255, payer: market.operator }
+        Terms { fee_bps: 255, payer: market.operator, all_routers: false }
     }
 
     fn own(market: &Market) -> Terms {
-        Terms { fee_bps: 100, payer: market.owner() }
+        Terms { fee_bps: 100, payer: market.owner(), all_routers: true }
     }
 
     async fn find(market: &Market, terms: Terms) -> Result<Offer, SwapError> {
@@ -471,10 +493,10 @@ mod tests {
         let instructions = sent.instructions(&[]).unwrap();
         assert_eq!(instructions[0], set_compute_unit_limit(240_000));
         assert_eq!(instructions[1], set_compute_unit_price(1_000));
-        assert_eq!(instructions[2].data, [1]);
+        assert_eq!(instructions[2].program_id, JUPITER_PROGRAM);
         assert_eq!(instructions[3].data, transfer_sol(&market.owner(), &market.operator, repayment).data);
         assert_eq!(instructions[3].accounts[1].address, market.operator);
-        assert_eq!((instructions[4].data.as_slice(), instructions.len()), (&[2][..], 5));
+        assert_eq!((instructions[4].data.as_slice(), instructions.len()), (&[17][..], 5));
 
         offer.send(app, &signed).await.unwrap();
         assert_eq!(chain.sent(), std::slice::from_ref(&signed.wire));

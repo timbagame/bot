@@ -9,6 +9,7 @@ use futures::future::join_all;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time, warn};
 
+use super::jupiter::Terms;
 use super::offer::{find_result, find_unknown, Offer};
 use super::problem::SwapError;
 use super::quote::{Deal, Quote};
@@ -18,8 +19,8 @@ use crate::handlers::services::announce_swap;
 use crate::handlers::wallet::FOLLOWED;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
-use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, Place, TgError};
-use crate::wallet::{Payment, PaymentProblem, Prepared, Unwrap, WalletError};
+use crate::telegram::{after_rate_limits, Ctx, Outgoing, Place, TgError};
+use crate::wallet::{Payment, PaymentProblem, Prepared, SwapRefusal, Unwrap, WalletError};
 
 /// The IDs of the swaps that a task works on.
 #[derive(Default)]
@@ -156,9 +157,16 @@ pub(super) async fn pay(app: &App, payment: &Payment, swap: &mut OpenSwap) -> Re
 
 /// Swaps through Jupiter, at a price that the confirmed offer allows.
 async fn trade(app: &App, confirmed: &Offer, key: &Arc<Keypair>, swap: &mut OpenSwap) -> Result<(), SwapError> {
-    let (offer, signed) = match sign_new(app, confirmed, key).await {
+    let terms = confirmed.terms;
+    let (offer, signed) = match sign_new(app, confirmed, terms, key).await {
         // For two equal swaps in a row, Jupiter can give the same transaction twice.
-        Err(SwapError::Wallet(WalletError::NoFreshBlockhash)) => sign_new(app, confirmed, key).await?,
+        Err(SwapError::Wallet(WalletError::NoFreshBlockhash)) => sign_new(app, confirmed, terms, key).await?,
+        // The other routers can change their programs, and Jupiter itself has the same tokens.
+        Err(SwapError::Wallet(WalletError::SwapRefused(SwapRefusal::Unexpected(reason)))) => {
+            warn!("Asking for a swap through Jupiter itself, because the bot does not sign the first one: {reason}");
+            let terms = terms.map(|terms| Terms { all_routers: false, ..terms });
+            sign_new(app, confirmed, terms, key).await?
+        }
         result => result?,
     };
     send(app, &offer, signed, swap).await
@@ -175,8 +183,13 @@ pub(super) async fn send(app: &App, offer: &Offer, signed: Prepared, swap: &mut 
     Ok(offer.send(app, &signed).await?)
 }
 
-async fn sign_new(app: &App, confirmed: &Offer, key: &Arc<Keypair>) -> Result<(Offer, Prepared), SwapError> {
-    let offer = Offer::find(app, &confirmed.trade, confirmed.terms.as_ref()).await?;
+async fn sign_new(
+    app: &App,
+    confirmed: &Offer,
+    terms: Option<Terms>,
+    key: &Arc<Keypair>,
+) -> Result<(Offer, Prepared), SwapError> {
+    let offer = Offer::find(app, &confirmed.trade, terms.as_ref()).await?;
     if !confirmed.accepts(&offer) {
         let reason = format!("the price fell from {} to {}", confirmed.amount_out, offer.amount_out);
         return Err(SwapError::problem(PaymentProblem::PriceMoved, reason));
@@ -342,7 +355,8 @@ mod tests {
     use crate::router::route;
     use crate::store::history::Sponsor;
     use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
-    use crate::tokens::registry::USDC_MINT;
+    use crate::telegram::MessageRef;
+    use crate::tokens::registry::{DFLOW_PROGRAM, USDC_MINT};
     use crate::wallet::testing::status;
 
     const EXPIRED: &str = "❌ Transaction expired or not found";
@@ -489,6 +503,37 @@ mod tests {
         assert!(market.text().starts_with("📊 Price moved"), "{}", market.text());
         assert_eq!(market.toasts().last().unwrap(), "");
         assert!(market.history().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_swap_of_another_router_becomes_one_of_jupiter() {
+        for (amount_out, works) in [(100_000_000, true), (98_999_999, false)] {
+            let market = Market::open();
+            market.jupiter().router = Some(DFLOW_PROGRAM);
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            // The user confirmed a price, which counts for the second question too.
+            (market.jupiter().amount_out, market.jupiter().least_out) = (100_000_000, 99_000_000);
+            market.jupiter().later = Some((amount_out, 98_500_000));
+            market.press(&button).await;
+            let orders = market.requests("/order?");
+            let routers = |url: &str| url.split_once("&excludeRouters=").unwrap().1.to_string();
+            let asked: Vec<String> = orders.iter().map(|order| routers(&order.url)).collect();
+            assert_eq!(asked, ["jupiterz", "jupiterz", "jupiterz,dflow,okx"]);
+            assert_eq!(market.executions(), usize::from(works), "{amount_out}");
+            let title = if works { "✅ <b>Swap Completed</b>" } else { "📊 Price moved" };
+            assert!(market.text().starts_with(title), "{}", market.text());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_swap_is_asked_for_only_twice() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        // More SOL than the swap may take.
+        market.jupiter().opens = SOL;
+        market.press(&button).await;
+        assert_eq!((market.requests("/order?").len(), market.executions()), (3, 0));
+        assert!(market.open_swaps().is_empty() && market.history().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

@@ -27,9 +27,9 @@ const EXECUTE_LIMIT: Duration = Duration::from_secs(45);
 /// Market makers of this router pay the network fee and sign last, so nobody knows the signature
 /// before the transaction is sent. The bot saves the signature first.
 const EXCLUDED_ROUTERS: &str = "jupiterz";
-/// The operator swaps only through [`JUPITER_PROGRAM`](crate::tokens::registry::JUPITER_PROGRAM),
-/// and these routers have programs of their own. With another payer Jupiter does not use them.
-const EXCLUDED_FOR_OPERATOR: &str = "jupiterz,dflow,okx";
+/// Leaves only [`JUPITER_PROGRAM`](crate::tokens::registry::JUPITER_PROGRAM). The other routers
+/// have programs of their own.
+const ALL_OTHER_ROUTERS: &str = "jupiterz,dflow,okx";
 /// Text of Jupiter in the logs.
 const LOGGED_TEXT: usize = 200;
 
@@ -68,11 +68,13 @@ pub struct Trade {
     pub taker: Address,
 }
 
-/// The fee of the bot, and who pays for the network.
+/// The fee of the bot, who pays for the network, and who may swap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Terms {
     pub fee_bps: u16,
     pub payer: Address,
+    /// Whether the routers with programs of their own may swap too.
+    pub all_routers: bool,
 }
 
 /// A quote with its transaction. The amounts are what Jupiter says.
@@ -365,7 +367,7 @@ impl<'a> Jupiter<'a> {
     }
 
     /// The best swap of this amount, with a transaction for the taker to sign. The operator swaps
-    /// for itself without terms.
+    /// for itself without terms, and only through Jupiter itself.
     pub async fn order(&self, trade: &Trade, terms: Option<&Terms>) -> Result<Order, JupiterError> {
         let mut query = vec![
             ("inputMint", trade.input.to_base58()),
@@ -382,7 +384,8 @@ impl<'a> Jupiter<'a> {
                 ("closeAuthority", payer),
             ]);
         }
-        let excluded = if terms.is_some() { EXCLUDED_ROUTERS } else { EXCLUDED_FOR_OPERATOR };
+        let all_routers = terms.is_some_and(|terms| terms.all_routers);
+        let excluded = if all_routers { EXCLUDED_ROUTERS } else { ALL_OTHER_ROUTERS };
         query.push(("excludeRouters", excluded.into()));
         read::<RawOrder>(&self.get("order", &query).await?)?.read(trade, terms)
     }
@@ -494,20 +497,22 @@ mod tests {
         let test = test_app_with(|config| config.jupiter_key = Some("key".into()));
         let platform = json!({ "feeBps": 150, "amount": "77" });
         test.http.json("/swap/v2/order", 200, order_with(json!({ "platformFee": platform, "feeBps": 160 })));
-        let terms = Terms { fee_bps: 150, payer: PAYER };
-        let order = Jupiter::of(&test.app).order(&trade(), Some(&terms)).await.unwrap();
-        assert_eq!((order.fee_bps, order.fee_amount), (Some(150), Some(77)));
-        let request = last_request(&test);
-        let expected = format!(
-            "&taker={TAKER}&referralAccount={REFERRAL_ACCOUNT}&referralFee=150&payer={PAYER}&closeAuthority={PAYER}&excludeRouters=jupiterz"
-        );
-        assert!(request.url.ends_with(&expected), "{}", request.url);
-        assert!(request.headers.contains(&("x-api-key".into(), "key".into())));
+        for (all_routers, excluded) in [(true, "jupiterz"), (false, "jupiterz,dflow,okx")] {
+            let terms = Terms { fee_bps: 150, payer: PAYER, all_routers };
+            let order = Jupiter::of(&test.app).order(&trade(), Some(&terms)).await.unwrap();
+            assert_eq!((order.fee_bps, order.fee_amount), (Some(150), Some(77)));
+            let request = last_request(&test);
+            let expected = format!(
+                "&taker={TAKER}&referralAccount={REFERRAL_ACCOUNT}&referralFee=150&payer={PAYER}&closeAuthority={PAYER}&excludeRouters={excluded}"
+            );
+            assert!(request.url.ends_with(&expected), "{}", request.url);
+            assert!(request.headers.contains(&("x-api-key".into(), "key".into())));
+        }
     }
 
     #[tokio::test]
     async fn the_fee_is_the_one_that_was_asked_for() {
-        let terms = Terms { fee_bps: 100, payer: TAKER };
+        let terms = Terms { fee_bps: 100, payer: TAKER, all_routers: true };
         let fee = |platform: Value, total: Value| order_with(json!({ "platformFee": platform, "feeBps": total }));
         for (answer, fee_bps) in [
             (fee(json!({ "feeBps": 100 }), json!(120)), 100),
@@ -597,7 +602,7 @@ mod tests {
     async fn a_build_has_the_instructions_in_their_order() {
         let test = test_app();
         test.http.json("/swap/v2/build", 200, json(BUILD));
-        let terms = Terms { fee_bps: 150, payer: PAYER };
+        let terms = Terms { fee_bps: 150, payer: PAYER, all_routers: false };
         let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
         assert_eq!((build.amount_out, build.least_out), (353_440_503, 351_673_301));
         assert_eq!((build.budget.len(), build.other.len()), (1, 0));
@@ -633,7 +638,7 @@ mod tests {
             let mut build = json(BUILD);
             build[name] = value;
             test.http.json("/swap/v2/build", 200, build);
-            let terms = Terms { fee_bps: 100, payer: PAYER };
+            let terms = Terms { fee_bps: 100, payer: PAYER, all_routers: false };
             let answer = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await;
             assert!(matches!(answer, Err(JupiterError::BadAnswer(_))), "{name}");
         }
@@ -643,7 +648,7 @@ mod tests {
         build["addressesByLookupTableAddress"] = Value::Null;
         build["otherInstructions"] = json!([instruction]);
         test.http.json("/swap/v2/build", 200, build);
-        let terms = Terms { fee_bps: 100, payer: PAYER };
+        let terms = Terms { fee_bps: 100, payer: PAYER, all_routers: false };
         let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
         assert_eq!((build.swap.len(), build.other.len(), build.tables.len()), (2, 1, 0));
     }
