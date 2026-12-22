@@ -235,6 +235,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_failed_search_for_a_name_is_not_an_unknown_name() {
+        let test = test_app();
+        test.sql("games.sqlite", "DROP TABLE username_mappings");
+        let error = command(&test.message("/tip @ana 1", true)).await.unwrap_err();
+        assert_eq!(error.to_string(), "could not look up @ana");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_tip_without_a_price_shows_no_dollars() {
         let test = test_app();
         super::super::testing::fund(&test, 2_000_000_000, &[]);

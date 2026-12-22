@@ -261,7 +261,9 @@ async fn tell(app: &App, action: &str, progress: &Progress) {
         remember_tip(app, tip, &sent.transaction.signature);
     }
     if let Err(error) = app.stores.payments.finish(action) {
+        // The next search comes back here, and must not send the notice each time.
         error!("Could not finish payment {action}: {error}");
+        return;
     }
     if let Some((tip, _)) = tip {
         notify(app, tip).await;
@@ -285,10 +287,8 @@ async fn show(app: &App, at: MessageRef, progress: &Progress, text: &str) -> Res
 
 /// A tip counts for Timba Wrapped. The payment is good without that.
 fn remember_tip(app: &App, tip: &Tip, signature: &str) {
-    for user in [tip.from, tip.to] {
-        if let Ok(address) = app.wallet.address(user) {
-            app.wallet.forget(&address);
-        }
+    for address in [tip.from, tip.to].iter().filter_map(|user| app.wallet.address(*user).ok()) {
+        app.wallet.forget(&address);
     }
     let (from, to) = (tip.from.to_string(), tip.to.to_string());
     if let Err(error) = app.stores.games.record_wrapped_tip(signature, &from, &to, time::now_ms()) {
@@ -380,11 +380,12 @@ mod tests {
     use super::super::testing::{fund, SOL};
     use super::*;
     use crate::store::payments::Claim;
-    use crate::testing::{test_app, TestApp};
+    use crate::testing::{message, test_app, TestApp};
     use crate::wallet::testing::{refusal, status};
 
     const WAITING: &str = "⏳ Paying…";
     const ACTION: &str = "command:7:5";
+    const FILE: &str = "transaction-history.sqlite";
 
     fn order(test: &TestApp) -> Order {
         Order {
@@ -655,6 +656,82 @@ mod tests {
         }
         let answer = &test.tg.calls("sendMessage")[0];
         assert_eq!((&answer["text"], &answer["reply_parameters"]["message_id"]), (&json!("✅ Paid"), &json!(50)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_never_had_a_message_ends_without_one() {
+        let test = test_app();
+        stopped(&test, 3, &Progress::default());
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_that_nobody_can_read_is_still_followed() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.chain.lose();
+        test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+        // The first message says that the payment is on its way, the second one replaces it.
+        test.tg.answer("sendMessage", Ok(json!({ "ok": true, "result": message(50, WAITING, false) })));
+        test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
+        run(&test.message("/pay", false), order(&test)).await.unwrap();
+        let progress = claim(&test).progress;
+        assert!(progress.unclear && !claim(&test).finished);
+        test.chain.set_status(&progress.sent.unwrap().transaction.signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_node_that_takes_no_payments_can_still_know_the_result() {
+        let test = test_app();
+        let sent = sent(&test, 1).await;
+        stopped(&test, 1, &Progress { sent: Some(sent.clone()), ..shown() });
+        test.chain.rpc.on(|_, method, _| {
+            (method == "sendTransaction").then(|| Err(RpcError::json_rpc(-32000, "the node is behind")))
+        });
+        test.chain.set_status(&sent.transaction.signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText"), ["✅ Paid"]);
+        assert!(claim(&test).finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_cannot_be_read_does_not_stop_the_others() {
+        let test = test_app();
+        let paid = || Progress { ending: Some(Ending { paid: true, text: "✅ Paid".into() }), ..shown() };
+        test.app.stores.payments.claim("broken", &paid(), 1).unwrap();
+        test.sql(FILE, "UPDATE wallet_payments SET progress = '{'");
+        stopped(&test, 0, &paid());
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+        assert_eq!(test.app.stores.payments.open_actions().unwrap(), ["broken"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_database_that_takes_no_changes_does_not_hide_the_result() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.sql("games.sqlite", "DROP TABLE wrapped_tips");
+        test.sql(
+            FILE,
+            "CREATE TRIGGER stuck BEFORE UPDATE OF finished ON wallet_payments BEGIN SELECT RAISE(FAIL, 'stuck'); END",
+        );
+        let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
+        assert!(matches!(
+            run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap(),
+            Answer::Paid
+        ));
+        assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
+        assert!(!claim(&test).finished);
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "sendMessage"), [WAITING]);
+        test.sql(FILE, "DROP TRIGGER stuck");
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "sendMessage"), [WAITING, "💸"]);
+        assert!(claim(&test).finished);
     }
 
     #[tokio::test(start_paused = true)]
