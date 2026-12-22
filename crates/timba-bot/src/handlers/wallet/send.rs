@@ -316,12 +316,9 @@ pub(super) async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
 }
 
 pub(super) async fn cancel(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let Some(request) = approvals::take(ctx, id).await? else { return Ok(()) };
+    let Some(Request::Send { token, .. }) = approvals::take(ctx, id).await? else { return Ok(()) };
     ctx.answer("Send cancelled").await;
-    match request {
-        Request::Send { token, .. } => show_amounts(ctx, &token).await,
-        _ => Ok(()),
-    }
+    show_amounts(ctx, &token).await
 }
 
 #[cfg(test)]
@@ -595,6 +592,24 @@ mod tests {
         for data in [cancel, confirm] {
             assert_eq!(press(&test, &data).await, EXPIRED);
         }
+        assert!(test.chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_transfer_is_sent() {
+        let test = test_app();
+        usual(&test);
+        let at = MessageRef { chat_id: 7, message_id: 5 };
+        let request = Request::Send {
+            token: NATIVE_SOL.into(),
+            ticker: "SOL".into(),
+            transfer: Transfer::Wrap { lamports: 5 },
+            amount_text: "MAX".into(),
+        };
+        test.app.states.wallet.approvals.add(at, "a".into(), 7, request);
+        assert_eq!(press(&test, "confirm_send_a").await, GENERIC_ERROR);
+        let filled = use_reply(&test.message("5", false), at, &PromptKind::DepositUsd, "5").await;
+        assert_eq!(filled.unwrap_err().to_string(), "this prompt is not for a transfer");
         assert!(test.chain.sent().is_empty());
     }
 

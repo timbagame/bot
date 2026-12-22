@@ -1302,7 +1302,8 @@ mod tests {
         let parsed = json!({ "pubkey": owner, "account": { "data": { "parsed": { "info": info } } } });
         answer("getTokenAccountsByOwner", json!({ "value": [parsed, { "pubkey": owner }] }));
         let accounts = pool.get_token_accounts_by_owner(&KEY, TokenProgram::Token2022).await.unwrap();
-        let expected = OwnedTokenAccount { address: Address([2; 32]), mint: KEY, amount: 77, decimals: 6 };
+        let expected =
+            OwnedTokenAccount { address: Address([2; 32]), mint: KEY, amount: 77, decimals: 6, is_frozen: false };
         assert_eq!(accounts, [expected], "an account that the node cannot parse is left out");
         let program = json!({ "programId": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" });
         let config = json!({ "commitment": "confirmed", "encoding": "jsonParsed" });

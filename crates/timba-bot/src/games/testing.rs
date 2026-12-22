@@ -539,6 +539,12 @@ impl Table {
         self.chain().outside(&[player], &[refund])
     }
 
+    /// Changes the database of the games in a way that the bot itself never does.
+    pub fn sql(&self, statements: &str) {
+        let games = rusqlite::Connection::open(self.test.dir.path().join("games.sqlite")).unwrap();
+        games.execute_batch(&format!("PRAGMA ignore_check_constraints = ON; {statements}")).unwrap();
+    }
+
     /// What a listener hears about a transaction on the chain.
     pub fn logs(&self, signature: &str) -> LogsNotification {
         let chain = self.chain();

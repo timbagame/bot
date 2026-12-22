@@ -262,4 +262,31 @@ mod tests {
         clean_up(app.clone()).await.unwrap();
         assert_eq!(app.stores.games.game(&game.to_base58()).unwrap(), None);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_the_rules_the_oracle_gets_the_longest_time() {
+        let table = table();
+        let app = &table.test.app;
+        table.test.chain.rpc.on(|_, _, _| Some(Err(RpcError::http(500, "", None))));
+        let longest = app.games.program.buffer_seconds();
+        assert!(longest > BUFFER);
+        assert_eq!(buffer_seconds(app).await, longest);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_with_an_unknown_token_does_not_stop_the_others() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let strange = table.play(table.wish(GameType::Coinflip)).await;
+        let usual = table.play(table.wish(GameType::Coinflip)).await;
+        for game in [strange, usual] {
+            app.stores.games.complete_game(&game.to_base58(), "x", now_ms(), None).unwrap();
+        }
+        let account = GameAccount { token_mint: Address([8; 32]), ..table.chain().game(&strange).unwrap() };
+        table.chain().ledger.accounts.get_mut(&strange).unwrap().data = account.encode();
+        table.wait(Duration::from_secs(600 + BUFFER)).await;
+        assert_eq!(settle_forgotten(app).await.unwrap(), (1, 2));
+        assert_eq!([strange, usual].map(|game| table.chain().game(&game).is_some()), [true, false]);
+    }
 }

@@ -221,7 +221,7 @@ pub(super) async fn members(app: &Arc<App>, game: &Address, row: &Game, account:
             }
         }
         save_players(app, address, &account.participants)?;
-        app.games.public.remove(&());
+        app.games.public.changed();
     }
     Ok(save_slot(app, address, account).await?)
 }
@@ -325,7 +325,7 @@ mod tests {
     use timba_runtime::solana::rpc::RpcError;
 
     use super::super::testing::{table, Fate, Table, BUFFER, ONE, SOL};
-    use super::super::{create, CreateError};
+    use super::super::{create, CreateError, Place};
     use super::*;
 
     /// A table where user 7 opened a coinflip for up to 3 players, and strangers can join.
@@ -561,12 +561,6 @@ mod tests {
         );
         note_transaction(app, &game, &end).await.unwrap();
         assert!(table.shown().is_empty());
-        let created = ProgramEvent::TokenFeeWithdrawn(timba_protocol::events::TokenFeeWithdrawn {
-            token_mint: Address([1; 32]),
-            operator: Address([1; 32]),
-            amount: 1,
-        });
-        assert!(note(app, &game, &created, "s").await.is_ok());
     }
 
     #[tokio::test(start_paused = true)]
@@ -589,5 +583,56 @@ mod tests {
         games.schedule_recovery(&address, &signature, "", now, None, now + 3_600_000).unwrap();
         assert_eq!(looks(&table, &game).await.unwrap(), ["stranger joined [7 stranger]/3 for 10"]);
         assert_eq!(app.games.program.version(), ContractVersion::V0_2_0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn events_go_to_the_menus() {
+        let table = table().with_menus();
+        let place = Place { chat_id: -100, request: None, placeholder: None };
+        show(&table.test.app, GameEvent::CreationDelayed { game: Address([1; 32]), place }).await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_creation_does_not_hide_a_game() {
+        let (table, game) = open().await;
+        table.answers(|answers| answers.refusals = 1);
+        let created = create(&table.test.app, table.wish(GameType::Coinflip)).await;
+        let Err(CreateError::Pending { game: other, .. }) = created else { panic!("{created:?}") };
+        let app = &table.test.app;
+        assert!(open_row(app, &game.to_base58()).unwrap().is_some());
+        assert_eq!(open_row(app, &other.to_base58()).unwrap(), None);
+        table.sql("UPDATE pending_game_creations SET state = 'odd'");
+        assert!(open_row(app, &other.to_base58()).unwrap().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_counts_without_the_list_of_players() {
+        let (table, game) = open().await;
+        for name in ["bob", "eve"] {
+            table.join_outside(&game, &table.stranger(name));
+        }
+        let (_, signature) = table.chain().settle(&game).unwrap();
+        table
+            .test
+            .chain
+            .rpc
+            .on(|_, method, _| (method == "getSignaturesForAddress").then(|| Err(RpcError::http(500, "", None))));
+        note_transaction(&table.test.app, &game, &signature).await.unwrap();
+        let shown = table.shown();
+        assert!(shown[0].ends_with(" won 14.7 of [7]/3 for 15"), "{shown:?}");
+        assert_eq!(row(&table, &game).status, GameStatus::Completed);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn events_without_players_change_nothing() {
+        let (table, game) = open().await;
+        let app = &table.test.app;
+        let other = ProgramEvent::TokenFeeWithdrawn(timba_protocol::events::TokenFeeWithdrawn {
+            token_mint: Address([1; 32]),
+            operator: Address([1; 32]),
+            amount: 1,
+        });
+        note(app, &game, &other, "s").await.unwrap();
+        assert!(table.shown().is_empty() && open_row(app, &game.to_base58()).unwrap().is_some());
     }
 }

@@ -211,20 +211,38 @@ impl Market {
 
     /// Gives user 7 a token with 6 decimals.
     pub fn hold(&self, mint: Address, amount: u64) {
+        self.give(&self.owner(), mint, amount);
+    }
+
+    fn give(&self, owner: &Address, mint: Address, amount: u64) {
         self.mint(mint);
         self.jupiter().tokens.insert(mint, amount);
-        let (chain, owner) = (&self.test.chain, self.owner());
-        chain.hold(&owner, &TOKEN_PROGRAM_ID, &mint, amount, 6);
-        let data = token_data(&mint, &owner, amount, None);
-        chain.set_account(&account_of(&owner, &mint), &TOKEN_PROGRAM_ID, RENT, &data);
+        let chain = &self.test.chain;
+        chain.hold(owner, &TOKEN_PROGRAM_ID, &mint, amount, 6);
+        let data = token_data(&mint, owner, amount, None);
+        chain.set_account(&account_of(owner, &mint), &TOKEN_PROGRAM_ID, RENT, &data);
     }
 
     /// Gives user 7 wrapped SOL.
     pub fn wrap(&self, lamports: u64) {
-        let (chain, owner) = (&self.test.chain, self.owner());
-        chain.hold(&owner, &TOKEN_PROGRAM_ID, &WRAPPED_SOL_MINT, lamports, 9);
-        let data = token_data(&WRAPPED_SOL_MINT, &owner, lamports, Some(RENT));
-        chain.set_account(&account_of(&owner, &WRAPPED_SOL_MINT), &TOKEN_PROGRAM_ID, RENT + lamports, &data);
+        self.wrap_for(&self.owner(), lamports);
+    }
+
+    pub fn wrap_for(&self, owner: &Address, lamports: u64) {
+        let chain = &self.test.chain;
+        chain.hold(owner, &TOKEN_PROGRAM_ID, &WRAPPED_SOL_MINT, lamports, 9);
+        let data = token_data(&WRAPPED_SOL_MINT, owner, lamports, Some(RENT));
+        chain.set_account(&account_of(owner, &WRAPPED_SOL_MINT), &TOKEN_PROGRAM_ID, RENT + lamports, &data);
+    }
+
+    /// Gives the operator this SOL and these tokens with 6 decimals. Only its own swaps work
+    /// from now on.
+    pub fn stock_operator(&self, lamports: u64, tokens: &[(Address, u64)]) {
+        self.jupiter().lamports = lamports;
+        self.test.chain.fund(&self.operator, lamports);
+        for (mint, amount) in tokens {
+            self.give(&self.operator, *mint, *amount);
+        }
     }
 
     /// User 7 presses a button under message 5 in the private chat.

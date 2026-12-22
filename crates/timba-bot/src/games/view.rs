@@ -1,7 +1,6 @@
 //! Reading games for messages and lists.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use timba_protocol::address::{SYSTEM_PROGRAM_ID, WRAPPED_SOL_MINT};
 use timba_protocol::contracts::{GameAccount, GameType};
@@ -13,8 +12,6 @@ use crate::app::App;
 use crate::store::games::{Game, GameStatus, NewGame, CANCELLED};
 use crate::store::StoreError;
 use crate::tokens::Token;
-
-const PUBLIC_LIFE: Duration = Duration::from_secs(8);
 
 /// One game, from the chain while it is open and from the database after that. `None` for a game
 /// that nobody knows. A game of another app is saved, so that players can join it here.
@@ -48,34 +45,6 @@ pub async fn active_games(app: &Arc<App>, telegram_id: u64) -> anyhow::Result<Ve
 /// The open games of a chat, for `/active` in a group.
 pub async fn chat_games(app: &Arc<App>, chat_id: i64) -> anyhow::Result<Vec<GameView>> {
     open_views(app, app.stores.games.active_games_by_chat(chat_id)?).await
-}
-
-/// Every public game that takes players, also those of other apps. The first one ends first. The
-/// list is at most 8 seconds old.
-pub async fn public_games(app: &Arc<App>) -> anyhow::Result<Arc<Vec<GameView>>> {
-    let now = app.wallet.chain_time().await * 1000;
-    if let Some(games) = app.games.public.get(&()) {
-        let is_open = |game: &GameView| game.expires_at > now;
-        if games.iter().all(is_open) {
-            return Ok(games);
-        }
-        return Ok(Arc::new(games.iter().filter(|game| is_open(game)).cloned().collect()));
-    }
-    let mut games = Vec::new();
-    for (address, account) in app.games.program.all_games().await? {
-        if account.is_private || expires_at(&account) <= now {
-            continue;
-        }
-        let row = app.stores.games.game(&address.to_base58())?;
-        match open_view(app, &address, &account, row.as_ref()).await {
-            Ok(game) => games.push(game),
-            Err(error) => warn!("The public game {address} is left out: {error:#}"),
-        }
-    }
-    games.sort_by_key(|game| (game.expires_at, game.created_at));
-    let games = Arc::new(games);
-    app.games.public.put((), games.clone(), PUBLIC_LIFE);
-    Ok(games)
 }
 
 /// Rows whose account is gone are left out: their result is on its way.
@@ -261,4 +230,159 @@ pub(super) async fn stored_view(app: &App, row: &Game, stage: Stage) -> anyhow::
         chat_id: row.chat_id,
         stage,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use timba_runtime::solana::rpc::RpcError;
+
+    use super::super::testing::{table, Table, ONE, SOL, TIMBA};
+    use super::super::{ChallengedPlayer, NewGame as Wish};
+    use super::*;
+
+    fn row(table: &Table, game: &Address) -> Game {
+        table.test.app.stores.games.game(&game.to_base58()).unwrap().unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_view_knows_games_of_this_bot_and_of_others() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let own = table.play(table.wish(GameType::Coinflip)).await;
+        let game = view(app, &own).await.unwrap().unwrap();
+        assert_eq!((game.stage, game.chat_id, game.players.len()), (Stage::Open, Some(-100), 1));
+
+        let bob = table.stranger("bob");
+        let other = table.create_outside(&bob, &table.wish(GameType::Giveaway));
+        let game = view(app, &other).await.unwrap().unwrap();
+        assert_eq!((game.kind, game.amount, game.pot, game.chat_id), (GameType::Giveaway, 5 * ONE, 5 * ONE, None));
+        let creator = game.creator.unwrap();
+        assert_eq!((creator.telegram_id, creator.name), (None, None));
+        assert_eq!(row(&table, &other).creator_telegram_id, creator.address.to_base58(), "players can join it here");
+
+        let late = table.create_outside(&bob, &table.wish(GameType::Coinflip));
+        table.wait(Duration::from_secs(600)).await;
+        assert_eq!(view(app, &late).await.unwrap(), None, "it takes no players any more");
+        assert_eq!(view(app, &Address([9; 32])).await.unwrap(), None);
+        table.test.chain.rpc.on(|_, _, _| Some(Err(RpcError::http(500, "", None))));
+        assert!(view(app, &late).await.is_err());
+        assert!(view(app, &Address([9; 32])).await.is_err());
+        assert_eq!(view(app, &own).await.unwrap().unwrap().stage, Stage::Unknown);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lists_have_the_open_games_of_a_user_and_of_a_chat() {
+        let table = table();
+        let app = &table.test.app;
+        for id in [7, 8] {
+            table.user(id, SOL, 90 * ONE);
+        }
+        let mut elsewhere = table.wish(GameType::Coinflip);
+        elsewhere.place.chat_id = -300;
+        let [first, second, gone] = [table.wish(GameType::Coinflip), elsewhere, table.wish(GameType::Coinflip)];
+        let (first, second, gone) = (table.play(first).await, table.play(second).await, table.play(gone).await);
+        table.join(first, 8).await.unwrap();
+        table.chain().ledger.accounts.remove(&gone);
+        let sorted = |games: Vec<GameView>| {
+            let mut games: Vec<Address> = games.iter().map(|game| game.address).collect();
+            games.sort();
+            games
+        };
+        let mut both = vec![first, second];
+        both.sort();
+        assert_eq!(sorted(active_games(app, 7).await.unwrap()), both);
+        assert_eq!(sorted(active_games(app, 8).await.unwrap()), [first]);
+        assert_eq!(sorted(chat_games(app, -100).await.unwrap()), [first]);
+        assert_eq!(sorted(chat_games(app, -300).await.unwrap()), [second]);
+        assert!(chat_games(app, -1).await.unwrap().is_empty());
+        // One unreadable game does not hide the others.
+        table.chain().ledger.accounts.get_mut(&first).unwrap().data = vec![1; 9];
+        assert_eq!(sorted(active_games(app, 7).await.unwrap()), [second]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_that_is_over_comes_from_the_database() {
+        let table = table();
+        let app = &table.test.app;
+        let creator = table.user(7, SOL, 90 * ONE);
+        let rival = ChallengedPlayer { telegram_id: "8".into(), display_name: "@bob".into() };
+        let wish = Wish { challenge: vec![rival], ..table.wish(GameType::Coinflip) };
+        let game = table.play(wish).await;
+        let key = game.to_base58();
+        for (winner, stage) in [
+            (CANCELLED.to_string(), Stage::Cancelled),
+            (SYSTEM_PROGRAM_ID.to_base58(), Stage::Cancelled),
+            ("nobody".to_string(), Stage::Cancelled),
+        ] {
+            app.stores.games.complete_game(&key, &winner, 1, None).unwrap();
+            let shown = view(app, &game).await.unwrap().unwrap();
+            assert_eq!((shown.stage, shown.pot, shown.is_private), (stage, 5 * ONE, true), "{winner}");
+        }
+        let ended = |fee, total| Game {
+            winner_address: Some(creator.to_base58()),
+            total_amount: total,
+            fee_amount_raw: fee,
+            ..row(&table, &game)
+        };
+        for (row, pot, prize) in [
+            (ended(Some(2), Some(100)), 100, 98),
+            (ended(None, Some(100)), 100, 100),
+            (ended(None, None), 5 * ONE, 5 * ONE),
+        ] {
+            let shown = ended_view(app, &row).await.unwrap();
+            let Stage::Won { winner, prize: paid, signature: None } = shown.stage else { panic!("{:?}", shown.stage) };
+            assert_eq!((winner.telegram_id, shown.pot, paid), (Some(7), pot, prize));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn old_rows_can_miss_most_fields() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        let bare = Game {
+            token_mint: None,
+            token_ticker: None,
+            max_players: None,
+            min_players: None,
+            expires_at: None,
+            timeout_seconds: Some(60),
+            created_at: 1_000,
+            chat_id: None,
+            creator_telegram_id: "unknown".into(),
+            ..row(&table, &game)
+        };
+        let shown = stored_view(app, &bare, Stage::Unknown).await.unwrap();
+        assert_eq!((shown.token.mint, shown.min_players, shown.max_players), (TIMBA, 1, 1));
+        assert_eq!((shown.expires_at, shown.creator), (61_000, None));
+        let without = Game { timeout_seconds: None, ..bare.clone() };
+        assert_eq!(stored_view(app, &without, Stage::Unknown).await.unwrap().expires_at, 1_000);
+        let giveaway = Game { game_type: "giveaway".into(), ..bare.clone() };
+        assert_eq!(stored_view(app, &giveaway, Stage::Unknown).await.unwrap().pot, 5 * ONE);
+        for (row, what) in [
+            (Game { token_mint: Some("mint".into()), ..bare.clone() }, "token"),
+            (Game { game_address: "game".into(), ..bare }, "address"),
+        ] {
+            let error = stored_view(app, &row, Stage::Unknown).await.unwrap_err().to_string();
+            assert_eq!(error, format!("the {what} of the game {} is not readable", row.game_address));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_ticker_says_whether_a_stake_was_native() {
+        let table = table();
+        let token = async |ticker| token_of(&table.test.app, &WRAPPED_SOL_MINT, ticker).await.unwrap();
+        for (ticker, shown, native) in [(Some("SOL"), "SOL", true), (Some("WSOL"), "WSOL", false)] {
+            let token = token(ticker).await;
+            assert_eq!((token.ticker.as_str(), token.native), (shown, native));
+        }
+        assert_eq!(token(Some("")).await, token(None).await);
+        let odd = token_of(&table.test.app, &TIMBA, Some("SOL")).await.unwrap();
+        assert!(!odd.native, "another token can have the same name");
+        assert!(token_of(&table.test.app, &Address([8; 32]), None).await.is_err());
+    }
 }
