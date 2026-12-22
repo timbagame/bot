@@ -188,7 +188,13 @@ pub async fn edit_current(app: &Arc<App>, version: &Version, card: &Card, chat_i
     if matches!(&edited, Err(error) if matches!(error.downcast_ref(), Some(TgError::Unwanted { .. }))) {
         return Ok(());
     }
-    note(app, &address, chat_id, &edited);
+    // After an older state, the chat still misses the newest one, and after the last card alone, it
+    // misses who won.
+    let newest = app.states.games.board.newest(&address);
+    let is_all = newest.is_some_and(|newest| newest.number == number && !is_over(&newest.game));
+    if is_all || edited.as_ref().is_err_and(|error| !is_final(error)) {
+        note(app, &address, chat_id, &edited);
+    }
     edited
 }
 
@@ -527,6 +533,25 @@ mod tests {
         assert!(first.is_ok() && second.is_ok() && third.is_ok());
         assert_eq!(test.tg.calls("editMessageCaption").iter().map(joined).collect::<Vec<_>>(), ["1/3", "3/3"]);
         assert!(test.app.stores.games.late_chats(0).unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_card_does_not_stand_for_the_winner() {
+        let test = app();
+        save(&test, &coinflip(&[]), &[GROUP]);
+        for (game, missing) in [(coinflip(&players(1)), 0), (end(), 1)] {
+            test.app.stores.games.save_late_chat(&GAME.to_base58(), GROUP, now_ms()).unwrap();
+            update(&test.app, game);
+            settle(&test).await;
+            assert_eq!(test.app.stores.games.late_chats(0).unwrap().len(), missing);
+        }
+        assert_eq!(test.tg.methods(), ["editMessageCaption", "editMessageMedia"]);
+        // A chat that could not get the card misses the end too.
+        test.app.stores.games.forget_late_chat(&GAME.to_base58(), GROUP).unwrap();
+        test.tg.refuse("editMessageMedia", 499, "odd");
+        update(&test.app, end());
+        settle(&test).await;
+        assert_eq!(test.app.stores.games.late_chats(0).unwrap().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

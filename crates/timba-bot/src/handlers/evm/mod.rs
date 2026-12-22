@@ -49,7 +49,7 @@ use crate::http::Http;
 use crate::jobs::Jobs;
 use crate::keyboards::Keyboard;
 use crate::store::evm::{Action, ActionKind, ActionPhase, Evm as Store, Network};
-use crate::store::readable;
+use crate::store::{readable, Keep};
 use crate::telegram::{Ctx, MessageRef, TgError};
 
 const PERIOD: Duration = Duration::from_secs(2);
@@ -193,8 +193,8 @@ pub fn chat_network(app: &App, chat_id: i64) -> Option<ChatNetwork> {
 }
 
 /// Moves the network and the token of a group to the ID that it got as a supergroup.
-pub fn migrate_chat(app: &App, old: i64, new: i64) -> crate::store::Result<()> {
-    app.states.evm.evm.get().map_or(Ok(()), |evm| evm.store.migrate_chat(old, new))
+pub fn migrate_chat(app: &App, old: i64, new: i64, keep: Keep) -> crate::store::Result<()> {
+    app.states.evm.evm.get().map_or(Ok(()), |evm| evm.store.migrate_chat(old, new, keep))
 }
 
 /// Takes a message that belongs to the EVM bot: a game command in a chat that plays on the EVM

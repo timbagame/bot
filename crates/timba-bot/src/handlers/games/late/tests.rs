@@ -238,6 +238,45 @@ async fn a_stop_during_the_end_of_a_game_loses_it_in_no_chat() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_edit_from_before_the_end_does_not_stand_for_it() {
+    let mut table = table();
+    let game = open_game(&table).await;
+    recover(&table);
+    table.test.tg.delay("editMessageCaption", Duration::from_secs(90));
+    table.test.tg.hang("editMessageMedia");
+    join_without_an_end(&table, &game).await;
+    table.join_outside(&game, &table.stranger("ann"));
+    let (_, signature) = table.chain().settle(&game).unwrap();
+    let completed = games::CompletedGame { game: game.to_base58(), signature };
+    let ended = tokio::time::timeout(Duration::from_secs(60), games::completed(&table.test.app, completed)).await;
+    assert!(ended.is_err(), "the process ends before the chat sees the end");
+    assert_eq!(table.test.tg.calls("editMessageMedia").len(), 1, "the edit of the join is over");
+    assert_eq!(missing(&table), [GROUP]);
+    recover(&table);
+    table.test.restart();
+    start(&table.test.app).unwrap();
+    round(&table).await;
+    let methods: Vec<_> = calls(&table).into_iter().map(|(method, ..)| method).collect();
+    assert_eq!((methods, missing(&table)), (vec!["editMessageMedia".into(), "sendMessage".into()], vec![]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_from_before_the_end_tells_who_won() {
+    let table = table();
+    let game = open_game(&table).await;
+    recover(&table);
+    // The round reads the open game, and then the chat misses who won it.
+    let open = games::view(&table.test.app, &game).await.unwrap().unwrap();
+    let winner = open.players[0].clone();
+    let end = games::GameView { stage: Stage::Won { winner, prize: 5, signature: None }, ..open };
+    table.test.app.states.games.board.draw(end);
+    miss(&table, &game, GROUP, now_ms());
+    round(&table).await;
+    let methods: Vec<_> = calls(&table).into_iter().map(|(method, ..)| method).collect();
+    assert_eq!((methods, missing(&table)), (vec!["editMessageMedia".into(), "sendMessage".into()], vec![]));
+}
+
+#[tokio::test(start_paused = true)]
 async fn no_chat_waits_for_the_end_in_another_one() {
     let table = table();
     follow_public_games(&table, FEED);
