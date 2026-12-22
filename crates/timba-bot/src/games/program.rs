@@ -20,6 +20,7 @@ use timba_runtime::solana::rpc::{AccountInfo, RpcError};
 
 use super::oracle::Commitment;
 use crate::cache::Cache;
+use crate::wallet::WalletError;
 
 /// The first 8 bytes of sha256("global:withdraw_token_fee"), which only contract 0.2.0 has.
 const WITHDRAW_TOKEN_FEE: [u8; 8] = [52, 183, 125, 234, 165, 30, 67, 19];
@@ -49,6 +50,28 @@ pub struct GameTerms {
     pub timeout_seconds: u64,
     /// Only players that the operator approves can join.
     pub is_private: bool,
+}
+
+/// Why the program refuses a transaction, as far as its user has to know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Full,
+    Expired,
+    AlreadyJoined,
+    NotEnoughTokens,
+}
+
+impl Refusal {
+    pub fn of(error: &WalletError) -> Option<Self> {
+        // The numbers of the program start at 6000 on the wire.
+        match error.program_error()? % 6_000 {
+            1100 => Some(Self::Full),
+            1104 => Some(Self::Expired),
+            1200 => Some(Self::AlreadyJoined),
+            1201 => Some(Self::NotEnoughTokens),
+            _ => None,
+        }
+    }
 }
 
 pub struct Program {
@@ -157,6 +180,11 @@ impl Program {
     /// The SOL that a creator puts in the account of a new game. It comes back with the end.
     pub async fn game_deposit(&self, max_players: u32) -> Result<u64, RpcError> {
         self.rpc.get_minimum_balance_for_rent_exemption(game_size(max_players)).await
+    }
+
+    /// The SOL that has to stay in a wallet, so that the network keeps it.
+    pub async fn wallet_reserve(&self) -> Result<u64, RpcError> {
+        self.rpc.get_minimum_balance_for_rent_exemption(0).await
     }
 
     // -- instructions ---------------------------------------------------------

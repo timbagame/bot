@@ -70,19 +70,26 @@ impl Wallet {
     /// Waits until a sent transaction is confirmed, for up to 45 seconds. Meanwhile it sends
     /// the same bytes again, in case the network dropped them.
     pub async fn confirm(&self, prepared: &Prepared) -> Result<(), WalletError> {
-        let started = Instant::now();
-        let watch = Watch {
-            wallet: self,
-            prepared,
-            started,
-            seen: false,
-            expired_at: None,
-            next_height_check: started + HEIGHT_CHECK_EVERY,
-            next_proof: started,
-            next_rebroadcast: started + REBROADCAST_EVERY,
-            next_outside_look: started + HISTORY_AFTER,
+        Watch::new(self, prepared).run().await
+    }
+
+    /// Looks once at a transaction whose outcome was unknown. `Expired` means that it did not
+    /// land and never will, so that paying again is safe.
+    pub async fn check(&self, signature: &str, last_valid_block_height: u64) -> Result<(), WalletError> {
+        // Only the signature and the deadline matter: nothing is sent.
+        let (wire, blockhash) = (String::new(), String::new());
+        let prepared = Prepared { signature: signature.into(), wire, blockhash, last_valid_block_height };
+        let mut watch = Watch::new(self, &prepared);
+        let status = match self.rpc.get_signature_status(signature, true).await {
+            Ok(read) => read.status,
+            Err(error) => return Err(unknown(&prepared, error.to_string())),
         };
-        watch.run().await
+        let result = match status {
+            Some(status) => watch.note(status),
+            None if watch.is_expired(true).await => watch.prove().await,
+            None => None,
+        };
+        result.unwrap_or_else(|| Err(unknown(&prepared, "not confirmed yet")))
     }
 
     /// The status from another provider, once the transaction is confirmed there.
@@ -102,7 +109,22 @@ impl Wallet {
     }
 }
 
-impl Watch<'_> {
+impl<'a> Watch<'a> {
+    fn new(wallet: &'a Wallet, prepared: &'a Prepared) -> Self {
+        let started = Instant::now();
+        Self {
+            wallet,
+            prepared,
+            started,
+            seen: false,
+            expired_at: None,
+            next_height_check: started + HEIGHT_CHECK_EVERY,
+            next_proof: started,
+            next_rebroadcast: started + REBROADCAST_EVERY,
+            next_outside_look: started + HISTORY_AFTER,
+        }
+    }
+
     async fn run(mut self) -> Result<(), WalletError> {
         let signature = &self.prepared.signature;
         while self.started.elapsed() < LIMIT {
@@ -456,6 +478,30 @@ mod tests {
         assert!((13_200..=14_500).contains(&elapsed.as_millis()), "{elapsed:?}");
         let last: Vec<String> = chain.rpc.calls_for("getSignatureStatuses").into_iter().map(|(rpc, _)| rpc).collect();
         assert_eq!(last[last.len() - 6..], [OWN_RPC, OTHER_RPC, OWN_RPC, OTHER_RPC, OWN_RPC, OTHER_RPC]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_check_says_what_became_of_a_transaction() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        let check = || wallet.check(&prepared.signature, prepared.last_valid_block_height);
+        assert!(is_unknown(&check().await), "it can still land");
+        // 20 blocks and 3 more take 9.2 seconds.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert!(is_expired(&check().await));
+        assert_eq!(chain.sent(), Vec::<String>::new(), "a check sends nothing");
+
+        chain.set_status(&prepared.signature, status("processed", Value::Null));
+        assert!(is_unknown(&check().await), "a fork can drop it");
+        chain.set_status(&prepared.signature, status("confirmed", json!("AccountInUse")));
+        assert!(matches!(check().await, Err(WalletError::Failed { .. })));
+        chain.set_status(&prepared.signature, status("confirmed", Value::Null));
+        assert_eq!(check().await, Ok(()));
+        for endpoint in [OWN_RPC, OTHER_RPC] {
+            fail(&chain, endpoint, "getSignatureStatuses");
+        }
+        assert!(is_unknown(&check().await), "without an answer nobody knows");
     }
 
     #[tokio::test(start_paused = true)]
