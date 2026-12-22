@@ -14,6 +14,7 @@ use super::problem::SwapError;
 use super::quote::{Deal, Quote};
 use super::texts;
 use crate::app::App;
+use crate::handlers::services;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
 use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, Place, TgError};
@@ -91,6 +92,9 @@ async fn run(ctx: Ctx, id: String, quote: Quote) -> anyhow::Result<&'static str>
         app.stores.swaps.save(&swap)?;
     }
     let result = perform(app, &quote, &mut swap).await;
+    if result.is_ok() {
+        services::announce_swap(app, &swap);
+    }
     let toast = toast(swap.plan.kind, &result);
     conclude(app, swap, result, !shown.is_new && ctx.pressed_has_caption()).await;
     Ok(toast)
@@ -274,6 +278,7 @@ mod tests {
     use crate::handlers::swaps::testing::Market;
     use crate::handlers::wallet::testing::SOL;
     use crate::router::route;
+    use crate::store::chats::BuyAlerts;
     use crate::store::history::{Sponsor, Swap};
     use crate::store::swaps::SwapPlan;
     use crate::tokens::registry::USDC_MINT;
@@ -353,6 +358,31 @@ mod tests {
         market.press(&button).await;
         assert_eq!(market.toasts().last().unwrap(), EXPIRED);
         assert_eq!(executions(&market), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_hears_about_a_swap_that_worked() {
+        let market = Market::open();
+        market.test.http.json("api.dexscreener.com", 200, json!({ "pairs": null }));
+        let watch = |alerts: &mut BuyAlerts| (alerts.enabled, alerts.token_mint) = (true, Some(USDC_MINT.to_base58()));
+        market.test.app.stores.chats.update_buy_alerts(-100, 1, watch).unwrap();
+        let alerts = || {
+            let calls = market.test.tg.calls("sendMessage").into_iter();
+            calls.filter(|call| call["chat_id"] == -100).map(|call| call["text"].to_string()).collect::<Vec<_>>()
+        };
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().amount_out = 1;
+        market.press(&button).await;
+        assert!(market.test.app.tasks.wait_idle(Duration::from_secs(60)).await);
+        assert!(alerts().is_empty(), "the price moved");
+
+        market.jupiter().amount_out = 100_000_000;
+        advance(Duration::from_secs(6)).await;
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.press(&button).await;
+        assert!(market.test.app.tasks.wait_idle(Duration::from_secs(60)).await);
+        let [alert] = &alerts()[..] else { panic!("one alert") };
+        assert!(alert.contains("0.995</code> SOL") && alert.contains(&signature(&market)), "{alert}");
     }
 
     #[tokio::test(start_paused = true)]
