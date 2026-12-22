@@ -23,6 +23,7 @@ pub mod telegram;
 pub mod testing;
 pub mod tokens;
 pub mod verify_state;
+pub mod wallet;
 
 pub use app::App;
 pub use error::UserError;
