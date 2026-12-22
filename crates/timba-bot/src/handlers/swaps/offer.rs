@@ -16,7 +16,7 @@ use super::problem::SwapError;
 use super::sponsor;
 use crate::app::App;
 use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
-use crate::wallet::{network_fee, PaymentProblem, Prepared, SwapTerms, WalletError, LOAN, MAX_SWAP_UNITS};
+use crate::wallet::{network_fee, Prepared, SwapTerms, WalletError, LOAN, MAX_SWAP_UNITS};
 
 /// The same question gets the same answer for this time.
 const OFFER_LIFE: Duration = Duration::from_secs(5);
@@ -300,6 +300,7 @@ mod tests {
     use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
     use crate::tokens::Token;
     use crate::wallet::testing::{message, status};
+    use crate::wallet::PaymentProblem;
     use crate::wallet::SwapRefusal;
 
     fn sells_usdc(market: &Market) -> Trade {
