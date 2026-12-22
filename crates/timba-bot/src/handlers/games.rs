@@ -15,6 +15,12 @@ pub struct State {}
 /// Finished games stay in the database for this many days.
 pub const KEPT_DAYS: u32 = 30;
 
+/// The most players that a game can have.
+pub fn player_limit(app: &App) -> u32 {
+    let _ = app;
+    100
+}
+
 /// Reads which message shows each open game, and lets interrupted creations be recovered.
 pub async fn reload_messages(app: &Arc<App>) -> anyhow::Result<()> {
     let _ = app;
