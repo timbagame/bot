@@ -133,7 +133,8 @@ fn highlights(players: &[Named]) -> Option<String> {
     (!lines.is_empty()).then(|| format!("<b>Highlights</b>{lines}"))
 }
 
-fn percent(rate: f64) -> String {
+/// `66.7` or `50`.
+pub fn percent(rate: f64) -> String {
     let text = to_fixed(if rate.is_finite() { rate.max(0.0) } else { 0.0 }, 1);
     text.strip_suffix(".0").unwrap_or(&text).into()
 }

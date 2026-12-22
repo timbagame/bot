@@ -134,6 +134,37 @@ fn units_for(micros: u64, price: f64, decimals: u8) -> Result<u64, AmountProblem
     }
 }
 
+/// The number in `$5`, `5$` and `5 USD`.
+pub fn in_dollars(text: &str) -> Option<&str> {
+    let text = js_trim(text);
+    let unit = text.len().checked_sub(3).and_then(|at| text.split_at_checked(at));
+    let named = unit.filter(|(_, unit)| unit.eq_ignore_ascii_case("USD")).map(|(number, _)| js_trim(number));
+    named.or_else(|| without_dollar(text))
+}
+
+impl Token {
+    /// The base units for a number of tokens or of dollars, with the price that made them.
+    pub async fn units(
+        &self,
+        prices: &Prices,
+        purpose: Purpose,
+        number: &str,
+        in_dollars: bool,
+    ) -> Result<(u64, Option<f64>), AmountProblem> {
+        let (units, usd_price) = if in_dollars {
+            let micros = amounts::parse(number, 6)?;
+            let quote = prices.quote(&self.mint).await.ok_or(AmountProblem::NoPrice)?;
+            (units_for(micros, quote.usd, self.decimals)?, Some(quote.usd))
+        } else {
+            (amounts::parse(number, self.decimals)?, None)
+        };
+        if purpose == Purpose::Game && units > MAX_GAME_AMOUNT {
+            return Err(AmountProblem::TooLarge);
+        }
+        Ok((units, usd_price))
+    }
+}
+
 impl Tokens {
     /// The amount in `args[at]` and the token in the argument after it.
     pub async fn amount(
@@ -157,16 +188,8 @@ impl Tokens {
         let named = Some(next).filter(|text| !text.is_empty() && !named_dollars && !next_is_number);
         let token = self.choose(purpose, chat, named).await.map_err(AmountProblem::Token)?;
 
-        let (units, usd_price) = if named_dollars || dollars.is_some() {
-            let micros = amounts::parse(dollars.unwrap_or(typed), 6)?;
-            let quote = prices.quote(&token.mint).await.ok_or(AmountProblem::NoPrice)?;
-            (units_for(micros, quote.usd, token.decimals)?, Some(quote.usd))
-        } else {
-            (amounts::parse(typed, token.decimals)?, None)
-        };
-        if purpose == Purpose::Game && units > MAX_GAME_AMOUNT {
-            return Err(AmountProblem::TooLarge);
-        }
+        let is_usd = named_dollars || dollars.is_some();
+        let (units, usd_price) = token.units(prices, purpose, dollars.unwrap_or(typed), is_usd).await?;
         Ok(Amount { units, token, token_named: named_dollars || named.is_some(), usd_price })
     }
 }
@@ -243,6 +266,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_reply_can_be_in_dollars() {
+        for (text, number) in [("$5", "5"), (" $ 5.5 ", "5.5"), ("5$", "5"), ("5 USD", "5"), ("5usd", "5"), ("usd", "")]
+        {
+            assert_eq!(in_dollars(text), Some(number), "{text}");
+        }
+        for text in ["5", "", "5 USDC", "é€", "us", "5 EUR"] {
+            assert_eq!(in_dollars(text), None, "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_amount_of_a_known_token() {
+        let token = Token { mint: Address([5; 32]), ticker: "X".into(), decimals: 2, native: false };
+        let prices = fixed(&[(token.mint, 0.5)]);
+        let units = async |number: &str, dollars| token.units(&prices, Purpose::Game, number, dollars).await;
+        assert_eq!(units("1.25", false).await, Ok((125, None)));
+        assert_eq!(units("1.25", true).await, Ok((250, Some(0.5))));
+        assert_eq!(units("1.255", false).await, Err(AmountProblem::Invalid));
+        let unpriced = token.units(&fixed(&[]), Purpose::Game, "1", true).await;
+        assert_eq!(unpriced, Err(AmountProblem::NoPrice));
     }
 
     #[test]

@@ -21,7 +21,7 @@ use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::{time, warn};
 
-pub use amount::{Amount, AmountProblem, MAX_GAME_AMOUNT};
+pub use amount::{in_dollars, Amount, AmountProblem, MAX_GAME_AMOUNT};
 pub use verified::{Source, SNAPSHOT};
 
 use crate::format::{address_ticker, compare, has_ticker_of_sol};
