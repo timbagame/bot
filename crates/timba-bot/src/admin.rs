@@ -97,14 +97,7 @@ mod tests {
     #[tokio::test]
     async fn every_command_runs_its_part() {
         for (line, part) in [
-            ("bot close-orphaned-games", "games::close_orphans"),
             ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
-            ("bot list-pending-game-creations", "games::print_creations"),
-            ("bot list-pending-game-creations game", "games::print_creations"),
-            (
-                "bot resolve-pending-game-creation game --state unknown --confirm --reason seen",
-                "games::resolve_creation",
-            ),
             ("bot show-swap-stats", "swaps::print_stats"),
             ("bot sweep-to-sol", "services::sweep_everything"),
             ("bot lightning list", "services::print_open_deposits"),
@@ -114,6 +107,19 @@ mod tests {
             let error = run(&test_app().app, command).await.unwrap_err();
             assert_eq!(error.to_string(), format!("{part} is not ported yet"));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_commands_of_games_run_their_part() {
+        let table = crate::games::testing::table();
+        for line in
+            ["bot close-orphaned-games", "bot list-pending-game-creations", "bot list-pending-game-creations game"]
+        {
+            run(&table.test.app, parse(line).expect(line)).await.expect(line);
+        }
+        let line = "bot resolve-pending-game-creation game --state unknown --confirm --reason seen";
+        let error = run(&table.test.app, parse(line).unwrap()).await.unwrap_err();
+        assert_eq!(error.to_string(), "No game creation intent found for game");
     }
 
     #[test]

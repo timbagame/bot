@@ -3,8 +3,8 @@
 use timba_protocol::contracts::GameType;
 use timba_protocol::Address;
 
-use super::PolicyProblem;
-use crate::error::GENERIC_ERROR;
+use super::GameTerms;
+
 pub use crate::store::games::ChallengedPlayer;
 use crate::tokens::Token;
 
@@ -13,7 +13,7 @@ use crate::tokens::Token;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
     pub telegram_id: u64,
-    /// `@username`, or else the first and last name. The bot remembers it for later messages.
+    /// `@username`, or else the first and last name. The bot remembers it when the person joins.
     pub name: Option<String>,
 }
 
@@ -38,9 +38,9 @@ pub struct NewGame {
     pub min_players: u32,
     pub max_players: u32,
     pub timeout_seconds: u64,
-    /// Only people of the same chat can join. A challenge is always private.
+    /// Only people of the same chat can join.
     pub is_private: bool,
-    /// Only these players can join. Empty for everybody.
+    /// Only these players can join, and the game is private. Empty for everybody.
     pub challenge: Vec<ChallengedPlayer>,
     pub creator: Person,
     pub place: Place,
@@ -48,10 +48,34 @@ pub struct NewGame {
     pub asked_at: i64,
 }
 
-/// Why there is no new game.
+impl NewGame {
+    /// What the contract has to know. A challenge is always private.
+    pub fn terms(&self) -> GameTerms {
+        GameTerms {
+            kind: self.kind,
+            mint: self.token.mint,
+            amount: self.amount,
+            min_players: self.min_players,
+            max_players: self.max_players,
+            timeout_seconds: self.timeout_seconds,
+            is_private: self.is_private || !self.challenge.is_empty(),
+        }
+    }
+}
+
+/// Why there is no new game. The texts are for the creator only, in HTML: some tell the balance.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CreateError {
-    /// Nothing was created. Holds the text for the user.
+    /// The creator has too many open games.
+    #[error("{0}")]
+    TooMany(String),
+    /// The creator makes games too fast.
+    #[error("{0}")]
+    TooFast(String),
+    /// The wallet lacks tokens or SOL.
+    #[error("{0}")]
+    NotEnough(String),
+    /// Anything else that left no game.
     #[error("{0}")]
     Refused(String),
     /// The creation was sent, and nobody knows its result yet. Say nothing and keep the
@@ -72,7 +96,7 @@ pub struct JoinRequest {
 /// The game after a join.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Joined {
-    /// `None` when the oracle already ended the game.
+    /// `None` when the game already ended, or when nobody can read it now.
     pub game: Option<GameView>,
 }
 
@@ -152,7 +176,8 @@ pub enum Stage {
     Open,
     Won {
         winner: Player,
-        /// What the winner got, in base units: the pot without the fee.
+        /// What the winner got, in base units: the pot without the fee. The whole pot for old
+        /// games whose fee nobody saved.
         prize: u64,
         /// The transaction with the result, for `https://timba.cc/games/<signature>`.
         signature: Option<String>,
@@ -175,8 +200,10 @@ pub struct GameView {
     pub pot: u64,
     pub min_players: u32,
     pub max_players: u32,
+    /// The database keeps it only for challenges, so other finished games show `false`.
     pub is_private: bool,
-    pub creator: Player,
+    /// `None` for old games whose creator nobody saved.
+    pub creator: Option<Player>,
     /// In the order of their tickets.
     pub players: Vec<Player>,
     /// Who the creator challenged. Empty for other games.
@@ -190,13 +217,16 @@ pub struct GameView {
 }
 
 /// Something that the chats of a game must see. `handlers::games::show` gets them one after
-/// another for each game.
+/// another for each game. The game is in the database before its first event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameEvent {
     /// A new game of this bot. Shows it in `place`, once.
     Created { game: GameView, place: Place },
     /// A creation that recovery gave up. Tells `place`.
     CreationFailed { game: Address, place: Place },
+    /// A creation without a clear result after 3 minutes. Deletes the placeholder of `place` and
+    /// says nothing: recovery goes on, and `Created` can still come.
+    CreationDelayed { game: Address, place: Place },
     /// A public game that any app created, for the chats that follow all public games.
     Announced { game: GameView },
     /// A new player. The creator of a coinflip joins with the creation and has no event.
@@ -212,7 +242,7 @@ pub enum GameEvent {
 impl GameEvent {
     pub fn address(&self) -> &Address {
         match self {
-            Self::CreationFailed { game, .. } => game,
+            Self::CreationFailed { game, .. } | Self::CreationDelayed { game, .. } => game,
             Self::Created { game, .. }
             | Self::Announced { game }
             | Self::Joined { game, .. }
@@ -220,18 +250,5 @@ impl GameEvent {
             | Self::Completed { game }
             | Self::Cancelled { game } => &game.address,
         }
-    }
-}
-
-impl CreateError {
-    /// A failure that the user cannot do anything about.
-    pub(super) fn generic() -> Self {
-        Self::Refused(GENERIC_ERROR.into())
-    }
-}
-
-impl From<PolicyProblem> for CreateError {
-    fn from(problem: PolicyProblem) -> Self {
-        Self::Refused(problem.text().into())
     }
 }

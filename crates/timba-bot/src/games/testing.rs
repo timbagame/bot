@@ -3,6 +3,7 @@
 //! Its time is the paused clock of a test: let time pass with [`Table::wait`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -18,8 +19,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use timba_protocol::address::{TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
 use timba_protocol::contracts::{
-    ata, complete_game_instruction, find_game_pda, CompleteGameInput, ContractVersion, GameAccount, OracleAccount,
-    PROGRAM_ID,
+    ata, complete_game_instruction, find_game_pda, CompleteGameInput, ContractVersion, GameAccount, GameType,
+    OracleAccount, PROGRAM_ID,
 };
 use timba_protocol::plans::create_associated_token_account_idempotent_instruction;
 use timba_protocol::randomness::calculate_winner;
@@ -30,9 +31,15 @@ use timba_runtime::solana::Keypair;
 use timba_runtime::time::now_ms;
 use tokio::time::Instant;
 
+use super::{
+    create, join, Commitment, GameEvent, GameView, JoinError, JoinRequest, Joined, NewGame, Person, Place, Player,
+    Stage,
+};
 use crate::config::Config;
+use crate::handlers::swaps::TopUp;
 use crate::http::{Request, Response};
 use crate::testing::{test_app_with, TestApp};
+use crate::tokens::Token;
 
 /// A token with 6 decimals, which the default settings know as TIMBA.
 pub const TIMBA: Address = Address::from_static("F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump");
@@ -140,14 +147,18 @@ impl Chain {
         Some(answer.map_err(|error| RpcError::json_rpc(error.code, &error.message)))
     }
 
-    /// Lands a transaction that does not come from the bot. Returns its signature.
-    fn outside(&mut self, payer: &SigningKey, instructions: &[Instruction]) -> String {
+    /// Lands a transaction that does not come from the bot. The first signer pays. Returns its
+    /// signature.
+    pub fn outside(&mut self, signers: &[&SigningKey], instructions: &[Instruction]) -> String {
+        let payer = signers[0];
         let now = self.clock();
         let (blockhash, _) = self.ledger.latest_blockhash(now);
         let message = LegacyMessage::compile(&address_of(payer), &Address(blockhash), instructions).unwrap();
         let mut transaction = Transaction::from_message(&message);
-        let signature = payer.sign(&transaction.message_bytes).to_bytes();
-        transaction.set_signature(&address_of(payer), signature).unwrap();
+        for signer in signers {
+            let signature = signer.sign(&transaction.message_bytes).to_bytes();
+            transaction.set_signature(&address_of(signer), signature).unwrap();
+        }
         let transaction = ParsedTransaction::from_base64(&transaction.to_base64()).unwrap();
         let landed = self.ledger.land(&transaction, now, None).unwrap();
         assert_eq!(landed.execution.error, None, "{:?}", landed.execution.logs);
@@ -180,7 +191,15 @@ impl Chain {
             winner_index: selection.winner_index,
         };
         instructions.push(complete_game_instruction(self.ledger.version, &input, &PROGRAM_ID));
-        Some((winner, self.outside(&self.operator.clone(), &instructions)))
+        Some((winner, self.outside(&[&self.operator.clone()], &instructions)))
+    }
+
+    fn commit(&mut self) -> Commitment {
+        let secret: [u8; 32] = Sha256::digest(format!("secret {}", self.secrets.len())).into();
+        let random_hash: [u8; 32] = Sha256::digest(secret).into();
+        let game = find_game_pda(&random_hash, &PROGRAM_ID);
+        self.secrets.insert(game, secret);
+        Commitment { random_hash, game, operator: address_of(&self.operator) }
     }
 
     fn policies_json(&self) -> Value {
@@ -200,13 +219,10 @@ impl Chain {
             "/token-policies" => json!({ "policies": self.policies_json() }),
             "/generate-hash" => {
                 assert_eq!(*body, json!({}));
-                let secret: [u8; 32] = Sha256::digest(format!("secret {}", self.secrets.len())).into();
-                let hash: [u8; 32] = Sha256::digest(secret).into();
-                let game = find_game_pda(&hash, &PROGRAM_ID);
-                self.secrets.insert(game, secret);
+                let Commitment { random_hash, game, operator } = self.commit();
                 json!({
-                    "randomHash": hex::encode(hash), "gameAddress": game.to_base58(),
-                    "oracleOperator": address_of(&self.operator).to_base58(),
+                    "randomHash": hex::encode(random_hash), "gameAddress": game.to_base58(),
+                    "oracleOperator": operator.to_base58(),
                 })
             }
             "/sign-game-transaction" => {
@@ -247,10 +263,87 @@ pub fn body(request: &Request) -> Value {
     request.body.as_deref().map_or(Value::Null, |body| serde_json::from_slice(body).unwrap())
 }
 
+/// What tests see in the place of the menus and of the swaps.
+#[derive(Default)]
+pub struct StandIn(Mutex<Option<Answers>>);
+
+/// Changes a wallet as a swap would, or fails with its text.
+type Swap = Box<dyn Fn(&Address) -> Result<(), String> + Send>;
+
+/// The events that reached the chats, and the answers for the next ones.
+#[derive(Default)]
+pub struct Answers {
+    pub events: Vec<GameEvent>,
+    /// How many events the chats refuse from now on.
+    pub refusals: usize,
+    /// The chats refuse every announcement.
+    pub no_announcements: bool,
+    /// What a swap does. `None` for a wallet that must not swap.
+    top_up: Option<Swap>,
+    /// What every swap was for: the wallet, the tokens to spare, and the lamports.
+    pub top_ups: Vec<(Address, u64, u64)>,
+}
+
+impl StandIn {
+    /// `None` when the real menus have to answer.
+    pub fn show(&self, event: &GameEvent) -> Option<anyhow::Result<()>> {
+        let mut answers = self.0.lock().unwrap();
+        let answers = answers.as_mut()?;
+        let is_refused = answers.no_announcements && matches!(event, GameEvent::Announced { .. });
+        if is_refused || answers.refusals > 0 {
+            answers.refusals = answers.refusals.saturating_sub(1);
+            return Some(Err(anyhow::anyhow!("the chat does not answer")));
+        }
+        answers.events.push(event.clone());
+        Some(Ok(()))
+    }
+
+    /// `None` when the real swaps have to answer.
+    pub fn top_up(&self, order: &TopUp<'_>) -> Option<Result<(), String>> {
+        let mut answers = self.0.lock().unwrap();
+        let answers = answers.as_mut()?;
+        answers.top_ups.push((order.key.address(), order.spare, order.lamports));
+        Some(answers.top_up.as_ref().expect("this wallet must not swap")(&order.key.address()))
+    }
+}
+
+/// An event in one line, with the Telegram IDs of the players.
+fn describe(event: &GameEvent) -> String {
+    let name = |player: &Player| player.telegram_id.map_or_else(|| "stranger".into(), |id| id.to_string());
+    let tokens = |raw: u64| raw as f64 / ONE as f64;
+    let state = |game: &GameView| {
+        let players: Vec<String> = game.players.iter().map(name).collect();
+        format!("[{}]/{} for {}", players.join(" "), game.max_players, tokens(game.pot))
+    };
+    match event {
+        GameEvent::Created { game, place } => format!("created {} in {place}", state(game)),
+        GameEvent::CreationFailed { place, .. } => format!("failed in {place}"),
+        GameEvent::CreationDelayed { place, .. } => format!("delayed in {place}"),
+        GameEvent::Announced { game } => format!("announced {}", state(game)),
+        GameEvent::Joined { game, player } => format!("{} joined {}", name(player), state(game)),
+        GameEvent::Refunded { game, player } => format!("{} left {}", name(player), state(game)),
+        GameEvent::Completed { game } => match &game.stage {
+            Stage::Won { winner, prize, .. } => format!("{} won {} of {}", name(winner), tokens(*prize), state(game)),
+            stage => panic!("a completed game in the stage {stage:?}"),
+        },
+        GameEvent::Cancelled { game } => {
+            assert_eq!(game.stage, Stage::Cancelled);
+            format!("cancelled {}", state(game))
+        }
+    }
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {:?} {:?}", self.chat_id, self.request, self.placeholder)
+    }
+}
+
 /// An app whose chain has the Timba program and whose oracle works.
 pub struct Table {
     pub test: TestApp,
     chain: Arc<Mutex<Chain>>,
+    messages: AtomicI32,
 }
 
 pub fn table() -> Table {
@@ -307,7 +400,8 @@ pub fn table_with(version: ContractVersion, change: impl FnOnce(&mut Config)) ->
         let answer = envelope(answers.lock().unwrap().oracle(path, &body(request)));
         Some(Ok(Response { status: 200, headers: Vec::new(), body: answer.to_string().into_bytes() }))
     });
-    Table { test, chain }
+    *test.app.games.stand_in.0.lock().unwrap() = Some(Answers::default());
+    Table { test, chain, messages: AtomicI32::new(10) }
 }
 
 impl Table {
@@ -341,6 +435,107 @@ impl Table {
 
     pub async fn wait(&self, time: Duration) {
         tokio::time::advance(time).await;
+    }
+
+    /// Changes how the chats and the swaps answer.
+    pub fn answers<T>(&self, change: impl FnOnce(&mut Answers) -> T) -> T {
+        change(self.test.app.games.stand_in.0.lock().unwrap().as_mut().unwrap())
+    }
+
+    /// What the next swaps do: they leave this much SOL and TIMBA in the wallet, or they fail
+    /// with this text.
+    pub fn swaps(&self, outcome: Result<(u64, u64), &'static str>) {
+        let chain = self.chain.clone();
+        let swap = move |wallet: &Address| {
+            let (lamports, tokens) = outcome?;
+            let mut chain = chain.lock().unwrap();
+            chain.ledger.put_wallet(*wallet, lamports);
+            chain.ledger.put_tokens(wallet, &TIMBA, tokens).unwrap();
+            Ok(())
+        };
+        self.answers(|answers| answers.top_up = Some(Box::new(swap)));
+    }
+
+    /// The real menus and swaps answer from now on, in the place of the [`Answers`].
+    pub fn with_menus(self) -> Self {
+        *self.test.app.games.stand_in.0.lock().unwrap() = None;
+        self
+    }
+
+    /// What the chats got since the last call.
+    pub fn shown(&self) -> Vec<String> {
+        let events = self.answers(|answers| std::mem::take(&mut answers.events));
+        events.iter().map(describe).collect()
+    }
+
+    /// A game for 5 TIMBA that user 7 asks for in group -100. Each one has messages of its own,
+    /// the first one 10 for the request and 11 for the placeholder.
+    pub fn wish(&self, kind: GameType) -> NewGame {
+        let request = self.messages.fetch_add(10, Ordering::Relaxed);
+        NewGame {
+            kind,
+            token: Token { mint: TIMBA, ticker: "TIMBA".into(), decimals: 6, native: false },
+            amount: 5 * ONE,
+            min_players: 2,
+            max_players: 3,
+            timeout_seconds: 600,
+            is_private: false,
+            challenge: Vec::new(),
+            creator: Person { telegram_id: 7, name: Some("@alice".into()) },
+            place: Place { chat_id: -100, request: Some(request), placeholder: Some(request + 1) },
+            asked_at: now_ms(),
+        }
+    }
+
+    /// Creates a game that works.
+    pub async fn play(&self, wish: NewGame) -> Address {
+        create(&self.test.app, wish).await.unwrap().address
+    }
+
+    /// A press on the join button in group -100.
+    pub async fn join(&self, game: Address, telegram_id: u64) -> Result<Joined, JoinError> {
+        let player = Person { telegram_id, name: Some(format!("@user{telegram_id}")) };
+        let joined = join(&self.test.app, JoinRequest { game, player, chat_id: -100 }).await;
+        self.idle().await;
+        joined
+    }
+
+    /// Waits until the bot has nothing more to do.
+    pub async fn idle(&self) {
+        assert!(self.test.app.tasks.wait_idle(Duration::from_secs(3_600)).await);
+    }
+
+    /// A player of another app, with 1 SOL and 90 TIMBA.
+    pub fn stranger(&self, name: &str) -> SigningKey {
+        let key = made_up_key(name);
+        let mut chain = self.chain();
+        chain.ledger.put_wallet(address_of(&key), SOL);
+        chain.ledger.put_tokens(&address_of(&key), &TIMBA, 90 * ONE).unwrap();
+        key
+    }
+
+    /// A game of another app, without its creator as a player.
+    pub fn create_outside(&self, creator: &SigningKey, wish: &NewGame) -> Address {
+        let program = &self.test.app.games.program;
+        let mut chain = self.chain();
+        let (address, commitment) = (address_of(creator), chain.commit());
+        let mut instructions: Vec<_> = program.open_vault(&address, &TIMBA).into_iter().collect();
+        instructions.push(program.create(&address, &wish.terms(), &commitment));
+        let operator = chain.operator.clone();
+        chain.outside(&[creator, &operator], &instructions);
+        commitment.game
+    }
+
+    pub fn join_outside(&self, game: &Address, player: &SigningKey) -> String {
+        let join = self.test.app.games.program.join(game, &address_of(player), &TIMBA, None);
+        self.chain().outside(&[player], &[join])
+    }
+
+    /// A player takes the stake back with another app.
+    pub fn leave_outside(&self, game: &Address, player: &SigningKey) -> String {
+        let address = address_of(player);
+        let refund = self.test.app.games.program.refund(game, &address, &TIMBA, &address);
+        self.chain().outside(&[player], &[refund])
     }
 
     /// The different transactions of the bot that reached an RPC, in order.
