@@ -165,7 +165,7 @@ async fn entry(app: &App, tab: Tab, game: &Game, decimals: &mut HashMap<String, 
     let ticker = escape_html(&symbol(game.token_ticker.as_deref().unwrap_or_default(), &mint));
     // The first list has the players of this bot, the second one also those of other apps.
     let joined = games.count_participants(address)?.max(u32::try_from(games.participant_addresses(address)?.len())?);
-    let max = game.max_players.filter(|max| *max > 0).unwrap_or(joined);
+    let max = game.max_players.unwrap_or(joined);
     let winner = game.winner_address.clone().unwrap_or_default();
     let person = match tab {
         Tab::Lost => format!("vs {}", rival(app, games.player_telegram_id(&winner)?.unwrap_or(winner)).await),
@@ -408,13 +408,7 @@ mod tests {
             NewGame { game_address: "ga", creator_telegram_id: "7", game_type: "giveaway", ..NewGame::default() };
         games.save_game(&giveaway).unwrap();
         games.complete_game("ga", "somebody", DAY, None).unwrap();
-        let old = NewGame {
-            game_address: "old",
-            game_type: "coinflip",
-            token_mint: Some("?"),
-            max_players: Some(0),
-            ..giveaway
-        };
+        let old = NewGame { game_address: "old", game_type: "coinflip", token_mint: Some("?"), ..giveaway };
         games.save_game(&old).unwrap();
         games.complete_game("old", "", DAY, None).unwrap();
         games.save_participant_addresses("old", &["somebody".into()]).unwrap();

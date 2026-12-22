@@ -510,6 +510,17 @@ reference = "public_key"
 reason = "A wallet is stored with its person when the person creates or joins a game"
 
 [[difference]]
+scenario = "*"
+place = "database > transaction-history.sqlite > finance_backfill_state > 2 > *"
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
+scenario = "*"
+place = "database > transaction-history.sqlite > finance_events > *"
+candidate = "\"category\": \"game_fee\""
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
 scenario = "game-*"
 place = "step * > chat ana > 1 > * > text > line *"
 reference = "https://solscan.io/account/"
