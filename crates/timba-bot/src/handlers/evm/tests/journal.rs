@@ -115,9 +115,24 @@ fn replaced_since(test: &TestEvm, since: i64) {
     test.sql("evm.sqlite", &format!("UPDATE actions SET body = json_set(body, '$.replacedAt', {at})"));
 }
 
+/// The path of the second node is `second`.
+fn two_nodes() -> TestEvm {
+    evm_with(|settings| settings["rpcUrls"] = json!([NODE, format!("{NODE}second")]))
+}
+
+/// How often the bot asked a node for this.
+fn asked(test: &TestEvm, method: &str) -> usize {
+    let body = |request: &Request| String::from_utf8(request.body.clone().unwrap_or_default()).unwrap();
+    test.http.requests.lock().unwrap().iter().filter(|request| body(request).contains(method)).count()
+}
+
+fn no_receipt() -> Trouble {
+    Trouble::Answer(200, json!({ "result": null }))
+}
+
 /// The approval of a game whose nonce another program used.
-async fn replaced(second: &str) -> TestEvm {
-    let test = evm_with(|settings| settings["rpcUrls"] = json!([NODE, format!("{NODE}{second}")]));
+async fn replaced() -> TestEvm {
+    let test = two_nodes();
     test.say(1, 7, GROUP, CREATED).await;
     test.sign().await;
     let owner = test.wallet_of(7);
@@ -127,12 +142,8 @@ async fn replaced(second: &str) -> TestEvm {
 
 #[tokio::test(start_paused = true)]
 async fn a_transaction_ends_when_another_one_has_its_nonce() {
-    let test = replaced("second").await;
-    let asked = || {
-        let requests = test.http.requests.lock().unwrap();
-        let body = |request: &Request| String::from_utf8(request.body.clone().unwrap_or_default()).unwrap();
-        requests.iter().filter(|request| body(request).contains("eth_getTransactionCount")).count()
-    };
+    let test = replaced().await;
+    let asked = || asked(&test, "eth_getTransactionCount");
     let before = asked();
     test.sign().await;
     assert_eq!((asked(), replaced_at(&test)), (before, None), "it is still young");
@@ -172,7 +183,7 @@ async fn a_transaction_stays_while_one_node_is_not_sure() {
         // Not even an answer that there is no receipt.
         ("eth_getTransactionReceipt", Trouble::Answer(200, json!({})), false),
     ] {
-        let test = replaced("second").await;
+        let test = replaced().await;
         test.age("1", TOO_LONG);
         test.sign().await;
         replaced_since(&test, 2 * REPLACED_FOR);
@@ -202,6 +213,69 @@ async fn a_receipt_ends_every_doubt() {
     test.repair();
     test.settle().await;
     assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Done, 2, 15 * ONE));
+}
+
+/// The first node deleted the receipt, or it is stuck before the block of the transaction.
+#[tokio::test(start_paused = true)]
+async fn the_receipt_of_any_node_counts() {
+    for is_stuck in [false, true] {
+        let test = two_nodes();
+        test.say(1, 7, GROUP, CREATED).await;
+        test.sign().await;
+        test.chain().mine(2);
+        test.break_down(" eth_getTransactionReceipt", no_receipt());
+        if is_stuck {
+            let block = json!({ "result": { "number": "0x1", "timestamp": "0x1" } });
+            test.break_down(" eth_getBlockByNumber", Trouble::Answer(200, block));
+            // Before the approval, the contract could take nothing.
+            let nothing = json!({ "result": format!("0x{}", "00".repeat(32)) });
+            test.break_down(" eth_call", Trouble::Answer(200, nothing));
+        }
+        test.sign().await;
+        assert_eq!((test.phase("1"), test.action("1").raw), (New, None), "stuck: {is_stuck}");
+        test.repair();
+        test.break_down(" eth_getTransactionReceipt", no_receipt());
+        test.settle().await;
+        assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Done, 2, 15 * ONE));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_node_with_the_receipt_counts_its_confirmations() {
+    let test = two_nodes();
+    let bob = test.wallet_of(8);
+    test.say(1, 7, 7, &format!("/ewithdraw ETH 0.25 {bob}")).await;
+    test.press(2, 7, (7, 1001), "evm:w:1").await;
+    test.sign().await;
+    test.chain().mine(1);
+    // The other node belongs to a chain with many more blocks.
+    test.break_down(" eth_getBlockByNumber", Trouble::Silence);
+    test.break_down("second eth_chainId", Trouble::Answer(200, json!({ "result": "0x1" })));
+    test.break_down("second eth_getTransactionReceipt", no_receipt());
+    let block = json!({ "result": { "number": "0xffffff", "timestamp": "0x1" } });
+    test.break_down("second eth_getBlockByNumber", Trouble::Answer(200, block));
+    test.sign().await;
+    assert_eq!(test.phase("1"), Transaction, "one block is not enough");
+    test.repair();
+    test.chain().mine(1);
+    test.sign().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7)), (Done, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_any_answer_nothing_is_sent_again() {
+    let test = two_nodes();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    test.break_down("eth_getTransactionReceipt", Trouble::Silence);
+    let sent = asked(&test, "eth_sendRawTransaction");
+    test.sign().await;
+    assert_eq!(asked(&test, "eth_sendRawTransaction"), sent);
+    // One node says that there is no receipt.
+    test.break_down("second eth_getTransactionReceipt", no_receipt());
+    test.sign().await;
+    assert!(asked(&test, "eth_sendRawTransaction") > sent);
+    assert_eq!((test.phase("1"), sent_by(&test, 7)), (Approval, 1));
 }
 
 /// The first node is behind for the receipt of a withdrawal that did land.

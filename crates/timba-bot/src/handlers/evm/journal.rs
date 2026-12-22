@@ -14,12 +14,12 @@ use timba_protocol::evm::client::{
     close_game_transaction, create_game_transaction, join_game_transaction, refund_player_transaction,
     token_approval_transaction, ContractTransaction,
 };
-use timba_protocol::games::{transaction_progress, ActionProgress, ReceiptProgress};
+use timba_protocol::games::{transaction_progress, ActionProgress};
 use timba_runtime::time::now_ms;
 use timba_runtime::{warn, Shutdown};
 
 use super::body::{Body, Creation};
-use super::chain::{allowanceCall, transferCall};
+use super::chain::{allowanceCall, transferCall, Chain};
 use super::oracle::Authorization;
 use super::token::Decimal;
 use super::transaction::{self, Signed};
@@ -93,7 +93,7 @@ impl Evm {
         mut body: Body,
         signed: &Signed,
     ) -> anyhow::Result<()> {
-        let Some(receipt) = self.chain.receipt(&signed.hash).await? else {
+        let Some((receipt, node)) = self.chain.receipt(&signed.hash).await? else {
             // The network takes these bytes once. A node that knows them already refuses them.
             let _ = self.chain.send(&signed.raw).await;
             return self.end_replaced(signer.address(), action, body, signed).await;
@@ -101,9 +101,6 @@ impl Evm {
         if body.replaced_at.take().is_some() {
             self.save(action, &body)?;
         }
-        let head = self.chain.latest_block().await?.number;
-        let confirmations = i128::from(head) - i128::from(receipt.block) + 1;
-        let receipt = ReceiptProgress { success: receipt.success, confirmations };
         let is_approval = action.phase == ActionPhase::Approval;
         match transaction_progress(Some(receipt), self.config.confirmations)? {
             ActionProgress::Confirmed => {}
@@ -116,7 +113,7 @@ impl Evm {
         if is_approval {
             let approved = body.token.zip(body.approval_amount);
             let (token, amount) = approved.context("an approval has no amount")?;
-            if self.allowance(token, signer.address()).await? < amount.0 {
+            if self.allowance(&node, token, signer.address()).await? < amount.0 {
                 action.phase = ActionPhase::Failed;
                 return Ok(self.store.update(action)?);
             }
@@ -161,8 +158,8 @@ impl Evm {
     }
 
     /// What the contract may take from a wallet.
-    async fn allowance(&self, token: Address, owner: Address) -> anyhow::Result<U256> {
-        self.chain.call(token, allowanceCall { owner, spender: self.config.deployment.address }).await
+    async fn allowance(&self, chain: &Chain, token: Address, owner: Address) -> anyhow::Result<U256> {
+        chain.call(token, allowanceCall { owner, spender: self.config.deployment.address }).await
     }
 
     /// Signs the next transaction of an action, stores it, and sends it.
@@ -171,7 +168,7 @@ impl Evm {
         action.phase = ActionPhase::Transaction;
         if !spend.is_zero() {
             let token = body.token.context("a stake has no token")?;
-            let allowance = self.allowance(token, signer.address()).await?;
+            let allowance = self.allowance(&self.chain, token, signer.address()).await?;
             if allowance < spend {
                 // Exactly the stake. Some tokens only change an allowance that is zero.
                 let amount = if allowance.is_zero() { spend } else { U256::ZERO };

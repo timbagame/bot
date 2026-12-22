@@ -237,6 +237,7 @@ The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_C
 
 - **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits. The database keeps the last nonce, so this is also true after a restart.
 - **A wallet does not wait for ever.** When all nodes say for ten minutes that a block has another transaction with the same nonce, and none has a receipt, the action ends as failed. The bot never signs that action again.
+- The receipt of any node counts. The node that has it also counts its confirmations.
 - A transaction pays at most twice the base fee and the priority fee, so that it still gets into a block when the base fee doubles. The network returns the rest. A chain without a base fee has a reserve of a fifth, as in TypeScript.
 - The buttons of a game work as long as the game does, however old its message is. The button of a withdrawal works for five minutes.
 - Transactions and messages have a job each, so a pause of Telegram does not hold up a transaction.
