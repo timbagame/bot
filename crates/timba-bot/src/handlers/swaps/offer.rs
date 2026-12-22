@@ -178,6 +178,12 @@ impl Offer {
         self.least_out.saturating_sub(self.taker_cost)
     }
 
+    /// The least lamports that a swap to SOL gives for its tokens after the network fee. A deposit
+    /// that the taker gets and pays back does not make it worse.
+    pub fn least_value(&self) -> u64 {
+        self.least_out.saturating_add(self.repayment.saturating_sub(self.network_fee))
+    }
+
     /// Puts what this offer gives into the plan of a swap.
     pub fn update(&self, plan: SwapPlan) -> SwapPlan {
         let sponsor = SwapSponsor { estimate: self.network_fee, repayment: self.repayment };
@@ -301,6 +307,7 @@ mod tests {
         assert!(!offer.is_sponsored());
         assert_eq!((offer.taker_cost, offer.sponsor_cost, offer.network_fee), (5_100 + 5_000, 0, 5_100));
         assert_eq!((offer.shown_fee_bps, offer.repayment, offer.price_impact), (100, 0, Some(-0.1)));
+        assert_eq!((offer.least_value(), offer.least_gain()), (99_000_000, 99_000_000 - 10_100));
         // Never more than the SOL that the amount leaves for fees.
         market.jupiter().fields = json!({ "rentFeeLamports": 9_990_000 });
         assert_eq!(find(&market, own(&market)).await.unwrap().taker_cost, 10_000_000);
@@ -430,6 +437,7 @@ mod tests {
         assert_eq!((offer.network_fee, offer.repayment, offer.sponsor_cost), (network_fee, repayment, network_fee));
         assert_eq!((offer.amount_out, offer.least_out), (100_000_000 - repayment, 99_000_000 - repayment));
         assert_eq!((offer.taker_cost, offer.shown_fee_bps, offer.slippage_bps), (0, 255, 50));
+        assert_eq!((offer.least_value(), offer.least_gain()), (99_000_000 - network_fee, 99_000_000 - repayment));
         assert_eq!(offer.fee, SwapFee { mint: Some(WRAPPED_SOL_MINT), amount: None, bps: Some(255) });
         let url = &market.requests("/build?")[0].url;
         assert!(url.contains("&slippageBps=50&platformFeeBps=255&"), "{url}");

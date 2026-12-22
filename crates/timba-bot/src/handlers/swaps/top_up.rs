@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use timba_protocol::address::WRAPPED_SOL_MINT;
-use timba_protocol::Address;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time};
 
@@ -11,9 +10,9 @@ use super::execute::{conclude, finish, pay, send, Work};
 use super::jupiter::{JupiterError, Trade};
 use super::offer::Offer;
 use super::problem::SwapError;
+use super::rate::Rate;
 use super::sponsor;
 use crate::app::App;
-use crate::format::amount_number;
 use crate::handlers::wallet::receipt;
 use crate::store::swaps::{OpenSwap, SwapFee, SwapKind, SwapPlan};
 use crate::store::StoreError;
@@ -78,6 +77,12 @@ fn text(app: &App, problem: &Problem, token: &Token) -> String {
             SwapError::Jupiter(JupiterError::TooSmall)
             | SwapError::Problem { problem: PaymentProblem::AmountTooSmall, .. },
         ) => "The available tokens cannot provide enough SOL for fees. Add a small amount of SOL manually and try again.",
+        Problem::Swap(SwapError::Problem { problem: PaymentProblem::NoPrice, .. }) => {
+            "The bot does not know what this token is worth right now, so it did not swap any for your fees. Add a small amount of SOL manually or try again later."
+        }
+        Problem::Swap(SwapError::Problem { problem: PaymentProblem::PriceImpact, .. }) => {
+            "Jupiter gives much less SOL than your tokens are worth, so the bot did not swap any for your fees. Add a small amount of SOL manually or try again later."
+        }
         _ if token.mint == WRAPPED_SOL_MINT => {
             "Unable to unwrap WSOL for fees. Add a small amount of SOL manually and try again."
         }
@@ -144,13 +149,17 @@ async fn swap(app: &App, order: &TopUp<'_>, gap: Gap, id: String) -> Result<(), 
     Ok(result?)
 }
 
-/// Finds a swap that gives the missing SOL and not much more.
+/// Finds a swap that gives the missing SOL and not much more. Nobody confirms it, so each offer
+/// must be close to the known price. This also limits how much a better amount can grow.
 async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer, Problem> {
-    let mut amount = first_guess(app, order, gap.wish).await;
+    let rate = Rate::find(app, &order.token.mint, order.token.decimals).await?;
+    let mut amount = scaled(rate.units(gap.wish), 1, 1).clamp(1, order.spare);
     for tries_left in (0..TRIES).rev() {
         let offer = offer(app, order, amount).await?;
-        let gain = offer.least_gain();
-        let better = scaled(amount, gap.wish, gain).min(order.spare);
+        rate.check(&offer)?;
+        let (value, gain) = (offer.least_value(), offer.least_gain());
+        // The network costs the same for every amount.
+        let better = scaled(amount, gap.wish.saturating_add(value - gain), value).min(order.spare);
         let is_enough = gain >= gap.need;
         let is_too_much = amount / 2 > better && tries_left > 0;
         if is_enough && !is_too_much {
@@ -170,26 +179,16 @@ async fn offer(app: &App, order: &TopUp<'_>, amount: u64) -> Result<Offer, SwapE
     Offer::find(app, &trade, Some(&terms)).await
 }
 
-/// The tokens that the last prices ask for, or all of them without a price. Only a first guess:
-/// the offer of Jupiter decides.
-async fn first_guess(app: &App, order: &TopUp<'_>, lamports: u64) -> u64 {
-    let price = async |mint: Address| app.prices.quote(&mint).await.map(|quote| quote.usd);
-    let (sol, token) = tokio::join!(price(WRAPPED_SOL_MINT), price(order.token.mint));
-    let Some((sol, token)) = sol.zip(token) else { return order.spare };
-    let tokens = amount_number(lamports, 9) * sol / token * 10f64.powi(order.token.decimals.into());
-    // A number that is too large for the type becomes its largest value.
-    scaled(tokens as u64, 1, 1).clamp(1, order.spare)
-}
-
-/// The tokens for `lamports`, when `amount` of them give `gain`, with 5% more for a worse price.
-fn scaled(amount: u64, lamports: u64, gain: u64) -> u64 {
-    let tokens = (u128::from(amount) * u128::from(lamports)).div_ceil(gain.max(1).into());
+/// The tokens for `lamports`, when `amount` of them give `value`, with 5% more for a worse price.
+fn scaled(amount: u64, lamports: u64, value: u64) -> u64 {
+    let tokens = (u128::from(amount) * u128::from(lamports)).div_ceil(value.max(1).into());
     u64::try_from(tokens.saturating_mul(21).div_ceil(20)).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+    use timba_protocol::Address;
     use tokio::time::advance;
 
     use super::*;
@@ -202,6 +201,8 @@ mod tests {
     const TOO_FEW: &str =
         "The available tokens cannot provide enough SOL for fees. Add a small amount of SOL manually and try again.";
     const NOT_PREPARED: &str = "Jupiter could not prepare the automatic SOL fee top-up. Try again shortly or add a small amount of SOL manually.";
+    const NO_PRICE: &str = "The bot does not know what this token is worth right now, so it did not swap any for your fees. Add a small amount of SOL manually or try again later.";
+    const BAD_PRICE: &str = "Jupiter gives much less SOL than your tokens are worth, so the bot did not swap any for your fees. Add a small amount of SOL manually or try again later.";
     const NOT_UNWRAPPED: &str = "Unable to unwrap WSOL for fees. Add a small amount of SOL manually and try again.";
 
     /// User 7 has 0.001 SOL and 5 USDC, and one USDC gives 1/150 SOL.
@@ -268,14 +269,12 @@ mod tests {
         for (more, orders) in [(0, 1), (1_000, 3)] {
             let market = market();
             market.fund(12_000_000);
-            let unknown = Address([5; 32]);
-            market.hold(unknown, 4_200_000);
             let wish = 9_000_000 + market.test.app.wallet.fee_budget().await.swap;
             // The bot plans with 5% more than the last offer asks for, and the network costs 10,100.
-            let gives = wish / 10 * 21 + 10_100 + more;
+            let gives = (wish + 10_100) / 10 * 21 + more;
             market.jupiter().rate = None;
             (market.jupiter().amount_out, market.jupiter().least_out) = (gives, gives);
-            assert_eq!(ask(&market, unknown, 4_200_000, 21_000_000).await, Ok(()));
+            assert_eq!(ask(&market, USDC_MINT, 5_000_000, 21_000_000).await, Ok(()));
             assert_eq!(amounts(&market).len(), orders, "{more}");
         }
     }
@@ -298,26 +297,24 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn finds_the_amount_without_a_good_price() {
-        // Nobody knows the price of this token, so the first question is about all of them.
+    async fn a_better_amount_follows_from_the_last_offer() {
+        // Jupiter gives 93% of what the prices promise, and at least 99% of that.
         let market = market();
         market.fund(12_000_000);
-        let unknown = Address([5; 32]);
-        market.hold(unknown, 5_000_000);
-        assert_eq!(ask(&market, unknown, 5_000_000, 21_000_000).await, Ok(()));
-        let [all, amount] = amounts(&market)[..] else { panic!("two orders") };
-        // It counts the least amount that a swap gives.
-        let wish = 9_000_000 + market.test.app.wallet.fee_budget().await.swap;
-        let expected = wish * 105 / 100 * 5_000_000 / (33_333_333 * 99 / 100 - 10_100);
-        assert_eq!(all, 5_000_000);
-        assert!(amount.abs_diff(expected) <= 2, "{amount} is not {expected}");
+        market.jupiter().rate = Some((62, 10));
+        assert_eq!(ask(&market, USDC_MINT, 50_000_000, 212_000_000).await, Ok(()));
+        let [first, second] = amounts(&market)[..] else { panic!("two orders") };
+        let wish = 200_000_000 + market.test.app.wallet.fee_budget().await.swap;
+        let expected = |lamports: u64, rate: f64| (lamports as f64 / rate * 1.05) as u64;
+        assert!(first.abs_diff(expected(wish, 1_000.0 / 150.0)) <= 2, "{first}");
+        assert!(second.abs_diff(expected(wish + 10_100, 6.2 * 0.99)) <= 2, "{second}");
 
-        // The last prices promise four times more than Jupiter gives.
+        // Three times more than the prices promise.
         let market = self::market();
-        market.jupiter().rate = Some((5, 3));
+        market.jupiter().rate = Some((20, 1));
         assert_eq!(ask(&market, USDC_MINT, 5_000_000, 5_000_000).await, Ok(()));
-        let [low, amount] = amounts(&market)[..] else { panic!("two orders") };
-        assert!(amount.abs_diff(low * 400 / 99) <= 5, "{low} {amount}");
+        let [first, second] = amounts(&market)[..] else { panic!("two orders") };
+        assert!(second.abs_diff(first * 100 / 297) <= 5, "{first} {second}");
 
         // An amount that is less than twice too large is good enough.
         let market = self::market();
@@ -328,14 +325,39 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_price_that_never_fits_stops_after_three_orders() {
-        for (amount_out, result, executions) in [(20_000, Err(TOO_FEW.to_string()), 0), (900_000_000, Ok(()), 1)] {
+        let market = market();
+        market.fund(12_000_000);
+        market.jupiter().rate = None;
+        (market.jupiter().amount_out, market.jupiter().least_out) = (900_000_000, 900_000_000);
+        assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, Ok(()));
+        assert_eq!((amounts(&market).len(), market.executions()), (3, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swaps_only_close_to_the_known_price() {
+        // One unit of USDC is worth 6.67 lamports.
+        for (gives, result, executions) in [(3_000_000, Ok(()), 1), (2_999_999, Err(BAD_PRICE.to_string()), 0)] {
             let market = market();
-            market.fund(12_000_000);
             market.jupiter().rate = None;
-            (market.jupiter().amount_out, market.jupiter().least_out) = (amount_out, amount_out);
-            assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, result);
-            assert_eq!((amounts(&market).len(), market.executions()), (3, executions), "{amount_out}");
+            (market.jupiter().amount_out, market.jupiter().least_out) = (gives, gives);
+            assert_eq!(ask(&market, USDC_MINT, 500_000, 1_000_000 + 3_000_000).await, result, "{gives}");
+            assert_eq!((amounts(&market), market.executions()), (vec![500_000], executions));
         }
+        // An offer that gives next to nothing never leads to all the spare tokens.
+        let market = self::market();
+        market.fund(12_000_000);
+        market.jupiter().rate = Some((1, 1_000));
+        assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, Err(BAD_PRICE.into()));
+        assert_eq!((amounts(&market).len(), market.executions()), (1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_price_nothing_is_swapped() {
+        let market = market();
+        let unknown = Address([5; 32]);
+        market.hold(unknown, 5_000_000);
+        assert_eq!(ask(&market, unknown, 5_000_000, 9_000_000).await, Err(NO_PRICE.into()));
+        assert!(amounts(&market).is_empty() && market.open_swaps().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

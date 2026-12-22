@@ -27,6 +27,9 @@ const EXECUTE_LIMIT: Duration = Duration::from_secs(45);
 /// Market makers of this router pay the network fee and sign last, so nobody knows the signature
 /// before the transaction is sent. The bot saves the signature first.
 const EXCLUDED_ROUTERS: &str = "jupiterz";
+/// The operator swaps only through [`JUPITER_PROGRAM`](crate::tokens::registry::JUPITER_PROGRAM),
+/// and these routers have programs of their own. With another payer Jupiter does not use them.
+const EXCLUDED_FOR_OPERATOR: &str = "jupiterz,dflow,okx";
 /// Text of Jupiter in the logs.
 const LOGGED_TEXT: usize = 200;
 
@@ -353,7 +356,8 @@ impl<'a> Jupiter<'a> {
         self.send(Request::get(format!("{}/swap/v2/{path}?{}", self.host, query.join("&")), QUOTE_LIMIT)).await
     }
 
-    /// The best swap of this amount, with a transaction for the taker to sign.
+    /// The best swap of this amount, with a transaction for the taker to sign. The operator swaps
+    /// for itself without terms.
     pub async fn order(&self, trade: &Trade, terms: Option<&Terms>) -> Result<Order, JupiterError> {
         let mut query = vec![
             ("inputMint", trade.input.to_base58()),
@@ -370,7 +374,8 @@ impl<'a> Jupiter<'a> {
                 ("closeAuthority", payer),
             ]);
         }
-        query.push(("excludeRouters", EXCLUDED_ROUTERS.into()));
+        let excluded = if terms.is_some() { EXCLUDED_ROUTERS } else { EXCLUDED_FOR_OPERATOR };
+        query.push(("excludeRouters", excluded.into()));
         read::<RawOrder>(&self.get("order", &query).await?)?.read(trade, terms)
     }
 
@@ -464,7 +469,7 @@ mod tests {
 
         let request = last_request(&test);
         let query = format!(
-            "inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&excludeRouters=jupiterz"
+            "inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&excludeRouters=jupiterz,dflow,okx"
         );
         assert_eq!(request.url, format!("https://api.jup.ag/swap/v2/order?{query}"));
         assert_eq!(request.timeout, Duration::from_secs(10));
