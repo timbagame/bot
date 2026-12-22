@@ -7,6 +7,7 @@ use crate::handlers::evm::testing::{evm, evm_with, TestEvm, Trouble, GROUP};
 use crate::handlers::evm::{chat_network, message, ChatNetwork};
 use crate::handlers::services;
 use crate::store::evm::Network;
+use crate::store::Keep;
 
 fn member(test: &TestEvm, status: &str) {
     test.tg.answer("getChatMember", Ok(json!({ "ok": true, "result": { "status": status, "user": {} } })));
@@ -75,7 +76,7 @@ async fn a_press_without_a_chat_changes_nothing() {
 async fn a_group_keeps_its_network_as_a_supergroup() {
     let test = evm();
     test.evm().store.set_network(GROUP, Network::Evm).unwrap();
-    services::migrate_chat(&test.test.app, GROUP, -200, 1).unwrap();
+    services::migrate_chat(&test.test.app, GROUP, -200, 1, Keep::Old).unwrap();
     assert_eq!(test.evm().store.network(-200).unwrap(), Network::Evm);
 }
 

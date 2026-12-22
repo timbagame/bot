@@ -22,7 +22,8 @@ use super::hold_marks::HoldMarks;
 use super::lightning::{Deposit, DepositState, Journal, NewDeposit, Order};
 use super::tokens::Tokens;
 use super::{
-    chats, evm, faucets, games, history, hold_marks, lightning, readable, tokens, Layout, Result, Rows, StoreError,
+    chats, evm, faucets, games, history, hold_marks, lightning, readable, tokens, Keep, Layout, Result, Rows,
+    StoreError,
 };
 use crate::verify_state;
 use crate::wallet::Prepared;
@@ -499,7 +500,7 @@ fn chats(chats: &Chats, now: i64, method: &str, args: &Args) -> Result<Value> {
             };
             Ok(chats.enabled_buy_alerts()?.into_iter().map(with_id).collect())
         }
-        "migrateChatId" => answer(chats.migrate_chat(chat, args.int(1))),
+        "migrateChatId" => answer(chats.migrate_chat(chat, args.int(1), Keep::Old)),
         _ => panic!("no Rust call for {method}"),
     }
 }

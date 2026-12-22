@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 use serde::de::IgnoredAny;
 
-use super::{one, reader, run, Db, Durability, Layout, Record, Result, Rows, StoreError};
+use super::{one, reader, run, Db, Durability, Keep, Layout, Record, Result, Rows, StoreError};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS command_networks (
@@ -406,14 +406,9 @@ impl Evm {
 
     /// Moves the choices of a group to the ID that it got as a supergroup. The messages with games
     /// stay behind, because no one can edit them any more.
-    pub fn migrate_chat(&self, old: i64, new: i64) -> Result<()> {
-        self.0.write(|tx| {
-            for table in ["network_preferences", "network_tokens"] {
-                let sql = format!("UPDATE OR REPLACE {table} SET chat = ? WHERE chat = ?");
-                run(tx, &sql, [new.to_string(), old.to_string()])?;
-            }
-            Ok(())
-        })
+    pub fn migrate_chat(&self, old: i64, new: i64, keep: Keep) -> Result<()> {
+        let tables = ["network_preferences", "network_tokens"];
+        self.0.write(|tx| keep.move_rows(tx, &tables, "chat", old.to_string(), new.to_string()))
     }
 }
 
@@ -542,15 +537,18 @@ mod tests {
 
     #[test]
     fn a_group_keeps_its_choices_as_a_supergroup() {
-        let (evm, ..) = store();
-        evm.set_network(-5, Network::Evm).unwrap();
-        evm.set_token(-5, "0x1").unwrap();
-        evm.set_token(-100, "0x2").unwrap();
-        evm.set_token(-6, "0x3").unwrap();
-        evm.migrate_chat(-5, -100).unwrap();
-        let choices = |chat| (evm.network(chat).unwrap(), evm.token(chat).unwrap());
-        assert_eq!(choices(-100), (Network::Evm, Some("0x1".into())));
-        assert_eq!(choices(-5), (Network::Solana, None));
-        assert_eq!(choices(-6), (Network::Solana, Some("0x3".into())));
+        for (keep, token) in [(Keep::Old, "0x1"), (Keep::New, "0x2")] {
+            let (evm, ..) = store();
+            evm.set_network(-5, Network::Evm).unwrap();
+            evm.set_token(-5, "0x1").unwrap();
+            evm.set_token(-100, "0x2").unwrap();
+            evm.set_token(-6, "0x3").unwrap();
+            evm.migrate_chat(-5, -100, keep).unwrap();
+            evm.migrate_chat(-6, -6, keep).unwrap();
+            let choices = |chat| (evm.network(chat).unwrap(), evm.token(chat).unwrap());
+            assert_eq!(choices(-100), (Network::Evm, Some(token.into())), "{keep:?}");
+            assert_eq!(choices(-5), (Network::Solana, None));
+            assert_eq!(choices(-6), (Network::Solana, Some("0x3".into())));
+        }
     }
 }

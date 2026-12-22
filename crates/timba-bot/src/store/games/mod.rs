@@ -505,6 +505,10 @@ impl Games {
     /// old numbers would mean other messages there: each game needs a new message.
     pub fn migrate_chat(&self, old: i64, new: i64, now: i64) -> Result<()> {
         self.0.write(|tx| {
+            // A game that has its message in the supergroup keeps it.
+            let sql = "DELETE FROM game_messages WHERE chat_id = ? AND game_address IN
+                (SELECT game_address FROM game_messages WHERE chat_id = ? AND message_id != 0)";
+            run(tx, sql, [old, new])?;
             for sql in [
                 "UPDATE game_messages SET message_id = 0 WHERE chat_id = ?",
                 "DELETE FROM game_message_deliveries WHERE chat_id = ? AND status != 'finished'",
@@ -1030,6 +1034,11 @@ mod tests {
         games.migrate_chat(-100, -200, NOW + 1).unwrap();
         // Telegram can tell it twice.
         games.complete_delivery("open", GameMessage { chat_id: -200, message_id: 9 }, NOW).unwrap();
+        games.migrate_chat(-100, -200, NOW + 2).unwrap();
+        // A message can be on its way to the old ID in the meantime.
+        for address in ["open", "over"] {
+            games.complete_delivery(address, message(), NOW).unwrap();
+        }
         games.migrate_chat(-100, -200, NOW + 2).unwrap();
         let messages = |address| games.messages(address).unwrap();
         assert_eq!(messages("open"), [GameMessage { chat_id: -200, message_id: 9 }]);

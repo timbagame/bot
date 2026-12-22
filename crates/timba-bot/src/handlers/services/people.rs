@@ -7,7 +7,7 @@ use timba_runtime::warn;
 
 use crate::app::App;
 use crate::handlers::evm;
-use crate::store::Result;
+use crate::store::{Keep, Result};
 use crate::telegram::Ctx;
 use crate::wrapped::{Identity, Tips, YEAR_START};
 
@@ -43,14 +43,14 @@ fn store_username(ctx: &Ctx, user_id: u64, username: Option<&str>) -> Result<()>
 
 /// Moves everything stored for a chat to the ID it got when it became a supergroup. Repeating it
 /// changes nothing.
-pub fn migrate_chat(app: &App, old: i64, new: i64, now: i64) -> anyhow::Result<()> {
+pub fn migrate_chat(app: &App, old: i64, new: i64, now: i64, keep: Keep) -> anyhow::Result<()> {
     let stores = &app.stores;
     // Each store is a file of its own, so one that fails does not keep the others from moving.
     let moved = [
-        stores.chats.migrate_chat(old, new),
+        stores.chats.migrate_chat(old, new, keep),
         stores.games.migrate_chat(old, new, now),
         stores.faucets.migrate_chat(old, new),
-        evm::migrate_chat(app, old, new),
+        evm::migrate_chat(app, old, new, keep),
     ];
     Ok(moved.into_iter().collect::<Result<()>>()?)
 }
@@ -142,11 +142,11 @@ mod tests {
             set_at: 1,
         };
         stores.chats.set_default_token(&token(-100)).unwrap();
-        migrate_chat(&test.app, -100, -200, 1).unwrap();
+        migrate_chat(&test.app, -100, -200, 1, Keep::Old).unwrap();
         assert_eq!(stores.chats.default_token(-200).unwrap(), Some(token(-200)));
 
         change(&test, "games.sqlite", "DROP TABLE game_messages");
-        assert!(migrate_chat(&test.app, -200, -300, 1).is_err());
+        assert!(migrate_chat(&test.app, -200, -300, 1, Keep::Old).is_err());
         assert_eq!(stores.chats.default_token(-300).unwrap(), Some(token(-300)), "the other stores still move");
     }
 
