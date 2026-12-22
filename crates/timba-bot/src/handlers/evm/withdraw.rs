@@ -3,6 +3,7 @@
 use alloy_primitives::Address;
 use anyhow::{ensure, Context};
 use timba_protocol::evm::schema::parse_address;
+use timba_runtime::time::now_ms;
 use timba_runtime::warn;
 
 use super::body::Body;
@@ -98,9 +99,11 @@ async fn offer(ctx: &Ctx, evm: &Evm, user: u64, request: &Request<'_>) -> anyhow
     let is_coin = symbol.eq_ignore_ascii_case(COIN);
     let tokens = evm.tokens().await?;
     let token = tokens.iter().find(|token| token.symbol.eq_ignore_ascii_case(symbol));
-    let (symbol, decimals) = match token {
-        _ if is_coin => (COIN, COIN_DECIMALS),
-        token => token.map(|token| (token.symbol.as_str(), token.decimals)).context("unknown token")?,
+    let (symbol, decimals) = if is_coin {
+        (COIN, COIN_DECIMALS)
+    } else {
+        let token = token.context("unknown token")?;
+        (token.symbol.as_str(), token.decimals)
     };
     ensure!(is_plain_number(amount), "the amount is not a number");
     let recipient = destination(address).context("the address is not valid")?;
@@ -142,7 +145,7 @@ pub async fn answer(ctx: &Ctx, evm: &Evm, id: &str, is_confirmed: bool) -> anyho
     };
     let mut body = Body::parse(&action.body)?;
     action.phase = ActionPhase::Failed;
-    if is_confirmed && body.age() <= PROPOSAL_LIFE {
+    if is_confirmed && !body.is_older(PROPOSAL_LIFE, now_ms()) {
         if evm.store.is_busy(user)? {
             ctx.alert(UNAVAILABLE).await;
             return Ok(());

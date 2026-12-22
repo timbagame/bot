@@ -60,7 +60,8 @@ impl Evm {
     async fn advance(&self, wallet: &Wallet, mut action: Action) -> anyhow::Result<()> {
         let Err(error) = self.step(wallet, &mut action).await else { return Ok(()) };
         // A signed transaction can still get into a block, so the wallet waits for it.
-        let is_over = action.raw.is_none() && Body::parse(&action.body).is_ok_and(|body| body.age() > PATIENCE);
+        let is_over =
+            action.raw.is_none() && Body::parse(&action.body).is_ok_and(|body| body.is_older(PATIENCE, now_ms()));
         if !is_over {
             self.warn(&format!("{error:#}"));
             return Ok(());

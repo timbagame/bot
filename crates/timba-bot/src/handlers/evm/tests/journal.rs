@@ -4,6 +4,7 @@ use alloy_primitives::{B256, U256};
 use parity::evm::contract::{COMPLETED, OPEN};
 use parity::evm::Fate;
 use serde_json::{json, Value};
+use timba_runtime::time::now_ms;
 use timba_runtime::Shutdown;
 
 use crate::handlers::evm::actions::data;
@@ -424,4 +425,18 @@ async fn a_game_that_ended_first_needs_no_transaction() {
     let before = sent_by(&test, 7);
     test.settle().await;
     assert_eq!((test.phase("2"), sent_by(&test, 7)), (Done, before));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_outage_is_logged_once_a_minute() {
+    let test = evm();
+    let evm = test.evm();
+    assert_eq!(
+        [100_000, 100_001, 160_000, 160_001, 160_002].map(|now| evm.may_warn(now)),
+        [true, false, false, true, false]
+    );
+    test.say(1, 7, GROUP, CREATED).await;
+    test.break_down("eth_call", Trouble::Silence);
+    test.sign().await;
+    assert!(!evm.may_warn(now_ms()), "the outage is in the logs");
 }

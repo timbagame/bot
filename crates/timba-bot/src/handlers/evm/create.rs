@@ -164,3 +164,26 @@ async fn create(ctx: &Ctx, evm: &Evm, user: u64, game: GameType, args: &str) -> 
     let shown = ctx.reply(CREATING).await?;
     evm.add(id, user, (&shown).into(), ActionKind::Create, &body, ActionPhase::New)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_words_name_an_amount_and_a_token() {
+        for (words, amount, token) in [
+            (&[][..], None, None),
+            (&["test"], None, Some("test")),
+            (&["5"], Some("5"), None),
+            (&["5", "test"], Some("5"), Some("test")),
+            // The number of players and the options are no tokens.
+            (&["5", "3"], Some("5"), None),
+            (&["5", "private"], Some("5"), None),
+            (&["5", "Public", "test"], Some("5"), None),
+            (&["5", "usd"], Some("5"), None),
+            (&["test", "3"], Some("test"), None),
+        ] {
+            assert_eq!(Wish::read(words), Wish { amount, token }, "{words:?}");
+        }
+    }
+}

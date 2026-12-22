@@ -106,8 +106,20 @@ impl Body {
         Value::Object(fields.map(|(name, field)| (name.clone(), field.clone())).collect()).to_string()
     }
 
-    /// Milliseconds since the action began, or since it was confirmed.
-    pub fn age(&self) -> i64 {
-        now_ms().saturating_sub(self.created_at.unwrap_or_default())
+    /// Whether the action began, or was confirmed, more than `limit` milliseconds before `now`.
+    pub fn is_older(&self, limit: i64, now: i64) -> bool {
+        now.saturating_sub(self.created_at.unwrap_or_default()) > limit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limit_itself_is_not_too_old() {
+        let body = Body { created_at: Some(1_000), ..Body::default() };
+        assert_eq!([1_000, 1_500, 1_501].map(|now| body.is_older(500, now)), [false, false, true]);
+        assert!(Body::default().is_older(500, now_ms()), "nobody knows when it began");
     }
 }

@@ -5,7 +5,9 @@ use serde_json::{json, Value};
 use timba_runtime::Shutdown;
 
 use crate::handlers::evm::actions::data;
-use crate::handlers::evm::testing::{evm, message, message_of, person, TestEvm, Trouble, FIRST, GROUP, NODE, ORACLE};
+use crate::handlers::evm::testing::{
+    evm, message, message_of, person, TestEvm, Trouble, FIRST, GROUP, NODE, ONE, ORACLE,
+};
 use crate::handlers::evm::{self, UNAVAILABLE};
 use crate::jobs::Jobs;
 use crate::router::route;
@@ -281,6 +283,28 @@ async fn an_invitation_opens_a_private_game_to_one_player() {
     test.press(14, 8, (GROUP, FIRST), &data("j", &id)).await;
     test.settle().await;
     assert_eq!((test.phase("14"), test.chain().state.games[&id].participants.len()), (Done, 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_gets_the_stake_back_when_the_time_is_over() {
+    let test = evm();
+    test.say(1, 7, GROUP, "/ecf 5 TEST 3").await;
+    test.settle().await;
+    let (id, at) = (test.game_id(), (GROUP, FIRST));
+    test.press(2, 8, at, &data("j", &id)).await;
+    test.settle().await;
+    assert_eq!(test.balance(8), 15 * ONE);
+    test.press(3, 8, at, &data("r", &id)).await;
+    assert_eq!(test.last("answerCallbackQuery"), UNAVAILABLE);
+    let month_later = test.chain().time + 30 * 86_400;
+    test.chain().move_to(month_later);
+    // Only the creator closes a game.
+    test.press(4, 8, at, &data("c", &id)).await;
+    assert_eq!(test.last("answerCallbackQuery"), UNAVAILABLE);
+    test.press(5, 8, at, &data("r", &id)).await;
+    assert_eq!((test.last("answerCallbackQuery"), test.phase("5")), (String::new(), New));
+    test.settle().await;
+    assert_eq!((test.phase("5"), test.balance(8), test.balance(7)), (Done, 20 * ONE, 15 * ONE));
 }
 
 #[tokio::test(start_paused = true)]

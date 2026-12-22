@@ -108,6 +108,14 @@ mod tests {
     }
 
     #[test]
+    fn an_amount_has_only_digits() {
+        assert_eq!(parse_units("1000.5", 1), Some(U256::from(10_005)));
+        for wrong in ["1_000", "1_000.5", "1.0_5", "+1", "-1", "0x1", "1.2.3"] {
+            assert_eq!(parse_units(wrong, 6), None, "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_number_in_json_is_decimal_text() {
         let read = |json: &str| serde_json::from_str::<Decimal>(json).ok();
         assert_eq!(read(r#""12""#), Some(Decimal(U256::from(12))));

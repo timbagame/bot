@@ -136,11 +136,18 @@ impl Evm {
 
     /// Logs trouble that can come back every two seconds.
     fn warn(&self, text: &str) {
-        let now = now_ms();
-        if now - self.warned_at.load(Ordering::Relaxed) > WARNING_PAUSE {
-            self.warned_at.store(now, Ordering::Relaxed);
+        if self.may_warn(now_ms()) {
             warn!("EVM games wait: {text}");
         }
+    }
+
+    /// Whether the last warning is long ago. If so, the next one counts from now.
+    fn may_warn(&self, now: i64) -> bool {
+        let may_warn = now.saturating_sub(self.warned_at.load(Ordering::Relaxed)) > WARNING_PAUSE;
+        if may_warn {
+            self.warned_at.store(now, Ordering::Relaxed);
+        }
+        may_warn
     }
 }
 

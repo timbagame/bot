@@ -139,6 +139,14 @@ async fn a_proposal_that_arrives_twice_is_one() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_proposal_without_buttons_says_so() {
+    let test = evm();
+    test.tg.refuse("editMessageReplyMarkup", 400, "Bad Request: message to edit not found");
+    test.say(1, 7, 7, &format!("/ewithdraw TEST 5 {}", test.wallet_of(8))).await;
+    assert_eq!((test.last("sendMessage").as_str(), test.phase("1")), (USAGE, Proposal));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_confirmation_counts_also_when_the_buttons_stay() {
     let test = proposed().await;
     test.tg.refuse("editMessageReplyMarkup", 400, "Bad Request: message to edit not found");

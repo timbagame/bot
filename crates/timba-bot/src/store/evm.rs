@@ -222,10 +222,10 @@ impl Evm {
     pub fn command_network(&self, update_id: &str, chat: i64, selected: Option<Network>) -> Result<Network> {
         self.0.write(|tx| {
             let is_action = tx.prepare_cached("SELECT 1 FROM actions WHERE id = ?")?.exists([update_id])?;
-            let first = match selected {
-                _ if is_action => Network::Evm,
-                Some(selected) => selected,
-                None => network(tx, chat)?,
+            let first = match (is_action, selected) {
+                (true, _) => Network::Evm,
+                (false, Some(selected)) => selected,
+                (false, None) => network(tx, chat)?,
             };
             run(tx, "INSERT OR IGNORE INTO command_networks VALUES (?, ?)", params![update_id, first])?;
             let sql = "SELECT chain FROM command_networks WHERE id = ?";

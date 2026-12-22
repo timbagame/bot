@@ -133,7 +133,9 @@ async fn a_message_that_telegram_does_not_change_is_left_alone() {
     }
     test.show().await;
     assert!((0..=30_000).contains(&wait(&test)));
+    let before = edits(&test);
     test.show().await;
+    assert_eq!(edits(&test), before + 1);
     assert!(test.last("editMessageText").contains(&owner.to_string()));
 }
 
