@@ -16,11 +16,31 @@ const ALLOWED_UPDATES: &[&str] = &["message", "callback_query"];
 const MAX_RUNNING: usize = 500;
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const MAX_RETRY: Duration = Duration::from_secs(60);
+const CONFIRM_LIMIT: Duration = Duration::from_secs(5);
 
 /// Fetches and handles updates until the shutdown starts. Handlers keep running in
 /// `app.tasks`; wait for those before the process ends.
 pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
     let mut offset: i64 = 0;
+    let result = poll(app, shutdown, &mut offset).await;
+    if result.is_ok() && offset > 0 {
+        confirm(app, offset).await;
+    }
+    result
+}
+
+/// A shutdown can cut off the request that tells Telegram which updates arrived. Without that,
+/// the next start gets them again, and a button that pays would pay twice.
+async fn confirm(app: &Arc<App>, offset: i64) {
+    let params = json!({ "timeout": 0, "offset": offset, "limit": 1, "allowed_updates": ALLOWED_UPDATES });
+    match tokio::time::timeout(CONFIRM_LIMIT, app.tg.call_raw("getUpdates", params)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => warn!("Could not confirm the last updates: {error}"),
+        Err(_) => warn!("Could not confirm the last updates in time"),
+    }
+}
+
+async fn poll(app: &Arc<App>, shutdown: &Shutdown, offset: &mut i64) -> Result<(), TgError> {
     let mut retry = FIRST_RETRY;
     while !shutdown.is_triggered() {
         let free = MAX_RUNNING.saturating_sub(app.tasks.running());
@@ -29,7 +49,7 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
             continue;
         }
         let params = json!({
-            "timeout": 30, "offset": offset, "limit": free.min(100), "allowed_updates": ALLOWED_UPDATES,
+            "timeout": 30, "offset": *offset, "limit": free.min(100), "allowed_updates": ALLOWED_UPDATES,
         });
         let updates = tokio::select! {
             updates = app.tg.call_raw("getUpdates", params) => updates,
@@ -41,7 +61,7 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
                 for update in updates.as_array().into_iter().flatten() {
                     // Without an ID the update cannot be confirmed, but it cannot be skipped either.
                     if let Some(id) = update.get("update_id").and_then(Value::as_i64) {
-                        offset = offset.max(id + 1);
+                        *offset = (*offset).max(id + 1);
                     }
                     handle(app, update);
                 }
@@ -97,6 +117,27 @@ mod tests {
         let offsets: Vec<_> = test.tg.calls("getUpdates").iter().map(|params| params["offset"].clone()).collect();
         assert_eq!(offsets, [0, 12, 12]);
         assert_eq!(test.tg.calls("getUpdates")[0]["allowed_updates"], json!(["message", "callback_query"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_confirms_the_updates_that_arrived() {
+        let test = test_app();
+        let shutdown = Shutdown::new();
+        let updates = json!([{ "update_id": 11, "message": message(5, "hi", false) }]);
+        test.tg.answer("getUpdates", Ok(json!({ "ok": true, "result": updates })));
+        test.tg.refuse("getUpdates", 500, "Internal Server Error");
+        let stop = async {
+            tokio::time::sleep(FIRST_RETRY / 2).await;
+            shutdown.trigger();
+        };
+        let (result, ()) = tokio::join!(run(&test.app, &shutdown), stop);
+        result.unwrap();
+        let calls = test.tg.calls("getUpdates");
+        assert_eq!(calls.len(), 3);
+        let confirmation = json!({
+            "timeout": 0, "offset": 12, "limit": 1, "allowed_updates": ["message", "callback_query"],
+        });
+        assert_eq!(calls[2], confirmation);
     }
 
     #[tokio::test]
