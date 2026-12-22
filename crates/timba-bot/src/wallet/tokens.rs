@@ -389,7 +389,7 @@ mod tests {
         set_metaplex(&chain, &MINT, "Timba", "TMB");
         assert_eq!(wallet.token_name(&MINT).await, named("Timba", "TMB"));
         set_metaplex(&chain, &MINT, "", "NEW");
-        tokio::time::advance(NAME_LIFE - Duration::from_secs(1)).await;
+        tokio::time::advance(Duration::from_secs(21_599)).await;
         assert_eq!(wallet.token_name(&MINT).await, named("Timba", "TMB"));
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!(wallet.token_name(&MINT).await, named("NEW", "NEW"), "the symbol stands in for the name");
@@ -433,7 +433,7 @@ mod tests {
         chain.http.json("jupiter", 200, json!([]));
         assert_eq!(wallet.token_name(&MINT).await, None);
         assert_eq!(chain.http.requests.lock().unwrap()[0].headers.len(), 1, "no empty key");
-        tokio::time::advance(NO_NAME_LIFE - Duration::from_secs(1)).await;
+        tokio::time::advance(Duration::from_secs(599)).await;
         assert_eq!((wallet.token_name(&MINT).await, asked()), (None, 1));
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!((wallet.token_name(&MINT).await, asked()), (None, 2));
