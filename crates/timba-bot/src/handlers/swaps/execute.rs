@@ -155,9 +155,7 @@ async fn sign_new(app: &App, confirmed: &Offer, owner: &Arc<Keypair>) -> Result<
 
 /// Records the result and explains it. The row stays until the user can read a final answer.
 async fn conclude(app: &App, mut swap: OpenSwap, result: Result<(), SwapError>, caption_first: bool) {
-    if let Ok(owner) = app.wallet.address(swap.user) {
-        app.wallet.forget(&owner);
-    }
+    app.wallet.address(swap.user).iter().for_each(|owner| app.wallet.forget(owner));
     let is_unknown = result.as_ref().is_err_and(SwapError::is_unknown);
     if is_unknown && swap.told {
         return;
@@ -734,5 +732,38 @@ mod tests {
         market.press(&button).await;
         assert!(market.text().starts_with("💰 Not enough SOL for fees"), "{}", market.text());
         assert!(open_swaps(&market).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrap_that_was_never_signed_has_its_reason() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_WSOL_50%").await;
+        market.test.chain.rpc.on(|_, method, _| {
+            (method == "getLatestBlockhash").then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
+        market.press(&button).await;
+        assert!(market.text().starts_with("❌"), "{}", market.text());
+        assert!(open_swaps(&market).is_empty() && market.test.chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_broken_database_does_not_hide_the_result() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        let run = |file: &str, sql: &str| {
+            rusqlite::Connection::open(market.test.dir.path().join(file)).unwrap().execute_batch(sql).unwrap()
+        };
+        run("transaction-history.sqlite", "DROP TABLE swap_stats");
+        run(
+            "swaps.sqlite",
+            "CREATE TRIGGER broken BEFORE DELETE ON open_swaps BEGIN SELECT RAISE(ABORT, 'broken'); END",
+        );
+        market.press(&button).await;
+        assert_eq!(market.text(), done(&signature(&market)));
+        assert_eq!(open_swaps(&market).len(), 1);
+        run("swaps.sqlite", "DROP TRIGGER broken");
+        recover(market.test.app.clone()).await.unwrap();
+        assert!(open_swaps(&market).is_empty());
+        assert_eq!(executions(&market), 1);
     }
 }

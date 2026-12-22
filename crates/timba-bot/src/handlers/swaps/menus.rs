@@ -634,4 +634,13 @@ mod tests {
         market.press("swap_amount_SOL_USDC_50%").await;
         assert_eq!(market.toasts().last().unwrap(), crate::error::GENERIC_ERROR);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_press_without_a_message_has_no_menu_to_replace() {
+        let market = Market::open();
+        let press = json!({ "id": "cb1", "from": crate::testing::alice(), "chat_instance": "1", "data": "cmd_swap" });
+        let ctx = market.test.ctx(json!({ "update_id": 1, "callback_query": press }));
+        assert!(show_sources(&ctx).await.is_err());
+        assert!(market.test.tg.methods().is_empty());
+    }
 }
