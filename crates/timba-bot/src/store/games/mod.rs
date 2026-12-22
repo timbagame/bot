@@ -625,6 +625,7 @@ fn json_list<'a>(texts: impl IntoIterator<Item = &'a String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wallet::testing::child_log;
     use rusqlite::Connection;
 
     const NOW: i64 = 1_760_000_000_000;
@@ -711,6 +712,22 @@ mod tests {
         // Exactly 30 days is not old enough.
         assert_eq!(games.clean_up(NOW + 30 * DAY).unwrap().games_deleted, 0);
         assert_eq!(games.clean_up(NOW + 30 * DAY + 1).unwrap().games_deleted, 1);
+    }
+
+    #[test]
+    fn a_clean_up_logs_only_what_it_deleted() {
+        let (games, _conn, directory) = store();
+        let test = "store::games::tests::a_clean_up_logs_only_what_it_deleted";
+        let Some(log) = child_log(test, directory.path(), &[]) else {
+            games.save_game(&new_game("done", NOW - 31 * DAY)).unwrap();
+            games.complete_game("done", CANCELLED, NOW, None).unwrap();
+            for _ in 0..2 {
+                games.clean_up(NOW).unwrap();
+            }
+            return;
+        };
+        assert_eq!(log.matches("Cleaned up").count(), 1, "{log}");
+        assert!(log.contains("Cleaned up 1 games and 0 participants"), "{log}");
     }
 
     #[test]

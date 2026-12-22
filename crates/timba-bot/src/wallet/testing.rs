@@ -297,19 +297,26 @@ impl FakeChain {
 /// true in that process, where the test does its work. Threads share the environment, so a
 /// test cannot change it for itself.
 pub fn in_child(test: &str, directory: &std::path::Path, variables: &[(&str, &str)]) -> bool {
+    child_log(test, directory, variables).is_none()
+}
+
+/// Like [`in_child`], but returns everything that the other process wrote, or nothing in that process.
+pub fn child_log(test: &str, directory: &std::path::Path, variables: &[(&str, &str)]) -> Option<String> {
     if std::env::var_os("TIMBA_CHILD").is_some() {
-        return true;
+        return None;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("TIMBA_CHILD", "1")
+        .env_remove("LOG_SILENT")
+        .env_remove("LOG_LEVEL")
         .envs(variables.iter().copied())
         .current_dir(directory)
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&output.stderr));
-    false
+    let text = [output.stdout, output.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat();
+    assert!(output.status.success() && text.contains("1 passed"), "{text}");
+    Some(text)
 }
 
 /// Writes a file that only its owner can read.

@@ -266,6 +266,7 @@ impl Telegram {
 mod tests {
     use super::*;
     use crate::testing::test_app;
+    use crate::wallet::testing::child_log;
 
     const AT: MessageRef = MessageRef { chat_id: -100, message_id: 5 };
 
@@ -320,6 +321,21 @@ mod tests {
         test.tg.refuse("sendMessage", 429, "Too Many Requests");
         assert!(test.app.tg.send_ephemeral(-100, 7, "hi".into()).await.is_err());
         assert_eq!(test.tg.calls("sendMessage").len(), 4);
+    }
+
+    #[tokio::test]
+    async fn only_an_unexpected_refusal_of_an_ephemeral_message_is_logged() {
+        let test = "telegram::outgoing::tests::only_an_unexpected_refusal_of_an_ephemeral_message_is_logged";
+        let Some(log) = child_log(test, tempfile::tempdir().unwrap().path(), &[]) else {
+            let test = test_app();
+            for description in ["Bad Request: BOT_NOT_ADMIN", "Bad Request: other"] {
+                test.tg.refuse("sendMessage", 400, description);
+                test.app.tg.send_ephemeral(-100, 7, "hi".into()).await.unwrap();
+            }
+            return;
+        };
+        assert_eq!(log.matches("refused an ephemeral message").count(), 1, "{log}");
+        assert!(log.contains("refused an ephemeral message: Bad Request: other"), "{log}");
     }
 
     #[tokio::test]

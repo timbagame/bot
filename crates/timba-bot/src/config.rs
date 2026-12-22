@@ -365,6 +365,7 @@ fn js_number(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wallet::testing::child_log;
     use std::os::unix::fs::PermissionsExt;
 
     fn read(settings: &[(&str, &str)]) -> anyhow::Result<Config> {
@@ -468,6 +469,19 @@ mod tests {
         {
             assert_eq!(sweep("ENABLE_FEE_SWEEPER", value).enabled, enabled, "{value:?}");
         }
+    }
+
+    #[test]
+    fn only_a_number_below_the_least_one_is_reported() {
+        let test = "config::tests::only_a_number_below_the_least_one_is_reported";
+        let Some(log) = child_log(test, tempfile::tempdir().unwrap().path(), &[]) else {
+            for value in ["0", "-1"] {
+                read(&[("FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO", value)]).unwrap();
+            }
+            return;
+        };
+        assert_eq!(log.matches("FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO").count(), 1, "{log}");
+        assert!(log.contains("FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO must be >= 0. Received -1, using 0."), "{log}");
     }
 
     #[test]

@@ -135,9 +135,12 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
             drop(user);
         };
-        let (turn, ()) = tokio::join!(budget.background("https://third.example"), finish_user);
-        turn.unwrap();
-        assert!(start.elapsed() >= Duration::from_secs(2), "{:?}", start.elapsed());
+        let wait = async {
+            budget.background("https://third.example").await.unwrap();
+            start.elapsed()
+        };
+        let (waited, ()) = tokio::join!(wait, finish_user);
+        assert!(waited >= Duration::from_secs(2), "{waited:?}");
     }
 
     #[tokio::test(start_paused = true)]

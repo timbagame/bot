@@ -30,7 +30,6 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    timba_runtime::time::mark_process_start();
     match run(Cli::parse().command.unwrap_or(Command::Serve)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
