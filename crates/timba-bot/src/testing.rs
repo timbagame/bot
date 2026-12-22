@@ -3,13 +3,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{json, Value};
 
 use crate::app::App;
-use crate::config::{Config, Hosts};
+use crate::config::Config;
 use crate::http::{HttpError, HttpTransport, Request, Response};
 use crate::telegram::api::{Body, BotTransport};
 use crate::telegram::{parse_update, Ctx, Telegram, TgError, Upload};
@@ -140,16 +139,7 @@ pub struct TestApp {
 }
 
 pub fn test_config(database_dir: PathBuf) -> Config {
-    Config {
-        telegram_root: "http://telegram.invalid".into(),
-        telegram_token: "1:test".into(),
-        solana_endpoints: Some("http://rpc.invalid".into()),
-        database_dir,
-        internal_port: 0,
-        max_message_age: Duration::from_secs(60),
-        max_callback_age: Duration::from_secs(86_400),
-        hosts: Hosts::default(),
-    }
+    Config { database_dir, solana_endpoints: Some("http://rpc.invalid".into()), ..Config::for_tests() }
 }
 
 pub fn test_app() -> TestApp {

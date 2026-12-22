@@ -5,12 +5,11 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use frankenstein::methods::GetChatMemberParams;
-use frankenstein::types::{ChatMember, Message, MessageEntity, MessageEntityType, User};
-use frankenstein::AsyncTelegramApi;
+use frankenstein::types::{Message, MessageEntity, MessageEntityType, User};
 use timba_runtime::env::js_trim;
 use timba_runtime::error;
 
+use super::display::escape_html;
 use super::Ctx;
 
 /// Someone a command names.
@@ -103,7 +102,7 @@ fn span(entity: &MessageEntity) -> Range<usize> {
 fn person(entity: &MessageEntity, text: &str) -> Option<Named> {
     let marked = slice(text, span(entity));
     if let Some(user) = &entity.user {
-        let label = if js_trim(&marked).is_empty() { user.first_name.clone() } else { marked };
+        let label = if marked.chars().all(is_space) { user.first_name.clone() } else { marked };
         return Some(Named { who: Who::Picked(Box::new(user.clone())), label: Some(label) });
     }
     (entity.type_field == MessageEntityType::Mention && !marked.is_empty())
@@ -242,6 +241,14 @@ pub enum Resolved {
     Bot,
 }
 
+/// What to say about a username that is [`Resolved::NotVerified`], as HTML.
+pub fn not_verified_text(username: &str) -> String {
+    let username = escape_html(username);
+    format!(
+        "I couldn't verify <code>{username}</code>. Reply to their message or pick them from Telegram's mention list."
+    )
+}
+
 /// Finds the account of someone a command names. A typed username must still belong to the
 /// account that Telegram returns, because usernames change owners.
 pub async fn resolve(ctx: &Ctx, named: &Named, sender: u64, directory: &dyn UsernameDirectory) -> Resolved {
@@ -264,11 +271,8 @@ pub async fn resolve(ctx: &Ctx, named: &Named, sender: u64, directory: &dyn User
         return Resolved::Bot;
     }
     let member = match ctx.chat_id() {
-        Some(chat_id) => {
-            let params = GetChatMemberParams::builder().chat_id(chat_id).user_id(id).build();
-            // Without an answer a picked account is still sure, and a typed one is refused below.
-            ctx.tg.get_chat_member(&params).await.ok().map(|answer| member_user(answer.result))
-        }
+        // Without an answer a picked account is still sure, and a typed one is refused below.
+        Some(chat_id) => ctx.tg.chat_member(chat_id, id).await.ok(),
         None => None,
     };
     if member.as_ref().is_some_and(|user| user.is_bot) {
@@ -290,13 +294,198 @@ pub async fn resolve(ctx: &Ctx, named: &Named, sender: u64, directory: &dyn User
     }
 }
 
-fn member_user(member: ChatMember) -> User {
-    match member {
-        ChatMember::Creator(member) => member.user,
-        ChatMember::Administrator(member) => member.user,
-        ChatMember::Member(member) => member.user,
-        ChatMember::Restricted(member) => member.user,
-        ChatMember::Left(member) => member.user,
-        ChatMember::Kicked(member) => member.user,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telegram::parse;
+    use crate::testing::{alice, message, test_app, TestApp};
+    use serde_json::{json, Value};
+    use std::sync::Mutex;
+
+    /// The answer of the TypeScript bot for someone, see `fixtures/mentions.ts`.
+    fn person(named: &Named) -> Value {
+        let user = match &named.who {
+            Who::Picked(user) => Some(user.id),
+            Who::Username(_) => None,
+        };
+        json!({ "user": user, "username": named.username(), "label": named.label })
+    }
+
+    #[test]
+    fn finds_whom_the_typescript_bot_finds() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!("../../fixtures/mentions.json")).unwrap();
+        for case in &cases {
+            let mut command = message(5, "", true);
+            command["text"] = case["message"]["text"].clone();
+            command["entities"] = case["message"]["entities"].clone();
+            let command = parse::message(command).unwrap();
+            if case["one_is_wrong"] == false {
+                let one = named_user(&command).map_or(Value::Null, |(named, rest)| {
+                    let mut one = person(&named);
+                    one["args"] = json!(rest.args);
+                    one["positions"] = json!(rest.positions);
+                    one
+                });
+                assert_eq!(one, case["one"], "{case}");
+            }
+            let many = named_users(&command).map_or(Value::Null, |(named, rest)| {
+                let users: Vec<_> = named.iter().map(person).collect();
+                json!({ "users": users, "args": rest.args, "positions": rest.positions })
+            });
+            assert_eq!(many, case["many"], "{case}");
+            let position = case["replaced"]["position"].as_u64().unwrap() as usize;
+            let replaced = replace_word(&command, position, "replacement").unwrap();
+            let offsets: Vec<_> = replaced.entities.unwrap().iter().map(|entity| entity.offset).collect();
+            let replaced = json!({ "position": position, "text": replaced.text, "offsets": offsets });
+            assert_eq!(replaced, case["replaced"], "{case}");
+        }
+        assert_eq!(cases.len(), 500);
+    }
+
+    fn command(text: &str, entities: Value) -> Message {
+        let mut command = message(5, text, true);
+        command["entities"] = entities;
+        parse::message(command).unwrap()
+    }
+
+    #[test]
+    fn a_mention_removes_only_the_words_it_touches() {
+        let entity = json!([{ "type": "mention", "offset": 6, "length": 4 }]);
+        let (named, rest) = named_user(&command("/tip (@ana) 5", entity)).unwrap();
+        assert_eq!(named.username().as_deref(), Some("@ana"));
+        assert_eq!(rest, Rest { args: vec!["/tip".into(), "5".into()], positions: vec![0, 2] });
+        let far = json!([{ "type": "mention", "offset": 400, "length": 4 }]);
+        assert_eq!(named_user(&command("/tip 5", far.clone())), None);
+        assert_eq!(named_users(&command("/tip 5", far)), None);
+        let picked = json!([{ "type": "text_mention", "offset": 400, "length": 4, "user": alice() }]);
+        let (named, rest) = named_users(&command("/tip 5 @bob", picked)).unwrap();
+        assert_eq!(named.iter().map(|named| named.label.as_deref()).collect::<Vec<_>>(), [None, Some("Alice")]);
+        assert_eq!(rest.args, ["/tip", "5"]);
+    }
+
+    #[test]
+    fn a_word_that_is_not_there_cannot_be_replaced() {
+        assert!(replace_word(&command("/tip 5", json!([])), 2, "x").is_none());
+        let far = command("/tip 5", json!([{ "type": "bold", "offset": 65535, "length": 1 }]));
+        assert!(replace_word(&far, 1, "longer").is_none(), "the place of the entity does not fit");
+        assert_eq!(replace_word(&far, 1, "6").unwrap().text.as_deref(), Some("/tip 6"));
+    }
+
+    #[test]
+    fn usernames_compare_without_case_and_sign() {
+        assert_eq!(normalize_username(" @Ana_1 "), "ana_1");
+        assert_eq!(normalize_username("@@ana"), "@ana");
+        assert_eq!(normalize_username("ANA"), "ana");
+    }
+
+    /// Knows `@ana` as 50 and `@me` as 7, who sends the messages.
+    #[derive(Default)]
+    struct Directory {
+        fails: bool,
+        forgotten: Mutex<Vec<(String, u64)>>,
+    }
+
+    impl UsernameDirectory for Directory {
+        fn find(&self, username: &str) -> anyhow::Result<Option<u64>> {
+            Ok(match username {
+                "@ana" => Some(50),
+                "@me" => Some(7),
+                "@broken" => anyhow::bail!("the database is locked"),
+                _ => None,
+            })
+        }
+
+        fn forget(&self, username: &str, user_id: u64) -> anyhow::Result<()> {
+            anyhow::ensure!(!self.fails, "the database is locked");
+            self.forgotten.lock().unwrap().push((username.to_string(), user_id));
+            Ok(())
+        }
+    }
+
+    fn typed(username: &str) -> Named {
+        Named { who: Who::Username(username.into()), label: None }
+    }
+
+    fn user(id: u64, username: Option<&str>, is_bot: bool) -> Box<User> {
+        Box::new(
+            User::builder()
+                .id(id)
+                .is_bot(is_bot)
+                .first_name("Ana")
+                .maybe_username(username.map(str::to_string))
+                .build(),
+        )
+    }
+
+    fn is_member(test: &TestApp, status: &str, user: &User) {
+        test.tg.answer("getChatMember", Ok(json!({ "ok": true, "result": { "status": status, "user": user } })));
+    }
+
+    #[tokio::test]
+    async fn a_typed_name_must_still_belong_to_its_account() {
+        let test = test_app();
+        let ctx = test.message("/tip @ana 5", true);
+        let directory = Directory::default();
+        let ana = user(50, Some("Ana"), false);
+        for status in ["creator", "administrator", "member", "restricted", "left", "kicked"] {
+            is_member(&test, status, &ana);
+            let found = resolve(&ctx, &typed("@ana"), 7, &directory).await;
+            assert_eq!(found, Resolved::User { id: 50, user: Some(ana.clone()), is_member: true }, "{status}");
+        }
+        assert_eq!(test.tg.calls("getChatMember")[0], json!({ "chat_id": -100, "user_id": 50 }));
+        let not_verified = Resolved::NotVerified { username: "@ana".into() };
+        assert_eq!(
+            not_verified_text("@a<na"),
+            "I couldn't verify <code>@a&lt;na</code>. Reply to their message or pick them from Telegram's mention list."
+        );
+        is_member(&test, "member", &user(51, Some("ana"), false));
+        assert_eq!(resolve(&ctx, &typed("@ana"), 7, &directory).await, not_verified);
+        test.tg.refuse("getChatMember", 400, "Bad Request: user not found");
+        assert_eq!(resolve(&ctx, &typed("@ana"), 7, &directory).await, not_verified);
+        assert!(directory.forgotten.lock().unwrap().is_empty(), "nobody said that the name changed");
+        is_member(&test, "member", &user(50, Some("ana2"), false));
+        assert_eq!(resolve(&ctx, &typed("@ana"), 7, &directory).await, not_verified);
+        is_member(&test, "member", &user(50, None, false));
+        assert_eq!(resolve(&ctx, &typed("@ana"), 7, &directory).await, not_verified);
+        assert_eq!(*directory.forgotten.lock().unwrap(), [("@ana".to_string(), 50), ("@ana".to_string(), 50)]);
+        is_member(&test, "member", &user(50, None, false));
+        let failing = Directory { fails: true, ..Directory::default() };
+        let failed = resolve(&ctx, &typed("@ana"), 7, &failing).await;
+        assert_eq!(failed, Resolved::LookupFailed { username: "@ana".into() });
+    }
+
+    #[tokio::test]
+    async fn a_picked_person_needs_no_check() {
+        let test = test_app();
+        let ctx = test.message("/tip Ana 5", true);
+        let picked = |user: &User| Named { who: Who::Picked(Box::new(user.clone())), label: None };
+        let ana = user(50, None, false);
+        test.tg.refuse("getChatMember", 400, "Bad Request: user not found");
+        let found = resolve(&ctx, &picked(&ana), 7, &Directory::default()).await;
+        assert_eq!(found, Resolved::User { id: 50, user: Some(ana.clone()), is_member: false });
+        is_member(&test, "member", &ana);
+        let found = resolve(&ctx, &picked(&ana), 7, &Directory::default()).await;
+        assert_eq!(found, Resolved::User { id: 50, user: Some(ana.clone()), is_member: true });
+        is_member(&test, "member", &user(50, None, true));
+        assert_eq!(resolve(&ctx, &picked(&ana), 7, &Directory::default()).await, Resolved::Bot);
+        assert_eq!(resolve(&ctx, &picked(&user(50, None, true)), 7, &Directory::default()).await, Resolved::Bot);
+        assert_eq!(resolve(&ctx, &picked(&user(7, None, false)), 7, &Directory::default()).await, Resolved::Sender);
+        assert_eq!(test.tg.calls("getChatMember").len(), 3);
+        let nowhere = test.ctx(json!({ "update_id": 1, "callback_query": {
+            "id": "cb1", "from": alice(), "chat_instance": "1", "inline_message_id": "i",
+        }}));
+        let found = resolve(&nowhere, &picked(&ana), 7, &Directory::default()).await;
+        assert_eq!(found, Resolved::User { id: 50, user: Some(ana), is_member: false });
+    }
+
+    #[tokio::test]
+    async fn an_unknown_name_is_not_a_failed_lookup() {
+        let test = test_app();
+        let ctx = test.message("/tip @x 5", true);
+        let resolve = async |name: &str| resolve(&ctx, &typed(name), 7, &Directory::default()).await;
+        assert_eq!(resolve("@x").await, Resolved::Unknown { username: "@x".into() });
+        assert_eq!(resolve("@broken").await, Resolved::LookupFailed { username: "@broken".into() });
+        assert_eq!(resolve("@me").await, Resolved::Sender);
+        assert!(test.tg.methods().is_empty());
     }
 }

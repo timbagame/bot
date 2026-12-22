@@ -12,7 +12,7 @@ use timba_runtime::{error, info, warn};
 
 use self::buttons::Button;
 use self::commands::{command, Command};
-use crate::error::{written_text, PromptRefused, Reported, GENERIC_ERROR};
+use crate::error::{user_text, written_text, PromptRefused, Reported, GENERIC_ERROR};
 use crate::handlers::{evm, games, help, services, swaps, wallet};
 use crate::prompts::{Filling, Prompt, PromptKind};
 use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
@@ -60,7 +60,7 @@ pub async fn route(ctx: &Ctx) {
         if let Err(error) = take_message(ctx, message).await {
             error!("Error handling message {} in chat {}: {error:#}", message.message_id, message.chat.id);
             if error.downcast_ref::<Reported>().is_none() {
-                let text = written_text(&error).unwrap_or_else(|| GENERIC_ERROR.to_string());
+                let text = user_text(&error);
                 if let Err(error) = ctx.reply_to_sender(text).await {
                     warn!("Could not tell the user about an error: {error}");
                 }
@@ -305,8 +305,8 @@ async fn press(ctx: &Ctx) {
     if error.downcast_ref::<Reported>().is_some() {
         return ctx.answer("").await;
     }
-    let text = written_text(&error).unwrap_or_else(|| button.failure().to_string());
-    ctx.refuse(&text).await;
+    let text = written_text(&error).unwrap_or(button.failure());
+    ctx.refuse(text).await;
 }
 
 async fn run_button(ctx: &Ctx, button: Button<'_>) -> anyhow::Result<()> {

@@ -3,7 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use timba_bot::{app::App, config::Config, server, telegram::poll};
+use timba_bot::{
+    app::App,
+    config::{internal_port, Config},
+    server,
+    telegram::poll,
+};
 use timba_runtime::{error, http, http_client, info, signal::Termination, warn, Shutdown};
 
 /// Shorter than `StopTimeout` in the Quadlet, so the bot still ends by itself.
@@ -81,7 +86,7 @@ async fn serve() -> anyhow::Result<()> {
 }
 
 async fn healthcheck() -> anyhow::Result<()> {
-    let port = Config::from_env()?.internal_port;
+    let port = internal_port()?;
     let client = http_client::client_builder().timeout(Duration::from_secs(4)).build()?;
     let response = client.get(format!("http://127.0.0.1:{port}/health")).send().await?;
     anyhow::ensure!(response.status().is_success(), "the bot answered {}", response.status());

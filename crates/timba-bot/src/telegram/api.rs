@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use frankenstein::types::Message;
+use frankenstein::types::{Message, User};
 use frankenstein::AsyncTelegramApi;
 use futures::future::BoxFuture;
 use reqwest::multipart::{Form, Part};
@@ -191,6 +191,16 @@ impl Telegram {
             (fields, _) => Body::Json(fields),
         };
         self.call(method, body).await
+    }
+
+    /// Someone's account as Telegram knows it in this chat, even after they left. Only the account
+    /// is read, so new kinds of members and rights cannot break it.
+    pub async fn chat_member(&self, chat_id: i64, user_id: u64) -> Result<User, TgError> {
+        let method = "getChatMember";
+        let fields = Map::from_iter([("chat_id".to_string(), json!(chat_id)), ("user_id".to_string(), json!(user_id))]);
+        let mut member = self.call_raw(method, fields, None).await?;
+        let user = member.get_mut("user").map(Value::take).unwrap_or_default();
+        serde_json::from_value(user).map_err(|error| TgError::decode(method, error))
     }
 
     /// Calls a method that answers with the message it sent.

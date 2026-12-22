@@ -21,6 +21,11 @@ pub fn clean_name(name: &str, fallback: &str) -> String {
     if name.is_empty() { fallback } else { name }.to_string()
 }
 
+/// Text for a message with HTML, also inside quotes.
+pub fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
 /// Keeps a name from notifying its owner: an invisible character after `@` breaks the mention.
 pub fn without_mention(name: &str) -> String {
     let mut quiet = String::with_capacity(name.len());
@@ -55,6 +60,12 @@ mod tests {
         assert_eq!(display_name(Some(&user("Ana", None, None)), "User"), "Ana");
         assert_eq!(display_name(Some(&user(" ", Some(""), None)), "User"), "User");
         assert_eq!(display_name(None, "Player"), "Player");
+    }
+
+    #[test]
+    fn a_name_cannot_add_markup() {
+        assert_eq!(escape_html("<b>\"A&B\"</b>"), "&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt;");
+        assert_eq!(escape_html("&lt;"), "&amp;lt;");
     }
 
     #[test]
