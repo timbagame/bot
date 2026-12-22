@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use frankenstein::types::CallbackQuery;
 use serde_json::{json, Map};
 use timba_runtime::{error, warn};
 use tokio::time::Instant;
@@ -40,8 +41,8 @@ impl Ctx {
     /// Answers the press with a short toast, or silently without a text. Does nothing when the
     /// press was already answered, so use [`Ctx::refuse`] for what the user must know.
     pub async fn answer(&self, text: &str) {
-        if self.claim_answer() {
-            self.send_answer(text, false).await;
+        if let Some(callback) = self.claim_answer() {
+            self.send_answer(callback, text, false).await;
         }
     }
 
@@ -57,8 +58,8 @@ impl Ctx {
     }
 
     async fn explain(&self, text: &str, alert: bool) {
-        if self.claim_answer() {
-            self.send_answer(text, alert).await;
+        if let Some(callback) = self.claim_answer() {
+            self.send_answer(callback, text, alert).await;
         } else if self.callback().is_some() {
             if let Err(error) = self.reply_to_press(text).await {
                 warn!("Failed to deliver a late answer: {error}");
@@ -93,13 +94,12 @@ impl Ctx {
         result
     }
 
-    /// Whether this is the first answer to a press.
-    fn claim_answer(&self) -> bool {
-        self.callback().is_some() && !self.answered.swap(true, Ordering::Relaxed)
+    /// The press, when nobody answered it yet.
+    fn claim_answer(&self) -> Option<&CallbackQuery> {
+        self.callback().filter(|_| !self.answered.swap(true, Ordering::Relaxed))
     }
 
-    async fn send_answer(&self, text: &str, alert: bool) {
-        let Some(callback) = self.callback() else { return };
+    async fn send_answer(&self, callback: &CallbackQuery, text: &str, alert: bool) {
         let chat_id = self.chat_id();
         if let Some(wait) = chat_id.and_then(|chat_id| self.app.busy_chats.wait(chat_id)) {
             warn!("⏳ Skipping a callback answer, the chat is rate limited for {}s", wait.as_secs());
