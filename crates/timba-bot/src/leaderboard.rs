@@ -145,7 +145,7 @@ fn net_usd(value: f64) -> String {
     if !size.is_finite() || size == 0.0 {
         return "$0".into();
     }
-    let sign = if value > 0.0 { '+' } else { '-' };
+    let sign = if value.is_sign_negative() { '-' } else { '+' };
     if size >= 1000.0 {
         format!("{sign}${}k", to_fixed(size / 1000.0, 1))
     } else {

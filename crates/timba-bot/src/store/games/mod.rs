@@ -137,13 +137,6 @@ pub struct CompletionFinance<'a> {
     pub network_fee_lamports: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "camelCase"))]
-pub struct Creator {
-    pub telegram_id: String,
-    pub public_key: Option<String>,
-}
-
 /// A player a challenge coinflip names; only they may accept it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -260,13 +253,6 @@ impl Games {
         self.0.rows("games", sql, [chat_id], read_game).map(readable)
     }
 
-    /// The active games of all groups, the first to expire first.
-    pub fn active_public_games(&self) -> Result<Vec<Game>> {
-        let sql = "SELECT * FROM games WHERE status = 'active' AND chat_id < 0
-            ORDER BY expires_at IS NULL, expires_at, created_at";
-        self.0.rows("games", sql, [], read_game).map(readable)
-    }
-
     pub fn count_active_games_by_creator(&self, telegram_id: &str) -> Result<u32> {
         let sql = "SELECT COUNT(*) FROM games WHERE creator_telegram_id = ? AND status = 'active'";
         count(&self.0.conn(), sql, [telegram_id])
@@ -353,20 +339,6 @@ impl Games {
     pub fn last_slot(&self, game_address: &str) -> Result<(Option<String>, Option<i64>)> {
         let sql = "SELECT last_slot, last_slot_timestamp FROM games WHERE game_address = ?";
         Ok(self.0.one("games", sql, [game_address], read_last_slot)?.unwrap_or_default())
-    }
-
-    pub fn creator_telegram_id(&self, game_address: &str) -> Result<Option<String>> {
-        let sql = "SELECT creator_telegram_id FROM games WHERE game_address = ?";
-        self.0.one("games", sql, [game_address], |row| row.text("creator_telegram_id"))
-    }
-
-    pub fn creator(&self, game_address: &str) -> Result<Option<Creator>> {
-        let sql = "SELECT g.creator_telegram_id, pm.public_key FROM games g
-            LEFT JOIN player_mappings pm ON g.creator_telegram_id = pm.telegram_id WHERE g.game_address = ?";
-        self.0.one("games", sql, [game_address], |row| {
-            let public_key = row.opt_text("public_key")?.filter(|key| !key.is_empty());
-            Ok(Creator { telegram_id: row.text("creator_telegram_id")?, public_key })
-        })
     }
 
     /// Deletes finished games after 30 days, and what belongs to deleted games.

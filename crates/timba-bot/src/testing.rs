@@ -65,6 +65,11 @@ impl FakeTelegram {
         calls.iter().filter(|(name, _)| name == method).map(|(_, params)| params.clone()).collect()
     }
 
+    /// The calls since the last time, with their parameters. The other functions forget them.
+    pub fn take_calls(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.calls.lock().unwrap())
+    }
+
     /// The names of all calls, in order.
     pub fn methods(&self) -> Vec<String> {
         self.calls.lock().unwrap().iter().map(|(name, _)| name.clone()).collect()

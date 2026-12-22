@@ -62,6 +62,11 @@ bun scripts/lightning-admin.ts list
 bun scripts/lightning-admin.ts abandon <request-id> --confirm --reason "<provider evidence>"
 ```
 
+The Rust bot has the same commands as `timba-bot lightning list` and
+`timba-bot lightning abandon`. They also take deposits that are `settling` or in an
+`emergency`, because such a deposit blocks the next one of its owner. Check first
+that the payment arrived or was refunded.
+
 This records the reason and retains the original row; it does not cancel an exchange
 or move money. Never close a request with an unresolved payment. Users can recover
 a persisted invoice/status with `/deposit` after restarting the bot.

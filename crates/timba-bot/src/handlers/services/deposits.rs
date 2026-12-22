@@ -184,11 +184,6 @@ async fn choose_amount(ctx: &Ctx, owner: u64, usd: Option<&str>, at: Option<Mess
     Ok(true)
 }
 
-/// A button from when amounts were in sats, which are never read as dollars.
-pub async fn refuse_lightning_sats(ctx: &Ctx) -> anyhow::Result<()> {
-    show_lightning_deposit(ctx).await
-}
-
 pub async fn lightning_order(ctx: &Ctx, action: OrderAction, id: &str) -> anyhow::Result<()> {
     let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
     let Some(lightning) = Lightning::new(&ctx.app) else {
@@ -247,14 +242,8 @@ impl Lightning<'_> {
 
 const NOT_CONFIGURED: &str = "FixedFloat must be configured to read its journal";
 
-/// `lightning list`
-pub fn print_open_deposits(app: &App) -> anyhow::Result<()> {
-    println!("{}", open_deposits(app)?);
-    Ok(())
-}
-
-/// The requests with an unclear result, as JSON without anything that gives access to an order.
-fn open_deposits(app: &App) -> anyhow::Result<String> {
+/// `lightning list`: the deposits that need a person, as JSON without anything that gives access to an order.
+pub fn open_deposits(app: &App) -> anyhow::Result<String> {
     let journal = app.stores.lightning.as_ref().context(NOT_CONFIGURED)?;
     let deposits: Vec<_> = readable(journal.unresolved()?)
         .iter()
@@ -268,10 +257,10 @@ fn open_deposits(app: &App) -> anyhow::Result<String> {
     Ok(serde_json::to_string_pretty(&deposits)?)
 }
 
-/// `lightning abandon`: closes a request whose answer never came.
+/// `lightning abandon`: closes a deposit that cannot end by itself.
 pub fn abandon_deposit(app: &App, id: &str, reason: &str) -> anyhow::Result<()> {
     let journal = app.stores.lightning.as_ref().context(NOT_CONFIGURED)?;
-    journal.abandon_unknown(id, reason, now_ms())?;
-    println!("Unknown request closed; no funds were moved. The user can request a new quote.");
+    journal.abandon(id, reason, now_ms())?;
+    println!("Deposit closed; no funds were moved. The user can request a new quote.");
     Ok(())
 }

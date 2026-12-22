@@ -14,10 +14,7 @@ pub fn amount(raw: u64, decimals: u8) -> String {
 /// The same as a number, rounded to 12 places. For prices and for text that shows rounded
 /// amounts, never for a payment.
 pub fn amount_number(raw: u64, decimals: u8) -> f64 {
-    let exact = amount(raw, decimals);
-    let places = exact.split_once('.').map_or(0, |(_, fraction)| fraction.len());
-    let text = if places > 12 { round(&exact, 12) } else { exact };
-    text.parse().unwrap_or(0.0)
+    round(&amount(raw, decimals), 12).parse().unwrap_or(0.0)
 }
 
 /// A token amount with grouped thousands and up to 6 places: `1,234.50`.
@@ -104,7 +101,7 @@ pub fn signed_percent(ratio: f64) -> String {
     if !ratio.is_finite() || ratio == 0.0 {
         return "0%".into();
     }
-    let sign = if ratio > 0.0 { "+" } else { "-" };
+    let sign = if ratio.is_sign_negative() { "-" } else { "+" };
     let percent = ratio.abs() * 100.0;
     if percent.is_infinite() {
         let scientific = format!("{:e}", ratio.abs());

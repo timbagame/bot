@@ -6,12 +6,7 @@ use timba_runtime::time::iso_from_ms;
 use crate::app::App;
 use crate::store::Result;
 
-pub fn print_stats(app: &App) -> anyhow::Result<()> {
-    println!("{}", table(app)?);
-    Ok(())
-}
-
-fn table(app: &App) -> Result<String> {
+pub fn stats(app: &App) -> Result<String> {
     let uses = app.stores.history.token_uses()?;
     if uses.is_empty() {
         return Ok("No successful Jupiter swaps recorded yet.".into());
@@ -45,8 +40,7 @@ mod tests {
     #[tokio::test]
     async fn every_token_has_a_row() {
         let app = test_app().app;
-        assert_eq!(table(&app).unwrap(), "No successful Jupiter swaps recorded yet.");
-        print_stats(&app).unwrap();
+        assert_eq!(stats(&app).unwrap(), "No successful Jupiter swaps recorded yet.");
         let (sol, usdc) = (WRAPPED_SOL_MINT.to_base58(), USDC_MINT.to_base58());
         for (signature, output, at) in [("a", usdc.as_str(), 0), ("b", "unknown", 1_500)] {
             let swap = NewSwap {
@@ -73,6 +67,6 @@ mod tests {
             "unknown (unknown) | 0 | 1 | 0 | 1970-01-01T00:00:01.500Z".to_string(),
             format!("USDC ({usdc}) | 0 | 1 | 0 | 1970-01-01T00:00:00.000Z"),
         ];
-        assert_eq!(table(&app).unwrap(), rows.join("\n"));
+        assert_eq!(stats(&app).unwrap(), rows.join("\n"));
     }
 }

@@ -143,7 +143,6 @@ fn games(games: &Games, now: i64, method: &str, args: &Args) -> Result<Value> {
         "getAllGames" => addresses(games.all_games()),
         "getActiveGames" => addresses(games.active_games(args.text(0))),
         "getActiveGamesByChat" => addresses(games.active_games_by_chat(args.int(0))),
-        "getAllActivePublicGames" => addresses(games.active_public_games()),
         "countActiveGamesByCreator" => answer(games.count_active_games_by_creator(args.text(0))),
         "countRecentGamesByCreator" => answer(games.count_recent_games_by_creator(args.text(0), args.int(1))),
         "getRecentGames" => addresses(games.recent_games(args.text(0), args.to(1))),
@@ -166,8 +165,6 @@ fn games(games: &Games, now: i64, method: &str, args: &Args) -> Result<Value> {
             let (last_slot, timestamp) = games.last_slot(args.text(0))?;
             Ok(json!({ "lastSlot": last_slot, "timestamp": timestamp }))
         }
-        "getCreatorTelegramId" => answer(games.creator_telegram_id(args.text(0))),
-        "getCreatorInfo" => answer(games.creator(args.text(0))),
         "getGameParticipantAddresses" => answer(games.participant_addresses(args.text(0))),
         "saveGameParticipantAddresses" => {
             answer(games.save_participant_addresses(args.text(0), &args.to::<Vec<String>>(1)))
@@ -643,8 +640,20 @@ fn lightning(journal: &Journal, file: &Path, now: i64, method: &str, args: &Args
         }
         "detachMessage" => answer(journal.detach_message(owner(0), args.to(1))),
         "rememberMessage" => answer(journal.remember_message(args.text(0), args.to(1))),
-        "unresolved" => all(journal.unresolved()),
-        "abandonUnknown" => answer(journal.abandon_unknown(args.text(0), args.text(1), now)),
+        // TypeScript only closes unknown requests.
+        "unresolved" => {
+            let mut deposits = readable(journal.unresolved()?);
+            deposits.retain(|deposit| deposit.state == DepositState::Unknown);
+            answer(Ok(deposits))
+        }
+        "abandonUnknown" => {
+            let (id, reason) = (args.text(0), args.text(1));
+            let is_unknown = journal.deposit(id)?.is_some_and(|deposit| deposit.state == DepositState::Unknown);
+            if !is_unknown && !reason.trim().is_empty() {
+                return Err(StoreError::Refused("Only unknown requests can be resolved"));
+            }
+            answer(journal.abandon(id, reason, now))
+        }
         _ => panic!("no Rust call for {method}"),
     }
 }
@@ -784,10 +793,13 @@ fn open(name: &str, directory: &Path, now: i64) -> (PathBuf, Call) {
 /// The bot restarts after so many steps.
 const TURN: usize = 25;
 
+/// Questions about games that the Rust bot never asks.
+const UNUSED: [&str; 3] = ["getAllActivePublicGames", "getCreatorInfo", "getCreatorTelegramId"];
+
 /// Runs steps of a trace and compares each answer. Returns the path of the file.
 fn play(name: &str, directory: &Path, steps: &[Value]) -> PathBuf {
     let (path, call) = open(name, directory, 0);
-    for step in steps {
+    for step in steps.iter().filter(|step| !UNUSED.contains(&step[1].as_str().unwrap())) {
         let (now, method, theirs) = (step[0].as_i64().unwrap(), step[1].as_str().unwrap(), &step[3]);
         let ours = match call(now, method, &Args(&step[2])) {
             Ok(value) => value,

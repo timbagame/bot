@@ -32,8 +32,8 @@ const LIFE_MS: i64 = 24 * 60 * MINUTE_MS;
 const ABANDONED_AFTER_MS: i64 = 5 * MINUTE_MS;
 /// By then every transaction has long run out of blocks in which it can land.
 const LANDED_WITHIN_MS: i64 = 60 * MINUTE_MS;
-/// Waits before each new try to tell someone about their payment.
-const NOTIFICATION_RETRIES_MS: [i64; 4] = [MINUTE_MS, 5 * MINUTE_MS, 15 * MINUTE_MS, 60 * MINUTE_MS];
+/// The minutes before each new try to tell someone about their payment.
+const NOTIFICATION_RETRIES: [i64; 4] = [1, 5, 15, 60];
 /// How many messages the job sends or edits at the same time.
 const MESSAGES_AT_ONCE: usize = 4;
 
@@ -236,7 +236,7 @@ enum Ending {
     /// The creator cannot pay any more.
     Empty,
     /// The slot is free again, for a reason that the claimant reads.
-    Failed(&'static str),
+    Failed(String),
 }
 
 /// Pays a reserved claim and shows what happened.
@@ -250,7 +250,7 @@ async fn collect(ctx: Ctx, faucet: Faucet, running: Running) -> anyhow::Result<(
                 warn!("Could not say that faucet {} is empty: {error}", faucet.id);
             }
         }
-        Ending::Failed(reason) => ctx.refuse(reason).await,
+        Ending::Failed(reason) => ctx.refuse(&reason).await,
     }
     render(app, faucet.id).await;
     notify(app, claim).await
@@ -270,8 +270,20 @@ async fn pay(app: &App, faucet: &Faucet, claim: ClaimKey) -> anyhow::Result<Endi
         Err(error) => {
             warn!("Could not read the balance of the creator of faucet {id}: {error}");
             store.fail_claim(id, claimant, &error.to_string(), now_ms())?;
-            return Ok(Ending::Failed("❌ Could not verify the faucet balance. Please try again."));
+            return Ok(Ending::Failed("❌ Could not verify the faucet balance. Please try again.".into()));
         }
+    }
+    let missing = match missing_rent(app, faucet, claimant).await {
+        Ok(missing) => missing,
+        Err(error) => {
+            warn!("Could not read the balance of {claimant} for a claim of faucet {id}: {error}");
+            store.fail_claim(id, claimant, &error.to_string(), now_ms())?;
+            return Ok(Ending::Failed("❌ Could not verify your balance. Please try again.".into()));
+        }
+    };
+    if missing > 0 {
+        store.fail_claim(id, claimant, "the wallet of the claimant needs more SOL first", now_ms())?;
+        return Ok(Ending::Failed(text::wallet_needs_sol(missing)));
     }
     let result = match transfer(app, faucet, mint, claimant).await {
         Ok(payment) => {
@@ -288,12 +300,36 @@ async fn pay(app: &App, faucet: &Faucet, claim: ClaimKey) -> anyhow::Result<Endi
     settle(app, claim, result)
 }
 
+/// The lamports that a claimant needs before their wallet can take this share of SOL. The network
+/// refuses a payment that leaves a wallet with less than the rent of an empty account.
+async fn missing_rent(app: &App, faucet: &Faucet, claimant: u64) -> Result<u64, WalletError> {
+    if !faucet.is_sol {
+        return Ok(0);
+    }
+    let least = app.wallet.rpc().get_minimum_balance_for_rent_exemption(0).await?;
+    let missing = least.saturating_sub(faucet.amount_per_claim);
+    if missing == 0 {
+        return Ok(0);
+    }
+    Ok(missing.saturating_sub(balance(app, claimant, None).await?))
+}
+
 async fn transfer(app: &App, faucet: &Faucet, mint: Option<Address>, claimant: u64) -> Result<Payment, WalletError> {
     let (from, to) = (app.wallet.signer(faucet.creator_id)?, app.wallet.address(claimant)?);
     match mint {
         None => app.wallet.sol_transfer(&from, &to, faucet.amount_per_claim),
         Some(mint) => app.wallet.token_transfer(&from, &to, &mint, faucet.amount_per_claim, faucet.decimals).await,
     }
+}
+
+/// Whether the network refused a payment because of an account that is not the first one, which
+/// is the wallet of the creator. The claimant can empty their wallet after [`missing_rent`].
+fn lacks_rent_of_claimant(error: &WalletError) -> bool {
+    let WalletError::Refused { reason, .. } = error else { return false };
+    let account = reason
+        .transaction_failure()
+        .and_then(|failure| failure.0.get("InsufficientFundsForRent")?.get("account_index")?.as_u64());
+    account.is_some_and(|account| account > 0)
 }
 
 /// Stores what happened to the payment of a claim, whose signature is in `result`.
@@ -315,11 +351,13 @@ fn settle(app: &App, (id, claimant): ClaimKey, result: Result<String, WalletErro
         PaymentProblem::NotEnoughTokens
         | PaymentProblem::NotEnoughSolForFees
         | PaymentProblem::NotEnoughSolForRent
-        | PaymentProblem::MissingSol { .. } => {
+        | PaymentProblem::MissingSol { .. }
+            if !lacks_rent_of_claimant(&error) =>
+        {
             store.mark_empty(id)?;
             Ok(Ending::Empty)
         }
-        _ => Ok(Ending::Failed("❌ Payment failed. Your faucet slot was released; please try again.")),
+        _ => Ok(Ending::Failed("❌ Payment failed. Your faucet slot was released; please try again.".into())),
     }
 }
 
@@ -333,10 +371,10 @@ async fn notify(app: &App, (id, claimant): ClaimKey) -> anyhow::Result<()> {
         return Ok(store.mark_notified(id, claimant)?);
     };
     warn!("Could not tell {claimant} about a claim: {error}");
-    let wait = NOTIFICATION_RETRIES_MS.get(claim.notification_attempts as usize);
+    let wait = NOTIFICATION_RETRIES.get(claim.notification_attempts as usize);
     // Someone who never wrote to the bot, or who blocked it, gets no message.
     let wait = wait.filter(|_| !matches!(error.code(), Some(400 | 403)));
-    let next = wait.map(|wait| now_ms() + wait);
+    let next = wait.map(|minutes| now_ms() + minutes * MINUTE_MS);
     Ok(store.record_notification_failure(id, claimant, &error.to_string(), next)?)
 }
 

@@ -93,7 +93,7 @@ impl Lightning<'_> {
                         DepositState::Expired | DepositState::Emergency => SLOW_POLL_MS,
                         _ => POLL_MS,
                     };
-                    self.journal.update(&deposit.id, state, Some(&order), now_ms() + wait, 0)?;
+                    self.journal.update_checked(&deposit, state, Some(&order), now_ms() + wait, 0)?;
                     if state == DepositState::Completed {
                         self.app.wallet.forget(&Address::parse(&deposit.destination)?);
                     }
@@ -102,7 +102,7 @@ impl Lightning<'_> {
                     warn!("Could not check the Lightning deposit {}: {error:#}", deposit.id);
                     let wait = (POLL_MS << deposit.attempts.min(4)).min(SLOW_POLL_MS);
                     let attempts = deposit.attempts.saturating_add(1);
-                    self.journal.update(&deposit.id, deposit.state, None, now_ms() + wait, attempts)?;
+                    self.journal.update_checked(&deposit, deposit.state, None, now_ms() + wait, attempts)?;
                 }
             }
         }

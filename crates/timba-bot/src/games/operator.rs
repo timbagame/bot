@@ -60,7 +60,8 @@ fn evidence(row: &PendingCreation) -> anyhow::Result<String> {
     Ok(serde_json::to_string_pretty(&evidence)?)
 }
 
-fn list(app: &App, game: Option<&str>) -> anyhow::Result<String> {
+/// `list-pending-game-creations`: one game, or all of them.
+pub fn list_creations(app: &App, game: Option<&str>) -> anyhow::Result<String> {
     let games = &app.stores.games;
     let rows = match game {
         Some(game) => games.creation(game)?.into_iter().collect(),
@@ -74,12 +75,6 @@ fn list(app: &App, game: Option<&str>) -> anyhow::Result<String> {
     }
     let rows: Vec<String> = rows.iter().map(evidence).collect::<Result<_, _>>()?;
     Ok(rows.join("\n"))
-}
-
-/// `list-pending-game-creations`: one game, or all of them.
-pub fn print_creations(app: &App, game: Option<&str>) -> anyhow::Result<()> {
-    println!("{}", list(app, game)?);
-    Ok(())
 }
 
 /// Why recovery has to finish a creation, and not an operator.
@@ -155,13 +150,13 @@ mod tests {
     async fn an_operator_sees_the_evidence_and_not_the_transaction() {
         let table = table();
         let app = &table.test.app;
-        assert_eq!(list(app, None).unwrap(), "No game creation intents found.");
-        assert_eq!(list(app, Some("game")).unwrap(), "No game creation intent found for game.");
+        assert_eq!(list_creations(app, None).unwrap(), "No game creation intents found.");
+        assert_eq!(list_creations(app, Some("game")).unwrap(), "No game creation intent found for game.");
         let games = [unclear(&table).await, unclear(&table).await];
-        let mut listed: Vec<Value> = values(&list(app, None).unwrap());
+        let mut listed: Vec<Value> = values(&list_creations(app, None).unwrap());
         listed.sort_by_key(|row| games.iter().position(|game| row["gameAddress"] == **game));
         assert_eq!(listed.len(), 2);
-        let one = list(app, Some(&games[0])).unwrap();
+        let one = list_creations(app, Some(&games[0])).unwrap();
         assert_eq!(values(&one), listed[..1]);
 
         let row = app.stores.games.creation(&games[0]).unwrap().unwrap();
@@ -180,9 +175,8 @@ mod tests {
             assert_eq!(listed[0][name], value, "{name}");
         }
         assert_eq!(listed[0].as_object().unwrap().len(), 27);
-        print_creations(app, Some(&games[0])).unwrap();
         table.sql("DROP TABLE pending_game_creations");
-        assert!(print_creations(app, None).is_err());
+        assert!(list_creations(app, None).is_err());
     }
 
     #[tokio::test(start_paused = true)]

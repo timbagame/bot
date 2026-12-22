@@ -40,6 +40,12 @@ fn numbers_match_javascript() {
 }
 
 #[test]
+fn a_tiny_amount_has_at_most_100_places() {
+    assert_eq!(compact_amount(1e-99), format!("0.{}1", "0".repeat(98)));
+    assert_eq!(compact_amount(1e-100), "1e-100");
+}
+
+#[test]
 fn integers_have_grouped_thousands() {
     let text = [0, 12, 999, 1000, 123_456, u64::MAX].map(grouped);
     assert_eq!(text, ["0", "12", "999", "1,000", "123,456", "18,446,744,073,709,551,615"]);

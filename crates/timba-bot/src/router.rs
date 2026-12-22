@@ -335,11 +335,11 @@ async fn explain_button_error(ctx: &Ctx, button: Button<'_>, error: &anyhow::Err
 async fn run_button(ctx: &Ctx, button: Button<'_>) -> anyhow::Result<()> {
     match button {
         Button::DepositMenu => services::show_deposit_menu(ctx).await,
-        Button::LightningDeposit => services::show_lightning_deposit(ctx).await,
+        // Amounts in sats are never read as dollars, so the user chooses again.
+        Button::LightningDeposit | Button::LightningSats => services::show_lightning_deposit(ctx).await,
         Button::SolanaDeposit => services::show_solana_deposit(ctx).await,
         Button::CustomLightningAmount => services::ask_lightning_amount(ctx).await,
         Button::LightningUsd(usd) => services::choose_lightning_amount(ctx, usd).await,
-        Button::LightningSats => services::refuse_lightning_sats(ctx).await,
         Button::LightningOrder(action, id) => services::lightning_order(ctx, action, id).await,
         Button::Wallet => wallet::show(ctx, 0).await,
         Button::WalletRefresh => wallet::refresh(ctx).await,
@@ -396,10 +396,15 @@ async fn say(ctx: &Ctx, text: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::FINANCE_ADMINS;
     use crate::error::UserError;
+    use crate::games::testing::{table_with, Table};
     use crate::prompts::ChatSetting;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
+    use timba_protocol::address::TOKEN_PROGRAM_ID;
+    use timba_protocol::contracts::{ContractVersion, GameType};
+    use timba_protocol::Address;
     use timba_runtime::solana::rpc::RpcError;
 
     const PRIVATE: i64 = 7;
@@ -491,6 +496,7 @@ mod tests {
         assert_eq!(step(&test.message("10", false)), Step::DepositAmount(deposit.clone()));
         assert_eq!(step(&reply(&test, "10", false, 5)), Step::DepositAmount(deposit.clone()));
         assert_eq!(step(&reply(&test, "10", false, 4)), Step::Nothing, "a reply to something else");
+        assert_eq!(step(&with(&test, message(6, "", false), json!({ "text": null }))), Step::Nothing, "not a text");
         assert_eq!(step(&test.message("10", true)), Step::Nothing, "another chat");
         let mut picture = message(6, "", false);
         picture.as_object_mut().unwrap().remove("text");
@@ -773,100 +779,110 @@ mod tests {
         }
     }
 
-    /// Which handler an update must reach. A handler that is ported no longer names itself, so its
-    /// row then only shows that nothing else took the update.
-    fn assert_reached(handler: &str, result: anyhow::Result<()>) {
-        let error = result.err().map(|error| error.to_string()).unwrap_or_default();
-        if error.ends_with("is not ported yet") {
-            assert_eq!(error, format!("{handler} is not ported yet"));
+    /// What Telegram gets because of an update.
+    async fn answer(test: &TestApp, ctx: Ctx) -> String {
+        test.tg.take_calls();
+        route(&ctx).await;
+        test.tg.take_calls().iter().map(|(method, params)| format!("{method} {params}\n")).collect()
+    }
+
+    /// The bot with a chain and an oracle, where user 7 is an admin.
+    fn full_app() -> Table {
+        let table = table_with(ContractVersion::V0_2_0, |config| config.admins = [7].into()).with_menus();
+        table.user(7, 1_000_000_000, 90_000_000);
+        table
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_command_has_its_page() {
+        let Table { test, .. } = &full_app();
+        for (text, page) in [
+            ("/wallet", "Solana address"),
+            ("/deposit", "Choose a deposit method."),
+            ("/withdraw", "Usage: /withdraw"),
+            ("/tip", "Usage: Reply to a user's message or use /tip"),
+            ("/coinflip", "<b>Create Coinflip</b>"),
+            ("/giveaway", "<b>Create Giveaway</b>"),
+            ("/faucet", "Usage: <code>/faucet"),
+            ("/active", "You don't have any active games."),
+            ("/public", "No active public games found."),
+            ("/games", "You don't have any recent games."),
+            ("/leaderboard", "Leaderboard is only available in group chats."),
+            ("/globalboard", "<b>Global Leaderboard</b>"),
+            ("/settings", "Default tokens can only be set in groups or channels."),
+            ("/help", "<b>🎲 How to use the bot</b>"),
+            ("/wrappedlaunch", "Choose a group where this bot is already a member."),
+            ("/status", "<b>Bot status</b>"),
+            ("/oracle", "<b>Fees and game limits</b>"),
+        ] {
+            let answer = answer(test, test.message(text, false)).await;
+            assert!(answer.contains(page), "{text}: {answer}");
+        }
+    }
+
+    /// The buttons of the wallet, of deposits, of swaps and of Wrapped are pressed in the tests of
+    /// those menus.
+    #[tokio::test(start_paused = true)]
+    async fn every_button_has_its_answer() {
+        let table = full_app();
+        let test = &table.test;
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        route(&test.message("/faucet 1 TIMBA 2", true)).await;
+        test.tg.answer("getChatMember", Ok(json!({ "ok": true, "result": { "status": "creator" } })));
+        for (data, expected) in [
+            (format!("join_{game}").as_str(), "You already joined this game."),
+            (&format!("refresh_{game}"), "Game status refreshed!"),
+            ("wallet_settings", "⚙️ Settings\\n\\nChoose an option:"),
+            ("cancel_game_setup_7", "Game creation cancelled."),
+            ("active_page:0", "<b>Active games (1)</b>"),
+            ("public_page:0", "<b>Active Public Games (1)</b>"),
+            ("games_tab:lost:0:7", "[Lost (0)]"),
+            ("games_refresh:7", "Refreshed!"),
+            ("faucet:claim:1", "This faucet button is no longer valid."),
+            ("faucet:cancel:1", "Faucet cancelled."),
+            ("chat_defaults_token", "Send the SPL token ticker or mint you want to set as the chat default."),
+        ] {
+            let answer = answer(test, test.press(data, true)).await;
+            assert!(answer.contains(expected), "{data}: {answer}");
         }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn every_command_reaches_its_handler() {
+    async fn the_wallet_has_pages_and_can_be_read_again() {
         let test = test_app();
-        for (command, handler) in [
-            (Command::Balance, "wallet::open"),
-            (Command::Wallet, "wallet::open"),
-            (Command::Deposit, "services::show_deposit_menu"),
-            (Command::Withdraw, "wallet::withdraw"),
-            (Command::Tip, "wallet::tip"),
-            (Command::Coinflip, "games::coinflip"),
-            (Command::Giveaway, "games::giveaway"),
-            (Command::Faucet, "services::faucet"),
-            (Command::Active, "games::active"),
-            (Command::Public, "games::public"),
-            (Command::Games, "games::my_games"),
-            (Command::Leaderboard, "games::leaderboard"),
-            (Command::Globalboard, "games::globalboard"),
-            (Command::Settings, "services::settings"),
-            (Command::Help, "help"),
-            (Command::WrappedLaunch, "launch"),
-            (Command::Finance, "services::finance"),
-            (Command::Status, "services::status"),
-            (Command::Oracle, "services::oracle"),
-        ] {
-            assert_reached(handler, run_command(&test.message("", true), command).await);
+        let owner = test.app.wallet.address(7).unwrap();
+        (1..=9).for_each(|mint| test.chain.hold(&owner, &TOKEN_PROGRAM_ID, &Address([mint; 32]), 5_000_000, 6));
+        test.chain.fund(&owner, 1_000_000_000);
+        let next = answer(&test, test.press("main_wallet", false)).await;
+        assert!(next.contains("wallet_page_1") && next.contains("SOL: <code>1</code>"), "{next}");
+        let previous = answer(&test, test.press("wallet_page_1", false)).await;
+        assert!(previous.contains("wallet_page_0") && !previous.contains("wallet_page_1"), "{previous}");
+        test.chain.fund(&owner, 2_000_000_000);
+        for (data, balance) in [("main_wallet", 1), ("wallet_refresh", 2)] {
+            let answer = answer(&test, test.press(data, false)).await;
+            assert!(answer.contains(&format!("SOL: <code>{balance}</code>")), "{data}: {answer}");
         }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn every_button_reaches_its_handler() {
-        let test = test_app();
-        for (button, handler) in [
-            (Button::DepositMenu, "services::show_deposit_menu"),
-            (Button::LightningDeposit, "services::show_lightning_deposit"),
-            (Button::SolanaDeposit, "services::show_solana_deposit"),
-            (Button::CustomLightningAmount, "services::ask_lightning_amount"),
-            (Button::LightningUsd("5"), "services::choose_lightning_amount"),
-            (Button::LightningSats, "services::refuse_lightning_sats"),
-            (Button::Wallet, "wallet::show"),
-            (Button::WalletRefresh, "wallet::refresh"),
-            (Button::WalletPage(1), "wallet::show"),
-            (Button::WalletSettings, "wallet::show_settings"),
-            (Button::Positions, "wallet::show_positions"),
-            (Button::SendMenu, "wallet::show_send_menu"),
-            (Button::WrapMenu, "wallet::show_wrap_menu"),
-            (Button::UnwrapMenu, "wallet::show_unwrap_menu"),
-            (Button::ExportKey, "wallet::warn_about_key"),
-            (Button::ConfirmExportKey, "wallet::show_key"),
-            (Button::JoinGame("abc"), "games::join"),
-            (Button::RefreshGame("abc"), "games::refresh"),
-            (Button::GameSetup("cg|abc"), "games::setup_press"),
-            (Button::RetiredGameSetup, "say"),
-            (Button::ActiveListHeader, "say"),
-            (Button::ActivePage(2), "games::show_active_page"),
-            (Button::PublicPage("0"), "games::show_public_page"),
-            (Button::GamesTab("won:0:7"), "games::show_games_tab"),
-            (Button::GamesRefresh("7"), "games::refresh_games"),
-            (Button::SwapMenu, "swaps::show_menu"),
-            (Button::SwapFrom("SOL"), "swaps::choose_from"),
-            (Button::SwapTo { from: "SOL", to: "x" }, "swaps::choose_to"),
-            (Button::SwapAmount { from: "SOL", to: "x", amount: "25%" }, "swaps::choose_amount"),
-            (Button::ConfirmSwap("x"), "swaps::confirm"),
-            (Button::RetrySwap("x"), "swaps::retry"),
-            (Button::BuyAlertSwap("mint"), "swaps::open_from_alert"),
-            (Button::FaucetClaim(4), "services::claim_faucet"),
-            (Button::FaucetCancel(4), "services::cancel_faucet"),
-            (Button::Finance("7d"), "services::show_finance"),
-            (Button::Evm("evm:x"), "evm::press"),
-            (Button::Noop, "say"),
-            (Button::Unknown, "say"),
-            (Button::LightningOrder(buttons::OrderAction::Status, "x"), "services::lightning_order"),
-            (Button::PositionPage { page: 1, refresh: true }, "wallet::show_positions"),
-            (Button::CustomWrapAmount, "wallet::ask_wrap_amount"),
-            (Button::WrapAmount("1"), "wallet::choose_wrap_amount"),
-            (Button::ConfirmUnwrap("x"), "wallet::confirm_unwrap"),
-            (Button::ConfirmWrap("x"), "wallet::confirm_wrap"),
-            (Button::SendToken("SOL"), "wallet::choose_send_token"),
-            (Button::CancelSend("x"), "wallet::cancel_send"),
-            (Button::SendAmount("max"), "wallet::choose_send_amount"),
-            (Button::ConfirmSend("x"), "wallet::confirm_send"),
-            (Button::ChatSettings("x"), "services::settings_press"),
-            (Button::WrappedPost("x"), "launch"),
-            (Button::WrappedCancel("x"), "launch"),
+    async fn the_owner_of_the_bot_sees_its_finances() {
+        let owner = FINANCE_ADMINS[0];
+        let person = json!({ "id": owner, "is_bot": false, "first_name": "Owner" });
+        let sent = |text: &str| {
+            let mut message = message(5, text, false);
+            (message["chat"]["id"], message["from"]) = (json!(owner), person.clone());
+            message
+        };
+        let press = json!({
+            "id": "cb1", "from": person, "chat_instance": "1", "data": "finance:7d", "message": sent("report"),
+        });
+        for (update, expected) in [
+            (json!({ "update_id": 1, "message": sent("/finance") }), "Building the finance report."),
+            (json!({ "update_id": 1, "callback_query": press }), "Refreshing finance report…"),
         ] {
-            assert_reached(handler, run_button(&test.press("", true), button).await);
+            let test = test_app();
+            let answer = answer(&test, test.ctx(update)).await;
+            assert!(answer.contains(expected), "{answer}");
         }
     }
 
@@ -875,7 +891,8 @@ mod tests {
         let test = test_app();
         let take = |ctx: Ctx| async move { take_message(&ctx, ctx.message().unwrap()).await };
         open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
-        assert_reached("services::deposit_amount", take(test.message("10", false)).await);
+        let answer = answer(&test, test.message("10", false)).await;
+        assert!(answer.contains("Lightning deposits are temporarily unavailable."), "{answer}");
         assert!(test.app.prompts.at(at(PRIVATE, 5)).is_none(), "the prompt has done its work");
         open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
         let busy = test.app.prompts.fill(at(PRIVATE, 5));

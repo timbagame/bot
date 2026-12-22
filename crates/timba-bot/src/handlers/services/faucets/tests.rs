@@ -387,6 +387,60 @@ async fn an_empty_wallet_ends_the_faucet() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_small_share_needs_a_wallet_with_sol() {
+    let test = world();
+    let wallet = test.app.wallet.address(8).unwrap();
+    let id = open(&test, "/faucet 0.0005 SOL 2").await;
+    for (lamports, missing) in [(0, "0.000391"), (390_879, "0.000001")] {
+        test.chain.fund(&wallet, lamports);
+        claim(&test, id, 8).await;
+        assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
+        let sent = test.tg.calls("sendMessage").pop().unwrap();
+        let text = format!(
+            "💰 This share is too small for your wallet. Add {missing} SOL to it with /deposit, then collect again."
+        );
+        assert_eq!(
+            (&sent["text"], &sent["ephemeral_message_parameters"]["receiver_user_id"]),
+            (&json!(text), &json!(8))
+        );
+    }
+    assert!(test.chain.sent().is_empty());
+    assert_eq!(faucet_status(&test, id), FaucetStatus::Active);
+    test.chain.fund(&wallet, 390_880);
+    claim(&test, id, 8).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Paid, false));
+
+    // The least that an empty wallet can take.
+    let id = open(&test, "/faucet 0.00089088 SOL 2").await;
+    claim(&test, id, 9).await;
+    assert_eq!(claim_state(&test, id, 9), (ClaimStatus::Paid, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_claimant_without_sol_does_not_end_the_faucet() {
+    let test = world();
+    let wallet = test.app.wallet.address(8).unwrap();
+    test.chain.fund(&wallet, SOL);
+    let id = open(&test, "/faucet 0.0005 SOL 2").await;
+    // The wallet is empty again when the payment arrives.
+    let refused = refusal(json!({ "InsufficientFundsForRent": { "account_index": 1 } }), &[]);
+    (0..3).for_each(|_| test.chain.rpc.push("sendTransaction", Err(refused.clone())));
+    claim(&test, id, 8).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
+    assert_eq!(faucet_status(&test, id), FaucetStatus::Active);
+    let failed = "❌ Payment failed. Your faucet slot was released; please try again.";
+    assert_eq!(last(&test, "sendMessage"), failed);
+
+    test.chain.rpc.on(move |_, method, params| {
+        (method == "getBalance" && params[0] == wallet.to_base58()).then(|| Err(RpcError::json_rpc(-32602, "no")))
+    });
+    claim(&test, id, 8).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
+    assert_eq!(last(&test, "sendMessage"), "❌ Could not verify your balance. Please try again.");
+    assert_eq!(faucet_status(&test, id), FaucetStatus::Active);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_claim_can_be_tried_again() {
     let test = world();
     let id = open(&test, "/faucet 0.1 SOL 1").await;
