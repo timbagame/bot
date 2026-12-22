@@ -552,10 +552,12 @@ async fn the_feed_slows_down_after_failures() {
     assert_eq!(pause(limited(None)).await, 480);
     assert_eq!(pause(limited(None)).await, 900);
     assert_eq!(pause(limited(Some("99999999999"))).await, 86_400);
-    for _ in 0..31 {
-        assert_eq!(pause(None).await, 10);
+    for (answers, wait) in [(30, 900), (31, 60)] {
+        for _ in 0..answers {
+            assert_eq!(pause(None).await, 10);
+        }
+        assert_eq!(pause(limited(None)).await, wait, "all was well for {answers} answers");
     }
-    assert_eq!(pause(limited(None)).await, 60, "all was well for five minutes");
 }
 
 #[test]
