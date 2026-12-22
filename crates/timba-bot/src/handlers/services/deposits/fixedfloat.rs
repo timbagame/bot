@@ -79,7 +79,6 @@ struct Answer {
 #[derive(Deserialize)]
 struct Currency {
     code: String,
-    coin: String,
     recv: Value,
     send: Value,
 }
@@ -156,8 +155,8 @@ impl<'a> FixedFloat<'a> {
         let currencies: Vec<Currency> = self.call("ccies", json!({}), 1).await?;
         // FixedFloat writes these flags as numbers, and documents them as booleans.
         let is_on = |flag: &Value| *flag == json!(1) || *flag == json!(true);
-        let takes = currencies.iter().any(|c| c.code == "BTCLN" && c.coin == "BTC" && is_on(&c.recv));
-        let gives = currencies.iter().any(|c| c.code == "SOL" && c.coin == "SOL" && is_on(&c.send));
+        let takes = currencies.iter().any(|c| c.code == "BTCLN" && is_on(&c.recv));
+        let gives = currencies.iter().any(|c| c.code == "SOL" && is_on(&c.send));
         if !(takes && gives) {
             return Err(Problem::Refused("Lightning deposits are temporarily unavailable.".into()));
         }

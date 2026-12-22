@@ -27,7 +27,8 @@ struct Provider {
     /// What `create` and `order` answer instead of an order.
     answer: Option<Result<Response, HttpError>>,
     price: Value,
-    is_open: Value,
+    /// Whether the provider takes Lightning payments and pays in SOL.
+    is_open: [Value; 2],
     created: usize,
 }
 
@@ -66,8 +67,8 @@ impl Provider {
         let amount = params["amount"].as_str().unwrap_or("0.00020000").to_string();
         match method {
             "ccies" => data(json!([
-                { "code": "BTCLN", "coin": "BTC", "network": "LN", "recv": self.is_open, "send": 1 },
-                { "code": "SOL", "coin": "SOL", "network": "SOL", "recv": 1, "send": true },
+                { "code": "BTCLN", "coin": "BTC", "network": "LN", "recv": self.is_open[0], "send": 1 },
+                { "code": "SOL", "coin": "SOL", "network": "SOL", "recv": 1, "send": self.is_open[1] },
             ])),
             "price" => {
                 let usd = amount.parse::<f64>().unwrap() * 100_000.0;
@@ -108,7 +109,7 @@ fn world() -> World {
         status: "NEW",
         answer: None,
         price: json!({}),
-        is_open: json!(1),
+        is_open: [json!(1), json!(true)],
         created: 0,
     }));
     let answers = provider.clone();
@@ -390,7 +391,8 @@ async fn a_market_that_makes_no_sense_gives_no_quote() {
         show_lightning_deposit(&world.press("x", false)).await.unwrap();
         assert!(world.card().ends_with("Limits: $5.00 to $10,000.00"), "{error}");
     }
-    for is_open in [json!(0), json!(false), json!("1"), json!(null)] {
+    let on = || json!(1);
+    for is_open in [[json!(0), on()], [on(), json!(0)], [json!(false), on()], [on(), json!("1")], [json!(null), on()]] {
         world.provider(|provider| provider.is_open = is_open);
         show_lightning_deposit(&world.press("x", false)).await.unwrap();
         assert_eq!(world.card(), "Lightning deposits are temporarily unavailable.");
