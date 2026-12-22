@@ -141,6 +141,11 @@ pub struct Filling {
 }
 
 impl Filling {
+    /// The message that shows the prompt.
+    pub fn at(&self) -> MessageRef {
+        self.at
+    }
+
     /// False when the prompt was closed or replaced while the reply was in work. Check it after
     /// every wait, before storing or sending anything.
     pub fn is_current(&self) -> bool {

@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{json, Value};
@@ -24,6 +25,7 @@ const HANG: &str = "hang";
 pub struct FakeTelegram {
     calls: Mutex<Vec<(String, Value)>>,
     answers: Mutex<HashMap<String, VecDeque<Result<Value, TgError>>>>,
+    delays: Mutex<HashMap<String, VecDeque<Duration>>>,
     last_message_id: Mutex<i64>,
     /// The files of every call, with the names of their fields.
     pub uploads: Mutex<Vec<(String, Upload)>>,
@@ -50,6 +52,11 @@ impl FakeTelegram {
     /// The next call to a method never gets an answer.
     pub fn hang(&self, method: &str) {
         self.answer(method, Err(TgError::Unwanted { method: HANG.into() }));
+    }
+
+    /// The next answer to a method takes this long.
+    pub fn delay(&self, method: &str, delay: Duration) {
+        self.delays.lock().unwrap().entry(method.into()).or_default().push_back(delay);
     }
 
     /// The parameters of every call to a method.
@@ -98,7 +105,11 @@ impl BotTransport for FakeTelegram {
         self.calls.lock().unwrap().push((method.to_string(), params.clone()));
         let queued = self.answers.lock().unwrap().get_mut(method).and_then(VecDeque::pop_front);
         let answer = queued.unwrap_or_else(|| Ok(self.default_answer(method, &params)));
+        let delay = self.delays.lock().unwrap().get_mut(method).and_then(VecDeque::pop_front);
         Box::pin(async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
             match answer {
                 Err(TgError::Unwanted { method }) if method == HANG => std::future::pending().await,
                 answer => answer,
