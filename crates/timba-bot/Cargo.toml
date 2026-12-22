@@ -29,6 +29,8 @@ hmac.workspace = true
 icu_collator.workspace = true
 indexmap.workspace = true
 k256.workspace = true
+png.workspace = true
+qrcode.workspace = true
 rand.workspace = true
 regex.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
@@ -48,5 +50,6 @@ parity.workspace = true
 tower.workspace = true
 proptest.workspace = true
 timba-runtime = { workspace = true, features = ["testing"] }
+rqrr.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -18,6 +18,9 @@ pub const TELEGRAM_KEY: [u8; 32] = [
     0xd8, 0xb0, 0x2a, 0x56, 0xc1, 0x87, 0xfe, 0x7d, 0x34, 0xca, 0xed, 0x24, 0x2d,
 ];
 
+/// The start of the year of the recap, 2026-01-01 in UTC, in Unix seconds.
+pub const YEAR_START: i64 = 1_767_225_600;
+
 /// What the bot knows about a player.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Identity {

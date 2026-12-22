@@ -157,7 +157,8 @@ pub trait RpcTransport: Send + Sync {
     fn send<'a>(&'a self, endpoint: &'a str, method: &'a str, params: Value) -> BoxFuture<'a, Result<Value, RpcError>>;
 }
 
-fn parse_retry_after(value: Option<&str>) -> Option<u64> {
+/// The wait that a `Retry-After` header asks for, in milliseconds.
+pub fn parse_retry_after(value: Option<&str>) -> Option<u64> {
     let trimmed = value?.trim();
     if trimmed.is_empty() {
         return None;

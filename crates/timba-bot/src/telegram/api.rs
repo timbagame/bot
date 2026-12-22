@@ -18,6 +18,7 @@ use super::guard::guard_payload;
 use super::parse;
 
 pub const OFFICIAL_API_ROOT: &str = "https://api.telegram.org";
+const GET_MEMBER: &str = "getChatMember";
 /// Longer than the 30 seconds a `getUpdates` call may stay open.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RETRIES: u32 = 3;
@@ -196,11 +197,19 @@ impl Telegram {
     /// Someone's account as Telegram knows it in this chat, even after they left. Only the account
     /// is read, so new kinds of members and rights cannot break it.
     pub async fn chat_member(&self, chat_id: i64, user_id: u64) -> Result<User, TgError> {
-        let method = "getChatMember";
+        let user = self.member(chat_id, user_id).await?.get_mut("user").map(Value::take).unwrap_or_default();
+        serde_json::from_value(user).map_err(|error| TgError::decode(GET_MEMBER, error))
+    }
+
+    /// Whether someone is the owner or an admin of a group.
+    pub async fn is_chat_admin(&self, chat_id: i64, user_id: u64) -> Result<bool, TgError> {
+        let member = self.member(chat_id, user_id).await?;
+        Ok(matches!(member["status"].as_str(), Some("administrator" | "creator")))
+    }
+
+    async fn member(&self, chat_id: i64, user_id: u64) -> Result<Value, TgError> {
         let fields = Map::from_iter([("chat_id".to_string(), json!(chat_id)), ("user_id".to_string(), json!(user_id))]);
-        let mut member = self.call_raw(method, fields, None).await?;
-        let user = member.get_mut("user").map(Value::take).unwrap_or_default();
-        serde_json::from_value(user).map_err(|error| TgError::decode(method, error))
+        self.call_raw(GET_MEMBER, fields, None).await
     }
 
     /// Calls a method that answers with the message it sent.

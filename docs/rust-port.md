@@ -90,6 +90,21 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `tokens`: after an error, the list of verified tokens is read again within 10 minutes. TypeScript waits 6 hours when it has an older list.
 - `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.
 
+### Services
+
+- `/settings`: a default token that several tokens could mean is refused with that reason.
+- `/settings`: the smallest buy for alerts is a decimal number with up to 9 places. TypeScript also reads other notations of `Number`.
+- `faucets.sqlite` has two more tables: `faucet_commands` for the command that created a faucet, and `faucet_transactions` for the signed payments of claims. A commit there survives a power cut.
+- `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
+- `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
+- `/faucet`: a payment without a result stays reserved after the end of its faucet.
+- Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
+- Lightning deposits: dollars become sats with whole numbers, always rounded up.
+- Lightning deposits: an update that Telegram refuses to show in the card is not tried again.
+- Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
+- Buy alerts: a pool that DexScreener lists without its address is ignored.
+- Buy alerts: a buyer is new only when none of their token accounts had the token.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.
