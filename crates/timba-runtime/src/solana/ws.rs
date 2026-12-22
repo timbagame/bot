@@ -240,6 +240,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dropped_subscription_closes_its_connection() {
+        let (closed, connection_closed) = tokio::sync::oneshot::channel();
+        let url = ws_server(|mut ws| async move {
+            ws.next().await;
+            ws.send(Message::Text(json!({"jsonrpc": "2.0", "id": 1, "result": 9}).to_string().into())).await.unwrap();
+            while ws.next().await.is_some_and(|message| message.is_ok()) {}
+            closed.send(()).unwrap();
+        })
+        .await;
+        drop(subscribe_logs(&url, &Address([1; 32])).await.unwrap());
+        tokio::time::timeout(Duration::from_secs(10), connection_closed).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
     async fn reports_subscription_errors() {
         let url = ws_server(|mut ws| async move {
             ws.next().await;
