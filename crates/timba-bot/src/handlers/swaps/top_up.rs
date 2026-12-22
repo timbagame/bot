@@ -512,6 +512,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn rent_that_comes_back_does_not_need_more_tokens() {
+        // Jupiter names the rent of an account that the swap closes again. Only the simulation knows
+        // what the wallet really loses, so the first amount stays.
+        for (loses, result, executions) in [(0, Ok(()), 1), (890_880, Err(NOT_PREPARED.to_string()), 0)] {
+            let market = wealthier_market();
+            market.jupiter().fields = json!({ "rentFeeLamports": 2_039_280 });
+            market.jupiter().opens = loses;
+            assert_eq!(ask(&market, USDC_MINT, 5_000_000, 12_000_000 + 328_312).await, result, "{loses}");
+            assert_eq!((amounts(&market).len(), market.executions()), (1, executions), "{loses}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn accounts_of_others_leave_the_sol_for_the_game() {
         // A wallet with 0.012 SOL pays for its own swap. It gets 99% of what the price promises for
         // 5% more than it wants, so that is 99% of 105%, and the network costs 5,100.
