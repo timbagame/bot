@@ -9,13 +9,12 @@ use frankenstein::updates::UpdateContent;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use timba_protocol::games::GameType;
-use timba_runtime::warn;
 
 use super::commands::{shared, words, Command};
 use super::create::Wish;
 use super::token::{find, Token};
 use super::withdraw::{Request, COIN};
-use super::{create, show_buttons, Evm};
+use super::{create, remove_buttons, Evm};
 use crate::handlers::games;
 use crate::keyboards::Keyboard;
 use crate::store::evm::Network;
@@ -147,21 +146,17 @@ pub async fn press(ctx: &Ctx, evm: &Evm, id: &str, chosen: &str) -> anyhow::Resu
         return Ok(());
     };
     let question: Question = serde_json::from_str(&choice.body).ok().context("a token choice is unreadable")?;
-    if question.user != user || Some(question.chat) != ctx.chat_id() {
+    let Some(at) = ctx.at().filter(|at| question.user == user && question.chat == at.chat_id) else {
         ctx.answer("Only the creator can choose.").await;
         return Ok(());
-    }
+    };
     let network = choice.selected.unwrap_or(chosen);
     evm.store.choose_token(id, network)?;
     let command = with_token(ctx, question, network).context("a command has no token to choose")?;
     evm.store.command_network(id, command.chat_id().context("a command has no chat")?, Some(network))?;
     ctx.answer("").await;
     run(&command, evm, network).await?;
-    if let Some(at) = ctx.at() {
-        if let Err(error) = show_buttons(&ctx.app, at, Keyboard::new()).await {
-            warn!("Could not remove the buttons of a token choice: {error}");
-        }
-    }
+    remove_buttons(&ctx.app, at).await;
     Ok(())
 }
 

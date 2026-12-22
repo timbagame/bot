@@ -146,14 +146,7 @@ async fn typed_values_are_checked() {
     assert!(answer(&test, 23, question, " 0.10 ").await);
     assert_eq!((&setup(&test)["amount"], &setup(&test)["screen"]), (&json!("0.1"), &json!("players")));
     assert!(!answer(&test, 24, question, "5").await, "the question has its answer");
-    let players = setup(&test)["actions"].as_array().unwrap().len() - 3;
-    let custom = setup(&test)["actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|action| action.as_str().unwrap().starts_with("gcp|"));
-    assert!(custom.is_some(), "{players} {:?}", setup(&test)["actions"]);
-    test.press(25, 7, MENU, &button(2, custom.unwrap())).await;
+    test.press(25, 7, MENU, &button(2, place(&test, "gcp|"))).await;
     assert_eq!(test.last("sendMessage"), "Reply with the maximum number of players (up to 100).");
     for (update, text) in (30..).zip(["1", "101", "0", "-2", "5.5", "99999999999"]) {
         assert!(answer(&test, update, question + 6, text).await, "{text}");
@@ -168,14 +161,28 @@ async fn typed_values_are_checked() {
     assert_eq!((shown.get("prompt"), shown.get("input")), (None, None));
 }
 
+/// The place of the button with this action in the current menu.
+fn place(test: &TestEvm, action: &str) -> usize {
+    let actions = setup(test)["actions"].as_array().unwrap().clone();
+    actions.iter().position(|other| other.as_str().unwrap().starts_with(action)).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_user_can_go_back_to_the_amounts() {
+    let test = opened().await;
+    test.press(2, 7, MENU, &button(1, 1)).await;
+    test.press(3, 7, MENU, &button(2, place(&test, "back_to_amounts"))).await;
+    assert_eq!((&setup(&test)["screen"], &setup(&test)["generation"]), (&json!("amount"), &json!(3)));
+    test.press(4, 7, MENU, &button(3, 0)).await;
+    assert_eq!((&setup(&test)["screen"], &setup(&test)["amount"]), (&json!("players"), &json!("0.1")));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_giveaway_can_have_one_player() {
     let test = evm();
     test.say(1, 7, GROUP, "/egiveaway").await;
     test.press(2, 7, MENU, &button(1, 0)).await;
-    let actions = setup(&test)["actions"].as_array().unwrap().clone();
-    let custom = actions.iter().position(|action| action.as_str().unwrap().starts_with("gcp|")).unwrap();
-    test.press(3, 7, MENU, &button(2, custom)).await;
+    test.press(3, 7, MENU, &button(2, place(&test, "gcp|"))).await;
     assert!(answer(&test, 4, FIRST + 1, "0").await);
     assert_eq!(setup(&test)["screen"], "players");
     assert!(answer(&test, 5, FIRST + 1, "1").await);

@@ -92,10 +92,7 @@ impl Oracle {
         terms: &Creation,
     ) -> anyhow::Result<Authorization> {
         let mut body = json!(terms);
-        if let Some(fields) = body.as_object_mut() {
-            fields.shift_remove("commitment");
-            fields.insert("proof".into(), json!(sign(signer, &creation_digest(deployment, &terms.request())?)));
-        }
+        body["proof"] = json!(sign(signer, &creation_digest(deployment, &terms.request())?));
         let answer = self.request("/evm/authorize", Some(body)).await?;
         let creation: Creation =
             serde_json::from_value(answer["request"].clone()).context("the terms in the answer of the oracle")?;

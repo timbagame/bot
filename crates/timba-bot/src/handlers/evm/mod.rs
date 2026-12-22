@@ -236,3 +236,10 @@ async fn show_buttons(app: &App, at: MessageRef, buttons: Keyboard) -> Result<()
         _ => Ok(()),
     }
 }
+
+/// Buttons that Telegram keeps do nothing when somebody presses them.
+async fn remove_buttons(app: &App, at: MessageRef) {
+    if let Err(error) = show_buttons(app, at, Keyboard::new()).await {
+        warn!("Could not remove the buttons of a message: {error}");
+    }
+}

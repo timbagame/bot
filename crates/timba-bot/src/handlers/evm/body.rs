@@ -4,7 +4,7 @@
 use alloy_primitives::{Address, Bytes, B256};
 use anyhow::Context;
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::json;
+use serde_json::{json, Value};
 use timba_protocol::evm::abi::CreateRequest;
 use timba_protocol::evm::schema::serialize_checksummed;
 use timba_runtime::time::now_ms;
@@ -29,7 +29,9 @@ pub struct Creation {
     pub nonce: Decimal,
     /// In Unix seconds of the chain.
     pub deadline: Decimal,
-    /// Hides the random number of the oracle. Zero before the oracle allows the game.
+    /// Hides the random number of the oracle. Zero before the oracle allows the game: then the JSON
+    /// does not have it.
+    #[serde(skip_serializing_if = "B256::is_zero")]
     pub commitment: B256,
 }
 
@@ -99,11 +101,9 @@ impl Body {
 
     /// The JSON without the fields that this action does not have.
     pub fn json(&self) -> String {
-        let mut body = json!(self);
-        if let Some(fields) = body.as_object_mut() {
-            fields.retain(|_, field| !field.is_null());
-        }
-        body.to_string()
+        let body = json!(self);
+        let fields = body.as_object().into_iter().flatten().filter(|(_, field)| !field.is_null());
+        Value::Object(fields.map(|(name, field)| (name.clone(), field.clone())).collect()).to_string()
     }
 
     /// Milliseconds since the action began, or since it was confirmed.

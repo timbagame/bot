@@ -8,7 +8,7 @@ use timba_runtime::warn;
 use super::body::Body;
 use super::commands::words;
 use super::token::{parse_units, Decimal};
-use super::{show_buttons, Evm, UNAVAILABLE};
+use super::{remove_buttons, show_buttons, Evm, UNAVAILABLE};
 use crate::keyboards::Keyboard;
 use crate::store::evm::{ActionKind, ActionPhase};
 use crate::telegram::{Ctx, MessageRef};
@@ -133,10 +133,10 @@ fn choices(id: &str) -> Keyboard {
 /// The answer to a proposal.
 pub async fn answer(ctx: &Ctx, evm: &Evm, id: &str, is_confirmed: bool) -> anyhow::Result<()> {
     let user = ctx.require_user()?;
-    let proposal = evm.store.action(id)?.filter(|action| {
-        action.phase == ActionPhase::Proposal && action.user == user && Some(action.chat) == ctx.chat_id()
+    let proposal = ctx.at().zip(evm.store.action(id)?).filter(|(at, action)| {
+        action.phase == ActionPhase::Proposal && action.user == user && action.chat == at.chat_id
     });
-    let Some(mut action) = proposal else {
+    let Some((at, mut action)) = proposal else {
         ctx.alert(UNAVAILABLE).await;
         return Ok(());
     };
@@ -153,11 +153,7 @@ pub async fn answer(ctx: &Ctx, evm: &Evm, id: &str, is_confirmed: bool) -> anyho
         action.phase = ActionPhase::New;
     }
     evm.store.update(&action)?;
-    if let Some(at) = ctx.at() {
-        if let Err(error) = show_buttons(&ctx.app, at, Keyboard::new()).await {
-            warn!("Could not remove the buttons of a withdrawal: {error}");
-        }
-    }
+    remove_buttons(&ctx.app, at).await;
     ctx.answer("").await;
     Ok(())
 }

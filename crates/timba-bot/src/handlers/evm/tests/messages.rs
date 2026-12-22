@@ -189,6 +189,23 @@ async fn a_stop_ends_the_work_on_messages() {
     assert_eq!(test.http.requests.lock().unwrap().len(), asked);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_does_not_wait_for_the_other_messages() {
+    let test = game().await;
+    let id = test.game_id();
+    let row = |message: i64| format!("INSERT INTO game_messages VALUES ('{id}', {GROUP}, {message}, '', '7', 0);");
+    test.sql("evm.sqlite", &format!("UPDATE game_messages SET body = '', next_check = 0; {}", row(5)));
+    let before = edits(&test);
+    test.tg.delay("editMessageText", Duration::from_secs(2));
+    let shutdown = Shutdown::default();
+    let stop = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        shutdown.trigger();
+    };
+    tokio::join!(cards::run(test.app.clone(), shutdown.clone()), stop).0.unwrap();
+    assert_eq!(edits(&test), before + 1);
+}
+
 /// The two jobs work next to each other, every two seconds.
 #[tokio::test(start_paused = true)]
 async fn the_jobs_play_a_game_without_help() {
