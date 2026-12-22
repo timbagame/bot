@@ -179,6 +179,35 @@ async fn a_choice_for_solana_starts_the_game_there() {
     assert!(told.iter().all(|text| !text.contains("Anvil")));
 }
 
+/// A command that arrives twice can run at once and also ask, when the default token of the chat
+/// changes in between.
+#[tokio::test(start_paused = true)]
+async fn a_command_that_ran_on_one_chain_stays_there() {
+    let test = evm();
+    let usdc = test.chain().add_token("USDC", 6, U256::from(1));
+    let owner = test.wallet_of(7);
+    test.chain().state.give(usdc, owner, U256::from(9_000_000));
+    let question = "Choose the token for this game:";
+    test.say(1, 7, GROUP, "/cf 1 usdc").await;
+    test.evm().store.command_network("1", GROUP, Some(Network::Solana)).unwrap();
+    test.press(2, 7, (GROUP, 1001), "game_choice:1:evm").await;
+    assert!(test.evm().store.action("1").unwrap().is_none(), "the game is on Solana");
+    let choice = test.evm().store.token_choice("1").unwrap().unwrap();
+    assert_eq!(choice.selected, Some(Network::Solana));
+
+    test.evm().store.set_token(GROUP, &usdc.to_string()).unwrap();
+    test.evm().store.set_network(GROUP, Network::Evm).unwrap();
+    test.say(3, 7, GROUP, "/cf 1 USDC").await;
+    assert_eq!(test.last("sendMessage"), "⏳ Creating game…");
+    test.sql("evm.sqlite", "DELETE FROM network_tokens");
+    test.say(3, 7, GROUP, "/cf 1 USDC").await;
+    assert_eq!(test.last("sendMessage"), question);
+    test.press(4, 7, (GROUP, 1003), "game_choice:3:solana").await;
+    assert_eq!(test.last("sendMessage"), question, "the game is on the EVM chain already");
+    test.settle().await;
+    assert_eq!(test.chain().state.games.len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_choice_belongs_to_its_command() {
     let test = evm();

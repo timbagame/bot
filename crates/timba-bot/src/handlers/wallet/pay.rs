@@ -25,7 +25,7 @@ const MINUTE: i64 = 60 * 1_000;
 const TRANSACTION_LIFE: i64 = 2 * MINUTE;
 /// An unknown result stays unknown after this time. Nodes delete old transactions, so a missing one
 /// proves nothing then.
-const FOLLOWED: i64 = 24 * 60 * MINUTE;
+pub const FOLLOWED: i64 = 24 * 60 * MINUTE;
 /// Telegram repeats an update for up to a day.
 const REMEMBERED: i64 = 7 * 24 * 60 * MINUTE;
 /// Payments whose result is searched at the same time.
@@ -370,33 +370,40 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
         }
         return Ok(());
     };
-    let result = search(&app.wallet, sent, progress.unclear, now).await;
-    match &result {
-        Err(error) if error.is_outcome_unknown() && now - sent.at > FOLLOWED => {
-            let text = explain(app, error).await;
-            end(app, &action, progress, Ending { paid: false, text }).await;
-        }
-        _ => {
+    match search(&app.wallet, sent, progress.unclear, now).await {
+        Found::Now(result) => {
             close(app, &action, progress, &result).await;
+        }
+        Found::Never(error) => {
+            let text = explain(app, &error).await;
+            end(app, &action, progress, Ending { paid: false, text }).await;
         }
     }
     Ok(())
 }
 
+/// What a search found out about a transaction.
+enum Found {
+    Now(Result<(), WalletError>),
+    /// The nodes answered, and will not know more later.
+    Never(WalletError),
+}
+
 /// What became of a transaction. Never signs a new one.
-async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Result<(), WalletError> {
+async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Found {
     let (prepared, age) = (&sent.transaction, now - sent.at);
     if age > FOLLOWED || (unclear && age < TRANSACTION_LIFE) {
         // The user may have paid in another way since, so the bot only looks.
         let unknown = |detail: String| WalletError::OutcomeUnknown { signature: prepared.signature.clone(), detail };
-        return match wallet.outcome(&prepared.signature).await {
+        return Found::Now(match wallet.outcome(&prepared.signature).await {
             Ok(Outcome::Confirmed) => Ok(()),
             Ok(Outcome::Failed { failure, .. }) => {
                 Err(WalletError::Failed { signature: prepared.signature.clone(), failure })
             }
-            Ok(Outcome::Unknown) => Err(unknown("no node has it".into())),
+            Ok(Outcome::Unknown) if age > FOLLOWED => return Found::Never(unknown("no node has it".into())),
+            Ok(Outcome::Unknown) => Err(unknown("no node has it yet".into())),
             Err(error) => Err(unknown(error.to_string())),
-        };
+        });
     }
     if !unclear {
         // The bot stopped, perhaps before the network got it. The user still waits for it.
@@ -404,11 +411,12 @@ async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Result
             warn!("Could not send a payment again: {error}");
         }
     }
-    wallet.confirm(prepared).await
+    Found::Now(wallet.confirm(prepared).await)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use serde_json::{json, Value};
@@ -463,6 +471,17 @@ mod tests {
         let payment = wallet.sol_transfer(&wallet.signer(7).unwrap(), &to, SOL).unwrap();
         let transaction = wallet.prepare(&payment).await.unwrap();
         Sent { transaction, at: time::now_ms() - minutes * MINUTE, receipt: "✅ Paid".into() }
+    }
+
+    /// No node tells what became of a transaction while this is true.
+    fn no_statuses(test: &TestApp) -> Arc<AtomicBool> {
+        let is_down = Arc::new(AtomicBool::new(true));
+        let down = is_down.clone();
+        test.chain.rpc.on(move |_, method, _| {
+            let is_refused = method == "getSignatureStatuses" && down.load(Ordering::Relaxed);
+            is_refused.then(|| Err(RpcError::json_rpc(-32000, "down")))
+        });
+        is_down
     }
 
     fn shown() -> Progress {
@@ -706,10 +725,9 @@ mod tests {
         let test = test_app();
         let sent = sent(&test, 0).await;
         test.chain.lose();
-        test.chain
-            .rpc
-            .on(|_, method, _| (method == "getSignatureStatuses").then(|| Err(RpcError::json_rpc(-32000, "down"))));
+        let is_down = no_statuses(&test);
         for (minutes, finished) in [(24 * 60 - 5, false), (24 * 60 + 1, true)] {
+            is_down.store(!finished, Ordering::Relaxed);
             let sent = Sent { at: time::now_ms() - minutes * MINUTE, ..sent.clone() };
             test.app.stores.payments.release(ACTION).unwrap();
             stopped(&test, minutes, &Progress { sent: Some(sent), unclear: true, ..shown() });
@@ -719,6 +737,27 @@ mod tests {
         let link = transaction_link(&test.app, &sent.transaction.signature);
         let texts = texts(&test, "editMessageText");
         assert!(texts.len() == 1 && texts[0].starts_with("⏳") && texts[0].ends_with(&link), "{texts:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_search_goes_on_until_a_node_answers() {
+        let test = test_app();
+        test.chain.lose();
+        let old = sent(&test, 24 * 60 + 1).await;
+        stopped(&test, 24 * 60 + 1, &Progress { sent: Some(old.clone()), ..shown() });
+        let is_down = no_statuses(&test);
+        for _ in 0..2 {
+            follow_all(&test).await;
+            assert!(!claim(&test).finished);
+            let texts = texts(&test, "editMessageText");
+            assert!(texts.len() == 1 && texts[0].starts_with("⏳"), "{texts:?}");
+        }
+        is_down.store(false, Ordering::Relaxed);
+        test.chain.set_status(&old.transaction.signature, status("finalized", Value::Null));
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+        assert_eq!(texts(&test, "editMessageText").pop().unwrap(), "✅ Paid");
+        assert!(test.chain.sent().is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -757,10 +796,10 @@ mod tests {
                  WHEN NEW.progress LIKE '%\"{field}\":{value}%' BEGIN SELECT RAISE(FAIL, 'stuck'); END"
             );
             test.sql(FILE, &trigger);
-            let refused = Arc::new(std::sync::atomic::AtomicBool::new(first == "refuses"));
+            let refused = Arc::new(AtomicBool::new(first == "refuses"));
             let refuses = refused.clone();
             test.chain.rpc.on(move |_, method, _| {
-                let is_refused = method == "sendTransaction" && refuses.load(std::sync::atomic::Ordering::Relaxed);
+                let is_refused = method == "sendTransaction" && refuses.load(Ordering::Relaxed);
                 is_refused.then(|| Err(refusal(json!("AccountNotFound"), &[])))
             });
             if first == "loses" {
@@ -772,7 +811,7 @@ mod tests {
             assert!(!claim(&test).finished);
 
             test.sql(FILE, "DROP TRIGGER stuck");
-            refused.store(false, std::sync::atomic::Ordering::Relaxed);
+            refused.store(false, Ordering::Relaxed);
             let signature = claim(&test).progress.sent.unwrap().transaction.signature;
             test.chain.set_status(&signature, status("confirmed", Value::Null));
             follow_all(&test).await;

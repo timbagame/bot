@@ -116,6 +116,13 @@ class Flow {
       if (token === undefined) return { address: SOL_MINT, symbol: "SOL" };
       return token.toUpperCase() === "USDC" ? { address: USDC_MINT, symbol: "USDC" } : null;
     });
+    // The Rust bot leaves more room for a rising base fee. The signed bytes hold the highest fee.
+    Object.assign(this.runtime.service.chain, {
+      fees: {
+        baseFeeMultiplier: ({ block }: { block: { baseFeePerGas: bigint | null } }) =>
+          block.baseFeePerGas ? 2 : 1.2,
+      },
+    });
   }
 
   private async step(update: Update | undefined, act: () => Promise<void>) {

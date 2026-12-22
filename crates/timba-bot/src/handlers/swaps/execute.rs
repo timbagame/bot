@@ -15,6 +15,7 @@ use super::quote::{Deal, Quote};
 use super::texts;
 use crate::app::App;
 use crate::handlers::services::announce_swap;
+use crate::handlers::wallet::FOLLOWED;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
 use crate::telegram::{Ctx, MessageRef, Outgoing, Place, TgError};
@@ -175,11 +176,18 @@ async fn sign_new(app: &App, confirmed: &Offer, key: &Arc<Keypair>) -> Result<(O
     Ok((offer, signed))
 }
 
-/// Records the result and explains it. The row stays until the user can read a final answer.
+/// Whether a missing transaction proves nothing any more.
+fn is_old(swap: &OpenSwap, now: i64) -> bool {
+    now - swap.created_at > FOLLOWED
+}
+
+/// Records the result and explains it. The row stays until the user can read a final answer. An
+/// old swap gets no other answer, so there an unknown result is final too.
 pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), SwapError>, caption_first: bool) {
     app.wallet.forget(&swap.owner);
     let is_unknown = result.as_ref().is_err_and(SwapError::is_unknown);
-    if is_unknown && swap.told {
+    let is_final = !is_unknown || is_old(&swap, time::now_ms());
+    if !is_final && swap.told {
         return;
     }
     let signature = swap.signed.as_ref().map(|signed| signed.signature.clone()).unwrap_or_default();
@@ -191,10 +199,10 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
         }
         Err(error) => {
             error!("The swap of {} did not work: {error}", swap.owner);
-            if is_unknown {
-                texts::unknown(app, &signature)
-            } else {
-                texts::failed(app, &swap.plan, error)
+            match (is_unknown, is_final) {
+                (true, false) => texts::unknown(app, &signature),
+                (true, true) => texts::never_known(app, &signature),
+                (false, _) => texts::failed(app, &swap.plan, error),
             }
         }
     };
@@ -209,11 +217,11 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
             return;
         }
     }
-    let saved = if is_unknown {
+    let saved = if is_final {
+        app.stores.swaps.finish(&swap.id)
+    } else {
         swap.told = true;
         app.stores.swaps.save(&swap)
-    } else {
-        app.stores.swaps.finish(&swap.id)
     };
     if let Err(error) = saved {
         error!("Could not save the end of a swap: {error}");
@@ -288,6 +296,17 @@ pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
 pub(super) async fn finish(app: &App, swap: OpenSwap) -> Result<(), SwapError> {
     info!("Looking for the result of the swap {}", swap.id);
     let result = match &swap.signed {
+        Some(signed) if is_old(&swap, time::now_ms()) => {
+            let unknown = |detail: String| WalletError::OutcomeUnknown { signature: signed.signature.clone(), detail };
+            match app.wallet.outcome(&signed.signature).await {
+                Ok(outcome) => {
+                    let settled = outcome.settled(&signed.signature);
+                    settled.unwrap_or_else(|| Err(unknown("no node has it".into()))).map_err(SwapError::from)
+                }
+                // Without an answer, a later look can still find the result.
+                Err(error) => return Err(unknown(error.to_string()).into()),
+            }
+        }
         Some(signed) => find_result(app, signed).await.map_err(SwapError::from),
         None => Err(SwapError::NotSent),
     };
@@ -555,7 +574,7 @@ mod tests {
     }
 
     /// The bot stopped at some point of a swap, and starts again.
-    async fn restart_with(market: &Market, signed: Option<Prepared>) {
+    async fn restart_with(market: &Market, signed: Option<Prepared>, age_minutes: i64) {
         let app = &market.test.app;
         let (from, to) = (app.tokens.find("SOL").await.unwrap(), app.tokens.find("USDC").await.unwrap());
         let (amount, amount_out) = (995_000_000, 100_000_000);
@@ -564,33 +583,112 @@ mod tests {
         let plan = SwapPlan { kind: SwapKind::Swap, from, to, amount, amount_out, fee, sponsor };
         let at = Some(MessageRef { chat_id: 7, message_id: 31 });
         let owner = market.owner();
-        let swap = OpenSwap { id: "old".into(), owner, at, plan, signed, told: false, created_at: 1 };
+        let created_at = time::now_ms() - age_minutes * 60 * 1_000;
+        let swap = OpenSwap { id: "old".into(), owner, at, plan, signed, told: false, created_at };
         app.stores.swaps.save(&swap).unwrap();
         recover(app.clone()).await.unwrap();
+    }
+
+    fn assert_told(market: &Market, text: &str) {
         assert!(market.open_swaps().is_empty());
         assert_eq!(market.shown()["message_id"], 31);
+        assert_eq!(market.text(), text);
+    }
+
+    async fn signed(market: &Market) -> Prepared {
+        let wallet = &market.test.app.wallet;
+        let payment = wallet.wrap_payment(&wallet.signer(7).unwrap(), 5).await.unwrap();
+        wallet.prepare(&payment).await.unwrap()
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_restart_finishes_a_swap() {
         let market = Market::open();
-        restart_with(&market, None).await;
+        restart_with(&market, None, 0).await;
         let not_sent =
             "⚠️ Swap not sent\nThe bot restarted before it sent this swap. Nothing was swapped, so you can try again.";
-        assert_eq!(market.text(), not_sent);
+        assert_told(&market, not_sent);
         assert!(market.history().is_empty() && market.test.chain.sent().is_empty());
 
-        let wallet = &market.test.app.wallet;
-        let payment = wallet.wrap_payment(&wallet.signer(7).unwrap(), 5).await.unwrap();
-        let signed = wallet.prepare(&payment).await.unwrap();
-        restart_with(&market, Some(signed.clone())).await;
-        assert_eq!(market.text(), done(&signed.signature));
+        let signed = signed(&market).await;
+        restart_with(&market, Some(signed.clone()), 24 * 60 - 1).await;
+        assert_told(&market, &done(&signed.signature));
         assert_eq!(market.test.chain.sent(), std::slice::from_ref(&signed.wire), "it may never have been sent");
         assert_eq!(market.history()[0].signature, signed.signature);
-        restart_with(&market, Some(signed)).await;
+        restart_with(&market, Some(signed), 0).await;
         assert_eq!(market.history().len(), 1);
         let sponsor = Sponsor { cost: Some(5_000), reimbursement: Some(9_000), estimated: false };
         assert_eq!(market.test.app.stores.history.sponsored(0, i64::MAX).unwrap(), [sponsor]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_day_the_bot_only_looks_for_the_result() {
+        const DAY: i64 = 24 * 60;
+        let market = Market::open();
+        let signed = signed(&market).await;
+        // The blockhash is too old for the swap to arrive now.
+        advance(Duration::from_secs(3_600)).await;
+        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this swap in a day, so it stopped looking. Check the transaction and your balance before you swap again.\n\n<a href=\"https://solscan.io/tx/{}\">🔗 View transaction</a>", signed.signature);
+        restart_with(&market, Some(signed.clone()), DAY + 1).await;
+        assert_told(&market, &nobody_knows);
+        assert_eq!(market.buttons()[0].1, "main_wallet");
+        assert!(market.history().is_empty());
+
+        // No node answers, so a later look can still find the result.
+        market.test.chain.rpc.on(|_, method, _| {
+            (method == "getSignatureStatuses").then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
+        let calls = market.test.tg.methods().len();
+        restart_with(&market, Some(signed.clone()), DAY + 1).await;
+        assert_eq!((market.open_swaps().len(), market.test.tg.methods().len()), (1, calls));
+
+        market.find_results();
+        recover(market.test.app.clone()).await.unwrap();
+        assert_told(&market, &done(&signed.signature));
+        assert_eq!(market.history().len(), 1);
+        assert!(market.test.chain.sent().is_empty(), "the bot only looks");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_is_old_after_a_whole_day() {
+        let market = Market::open();
+        market.test.chain.rpc.on(|_, method, _| {
+            (method == "getSignatureStatuses").then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
+        let signed = signed(&market).await;
+        restart_with(&market, Some(signed), 25 * 60).await;
+        let swap = &market.open_swaps()[0];
+        let day = 24 * 60 * 60 * 1_000;
+        assert_eq!([day, day + 1].map(|age| is_old(swap, swap.created_at + age)), [false, true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_old_swap_that_failed_changed_nothing() {
+        let market = Market::open();
+        let signed = signed(&market).await;
+        let failure = json!({ "InstructionError": [0, { "Custom": 1 }] });
+        market.test.chain.set_status(&signed.signature, status("finalized", failure));
+        restart_with(&market, Some(signed), 3 * 24 * 60).await;
+        assert!(market.text().starts_with("❌"), "{}", market.text());
+        assert!(market.history().is_empty() && market.open_swaps().is_empty());
+        assert!(market.test.chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_is_told_again_when_the_bot_stops_looking() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().execution = (503, None);
+        market.test.chain.lose();
+        market.press(&button).await;
+        assert!(market.text().starts_with("⏳ <b>Still confirming</b>"), "{}", market.text());
+        let mut swap = market.open_swaps().remove(0);
+        assert!(swap.told);
+        swap.created_at -= 24 * 60 * 60 * 1_000;
+        market.test.app.stores.swaps.save(&swap).unwrap();
+        recover(market.test.app.clone()).await.unwrap();
+        assert!(market.text().starts_with("❓ <b>Result unknown</b>"), "{}", market.text());
+        assert!(market.open_swaps().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

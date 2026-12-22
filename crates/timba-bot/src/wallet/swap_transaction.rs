@@ -3,8 +3,8 @@
 //! A signature allows everything that is in a transaction. So the bot first reads who signs and
 //! who pays, and runs the transaction in a simulation. It signs only when its wallets lose no more
 //! than the quoted amount and the network fee, get at least the quoted minimum, and stay in
-//! control of every account that they have. The operator can do more than to pay for swaps, so its
-//! signature reaches only the programs that a swap needs.
+//! control of every account that they have. A signature can do more than to pay for a swap, so it
+//! reaches only the programs that a swap needs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,7 +24,9 @@ use timba_runtime::solana::Keypair;
 
 use super::payment::SIGNATURE_LIFE;
 use super::{Prepared, Wallet, WalletError};
-use crate::tokens::registry::{JUPITER_PROGRAM, REFERRAL_ACCOUNT, REFERRAL_PROGRAM, REFERRAL_WSOL_ACCOUNT};
+use crate::tokens::registry::{
+    JUPITER_PROGRAM, REFERRAL_ACCOUNT, REFERRAL_PROGRAM, REFERRAL_WSOL_ACCOUNT, ROUTER_PROGRAMS,
+};
 
 const SIGNATURE_FEE: u64 = 5_000;
 const MICRO_LAMPORTS: u128 = 1_000_000;
@@ -37,7 +39,8 @@ const SET_COMPUTE_UNIT_PRICE: u8 = 3;
 const ADVANCE_NONCE: [u8; 4] = [4, 0, 0, 0];
 /// The programs of the games and of the fees. The bot has its own transactions for them.
 const OTHER_PROGRAMS: [Address; 2] = [PROGRAM_ID, REFERRAL_PROGRAM];
-/// The only programs that get the operator in a swap.
+/// The only programs that get the operator in a swap. A user can also swap with
+/// [`ROUTER_PROGRAMS`].
 const OPERATOR_PROGRAMS: [Address; 5] =
     [SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, JUPITER_PROGRAM];
 /// Enough of an account to see whose tokens it holds.
@@ -84,6 +87,8 @@ pub struct SwapTerms<'a> {
     pub least_out: u64,
     /// Lamports that the taker may lose besides the swap, for fees and rent.
     pub taker_cost: u64,
+    /// Lamports that the taker may also lose for accounts that the swap opens for others.
+    pub taker_deposits: u64,
     /// Lamports that the sponsor may lose.
     pub sponsor_cost: u64,
     /// Lamports that the bot gets at least as the fee of the swap, to pay the sponsor back.
@@ -141,14 +146,18 @@ impl Contents {
         if let Some(program) = self.addresses.iter().find(|address| OTHER_PROGRAMS.contains(address)) {
             return Err(unexpected(format!("it names the program {program}")));
         }
-        let has_operator = |instruction: &&Instruction| {
-            instruction.accounts.iter().any(|account| signers.operator == Some(account.address))
-        };
-        let mut programs = self.instructions.iter().filter(has_operator).map(|instruction| instruction.program_id);
-        match programs.find(|program| !OPERATOR_PROGRAMS.contains(program)) {
-            Some(program) => Err(unexpected(format!("it gives the operator to the program {program}"))),
-            None => Ok(()),
+        for Instruction { program_id: program, accounts, .. } in &self.instructions {
+            let allows = |wallet: &Address| {
+                OPERATOR_PROGRAMS.contains(program)
+                    || (signers.operator != Some(*wallet) && ROUTER_PROGRAMS.contains(program))
+            };
+            let mut wallets =
+                accounts.iter().map(|account| account.address).filter(|wallet| signers.all.contains(wallet));
+            if let Some(wallet) = wallets.find(|wallet| !allows(wallet)) {
+                return Err(unexpected(format!("it gives the wallet {wallet} to the program {program}")));
+            }
         }
+        Ok(())
     }
 }
 
@@ -219,6 +228,14 @@ impl Watched {
         wealth
     }
 
+    /// The lamports in accounts that the swap opens for others, such as the fee account of a pool.
+    fn deposits(&self, after: &[Option<AccountInfo>]) -> i128 {
+        let accounts = self.addresses.iter().zip(&self.before).zip(after);
+        let new = accounts.filter(|((address, before), _)| before.is_none() && !self.signers.all.contains(address));
+        let new = new.filter_map(|(_, after)| after.as_ref()).filter(|account| !self.signers.own(account));
+        new.map(|account| i128::from(account.lamports)).sum()
+    }
+
     /// The fees that wait for the bot, in lamports.
     fn fees(&self, accounts: &[Option<AccountInfo>]) -> i128 {
         let mut all = self.addresses.iter().zip(accounts);
@@ -274,7 +291,8 @@ impl Watched {
         let when = |condition: bool, amount: u64| if condition { i128::from(amount) } else { 0 };
         let (sells_sol, buys_sol) = (terms.input == WRAPPED_SOL_MINT, terms.output == WRAPPED_SOL_MINT);
 
-        let sol = new.sol - old.sol + when(sells_sol, terms.amount) + i128::from(terms.taker_cost);
+        let costs = i128::from(terms.taker_cost) + self.deposits(after).min(terms.taker_deposits.into());
+        let sol = new.sol - old.sol + when(sells_sol, terms.amount) + costs;
         if buys_sol && sol < i128::from(terms.least_out) {
             return Err(SwapRefusal::GivesLess { got: sol, least: terms.least_out }.into());
         }
@@ -500,6 +518,7 @@ mod tests {
                 amount: 15_000_000,
                 least_out: SOL / 10,
                 taker_cost: 10_000,
+                taker_deposits: 0,
                 sponsor_cost: 0,
                 least_fee: 0,
             }
@@ -628,6 +647,55 @@ mod tests {
         world.leaves_usdc(15_000_000);
         world.leaves_sol(&taker, SOL - SOL / 10 - 5_000 - RENT);
         assert!(world.sign(&world.buys_usdc()).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_accounts_of_others_explain_a_loss() {
+        let world = world();
+        let taker = world.taker.address();
+        let terms = || SwapTerms { taker_deposits: RENT, ..world.buys_usdc() };
+        let pool = |lamports: u64| world.chain.simulate_account(&STRANGER, Some((&EXCHANGE, lamports, &[1; 170])));
+        let costs = |lamports: u64| world.leaves_sol(&taker, SOL - SOL / 10 - 10_000 - lamports);
+        world.leaves_usdc(65_000_000);
+        for (opens, lost, too_much) in
+            [(RENT, RENT, 0), (RENT, RENT + 1, 1), (RENT - 1, RENT, 1), (RENT + 1, RENT + 1, 1), (0, 1, 1)]
+        {
+            pool(opens);
+            costs(lost);
+            let result = world.sign(&terms()).await.map_err(|error| error.to_string());
+            match too_much {
+                0 => assert!(result.is_ok(), "{result:?}"),
+                _ => {
+                    assert!(result.unwrap_err().ends_with(&format!("it costs the taker {too_much} lamports too much")))
+                }
+            }
+        }
+        // An account that was there explains nothing, and the terms can allow no new one.
+        pool(RENT);
+        costs(RENT);
+        assert!(world
+            .refusal(&world.buys_usdc())
+            .await
+            .ends_with(&format!("it costs the taker {RENT} lamports too much")));
+        world.chain.set_account(&STRANGER, &EXCHANGE, 1, &[1; 170]);
+        assert!(world.refusal(&terms()).await.ends_with(&format!("it costs the taker {RENT} lamports too much")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_accounts_of_the_taker_count_once() {
+        let world = world();
+        let taker = world.taker.address();
+        let terms = SwapTerms { taker_deposits: 5 * SOL, ..world.buys_usdc() };
+        world.chain.remove_account(&usdc_of(&taker));
+        world.leaves_usdc(15_000_000);
+        world.leaves_sol(&taker, SOL - SOL / 10 - 10_000 - RENT - 1);
+        assert!(world.refusal(&terms).await.ends_with("it costs the taker 1 lamports too much"));
+        // Nor does the wallet itself, when it had no SOL.
+        world.chain.remove_account(&taker);
+        world.leaves_sol(&taker, 7);
+        let sold = SwapTerms { taker_deposits: 5 * SOL, taker_cost: 5_000, ..world.sells_usdc() };
+        let expected = SwapRefusal::GivesLess { got: i128::from(5_007 + RENT), least: SOL / 10 };
+        assert_eq!(world.sign(&sold).await, Err(expected.into()));
     }
 
     #[tokio::test(start_paused = true)]
@@ -857,36 +925,48 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_operator_is_only_in_instructions_of_known_programs() {
+    async fn the_wallets_are_only_in_instructions_of_known_programs() {
         let world = world();
         let (taker, sponsor) = (world.taker.address(), world.sponsor.address());
         world.leaves_sol(&taker, 2 * SOL);
         world.leaves_sol(&sponsor, 2 * SOL);
         let other = |program: Address, account: AccountMeta| Instruction {
             program_id: program,
-            accounts: vec![account],
+            accounts: vec![AccountMeta::readonly(OTHER_MINT), account],
             data: vec![1],
         };
         let sponsored = SwapTerms { sponsor: Some(&world.sponsor), sponsor_cost: 10_000, ..world.sells_usdc() };
-        for account in [AccountMeta::readonly_signer(sponsor), AccountMeta::readonly(sponsor)] {
+        let refused = |wallet: Address, program: Address| {
+            format!("Swap transaction refused: it gives the wallet {wallet} to the program {program}")
+        };
+        for (wallet, account) in [
+            (sponsor, AccountMeta::readonly_signer(sponsor)),
+            (sponsor, AccountMeta::readonly(sponsor)),
+            (taker, AccountMeta::readonly_signer(taker)),
+        ] {
             let transaction = world.transaction(&world.sponsor, &[world.swap(), other(STRANGER, account)]);
             let error = world.wallet.sign_swap(transaction, None, &sponsored).await.unwrap_err();
-            let refused = format!("Swap transaction refused: it gives the operator to the program {STRANGER}");
-            assert_eq!(error.to_string(), refused);
+            assert_eq!(error.to_string(), refused(wallet, STRANGER));
         }
-        let known =
-            [SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, JUPITER_PROGRAM]
-                .map(|program| other(program, AccountMeta::readonly_signer(sponsor)));
-        // Another program may have a user, but not the operator when it swaps for itself.
-        let with_taker = other(STRANGER, AccountMeta::readonly_signer(taker));
-        let instructions = [&known[..], &[world.swap(), with_taker.clone()]].concat();
+        let every =
+            [SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, JUPITER_PROGRAM];
+        let with = |programs: &[Address], wallet: Address| {
+            Vec::from_iter(programs.iter().map(|program| other(*program, AccountMeta::readonly_signer(wallet))))
+        };
+        // Jupiter also trades through these programs, but never with the operator.
+        let routers = ["DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH", "proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u"]
+            .map(Address::from_static);
+        let strangers =
+            Instruction { program_id: STRANGER, accounts: vec![AccountMeta::readonly(OTHER_MINT)], data: vec![1] };
+        let users = [with(&every, taker), with(&routers, taker), vec![strangers]].concat();
+        let instructions = [vec![world.swap()], with(&every, sponsor), users.clone()].concat();
         let transaction = world.transaction(&world.sponsor, &instructions);
         assert!(world.wallet.sign_swap(transaction, None, &sponsored).await.is_ok());
-        let sweep = world.transaction(&world.taker, &[world.swap(), with_taker]);
+        let sweep = world.transaction(&world.taker, &[vec![world.swap()], users].concat());
         assert!(world.wallet.sign_swap(sweep.clone(), None, &world.sells_usdc()).await.is_ok());
         world.wallet.set_operator(Keypair::from_bytes(&*world.taker.to_bytes()).unwrap());
         let error = world.wallet.sign_swap(sweep, None, &world.sells_usdc()).await.unwrap_err();
-        assert!(error.to_string().contains("it gives the operator to the program"), "{error}");
+        assert_eq!(error.to_string(), refused(taker, routers[0]));
     }
 
     #[tokio::test(start_paused = true)]

@@ -21,6 +21,7 @@ const CREATION_RECOVERY: Duration = Duration::from_secs(3);
 const PAYMENT_CHECKS: Duration = Duration::from_secs(20);
 const FAUCET_EXPIRY: Duration = Duration::from_secs(60);
 const GAME_EXPIRY: Duration = Duration::from_secs(60);
+const LATE_MESSAGES: Duration = Duration::from_secs(15);
 const SWAP_RECOVERY: Duration = Duration::from_secs(60);
 /// A day.
 const CLEANUP: Duration = Duration::from_secs(86_400);
@@ -93,8 +94,9 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
         info!("ℹ️ Automated fee sweeper disabled; skipping scheduled runs.");
     }
     info!("🗑️ Database cleanup scheduled (interval: 24h, threshold: {} days)", games::KEPT_DAYS);
-    jobs.every("database cleanup", CLEANUP, repeat(app, games::clean_up));
-    jobs.every("game expiry", GAME_EXPIRY, repeat(app, games::expire));
+    jobs.every("database cleanup", CLEANUP, until_stop(app, shutdown, games::clean_up));
+    jobs.every("game expiry", GAME_EXPIRY, until_stop(app, shutdown, games::expire));
+    jobs.now_and_every("late messages", LATE_MESSAGES, until_stop(app, shutdown, handlers::games::catch_up));
 
     let port = app.config.internal_port;
     let listener = TcpListener::bind(("0.0.0.0", port)).await.with_context(|| format!("Could not listen on {port}"))?;
@@ -125,6 +127,19 @@ where
     move || work(app.clone())
 }
 
+/// Like [`repeat`], for work with many steps, which must not start another one after a stop.
+fn until_stop<F>(
+    app: &Arc<App>,
+    shutdown: &Shutdown,
+    work: fn(Arc<App>, Shutdown) -> F,
+) -> impl Fn() -> F + Send + Sync + 'static
+where
+    F: 'static,
+{
+    let (app, shutdown) = (app.clone(), shutdown.clone());
+    move || work(app.clone(), shutdown.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,10 +156,26 @@ mod tests {
     }
 
     async fn stop_once_polling(test: &TestApp) {
-        while test.tg.calls("getUpdates").is_empty() {
+        stop_once(test, "getUpdates").await;
+    }
+
+    async fn stop_once(test: &TestApp, method: &str) {
+        while test.tg.calls(method).is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         test.app.shutdown.trigger();
+    }
+
+    #[tokio::test]
+    async fn a_start_ends_the_messages_that_a_crash_left() {
+        let test = on_free_port(false);
+        test.tg.hang("getUpdates");
+        let at = MessageRef { chat_id: 7, message_id: 50 };
+        test.app.stores.games.save_creating_message(at).unwrap();
+        let (ran, ()) = tokio::join!(run(test.app.clone()), stop_once(&test, "editMessageText"));
+        ran.unwrap();
+        assert_eq!(test.tg.calls("editMessageText")[0]["message_id"], 50);
+        assert!(test.app.stores.games.creating_messages().unwrap().is_empty());
     }
 
     #[tokio::test]

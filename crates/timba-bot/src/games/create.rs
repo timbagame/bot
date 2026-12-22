@@ -24,8 +24,9 @@ use crate::wallet::{GameTransaction, PaymentProblem, Prepared, WalletError};
 
 /// How long one sender owns the transaction. A sender that crashed loses it after this time.
 pub(super) const LEASE_MS: i64 = 120_000;
-/// The time for a menu to tell why there is no game. After it, recovery does.
-const TELLING_MS: i64 = 300_000;
+/// Recovery leaves a refused creation for so long to the menu that tells the reason, because the
+/// menu can wait for Telegram. After a start, recovery tells it at once.
+const TELLING_MS: i64 = 24 * 60 * 60 * 1000;
 const ACCOUNT_WAITS: [Duration; 5] = [
     Duration::ZERO,
     Duration::from_millis(400),
@@ -68,10 +69,16 @@ pub async fn create(app: &Arc<App>, game: NewGame) -> Result<GameView, CreateErr
 }
 
 /// The creator read why [`create`] made no game. Now the same message can ask for a game again,
-/// for example with the button of its menu. Without this call, recovery tells the creator, also
-/// after a restart.
+/// for example with the button of its menu.
 pub fn refusal_told(app: &App, creator: u64, chat_id: i64, request: i32) -> anyhow::Result<()> {
     app.stores.games.forget_refused_request(&creator.to_string(), chat_id, request)?;
+    Ok(())
+}
+
+/// The creator could not read why [`create`] made no game: recovery tells it now, and tries again
+/// until the chat has it.
+pub fn refusal_untold(app: &App, creator: u64, chat_id: i64, request: i32) -> anyhow::Result<()> {
+    app.stores.games.report_refused_request(&creator.to_string(), chat_id, request, now_ms())?;
     Ok(())
 }
 

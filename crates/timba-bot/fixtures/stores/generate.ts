@@ -910,7 +910,12 @@ const stores: Record<string, Store> = {
 // Recording
 
 /** Tables that only the Rust stores have. */
-const NEW_TABLES = ["faucet_commands", "faucet_transactions"];
+const NEW_TABLES = [
+  "creating_messages",
+  "faucet_commands",
+  "faucet_transactions",
+  "late_game_messages",
+];
 
 /** Tables, columns, indexes and rows. `quote` shows the storage type of each value. */
 const dump = (path: string): Json => {

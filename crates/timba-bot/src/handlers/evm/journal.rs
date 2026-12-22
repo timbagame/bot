@@ -2,9 +2,9 @@
 //!
 //! A wallet has one transaction at a time. Its bytes are in the database before the network gets
 //! them, so that the bot can always send the same bytes again and never pays twice. Nothing raises
-//! the fee of a transaction or gives it up, because it can still get into a block.
+//! the fee of a transaction, and the bot gives it up only when it can never get into a block.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::SolCall;
@@ -31,6 +31,10 @@ use crate::wallet::{EvmSigner, Wallet};
 
 /// An action that could sign nothing for so long ends, in milliseconds.
 const PATIENCE: i64 = 120_000;
+/// How long all nodes must say that another transaction has the nonce, in milliseconds. A node can be
+/// behind, and then it knows the receipt later.
+const REPLACED_FOR: i64 = 600_000;
+const UNREADABLE: &str = "a signed transaction is unreadable";
 /// Seconds that a signature for a new game or an invitation is valid.
 pub const SIGNATURE_LIFE: u64 = 300;
 
@@ -92,8 +96,11 @@ impl Evm {
         let Some(receipt) = self.chain.receipt(&signed.hash).await? else {
             // The network takes these bytes once. A node that knows them already refuses them.
             let _ = self.chain.send(&signed.raw).await;
-            return Ok(());
+            return self.end_replaced(signer.address(), action, body, signed).await;
         };
+        if body.replaced_at.take().is_some() {
+            self.save(action, &body)?;
+        }
         let head = self.chain.latest_block().await?.number;
         let confirmations = i128::from(head) - i128::from(receipt.block) + 1;
         let receipt = ReceiptProgress { success: receipt.success, confirmations };
@@ -119,8 +126,32 @@ impl Evm {
         }
         // The action needs another transaction, which gets its own time.
         body.created_at = Some(now_ms());
+        body.next_nonce = Some(transaction::nonce(&signed.raw).context(UNREADABLE)?.saturating_add(1));
         (action.raw, action.hash) = (None, None);
         action.phase = ActionPhase::New;
+        self.save(action, &body)
+    }
+
+    /// Ends an action whose transaction can never get into a block, because another one has its nonce.
+    /// The bytes stay in the database, and the action signs no others.
+    async fn end_replaced(
+        &self,
+        owner: Address,
+        action: &mut Action,
+        mut body: Body,
+        signed: &Signed,
+    ) -> anyhow::Result<()> {
+        let now = now_ms();
+        if !body.is_older(PATIENCE, now) {
+            return Ok(());
+        }
+        let nonce = transaction::nonce(&signed.raw).context(UNREADABLE)?;
+        let is_replaced = self.chain.is_replaced(owner, nonce, &signed.hash).await?;
+        body.replaced_at = is_replaced.then(|| body.replaced_at.unwrap_or(now));
+        if body.is_replaced_for(REPLACED_FOR, now) {
+            warn!("EVM action {} ends: another transaction has its nonce", action.id);
+            action.phase = ActionPhase::Failed;
+        }
         self.save(action, &body)
     }
 
@@ -151,12 +182,13 @@ impl Evm {
         }
         self.chain.check().await?;
         let owner = signer.address();
-        let (nonce, fees) = (self.next_nonce(owner).await?, self.chain.fees().await?);
+        let (nonce, fees) = (self.next_nonce(action.user, owner).await?, self.chain.fees().await?);
         let gas = self.chain.estimate_gas(owner, nonce, &fees, &call).await?;
         let Signed { raw, hash } = transaction::sign(signer, nonce, gas, &fees, &call);
         (action.raw, action.hash) = (Some(raw.clone()), Some(hash));
+        // The stored bytes have the nonce now.
+        body.next_nonce = None;
         self.save(action, &body)?;
-        self.nonces.lock().unwrap_or_else(PoisonError::into_inner).insert(owner, nonce.saturating_add(1));
         self.chain.send(&raw).await
     }
 

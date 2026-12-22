@@ -153,6 +153,10 @@ impl Swaps {
         self.0.rows("open_swaps", sql, [], read).map(readable)
     }
 
+    pub fn get(&self, id: &str) -> Result<Option<OpenSwap>> {
+        self.0.one("open_swaps", "SELECT * FROM open_swaps WHERE id = ?", [id], read)
+    }
+
     pub fn finish(&self, id: &str) -> Result<()> {
         self.0.run("DELETE FROM open_swaps WHERE id = ?", [id])?;
         Ok(())
@@ -220,5 +224,8 @@ mod tests {
         swaps.save(&swap("b", 2)).unwrap();
         swaps.0.run("UPDATE open_swaps SET plan = '{}' WHERE id = 'a'", []).unwrap();
         assert_eq!(swaps.all().unwrap(), [swap("b", 2)]);
+        assert_eq!(swaps.get("b").unwrap(), Some(swap("b", 2)));
+        assert_eq!(swaps.get("c").unwrap(), None);
+        assert!(matches!(swaps.get("a"), Err(StoreError::Unreadable { table: "open_swaps", column: "plan", .. })));
     }
 }

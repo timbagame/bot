@@ -38,6 +38,11 @@ pub const LISTED: &[Listed] = &[
 
 /// The program that runs the swaps of Jupiter.
 pub const JUPITER_PROGRAM: Address = Address::from_static("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+/// The programs of the other routers that Jupiter asks, DFlow and OKX.
+pub const ROUTER_PROGRAMS: [Address; 2] = [
+    Address::from_static("DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH"),
+    Address::from_static("proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u"),
+];
 /// The program that keeps the fees of the swaps until the bot claims them.
 pub const REFERRAL_PROGRAM: Address = Address::from_static("REFER4ZgmyYx9c6He5XfaTMiGfdLwRnkV4RPp9t9iF3");
 /// The account that Jupiter credits with the bot's part of the swap fees.

@@ -150,10 +150,10 @@ pub async fn press(ctx: &Ctx, evm: &Evm, id: &str, chosen: &str) -> anyhow::Resu
         ctx.answer("Only the creator can choose.").await;
         return Ok(());
     };
-    let network = choice.selected.unwrap_or(chosen);
+    // A command that already ran on one chain stays there.
+    let network = evm.store.command_network(id, at.chat_id, Some(choice.selected.unwrap_or(chosen)))?;
     evm.store.choose_token(id, network)?;
     let command = with_token(ctx, question, network).context("a command has no token to choose")?;
-    evm.store.command_network(id, command.chat_id().context("a command has no chat")?, Some(network))?;
     ctx.answer("").await;
     run(&command, evm, network).await?;
     remove_buttons(&ctx.app, at).await;
@@ -198,9 +198,10 @@ async fn run(ctx: &Ctx, evm: &Evm, network: Network) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use alloy_primitives::U256;
+    use serde_json::json;
 
     use super::*;
-    use crate::handlers::evm::testing::{evm, GROUP};
+    use crate::handlers::evm::testing::{evm, person, GROUP};
 
     #[tokio::test(start_paused = true)]
     async fn the_token_replaces_its_ticker_and_nothing_else() {
@@ -224,5 +225,23 @@ mod tests {
                 assert_eq!(command.update.update_id, u32::try_from(update).unwrap());
             }
         }
+    }
+
+    /// What the database has can come from another version of the bot.
+    #[tokio::test(start_paused = true)]
+    async fn a_stored_command_that_is_no_game_does_nothing() {
+        let test = evm();
+        let ctx = test.said(9, 7, GROUP, "/help");
+        run(&ctx, test.evm(), Network::Evm).await.unwrap();
+        assert!(test.tg.methods().is_empty());
+        test.chain().add_token("USDC", 6, U256::from(1));
+        test.say(1, 7, GROUP, "/cf 1 usdc").await;
+        let stored = test.evm().store.token_choice("1").unwrap().unwrap().body;
+        let mut question: Question = serde_json::from_str(&stored).unwrap();
+        question.update = json!({ "update_id": 1, "callback_query": {
+            "id": "1", "from": person(7), "chat_instance": "1", "data": "game_network",
+        }});
+        assert!(parse_update(question.update.clone()).is_ok());
+        assert!(with_token(&ctx, question, Network::Evm).is_none(), "it has no message");
     }
 }

@@ -7,6 +7,7 @@ use timba_protocol::games::GameType;
 use timba_runtime::env::js_trim;
 use timba_runtime::{error, warn};
 
+use super::comeback::{is_passing, Comeback};
 use super::create::{balance, create, obstacle, ticker, Order, CREATING};
 use super::player_limit;
 use crate::amounts;
@@ -20,7 +21,7 @@ use crate::telegram::{author, Ctx, MessageRef, Outgoing, TgError};
 use crate::tokens::{in_dollars, AmountProblem, Purpose, Token, MAX_GAME_AMOUNT};
 
 const EXPIRED: &str = "⏱️ This setup expired. Start a new game with /coinflip or /giveaway.";
-const INTERRUPTED: &str = "❌ Game creation was interrupted. Please try again.";
+pub const INTERRUPTED: &str = "❌ Game creation was interrupted. Please try again.";
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +35,7 @@ pub struct Setup {
     /// The smallest amount of a game, in base units.
     pub minimum: u64,
     /// The command that opened the menu. One command creates one game, which replies to it.
-    request: i32,
+    pub request: i32,
     choices: Choices,
     question: Option<Question>,
 }
@@ -136,8 +137,11 @@ pub async fn press(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
     }
 }
 
-/// Whether the bot already makes the game of this menu.
+/// Whether the bot already makes the game of this menu, or is about to say why there is none.
 fn is_used(ctx: &Ctx, user: u64, at: MessageRef) -> anyhow::Result<bool> {
+    if ctx.app.states.games.comebacks.contains(&at) {
+        return Ok(true);
+    }
     let (games, creator) = (&ctx.app.stores.games, user.to_string());
     let request = ctx.menu_message().and_then(|menu| menu.reply_to_message.as_ref());
     let request = request.map_or(at.message_id, |command| command.message_id);
@@ -277,6 +281,8 @@ async fn confirm(ctx: &Ctx, at: MessageRef, setup: Setup, order: Order) -> anyho
         ctx.answer("").await;
         return Ok(());
     }
+    // When the bot stops before the creation is saved, the next start ends the message.
+    app.stores.games.save_creating_message(at)?;
     // From here on, no other press on this menu does anything.
     app.states.games.setups.take(&at);
     if let Err(error) = app.tg.edit_text(at, &Outgoing::html(CREATING)).await {
@@ -299,16 +305,19 @@ async fn confirm(ctx: &Ctx, at: MessageRef, setup: Setup, order: Order) -> anyho
         }
     };
     let menu = setup.confirm_menu(app, units, players, options, !ctx.is_private(), Some(&reason)).await;
-    let now = replace(ctx, at, menu).await?;
-    games::refusal_told(app, setup.creator, at.chat_id, setup.request)?;
-    remember(app, at, now, setup);
+    let comeback = Comeback { ctx: ctx.clone(), setup, menu };
+    if let Err(error) = comeback.clone().show(at).await {
+        warn!("A game setup in chat {} comes back later: {error:#}", at.chat_id);
+        app.states.games.comebacks.insert(at, Some(comeback));
+    }
     Ok(())
 }
 
-/// Shows a menu in this message, or in a new one when that is not possible.
-async fn replace(ctx: &Ctx, at: MessageRef, menu: Outgoing) -> Result<MessageRef, TgError> {
+/// Shows a menu in this message, or in a new one when nobody can change this one.
+pub async fn replace(ctx: &Ctx, at: MessageRef, menu: Outgoing) -> Result<MessageRef, TgError> {
     match ctx.app.tg.edit_menu(at, false, &menu).await {
         Ok(()) => Ok(at),
+        Err(error) if is_passing(&error) => Err(error),
         Err(error) => {
             warn!("Could not edit a game setup, sending it again: {error}");
             Ok((&ctx.reply(menu).await?).into())

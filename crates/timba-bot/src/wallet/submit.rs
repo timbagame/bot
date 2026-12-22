@@ -49,7 +49,7 @@ impl Outcome {
     }
 
     /// `Some` once the transaction is final.
-    pub(super) fn settled(self, signature: &str) -> Option<Result<(), WalletError>> {
+    pub fn settled(self, signature: &str) -> Option<Result<(), WalletError>> {
         match self {
             Self::Confirmed => Some(Ok(())),
             Self::Failed { failure, .. } => {

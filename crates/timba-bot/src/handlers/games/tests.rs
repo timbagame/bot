@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use timba_protocol::contracts::ContractVersion;
+use timba_protocol::contracts::{ContractVersion, GameType};
 use timba_protocol::Address;
 use timba_runtime::solana::rpc::RpcError;
+use timba_runtime::Shutdown;
 
 use super::testing::GROUP;
 use super::*;
@@ -19,16 +20,16 @@ use crate::wallet::testing::refusal;
 /// A private chat of user 8.
 const BOB: i64 = 8;
 /// How often the wallet sends a transaction that every RPC refuses.
-const SEND_TRIES: usize = 3;
+pub(super) const SEND_TRIES: usize = 3;
 /// The first message that the bot sends in a test.
-const FIRST: i64 = 1001;
+pub(super) const FIRST: i64 = 1001;
 
 /// Users 7 and 8 have 1 SOL and 20 TIMBA each.
-fn table() -> Table {
+pub(super) fn table() -> Table {
     table_of(ContractVersion::V0_2_0, |_| ())
 }
 
-fn table_of(version: ContractVersion, change: impl FnOnce(&mut Config)) -> Table {
+pub(super) fn table_of(version: ContractVersion, change: impl FnOnce(&mut Config)) -> Table {
     let set_up = |config: &mut Config| {
         config.prices_enabled = false;
         change(config);
@@ -55,20 +56,20 @@ fn message(id: i64, user: u64, chat_id: i64, text: &str) -> Value {
     json!({ "message_id": id, "date": date, "from": person(user), "chat": chat(chat_id), "text": text })
 }
 
-fn said(table: &Table, id: i64, user: u64, chat_id: i64, text: &str) -> Ctx {
+pub(super) fn said(table: &Table, id: i64, user: u64, chat_id: i64, text: &str) -> Ctx {
     table.test.ctx(json!({ "update_id": 1, "message": message(id, user, chat_id, text) }))
 }
 
-async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {
+pub(super) async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {
     super::coinflip(ctx, ctx.message().unwrap()).await
 }
 
-async fn giveaway(ctx: &Ctx) -> anyhow::Result<()> {
+pub(super) async fn giveaway(ctx: &Ctx) -> anyhow::Result<()> {
     super::giveaway(ctx, ctx.message().unwrap()).await
 }
 
 /// A press below message `id` of the bot, which replies to message 5.
-fn pressed(table: &Table, id: i64, user: u64, chat_id: i64, data: &str) -> Ctx {
+pub(super) fn pressed(table: &Table, id: i64, user: u64, chat_id: i64, data: &str) -> Ctx {
     let mut menu = message(id, 99, chat_id, "menu");
     menu["reply_to_message"] = message(5, 7, chat_id, "/cf");
     table.test.ctx(json!({ "update_id": 1, "callback_query": {
@@ -77,7 +78,7 @@ fn pressed(table: &Table, id: i64, user: u64, chat_id: i64, data: &str) -> Ctx {
 }
 
 /// Everything that chats got, as `method: text`.
-fn told(table: &Table) -> Vec<String> {
+pub(super) fn told(table: &Table) -> Vec<String> {
     let tg = &table.test.tg;
     let methods = ["sendMessage", "sendVideo", "editMessageText", "editMessageCaption", "editMessageMedia"];
     let text = |call: &Value| {
@@ -90,13 +91,13 @@ fn told(table: &Table) -> Vec<String> {
         .collect()
 }
 
-fn toasts(table: &Table) -> Vec<String> {
+pub(super) fn toasts(table: &Table) -> Vec<String> {
     let calls = table.test.tg.calls("answerCallbackQuery");
     calls.iter().map(|call| call["text"].as_str().unwrap_or_default().to_string()).collect()
 }
 
 /// The data of the button with this label below the last message with buttons.
-fn button(table: &Table, label: &str) -> String {
+pub(super) fn button(table: &Table, label: &str) -> String {
     let tg = &table.test.tg;
     let find = |call: Value| {
         let rows = call["reply_markup"]["inline_keyboard"].as_array().cloned().unwrap_or_default();
@@ -110,17 +111,17 @@ fn button(table: &Table, label: &str) -> String {
 }
 
 /// The game that the bot showed last.
-fn game(table: &Table) -> Address {
+pub(super) fn game(table: &Table) -> Address {
     let data = button(table, "Refresh");
     games::parse_address(data.strip_prefix("refresh_").unwrap()).unwrap()
 }
 
 /// The RPCs do not answer the methods that contain this text, from now on.
-fn break_rpc(table: &Table, methods: &'static str) {
+pub(super) fn break_rpc(table: &Table, methods: &'static str) {
     table.test.chain.rpc.on(move |_, method, _| method.contains(methods).then(|| Err(RpcError::http(500, "", None))));
 }
 
-async fn press_join(table: &Table, user: u64, chat_id: i64, id: i64, game: &Address) {
+pub(super) async fn press_join(table: &Table, user: u64, chat_id: i64, id: i64, game: &Address) {
     join(&pressed(table, id, user, chat_id, "join"), &game.to_base58()).await.unwrap();
     table.idle().await;
 }
@@ -527,7 +528,7 @@ async fn the_refresh_button_shows_that_a_game_is_cancelled() {
     // The first look after a start gives nothing back yet.
     for seconds in [2 * 86_400, 61] {
         table.wait(Duration::from_secs(seconds)).await;
-        games::expire(app.clone()).await.unwrap();
+        games::expire(app.clone(), Shutdown::new()).await.unwrap();
         table.idle().await;
     }
     assert!(told(&table).pop().unwrap().contains("Status: Cancelled"), "{:?}", told(&table));
@@ -670,4 +671,100 @@ async fn a_game_with_sol_holds_wrapped_sol() {
     assert!(told(&table)[1].contains("• 0.1 WSOL</b>"), "{:?}", told(&table));
     let row = table.test.app.stores.games.game(&game(&table).to_base58()).unwrap().unwrap();
     assert_eq!((row.token_ticker.as_deref(), row.amount), (Some("WSOL"), 100_000_000));
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a message takes while Telegram is slow.
+const SLOW: Duration = Duration::from_secs(600);
+
+/// Six games of user 7, each in a group of its own, a while after the start of the bot.
+async fn six_games(table: &Table) -> Vec<Address> {
+    table.user(7, SOL, 90 * ONE);
+    // Refunds wait for payments from before the start, and the first one asks for the time.
+    coinflip(&said(table, 5, 7, 7, "/cf 5 TIMBA 3")).await.unwrap();
+    table.wait(DAY + SLOW).await;
+    for _ in 0..2 {
+        games::expire(table.test.app.clone(), Shutdown::new()).await.unwrap();
+        table.idle().await;
+        table.wait(SLOW).await;
+    }
+    let mut found = Vec::new();
+    for group in 0..6 {
+        coinflip(&said(table, 5, 7, GROUP - group, "/cf 5 TIMBA 3")).await.unwrap();
+        table.idle().await;
+        found.push(game(table));
+    }
+    table.test.tg.take_calls();
+    found
+}
+
+/// The next messages are slow.
+fn slow_down(table: &Table) {
+    for method in ["editMessageMedia", "editMessageCaption", "editMessageText", "sendMessage", "sendVideo"] {
+        (0..100).for_each(|_| table.test.tg.delay(method, SLOW));
+    }
+}
+
+/// The games that are still on the chain.
+fn left(table: &Table, games: &[Address]) -> usize {
+    games.iter().filter(|game| table.chain().game(game).is_some()).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_refund_waits_for_a_chat() {
+    let table = table();
+    let all = six_games(&table).await;
+    table.wait(DAY + SLOW).await;
+    slow_down(&table);
+    let start = tokio::time::Instant::now();
+    games::expire(table.test.app.clone(), Shutdown::new()).await.unwrap();
+    assert_eq!(left(&table, &all), 0);
+    assert!(start.elapsed() < SLOW);
+    table.idle().await;
+    assert!(told(&table).len() >= 6, "each chat hears about its game");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_refund_waits_for_the_ends_of_other_games() {
+    let table = table();
+    let all = six_games(&table).await;
+    for game in &all[..5] {
+        for name in ["ann", "eve"] {
+            table.join_outside(game, &table.stranger(name));
+        }
+        table.chain().settle(game).unwrap();
+    }
+    table.wait(DAY + SLOW).await;
+    slow_down(&table);
+    let app = &table.test.app;
+    let look = async || tokio::time::timeout(SLOW / 2, games::expire(app.clone(), Shutdown::new())).await;
+    look().await.unwrap().unwrap();
+    assert_eq!(left(&table, &all[5..]), 0);
+    // The next look works while the chats still get the ends of the first one, and repeats none.
+    let shown = told(&table);
+    look().await.unwrap().unwrap();
+    assert_eq!(told(&table), shown);
+    table.idle().await;
+    let winners = told(&table).into_iter().filter(|text| text.contains("Winner")).count();
+    assert_eq!(winners, 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_creation_waits_for_the_chats_of_other_ones() {
+    let table = table();
+    let app = &table.test.app;
+    for _ in 0..5 {
+        let wish = games::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
+        assert!(games::create(app, wish).await.is_err());
+    }
+    table.chain().fates.push_back(Fate::Late(Duration::from_secs(50)));
+    let wish = table.wish(GameType::Coinflip);
+    assert!(games::create(app, wish).await.is_err());
+    table.sql("UPDATE pending_game_creations SET next_attempt_at = created_at");
+    slow_down(&table);
+    tokio::time::sleep(SLOW / 10).await;
+    games::recover(app.clone()).await.unwrap();
+    tokio::time::sleep(SLOW / 10).await;
+    assert_eq!(app.stores.games.active_games("7").unwrap().len(), 1);
+    table.idle().await;
 }

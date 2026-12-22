@@ -126,6 +126,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 The code is in `crates/timba-bot/src/handlers/games`.
 
 - Each chat gets the message of a new game, its last state and its result once, also after a rate limit or a restart. `game_message_deliveries.status` is `finished` once a chat has the result.
+- A chat that could not get the last state of a game gets it later: the bot tries every 15 seconds for up to a day, also after a restart. It edits the message, and sends one only to a chat that has none. The table `late_game_messages` of `games.sqlite` has these chats.
 - An open game changes at most every 5 seconds in each chat, and a busy chat does not hold back the others.
 - A message lists as many players as Telegram accepts: 1024 characters below media, 4096 without media. Tags do not count.
 - A name has up to 64 characters. A name that the last check before Telegram would take for a technical error is a link to the wallet.
@@ -141,13 +142,15 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
 - The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired, unless its game is already on its way.
 - A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
-- When a menu cannot create its game, it comes back with all choices and with the reason.
+- When a menu cannot create its game, it comes back with all choices and with the reason. While Telegram does not take the menu, the bot tries again every 15 seconds, and a press on the old buttons does nothing.
+- When the bot stops before a creation is saved, the message "Creating game…" says after the next start that the creation was interrupted. The table `creating_messages` of `games.sqlite` has these messages.
 - Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.
 - A menu shows all digits of the stake.
 - A game with SOL can use the SOL and the wrapped SOL of the wallet, so the menus count both. A balance that nobody can read stops no menu, because the creation checks it again.
 
 ### Joining and lists of games
 
+- **The message of a game has every digit of the stake**, for example `1,299.99`, because it is what **Join** takes. It is short only when that hides nothing: `1k`, `1.5k`. This is so on both chains. The prize pool and the lists stay short.
 - Two presses of one person on **Join** join once. A press within 7 seconds after the join does not replace the first answer.
 - A player who joins from a list gets the message of the game in this chat first. A private game shows itself only in its own chat.
 - **Refresh** and **Join** on a finished game redraw the message in this chat and tell nobody again who won.
@@ -191,7 +194,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
 - When Telegram gives no answer to the message that announces a payment, nothing is paid, and a menu says "Not sent". When the user opened another menu there since, this comes in a new message.
-- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows stays without a result, because nodes delete their history.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows stays without a result, because nodes delete their history. While no node answers, the bot looks again.
 - The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then.
 - An amount is a part of what a payment can use: the tokens in the associated account, unless their issuer froze them. The send menu also shows the whole balance.
 - SOL for a new wallet must be at least the minimum balance of the network. The answer to a smaller amount names it.
@@ -213,12 +216,14 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - **While the result of a join, a refund or a close is not known, the bot signs no second one.** The player reads that the join is still confirming.
 - **The database knows what the chats have seen.** Players and results from the time of a stop or a lost connection reach the chat with the next look at the game. A game stays open in the database until its chats have the result, for up to a day.
 - `/internal/completed` takes the address of a game and a transaction. The result comes from the chain.
-- When the network refuses a creation, its row and its request stay until the creator read the reason. Then the same menu can ask for the game again. After a stop in between, the chat reads that the creation failed.
+- When the network refuses a creation, its row and its request stay until the creator read the reason. Then the same menu can ask for the game again. After a stop in between, or when nobody could tell the reason, the chat reads that the creation failed.
 - While the result of a wrap for a stake in SOL is not known, the wallet starts no second one.
 - `games.sqlite` keeps every commit after a power cut (`synchronous = FULL`).
 - Refunds wait about a minute after a start, until every payment from before it is on the chain or expired.
 - The creator of a game can approve the refunds of players who joined with another app.
 - A game that could not be settled is tried again after a pause, which grows from one minute to one hour.
+- No refund and no recovery waits for a chat. The ends of games reach their chats in tasks of their own.
+- No refund, no close and no swap for their fees starts after the bot got a stop.
 - The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed. It needs a stopped bot, because only one process at a time can swap tokens for the fees of a refund.
 - Recovery shows a new game as soon as it is on the chain, also when it already waits for the oracle. A game that ended before its chat saw it is shown with its end.
 - The decision of an operator about a creation stays in the database as a record.
@@ -230,7 +235,10 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 
 The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_CONFIG_FILE`. Both versions read and finish the actions of each other.
 
-- **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits.
+- **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits. The database keeps the last nonce, so this is also true after a restart.
+- **A wallet does not wait for ever.** When all nodes say for ten minutes that a block has another transaction with the same nonce, and none has a receipt, the action ends as failed. The bot never signs that action again.
+- A transaction pays at most twice the base fee and the priority fee, so that it still gets into a block when the base fee doubles. The network returns the rest. A chain without a base fee has a reserve of a fifth, as in TypeScript.
+- The buttons of a game work as long as the game does, however old its message is. The button of a withdrawal works for five minutes.
 - Transactions and messages have a job each, so a pause of Telegram does not hold up a transaction.
 - An action has two minutes for each transaction that it signs. For a withdrawal they start with its confirmation.
 - `/withdraw` without a token uses the network of the chat.
@@ -239,6 +247,7 @@ The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_C
 - `/invite` takes the ID of a game in upper or lower case. The bot saves an invitation only with the end that it asked for.
 - The network and the token of a group move with it when it becomes a supergroup.
 - The answer to a command points to it, also after the user chose the chain of its token.
+- A command stays on the chain where it ran first. A later answer to the question for its token does not change that.
 - An edit that Telegram refuses for good is not tried again. The answer to a confirmed withdrawal does not depend on the edit of its buttons.
 - A menu that could not be drawn after a typed answer keeps the answer.
 - The bot looks at a game with an unknown token again after 30 seconds. It asks for the tokens only when it has a message to show.
@@ -250,15 +259,18 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - **A swap keeps the mints of both tokens from the pick to the end.** Its buttons carry the ID of the pick or of the quote, and only the user who opened the menu can use them.
 - **A quote is confirmed once**, also when the press comes twice. `swaps.sqlite` is a new database with the swaps that are not finished. A row holds the signed transaction before it is sent.
 - After a restart, and then every minute, the bot looks up each open swap. It writes the result in the message that waits and in the history.
+- An open swap that is older than a day is only looked up. A transaction that no node knows then proves nothing, so the message says that the result is unknown, and the bot stops looking. While no node answers, it looks again.
 - A signed swap that Jupiter does not send is sent by the bot. The chain decides whether a swap worked, not the answer of Jupiter.
 - When the result is not known yet, the message says so and links to the transaction. It offers no new try until the chain has the result.
 - Before the bot signs a transaction of Jupiter, it checks the fee payer, the signers, the network fee and the blockhash. A simulation must show that each wallet of the bot loses at most what the quote named, and that the user gets at least the least amount. The payer may lose the network cost of the quote and 5,000 lamports more.
-- A swap may not name the program of the games or the referral program of Jupiter. The operator is only in instructions of the system program, the token programs and the swap program of Jupiter, and the other accounts that it controls stay as they are.
+- A quote does not name every new account that a swap opens for others, such as the fee account of a pool. A user who pays for the network also pays these deposits, when the simulation shows the accounts. All costs together stay within `JUPITER_MIN_SOL_BALANCE_LAMPORTS`.
+- A swap may not name the program of the games or the referral program of Jupiter. The operator is only in instructions of the system program, the token programs and the swap program of Jupiter, and the other accounts that it controls stay as they are. A user is only in instructions of these programs and of the swap programs of DFlow and OKX.
 - When the operator pays for the network, the simulation must show that the fee of the swap arrives in the token account of the bot and covers that cost.
 - The last valid block of Jupiter counts up to 300 blocks after the newest one.
 - Three swaps have no user who confirms the price: the ones of the fee sweeper, of `sweep-to-sol`, and for the SOL of a game. They must give at least 90% of the value of the tokens by the last prices. Tokens without a price are not swapped.
 - A confirm gets a new order. It runs only when the new order gives at least the least amount that the user saw.
 - Orders name `excludeRouters=jupiterz`, so the network fee always comes from a wallet of the bot and the signature is known before the swap is sent. The orders of the fee sweeper also exclude `dflow` and `okx`.
+- With less than 0.01 SOL, the operator still pays for the network of its own swaps. Jupiter would pay and sign last, so the bot asks for the instructions of the swap and puts the transaction together.
 - The same rule for the SOL that must stay in the wallet applies to swaps of every size. `JUPITER_GASLESS_MIN_TRADE_USD` has no effect.
 - A missing token account is part of the swap. There is no transaction for it before the swap.
 - A quote can be confirmed for 2 minutes. Later, the message says that it expired and has a button back to the amounts. The buttons of a pick work for 15 minutes.
@@ -266,7 +278,7 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - An amount that leaves too little SOL for the fees is refused with that reason.
 - After a swap that fails, the message has the reason, and the answer to the button is empty.
 - Another menu closes the question for an amount or a token.
-- SOL for the fees of a game comes from one swap. While its result is not known, the wallet starts no second one.
+- SOL for the fees of a game comes from one swap. While its result is not known, or its row cannot be read, the wallet starts no second one.
 - The fee sweeper asks for a new price of SOL in each run and compares it with the last one that the bot had. Without a new price, or after a change above `FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO`, it swaps nothing. `FEE_SWEEP_SOL_PRICE_MAX_AGE_MS` has no effect. `sweep-to-sol` follows the same rule.
 - Swap fees are claimed for up to 3 tokens in one transaction, without a lookup table. A transaction that fails does not stop the others.
 

@@ -10,7 +10,7 @@ use std::time::Duration;
 use timba_protocol::contracts::{GameAccount, GameType};
 use timba_protocol::{Address, Instruction};
 use timba_runtime::solana::Keypair;
-use timba_runtime::{info, warn};
+use timba_runtime::{info, warn, Shutdown};
 
 use super::progress;
 use super::unclear::{pay_once, Action};
@@ -57,16 +57,22 @@ struct Round<'a> {
     game: &'a Address,
     account: &'a GameAccount,
     token: Token,
+    stop: &'a Shutdown,
 }
 
-/// Refunds the players of a game that is over and closes it. Returns whether the game is closed.
-/// The caller holds the turn of the game.
-pub(super) async fn give_back(app: &Arc<App>, game: &Address, account: &GameAccount) -> anyhow::Result<bool> {
+/// Refunds the players of a game that is over and closes it, and starts no payment once the bot
+/// stops. Returns whether the game is closed. The caller holds the turn of the game.
+pub(super) async fn give_back(
+    app: &Arc<App>,
+    game: &Address,
+    account: &GameAccount,
+    stop: &Shutdown,
+) -> anyhow::Result<bool> {
     if app.games.pauses.get(game).is_some() || !is_ours(app, account) {
         return Ok(false);
     }
     let token = view::token_of(app, &account.token_mint, None).await?;
-    let is_closed = Round { app, game, account, token }.run().await;
+    let is_closed = Round { app, game, account, token, stop }.run().await;
     if is_closed {
         app.games.forget(game);
     } else {
@@ -76,6 +82,13 @@ pub(super) async fn give_back(app: &Arc<App>, game: &Address, account: &GameAcco
         warn!("Game {game} is not settled yet, next try in {}s", pause.as_secs());
     }
     Ok(is_closed)
+}
+
+/// Shows and saves what a refund or a close did.
+async fn note(app: &Arc<App>, game: &Address, signature: &str) {
+    if let Err(error) = progress::note_transaction(app, game, signature).await {
+        warn!("Game {game} is not up to date: {error:#}");
+    }
 }
 
 impl Round<'_> {
@@ -127,6 +140,9 @@ impl Round<'_> {
         }
         // A swap costs the user tokens, so it comes last.
         for key in poor {
+            if self.stop.is_triggered() {
+                return false;
+            }
             if let Err(shortage) = funds::secure_fee(app, &key, &self.token).await {
                 warn!("{} cannot pay for the end of game {}: {shortage}", key.address(), self.game);
             } else if let Some(is_done) = self.try_with(label, action, receiver, &key, &instruction).await {
@@ -145,12 +161,22 @@ impl Round<'_> {
         key: &Arc<Keypair>,
         instruction: impl Fn(&Address) -> Instruction,
     ) -> Option<bool> {
+        if self.stop.is_triggered() {
+            return Some(false);
+        }
         let (app, game) = (self.app, self.game);
         match self.send(label, action, receiver, key, instruction).await {
             Ok(signature) => {
                 info!("✅ {label}: game {game}, transaction {signature}");
-                if let Err(error) = progress::note_transaction(app, game, &signature).await {
-                    warn!("Game {game} is not up to date: {error:#}");
+                if matches!(action, Action::Close(_)) {
+                    // Its chats can take minutes, and other games wait for their refunds.
+                    let (bot, game) = (app.clone(), *game);
+                    app.tasks.spawn("end of a game", async move {
+                        let _turn = progress::turn(&bot, &game).await;
+                        note(&bot, &game, &signature).await;
+                    });
+                } else {
+                    note(app, game, &signature).await;
                 }
                 Some(true)
             }
@@ -196,7 +222,7 @@ mod tests {
     }
 
     async fn sweep(table: &Table) -> Vec<String> {
-        expire(table.test.app.clone()).await.unwrap();
+        expire(table.test.app.clone(), Shutdown::new()).await.unwrap();
         table.idle().await;
         table.shown()
     }
@@ -314,17 +340,17 @@ mod tests {
         let account = table.chain().game(&game).unwrap();
         for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
             let asked = table.answers(|answers| answers.top_ups.len());
-            assert!(!give_back(app, &game, &account).await.unwrap());
+            assert!(!give_back(app, &game, &account, &Shutdown::new()).await.unwrap());
             assert!(table.answers(|answers| answers.top_ups.len()) > asked, "{minutes}");
             table.wait(Duration::from_secs(minutes * 60 - 1)).await;
             let asked = table.answers(|answers| answers.top_ups.len());
-            assert!(!give_back(app, &game, &account).await.unwrap());
+            assert!(!give_back(app, &game, &account, &Shutdown::new()).await.unwrap());
             assert_eq!(table.answers(|answers| answers.top_ups.len()), asked, "{minutes}");
             table.wait(Duration::from_secs(1)).await;
         }
         // A round that works ends the pauses.
         table.swaps(Ok((SOL, 85 * ONE)));
-        assert!(give_back(app, &game, &account).await.unwrap());
+        assert!(give_back(app, &game, &account, &Shutdown::new()).await.unwrap());
         assert_eq!(app.games.pauses.stale(&game), None);
     }
 
@@ -387,7 +413,7 @@ mod tests {
         // The database can say that a wallet of another app belongs to a user.
         app.stores.games.save_player(&bob.to_base58(), "7", None).unwrap();
         assert!(!is_ours(app, &with(bob, vec![bob], GameType::Coinflip)));
-        assert!(!give_back(app, &game, &with(bob, vec![bob], GameType::Coinflip)).await.unwrap());
+        assert!(!give_back(app, &game, &with(bob, vec![bob], GameType::Coinflip), &Shutdown::new()).await.unwrap());
         assert_eq!(app.games.pauses.stale(&game), None);
     }
 
@@ -402,7 +428,7 @@ mod tests {
         table.swaps(Ok((SOL, 80 * ONE)));
         table.chain().fates.push_back(Fate::Fails(1));
         let account = table.chain().game(&game).unwrap();
-        assert!(!give_back(&table.test.app, &game, &account).await.unwrap());
+        assert!(!give_back(&table.test.app, &game, &account, &Shutdown::new()).await.unwrap());
         assert_eq!(table.answers(|answers| answers.top_ups.len()), 1);
         assert!(table.chain().game(&game).is_some());
     }
@@ -428,5 +454,46 @@ mod tests {
         assert!(is_ours(&table.test.app, &account));
         table.sql("DROP TABLE player_mappings");
         assert!(!is_ours(&table.test.app, &account));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_refund_starts_after_a_stop() {
+        let (table, game, _) = two_players(ContractVersion::V0_2_0).await;
+        let (app, before, stop) = (&table.test.app, table.payments().len(), Shutdown::new());
+        time_is_over(&table).await;
+        // The stop comes with the first refund, which still ends.
+        let trigger = stop.clone();
+        table.test.chain.rpc.on(move |_, method, _| {
+            if method == "sendTransaction" {
+                trigger.trigger();
+            }
+            None
+        });
+        expire(app.clone(), stop.clone()).await.unwrap();
+        table.idle().await;
+        assert_eq!(table.shown(), ["7 left [8]/3 for 5"]);
+        assert_eq!(table.payments().len(), before + 1);
+        // After a stop, no look at a game starts either.
+        app.games.pauses.remove(&game);
+        expire(app.clone(), stop).await.unwrap();
+        table.idle().await;
+        assert_eq!(table.payments().len(), before + 1);
+        assert_eq!(sweep(&table).await, ["8 left []/3 for 0", "cancelled []/3 for 0"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_swap_for_a_refund_starts_after_a_stop() {
+        let (table, game, _) = two_players(ContractVersion::V0_2_0).await;
+        let app = &table.test.app;
+        time_is_over(&table).await;
+        for id in [7, 8] {
+            app.wallet.forget(&app.wallet.address(id).unwrap());
+            table.user(id, 0, 85 * ONE);
+        }
+        table.swaps(Ok((SOL, 85 * ONE)));
+        let (account, stop) = (table.chain().game(&game).unwrap(), Shutdown::new());
+        stop.trigger();
+        assert!(!give_back(app, &game, &account, &stop).await.unwrap());
+        assert_eq!(table.answers(|answers| answers.top_ups.len()), 0);
     }
 }

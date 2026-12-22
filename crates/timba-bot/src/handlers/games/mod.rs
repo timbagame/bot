@@ -3,10 +3,12 @@
 mod board;
 mod card;
 mod challenge;
+mod comeback;
 mod command;
 mod create;
 mod history;
 mod join;
+mod late;
 mod leaderboards;
 mod lists;
 mod menus;
@@ -29,6 +31,7 @@ pub use challenge::invites_someone;
 pub use command::{coinflip, giveaway, is_amount};
 pub use history::{my_games, refresh_games, show_games_tab};
 pub use join::{join, refresh};
+pub use late::catch_up;
 pub use leaderboards::{globalboard, leaderboard};
 pub use lists::{active, show_active_page};
 pub use public::{public, show_public_page};
@@ -42,6 +45,7 @@ use crate::telegram::order::Sequencer;
 use crate::telegram::timed::Timed;
 use crate::telegram::{EditQueue, MessageRef};
 use board::Board;
+use comeback::Comebacks;
 use setup::Setup;
 
 pub struct State {
@@ -57,6 +61,7 @@ pub struct State {
     join_notices: RateLimiter<i64>,
     /// The open menus for new games.
     setups: Timed<MessageRef, Setup>,
+    comebacks: Comebacks,
     /// Who just joined a game.
     joined: Cache<(Address, u64), ()>,
 }
@@ -73,6 +78,7 @@ impl Default for State {
             asked_names: Timed::default(),
             join_notices: RateLimiter::new(Duration::from_secs(60)),
             setups: Timed::default(),
+            comebacks: Comebacks::default(),
             joined: Cache::new(JOINED),
         }
     }
@@ -81,6 +87,9 @@ impl Default for State {
 /// Lets the bot send again what it did not finish before it stopped.
 pub fn start(app: &App) -> anyhow::Result<()> {
     app.stores.games.release_deliveries()?;
+    for at in app.stores.games.creating_messages()? {
+        app.states.games.comebacks.insert(at, None);
+    }
     Ok(())
 }
 

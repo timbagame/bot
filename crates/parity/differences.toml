@@ -822,6 +822,16 @@ reason = "There is one faucet"
 
 [[difference]]
 scenario = "*"
+place = "database > games.sqlite > late_game_messages*"
+reason = "The chats that miss the last state of a game, so that they get it later"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > creating_messages*"
+reason = "The messages of creations that are not saved yet, so that a restart can end them"
+
+[[difference]]
+scenario = "*"
 place = "database > faucets.sqlite > faucet_transactions*"
 reason = "The signed payments of claims, so that a restart can finish them"
 
@@ -1050,6 +1060,18 @@ reason = "An action gets its time for each transaction that it signs, and a with
 scenario = "evm-*"
 place = "database > evm.sqlite > game_messages > * > next_check"
 reason = "When the bot looks at a game again is its own business"
+
+[[difference]]
+scenario = "evm-*"
+place = "step * > transactions > * > highest fee"
+reference = "13000000000"
+candidate = "21000000000"
+reason = "A transaction leaves room for twice the base fee, and the network returns what a block does not take"
+
+[[difference]]
+scenario = "evm-trouble"
+place = "database > evm.sqlite > actions > 8 > body > json > replacedAt"
+reason = "Since when another transaction has the nonce, so that the action can end"
 
 [[difference]]
 scenario = "evm-settings"

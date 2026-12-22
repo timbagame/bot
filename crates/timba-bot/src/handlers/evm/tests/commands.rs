@@ -8,7 +8,7 @@ use crate::handlers::evm::actions::data;
 use crate::handlers::evm::testing::{
     evm, message, message_of, person, TestEvm, Trouble, FIRST, GROUP, NODE, ONE, ORACLE,
 };
-use crate::handlers::evm::{self, UNAVAILABLE};
+use crate::handlers::evm::{self, cards, journal, UNAVAILABLE};
 use crate::jobs::Jobs;
 use crate::router::route;
 use crate::store::evm::ActionPhase::{Done, New};
@@ -38,6 +38,8 @@ async fn without_a_configuration_nothing_happens() {
     assert_eq!(test.tg.methods(), ["answerCallbackQuery"], "the button stops spinning");
     assert_eq!(evm::chat_network(&test.app, GROUP), None);
     evm::migrate_chat(&test.app, GROUP, -200).unwrap();
+    journal::run(test.app.clone(), shutdown.clone()).await.unwrap();
+    cards::run(test.app.clone(), shutdown).await.unwrap();
     assert_eq!((files(), test.http.requests.lock().unwrap().len()), (before, 0));
 }
 

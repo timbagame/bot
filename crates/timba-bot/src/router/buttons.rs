@@ -251,6 +251,10 @@ impl<'a> Button<'a> {
     /// Whether the button works on old messages without an answer about its age, like the
     /// handlers that the TypeScript bot registers before its age check.
     pub fn ignores_age(self) -> bool {
+        if let Self::Evm(data) = self {
+            // The chain decides about a game, and a proposal for a withdrawal has its own end.
+            return data.starts_with("evm:");
+        }
         matches!(
             self,
             Self::DepositMenu
@@ -572,11 +576,30 @@ mod tests {
     }
 
     #[test]
-    fn money_buttons_of_the_wallet_ignore_age_and_the_others_do_not() {
-        for data in ["wallet_deposit", "ln_custom", "main_wallet", "confirm_send_x", "join_x", "faucet:claim:1"] {
+    fn buttons_whose_handlers_know_their_end_ignore_age_and_the_others_do_not() {
+        for data in [
+            "wallet_deposit",
+            "ln_custom",
+            "main_wallet",
+            "confirm_send_x",
+            "join_x",
+            "faucet:claim:1",
+            "evm:r:x",
+            "evm:w:1",
+        ] {
             assert!(Button::parse(data).unwrap().ignores_age(), "{data}");
         }
-        for data in ["confirm_swap_x", "ga|x", "cmd_privatekey", "confirm_privatekey", "noop", "other_x", "evm:x"] {
+        for data in [
+            "confirm_swap_x",
+            "ga|x",
+            "cmd_privatekey",
+            "confirm_privatekey",
+            "noop",
+            "other_x",
+            "evm_wallet_withdraw",
+            "evs:1:1:0",
+            "game_choice:1:evm",
+        ] {
             assert!(!Button::parse(data).unwrap().ignores_age(), "{data}");
         }
     }

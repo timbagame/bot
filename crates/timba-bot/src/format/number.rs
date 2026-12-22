@@ -86,7 +86,8 @@ pub fn to_fixed(value: f64, digits: usize) -> String {
     format!("{sign}{}", round(&exact, digits))
 }
 
-fn group(whole: &str) -> String {
+/// Puts a comma between the thousands of a whole number.
+pub(super) fn group(whole: &str) -> String {
     let mut grouped = String::with_capacity(whole.len() * 4 / 3);
     for (index, digit) in whole.chars().enumerate() {
         if index > 0 && (whole.len() - index) % 3 == 0 {

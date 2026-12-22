@@ -28,7 +28,7 @@ use crate::verify_state;
 use crate::wallet::Prepared;
 
 /// Tables that the TypeScript stores do not have.
-const NEW_TABLES: [&str; 2] = ["faucet_commands", "faucet_transactions"];
+const NEW_TABLES: [&str; 4] = ["creating_messages", "faucet_commands", "faucet_transactions", "late_game_messages"];
 
 /// The arguments of a call.
 struct Args<'a>(&'a Value);

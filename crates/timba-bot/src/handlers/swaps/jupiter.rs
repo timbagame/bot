@@ -100,6 +100,14 @@ pub struct Order {
     pub last_valid_block_height: Option<u64>,
 }
 
+impl Order {
+    /// Whether another wallet than the taker signs too. For a taker with little SOL, Jupiter pays
+    /// for the network by itself. It signs last, so nobody knows the signature before that.
+    pub fn has_other_signer(&self) -> bool {
+        self.transaction.signatures.iter().any(|(signer, _)| *signer != self.trade.taker)
+    }
+}
+
 /// The instructions of a swap, for a transaction that the bot puts together.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
@@ -379,19 +387,24 @@ impl<'a> Jupiter<'a> {
         read::<RawOrder>(&self.get("order", &query).await?)?.read(trade, terms)
     }
 
-    /// The instructions of a swap to wrapped SOL, with the fee of the bot in wrapped SOL.
-    pub async fn build(&self, trade: &Trade, terms: &Terms, slippage_bps: u64) -> Result<Build, JupiterError> {
-        let query = [
+    /// The instructions of a swap to wrapped SOL, with the fee of the bot in wrapped SOL. The
+    /// operator swaps for itself without terms.
+    pub async fn build(&self, trade: &Trade, terms: Option<&Terms>, slippage_bps: u64) -> Result<Build, JupiterError> {
+        let mut query = vec![
             ("inputMint", trade.input.to_base58()),
             ("outputMint", trade.output.to_base58()),
             ("amount", trade.amount.to_string()),
             ("taker", trade.taker.to_base58()),
-            ("payer", terms.payer.to_base58()),
             ("swapMode", "ExactIn".into()),
             ("slippageBps", slippage_bps.to_string()),
-            ("platformFeeBps", terms.fee_bps.to_string()),
-            ("feeAccount", REFERRAL_WSOL_ACCOUNT.to_base58()),
         ];
+        if let Some(terms) = terms {
+            query.extend([
+                ("platformFeeBps", terms.fee_bps.to_string()),
+                ("feeAccount", REFERRAL_WSOL_ACCOUNT.to_base58()),
+                ("payer", terms.payer.to_base58()),
+            ]);
+        }
         read::<RawBuild>(&self.get("build", &query).await?)?.read(trade)
     }
 
@@ -585,7 +598,7 @@ mod tests {
         let test = test_app();
         test.http.json("/swap/v2/build", 200, json(BUILD));
         let terms = Terms { fee_bps: 150, payer: PAYER };
-        let build = Jupiter::of(&test.app).build(&trade(), &terms, 50).await.unwrap();
+        let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
         assert_eq!((build.amount_out, build.least_out), (353_440_503, 351_673_301));
         assert_eq!((build.budget.len(), build.other.len()), (1, 0));
         let programs: Vec<String> = build.swap.iter().map(|ix| ix.program_id.to_base58()[..4].to_string()).collect();
@@ -597,8 +610,11 @@ mod tests {
         assert!(build.tables.iter().all(|table| !table.addresses.is_empty()));
 
         let expected = format!(
-            "https://api.jup.ag/swap/v2/build?inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&payer={PAYER}&swapMode=ExactIn&slippageBps=50&platformFeeBps=150&feeAccount={REFERRAL_WSOL_ACCOUNT}"
+            "https://api.jup.ag/swap/v2/build?inputMint={USDC_MINT}&outputMint={WRAPPED_SOL_MINT}&amount=20000000&taker={TAKER}&swapMode=ExactIn&slippageBps=50"
         );
+        let with_fee = format!("{expected}&platformFeeBps=150&feeAccount={REFERRAL_WSOL_ACCOUNT}&payer={PAYER}");
+        assert_eq!(last_request(&test).url, with_fee);
+        Jupiter::of(&test.app).build(&trade(), None, 50).await.unwrap();
         assert_eq!(last_request(&test).url, expected);
     }
 
@@ -618,7 +634,7 @@ mod tests {
             build[name] = value;
             test.http.json("/swap/v2/build", 200, build);
             let terms = Terms { fee_bps: 100, payer: PAYER };
-            let answer = Jupiter::of(&test.app).build(&trade(), &terms, 50).await;
+            let answer = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await;
             assert!(matches!(answer, Err(JupiterError::BadAnswer(_))), "{name}");
         }
         let test = test_app();
@@ -628,7 +644,7 @@ mod tests {
         build["otherInstructions"] = json!([instruction]);
         test.http.json("/swap/v2/build", 200, build);
         let terms = Terms { fee_bps: 100, payer: PAYER };
-        let build = Jupiter::of(&test.app).build(&trade(), &terms, 50).await.unwrap();
+        let build = Jupiter::of(&test.app).build(&trade(), Some(&terms), 50).await.unwrap();
         assert_eq!((build.swap.len(), build.other.len(), build.tables.len()), (2, 1, 0));
     }
 

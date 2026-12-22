@@ -26,10 +26,9 @@ mod transaction;
 mod wallet;
 mod withdraw;
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use alloy_primitives::Address;
@@ -50,6 +49,7 @@ use crate::http::Http;
 use crate::jobs::Jobs;
 use crate::keyboards::Keyboard;
 use crate::store::evm::{Action, ActionKind, ActionPhase, Evm as Store, Network};
+use crate::store::readable;
 use crate::telegram::{Ctx, MessageRef, TgError};
 
 const PERIOD: Duration = Duration::from_secs(2);
@@ -70,8 +70,6 @@ struct Evm {
     store: Store,
     chain: Chain,
     oracle: Oracle,
-    /// The nonce after the last transaction that the bot signed, by wallet.
-    nonces: Mutex<HashMap<Address, u64>>,
     warned_at: AtomicI64,
 }
 
@@ -85,7 +83,6 @@ impl Evm {
             chain: Chain { http: http.clone(), nodes: config.rpc_urls.clone(), id: config.deployment.chain_id },
             oracle: Oracle { http, url: config.oracle_url.clone(), token },
             config,
-            nonces: Mutex::default(),
             warned_at: AtomicI64::new(0),
         })
     }
@@ -123,11 +120,16 @@ impl Evm {
     }
 
     /// The nonce of the next transaction of a wallet. A node can be behind the one that had the
-    /// receipt of the last transaction, and two transactions with one nonce exclude each other.
-    async fn next_nonce(&self, owner: Address) -> anyhow::Result<u64> {
+    /// receipt of the last transaction, and two transactions with one nonce exclude each other. The
+    /// journal still knows the earlier ones after a restart.
+    async fn next_nonce(&self, user: u64, owner: Address) -> anyhow::Result<u64> {
+        let after = |action: Action| {
+            let stored = action.raw.as_deref().and_then(transaction::nonce).map(|nonce| nonce.saturating_add(1));
+            stored.max(Body::parse(&action.body).ok().and_then(|body| body.next_nonce))
+        };
+        let least = readable(self.store.of_user(user)?).into_iter().filter_map(after).max();
         let nonce = self.chain.next_nonce(owner).await?;
-        let least = self.nonces.lock().unwrap_or_else(PoisonError::into_inner).get(&owner).copied();
-        ensure!(least.is_none_or(|least| nonce >= least), "a node is behind the last transaction of a wallet");
+        ensure!(least <= Some(nonce), "a node is behind the last transaction of a wallet");
         Ok(nonce)
     }
 

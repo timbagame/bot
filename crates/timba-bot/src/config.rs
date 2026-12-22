@@ -46,6 +46,7 @@ impl Default for Hosts {
 }
 
 /// All settings. It holds secrets, so it has no `Debug`.
+#[cfg_attr(test, derive(Clone))]
 pub struct Config {
     pub telegram_root: String,
     pub telegram_token: String,
