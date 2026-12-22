@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use timba_protocol::contracts::PROGRAM_ID;
 use timba_runtime::time::now_ms;
+use timba_runtime::Shutdown;
 
 use super::expiry::settle_forgotten;
 use crate::admin::Resolution;
@@ -18,7 +19,7 @@ use crate::store::games::{CreationState, PendingCreation};
 pub async fn close_orphans(app: &Arc<App>) -> anyhow::Result<()> {
     println!("🧹 Starting orphaned game cleanup...\n");
     println!("📋 Program ID: {PROGRAM_ID}");
-    let (closed, found) = settle_forgotten(app).await?;
+    let (closed, found) = settle_forgotten(app, &Shutdown::new()).await?;
     println!("\n✅ Orphaned game cleanup finished: closed {closed} of {found} games.");
     Ok(())
 }

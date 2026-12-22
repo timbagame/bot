@@ -91,8 +91,8 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
         info!("ℹ️ Automated fee sweeper disabled; skipping scheduled runs.");
     }
     info!("🗑️ Database cleanup scheduled (interval: 24h, threshold: {} days)", games::KEPT_DAYS);
-    jobs.every("database cleanup", CLEANUP, repeat(app, games::clean_up));
-    jobs.every("game expiry", GAME_EXPIRY, repeat(app, games::expire));
+    jobs.every("database cleanup", CLEANUP, until_stop(app, shutdown, games::clean_up));
+    jobs.every("game expiry", GAME_EXPIRY, until_stop(app, shutdown, games::expire));
 
     let port = app.config.internal_port;
     let listener = TcpListener::bind(("0.0.0.0", port)).await.with_context(|| format!("Could not listen on {port}"))?;
@@ -121,6 +121,19 @@ where
 {
     let app = app.clone();
     move || work(app.clone())
+}
+
+/// Like [`repeat`], for work with many steps, which must not start another one after a stop.
+fn until_stop<F>(
+    app: &Arc<App>,
+    shutdown: &Shutdown,
+    work: fn(Arc<App>, Shutdown) -> F,
+) -> impl Fn() -> F + Send + Sync + 'static
+where
+    F: 'static,
+{
+    let (app, shutdown) = (app.clone(), shutdown.clone());
+    move || work(app.clone(), shutdown.clone())
 }
 
 #[cfg(test)]

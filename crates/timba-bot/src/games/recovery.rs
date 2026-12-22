@@ -4,7 +4,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::future::join_all;
 use timba_protocol::contracts::{GameAccount, GameType};
 use timba_protocol::Address;
 use timba_runtime::solana::pool::Commitment;
@@ -20,7 +19,6 @@ use crate::store::readable;
 use crate::wallet::{Absence, ExpiredCreation, GameTransaction, Outcome, Prepared};
 
 const ROWS_PER_RUN: u32 = 25;
-const ROWS_AT_ONCE: usize = 4;
 /// How long a chat sees the placeholder of a creation without a result.
 const PLACEHOLDER_MS: i64 = 180_000;
 /// The pause between two tries to tell the chat.
@@ -41,15 +39,16 @@ pub fn resume_recovery(app: &App) -> anyhow::Result<()> {
     Ok(app.stores.games.resume_recovery(now_ms())?)
 }
 
-/// One round over the creations that are due.
+/// Starts a round over the creations that are due. None waits for another one, because a chat that
+/// does not answer can take minutes.
 pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
-    recover_at(&app, now_ms()).await
+    recover_at(&app, now_ms())
 }
 
-async fn recover_at(app: &Arc<App>, now: i64) -> anyhow::Result<()> {
-    let due = readable(app.stores.games.due_creations(now, ROWS_PER_RUN)?);
-    for row in due.chunks(ROWS_AT_ONCE) {
-        join_all(row.iter().map(|row| recover_one(app, &row.game_address, now))).await;
+fn recover_at(app: &Arc<App>, now: i64) -> anyhow::Result<()> {
+    for row in readable(app.stores.games.due_creations(now, ROWS_PER_RUN)?) {
+        let bot = app.clone();
+        app.tasks.spawn("recovery of a game", async move { recover_one(&bot, &row.game_address, now).await });
     }
     Ok(())
 }
@@ -365,6 +364,7 @@ mod tests {
     use serde_json::json;
     use timba_protocol::contracts::ContractVersion;
     use timba_runtime::solana::rpc::RpcError;
+    use timba_runtime::Shutdown;
 
     use super::super::create::prepare;
     use super::super::testing::{table_with, Fate, Table, ONE, SOL};
@@ -398,7 +398,7 @@ mod tests {
 
     /// One round this many seconds from now.
     async fn round(table: &Table, seconds: i64) -> Vec<String> {
-        recover_at(&table.test.app, now_ms() + seconds * 1_000).await.unwrap();
+        recover_at(&table.test.app, now_ms() + seconds * 1_000).unwrap();
         table.idle().await;
         table.shown()
     }
@@ -568,7 +568,8 @@ mod tests {
         put_blocks(&table, &known(&table, &game), 0);
         // The recovery was off until the game would have ended.
         let end = known(&table, &game).expires_at;
-        recover_at(&table.test.app, end).await.unwrap();
+        recover_at(&table.test.app, end).unwrap();
+        table.idle().await;
         assert_eq!(table.shown(), ["failed in -100 Some(20) Some(21)"]);
         assert_eq!((row(&table, &game), table.payments().len()), (None, 3));
     }
@@ -588,7 +589,8 @@ mod tests {
             }
             None
         });
-        recover_at(&table.test.app, now).await.unwrap();
+        recover_at(&table.test.app, now).unwrap();
+        table.idle().await;
         assert_eq!(*ends.lock().unwrap(), [now + 120_000]);
         assert_eq!(known(&table, &game).submission_lease_id, None);
     }
@@ -628,12 +630,13 @@ mod tests {
             let app = &table.test.app;
             let wish = super::super::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
             assert!(create(app, wish).await.is_err());
-            assert!(round(&table, 299).await.is_empty(), "the menu has time to tell it");
+            let day = 24 * 60 * 60;
+            assert!(round(&table, day - 1).await.is_empty(), "the menu has time to tell it");
             let wait = if has_restart {
                 resume_recovery(app).unwrap();
                 0
             } else {
-                300
+                day
             };
             assert_eq!(round(&table, wait).await, ["failed in -100 Some(10) Some(11)"]);
             assert_eq!(app.stores.games.all_creations().unwrap(), []);
@@ -651,10 +654,12 @@ mod tests {
         let waiting = known(&table, &game);
         assert!(waiting.next_attempt_at > now_ms());
         recover(app.clone()).await.unwrap();
+        table.idle().await;
         assert_eq!(known(&table, &game), waiting);
         resume_recovery(app).unwrap();
         assert!(known(&table, &game).next_attempt_at <= now_ms());
         recover(app.clone()).await.unwrap();
+        table.idle().await;
         assert_eq!(known(&table, &game).attempts, waiting.attempts + 1);
     }
 
@@ -701,7 +706,9 @@ mod tests {
             } else {
                 table.wait(Duration::from_secs(600)).await;
                 let account = table.chain().game(&game).unwrap();
-                assert!(super::super::settle::give_back(&table.test.app, &game, &account).await.unwrap());
+                assert!(super::super::settle::give_back(&table.test.app, &game, &account, &Shutdown::new())
+                    .await
+                    .unwrap());
                 "cancelled []/2 for 0".into()
             };
             let created = if has_winner { "[7 stranger]/2 for 10" } else { "[]/2 for 0" };

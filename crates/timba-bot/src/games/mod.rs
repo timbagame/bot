@@ -3,7 +3,8 @@
 //! Nothing here writes to Telegram. Menus call these functions and draw a [`GameView`]:
 //!
 //! - [`create`] and [`join`] pay in a task of their own, so a dropped future stops no payment.
-//! - [`refusal_told`] ends a creation that was refused, once its creator read the reason.
+//! - [`refusal_told`] ends a creation that was refused, once its creator read the reason. After
+//!   [`refusal_untold`], recovery tells that there is no game.
 //! - [`view`] reads one game, and [`refresh`] first shows and saves what the bot missed.
 //! - [`active_games`], [`chat_games`] and [`public_games`] read lists.
 //! - [`minimum`], [`Program`] and [`Oracle`] know the rules of new games.
@@ -39,7 +40,7 @@ use timba_protocol::contracts::ContractVersion;
 use timba_protocol::Address;
 
 pub use completion::{completed, CompletedGame};
-pub use create::{create, minimum, refusal_told};
+pub use create::{create, minimum, refusal_told, refusal_untold};
 pub use events::follow;
 pub use expiry::{clean_up, expire, KEPT_DAYS};
 pub use join::join;

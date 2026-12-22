@@ -24,7 +24,7 @@ pub async fn follow(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
     // Only the listening stops here: the work on events runs in tasks.
     let listen = async {
         loop {
-            let Err(error) = listen(&app).await;
+            let Err(error) = listen(&app, &shutdown).await;
             warn!("⚠️ The events of the program stopped: {error}");
             tokio::time::sleep(RECONNECT).await;
         }
@@ -36,16 +36,16 @@ pub async fn follow(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn listen(app: &Arc<App>) -> Result<Infallible, String> {
+async fn listen(app: &Arc<App>, stop: &Shutdown) -> Result<Infallible, String> {
     let rpc = app.wallet.rpc();
     let mut changes = rpc.subscribe_endpoint_changes();
     let own = app.config.solana_websocket.clone();
     let url = own.clone().map_or_else(|| websocket_url(rpc.active_endpoint()), Ok)?;
     let mut events = subscribe_logs(&url, &PROGRAM_ID).await?;
     info!("Listening to the events of {PROGRAM_ID}");
-    let bot = app.clone();
+    let (bot, stop) = (app.clone(), stop.clone());
     app.tasks.spawn("catch up with the games", async move {
-        if let Err(error) = expiry::expire(bot).await {
+        if let Err(error) = expiry::expire(bot, stop).await {
             warn!("The open games are not up to date: {error:#}");
         }
     });
@@ -259,7 +259,8 @@ mod tests {
             assert_eq!(next().await, ["stranger joined [7 stranger stranger]/3 for 15"]);
             say.send(Value::Null).unwrap();
         };
-        let (Err(error), ()) = tokio::join!(listen(&table.test.app), talk);
+        let stop = Shutdown::new();
+        let (Err(error), ()) = tokio::join!(listen(&table.test.app, &stop), talk);
         assert!(error.starts_with("WebSocket"), "{error}");
         table.idle().await;
     }
@@ -281,7 +282,8 @@ mod tests {
             chain.rpc.on(move |endpoint, _, _| (endpoint == own).then(|| Err(RpcError::http(503, "", None))));
             app.wallet.rpc().get_slot().await.unwrap();
         };
-        let (Err(error), ()) = tokio::join!(listen(&app), change);
+        let stop = Shutdown::new();
+        let (Err(error), ()) = tokio::join!(listen(&app, &stop), change);
         assert_eq!(error, "the bot uses another RPC now");
         assert!(app.tasks.wait_idle(Duration::from_secs(60)).await);
     }
