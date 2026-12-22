@@ -208,6 +208,7 @@ fn announcement(ctx: &Ctx) -> Outgoing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::router::route;
     use crate::testing::{message, test_app, test_app_with, TestApp};
     use tokio::time::advance;
 
@@ -237,7 +238,7 @@ mod tests {
 
     /// Sends the command and returns the ID of its keyboard.
     async fn started(test: &TestApp) -> Value {
-        start(&test.message("/wrappedlaunch", false)).await.unwrap();
+        route(&test.message("/wrappedlaunch", false)).await;
         let sent = test.tg.calls("sendMessage").pop().unwrap();
         sent["reply_markup"]["keyboard"][0][0]["request_chat"]["request_id"].clone()
     }
@@ -246,10 +247,15 @@ mod tests {
     async fn previewed(test: &TestApp) -> String {
         let request = started(test).await;
         chat(test, "supergroup", "Test");
-        group_chosen(&shared(test, &request, -555)).await.unwrap();
+        route(&shared(test, &request, -555)).await;
         let sent = test.tg.calls("sendMessage").pop().unwrap();
         let data = sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"].as_str().unwrap().to_string();
         data.strip_prefix("wrapped:post:").unwrap().to_string()
+    }
+
+    /// Presses the button of a key.
+    async fn tap(test: &TestApp, action: &str, key: &str) {
+        route(&test.press(&format!("wrapped:{action}:{key}"), false)).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -302,7 +308,7 @@ mod tests {
         start(&other.message("/wrappedlaunch", false)).await.unwrap();
         group_chosen(&shared(&other, &json!(1), -555)).await.unwrap();
         assert!(test.tg.calls("sendMessage").is_empty() && other.tg.methods().is_empty());
-        post(&other.press("wrapped:post:1", false), "1").await.unwrap();
+        tap(&other, "post", "1").await;
         assert_eq!(texts(&other, "answerCallbackQuery"), [UNAVAILABLE]);
     }
 
@@ -386,20 +392,20 @@ mod tests {
     async fn canceling_posts_nothing_and_counts_once() {
         let test = admin_app().await;
         let key = previewed(&test).await;
-        cancel(&test.press("", false), "1").await.unwrap();
-        cancel(&test.press("", false), &key).await.unwrap();
-        post(&test.press("", false), &key).await.unwrap();
+        tap(&test, "cancel", "1").await;
+        tap(&test, "cancel", &key).await;
+        tap(&test, "post", &key).await;
         assert_eq!(texts(&test, "answerCallbackQuery"), [UNAVAILABLE, "", UNAVAILABLE]);
         assert_eq!(texts(&test, "editMessageText"), ["Canceled. Nothing was posted."]);
         assert_eq!(test.tg.calls("sendPhoto").len(), 1, "only the preview");
 
         let key = previewed(&test).await;
         advance(STEP_TIME).await;
-        post(&test.press("", false), &key).await.unwrap();
+        tap(&test, "post", &key).await;
         assert_eq!(texts(&test, "answerCallbackQuery").last().unwrap(), UNAVAILABLE);
         // The key of a keyboard confirms nothing.
         let key = started(&test).await.to_string();
-        post(&test.press("", false), &key).await.unwrap();
+        tap(&test, "post", &key).await;
         assert_eq!(texts(&test, "answerCallbackQuery").last().unwrap(), UNAVAILABLE);
     }
 
@@ -414,14 +420,14 @@ mod tests {
                 test.tg.limit("getChat", wait);
             }
             chat(&test, kind, title);
-            post(&test.press("", false), &key).await.unwrap();
+            tap(&test, "post", &key).await;
             assert_eq!(texts(&test, "editMessageText"), [changed], "{kind} {title}");
             assert_eq!(test.tg.calls("sendPhoto").len(), 1);
         }
         let test = admin_app().await;
         let key = previewed(&test).await;
         test.tg.refuse("getChat", 403, "Forbidden: bot was kicked");
-        post(&test.press("", false), &key).await.unwrap();
+        tap(&test, "post", &key).await;
         assert_eq!(texts(&test, "editMessageText"), [changed]);
     }
 
@@ -431,7 +437,7 @@ mod tests {
         for _ in 0..2 {
             let key = previewed(&test).await;
             chat(&test, "supergroup", "Test");
-            post(&test.press("", false), &key).await.unwrap();
+            tap(&test, "post", &key).await;
         }
         let answers = [
             "Published to Test. No private invitations were sent.",

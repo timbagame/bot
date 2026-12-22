@@ -12,6 +12,7 @@ use super::*;
 use crate::config;
 use crate::handlers::services::detach_deposit;
 use crate::http::{HttpError, Response};
+use crate::router::route;
 use crate::store::lightning::Order;
 use crate::testing::{message, section, test_app, test_app_with, TestApp};
 
@@ -168,12 +169,22 @@ impl World {
 
     /// A quote for $20, shown in message 5.
     async fn quote(&self) {
-        choose_lightning_amount(&self.press("x", false), "20").await.unwrap();
+        self.tap("ln_usd:20").await;
         assert_eq!(self.state(), "quoted");
     }
 
     async fn order(&self, action: OrderAction) {
-        lightning_order(&self.press("x", false), action, &self.id()).await.unwrap();
+        let name = match action {
+            OrderAction::Create => "create",
+            OrderAction::Status => "status",
+            OrderAction::Cancel => "cancel",
+        };
+        self.tap(&format!("ln_{name}:{}", self.id())).await;
+    }
+
+    /// The user presses a button under message 5.
+    async fn tap(&self, data: &str) {
+        route(&self.press(data, false)).await;
     }
 
     /// An order for $20 whose invoice the user sees in message 5.
@@ -430,17 +441,16 @@ async fn deposits_need_a_private_chat() {
     show_lightning_deposit(&world.press("x", true)).await.unwrap();
     choose_lightning_amount(&world.press("x", true), "20").await.unwrap();
     ask_lightning_amount(&world.press("x", true)).await.unwrap();
-    refuse_lightning_sats(&world.press("x", true)).await.unwrap();
     lightning_order(&world.press("x", true), OrderAction::Create, "x").await.unwrap();
     let answers = world.tg.calls("answerCallbackQuery");
-    assert_eq!(answers, vec![json!({ "callback_query_id": "cb1", "text": hint }); 7]);
-    assert_eq!(world.tg.methods().len(), 8);
+    assert_eq!(answers, vec![json!({ "callback_query_id": "cb1", "text": hint }); 6]);
+    assert_eq!(world.tg.methods().len(), 7);
 }
 
 #[tokio::test]
 async fn the_menu_offers_what_is_on() {
     let world = world();
-    show_deposit_menu(&world.message("/deposit", false)).await.unwrap();
+    route(&world.message("/deposit", false)).await;
     let menu = world.last("sendMessage");
     assert_eq!(menu["text"], "💰 <b>Deposit</b>\n\nChoose a deposit method.");
     assert_eq!(labels(&menu), [vec!["◎ Solana", "⚡ Lightning"], vec!["← Wallet"]]);
@@ -465,7 +475,7 @@ async fn the_menu_offers_what_is_on() {
 #[tokio::test]
 async fn the_address_is_also_a_picture() {
     let world = world();
-    show_solana_deposit(&world.press("x", false)).await.unwrap();
+    world.tap("deposit_solana").await;
     let wallet = world.wallet();
     let page = world.last("editMessageMedia");
     let caption = format!(
@@ -527,14 +537,14 @@ async fn a_photo_or_a_reply_gives_way_to_a_new_message() {
 #[tokio::test]
 async fn a_chosen_amount_becomes_a_quote() {
     let world = world();
-    show_lightning_deposit(&world.press("x", false)).await.unwrap();
+    world.tap("wallet_lightning").await;
     let page = world.last("editMessageText");
     assert_eq!(
         page["text"],
         "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $5.00 to $10,000.00"
     );
     assert_eq!(labels(&page), [vec!["$10", "$25", "$50"], vec!["✏️ Custom Amount"], vec!["← Deposit"]]);
-    refuse_lightning_sats(&world.press("ln_quote:20", false)).await.unwrap();
+    world.tap("ln_quote:20").await;
     assert_eq!(world.last("editMessageText"), page, "sats are never read as dollars");
 
     world.quote().await;
@@ -545,13 +555,13 @@ async fn a_chosen_amount_becomes_a_quote() {
     assert!(world.card().contains("You pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL\n"));
 
     // Every way back to the amounts leads to the open quote, until the user cancels it.
-    show_lightning_deposit(&world.press("x", false)).await.unwrap();
-    ask_lightning_amount(&world.press("x", false)).await.unwrap();
+    world.tap("wallet_lightning").await;
+    world.tap("ln_custom").await;
     assert!(world.card().contains("You pay: 20,000 sats"));
     world.order(OrderAction::Cancel).await;
     assert_eq!((world.state().as_str(), world.last("editMessageText")), ("expired", page));
     world.quote().await;
-    show_deposit_menu(&world.press("x", false)).await.unwrap();
+    world.tap("wallet_deposit").await;
     assert_eq!(world.state(), "expired");
 }
 
@@ -616,7 +626,7 @@ async fn an_amount_can_be_typed() {
     let no_caption = "Bad Request: there is no caption in the message to edit";
     world.tg.refuse("editMessageCaption", 400, no_caption);
     let reply = world.message("4", false);
-    crate::router::route(&reply).await;
+    route(&reply).await;
     let refused = "✏️ <b>Deposit amount</b>\n\nChoose an amount between $5.00 and $10,000.00.\n\
         Reply with an amount in USD.\n\n";
     assert!(world.card().starts_with(refused), "{}", world.card());

@@ -13,7 +13,7 @@ use timba_runtime::warn;
 pub use buy_alerts::{announce_swap, follow_buys};
 pub use deposits::{
     abandon_deposit, ask_lightning_amount, choose_lightning_amount, deposit_amount, follow_deposits, lightning_order,
-    print_open_deposits, refuse_lightning_sats, show_deposit_menu, show_lightning_deposit, show_solana_deposit,
+    print_open_deposits, show_deposit_menu, show_lightning_deposit, show_solana_deposit,
 };
 pub use faucets::{cancel_faucet, claim_faucet, expire_faucets, faucet};
 pub use finance::{fill_finance_history, finance, show_finance};

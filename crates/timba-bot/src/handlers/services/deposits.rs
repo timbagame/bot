@@ -183,11 +183,6 @@ async fn choose_amount(ctx: &Ctx, owner: u64, usd: Option<&str>, at: Option<Mess
     Ok(true)
 }
 
-/// A button from when amounts were in sats, which are never read as dollars.
-pub async fn refuse_lightning_sats(ctx: &Ctx) -> anyhow::Result<()> {
-    show_lightning_deposit(ctx).await
-}
-
 pub async fn lightning_order(ctx: &Ctx, action: OrderAction, id: &str) -> anyhow::Result<()> {
     let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
     let Some(lightning) = Lightning::new(&ctx.app) else {
