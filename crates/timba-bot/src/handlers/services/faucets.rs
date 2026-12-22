@@ -39,7 +39,7 @@ type ClaimKey = (i64, u64);
 pub struct State {
     /// Claims that a task works on.
     running: Mutex<HashSet<ClaimKey>>,
-    edits: EditQueue,
+    edits: EditQueue<MessageRef>,
 }
 
 impl State {

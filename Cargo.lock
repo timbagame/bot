@@ -4268,6 +4268,7 @@ dependencies = [
  "timba-protocol",
  "timba-runtime",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "unicode-normalization",
  "unicode-segmentation",

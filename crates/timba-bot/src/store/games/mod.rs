@@ -489,6 +489,30 @@ impl Games {
         Ok(())
     }
 
+    /// Lets the sends that a stopped bot left open start again at once.
+    pub fn release_deliveries(&self) -> Result<usize> {
+        self.0.run("DELETE FROM game_message_deliveries WHERE status = 'reserved'", [])
+    }
+
+    /// Whether a chat has the message about the result of a game.
+    pub fn has_result(&self, game_address: &str, chat_id: i64) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM game_message_deliveries
+            WHERE game_address = ? AND chat_id = ? AND status = 'finished')";
+        Ok(count(&self.0.conn(), sql, params![game_address, chat_id])? == 1)
+    }
+
+    /// Remembers that a chat has the message about the result. `card` is the message of the game.
+    pub fn save_result(&self, game_address: &str, card: GameMessage, now: i64) -> Result<()> {
+        self.0.run(
+            "INSERT INTO game_message_deliveries (game_address, chat_id, status, message_id, created_at, updated_at)
+            VALUES (?1, ?2, 'finished', ?3, ?4, ?4)
+            ON CONFLICT(game_address, chat_id) DO UPDATE SET
+                status = 'finished', message_id = excluded.message_id, updated_at = excluded.updated_at",
+            params![game_address, card.chat_id, card.message_id, now],
+        )?;
+        Ok(())
+    }
+
     /// Moves everything to the new ID that Telegram gives a group when it becomes a supergroup.
     pub fn migrate_chat(&self, old: i64, new: i64, now: i64) -> Result<()> {
         if old == new {
@@ -803,6 +827,24 @@ mod tests {
         assert_eq!(reserve(-100, NOW + STALE_DELIVERY_MS), DeliveryReservation::Acquired, "its sender stopped");
         games.complete_delivery("game", message(), NOW).unwrap();
         assert_eq!(reserve(-100, NOW + 9 * STALE_DELIVERY_MS), DeliveryReservation::AlreadySent(4));
+        assert_eq!(games.release_deliveries().unwrap(), 1);
+        assert_eq!(reserve(-200, NOW), DeliveryReservation::Acquired, "the bot started again");
+        assert_eq!(reserve(-100, NOW), DeliveryReservation::AlreadySent(4));
+    }
+
+    #[test]
+    fn a_chat_gets_a_result_once() {
+        let (games, ..) = store();
+        let has_result = |chat_id| games.has_result("game", chat_id).unwrap();
+        let card = |chat_id| GameMessage { chat_id, message_id: 4 };
+        games.complete_delivery("game", card(-100), NOW).unwrap();
+        assert!(!has_result(-100));
+        games.save_result("game", card(-100), NOW).unwrap();
+        games.save_result("game", card(-200), NOW).unwrap();
+        assert!(has_result(-100) && has_result(-200) && !has_result(-300));
+        assert!(!games.has_result("other", -100).unwrap());
+        assert_eq!(games.release_deliveries().unwrap(), 0);
+        assert!(has_result(-100));
     }
 
     #[test]

@@ -201,6 +201,17 @@ impl Telegram {
         serde_json::from_value(user).map_err(|error| TgError::decode(GET_MEMBER, error))
     }
 
+    /// Whether someone is in a chat now.
+    pub async fn is_chat_member(&self, chat_id: i64, user_id: u64) -> Result<bool, TgError> {
+        let member = self.member(chat_id, user_id).await?;
+        Ok(match member["status"].as_str() {
+            Some("member" | "administrator" | "creator") => true,
+            // They keep the restriction after they left.
+            Some("restricted") => member["is_member"] == true,
+            _ => false,
+        })
+    }
+
     /// Whether someone is the owner or an admin of a group.
     pub async fn is_chat_admin(&self, chat_id: i64, user_id: u64) -> Result<bool, TgError> {
         let member = self.member(chat_id, user_id).await?;

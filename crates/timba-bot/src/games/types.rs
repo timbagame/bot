@@ -13,7 +13,7 @@ use crate::tokens::Token;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
     pub telegram_id: u64,
-    /// `@username`, or else the first and last name. The bot remembers it when the person joins.
+    /// `@username`, or else the first and last name. The bot remembers it when the person creates or joins.
     pub name: Option<String>,
 }
 

@@ -112,6 +112,40 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `/status`: an RPC that does not answer shows a reason in the words of the bot, such as `answered 503`, and never the text of the node.
 - `/status`: the callback answer queue and the heap are gone, because the Rust bot has neither.
 
+### Messages of games
+
+The code is in `crates/timba-bot/src/handlers/games`.
+
+- Each chat gets the message of a new game, its last state and its result once, also after a rate limit or a restart. `game_message_deliveries.status` is `finished` once a chat has the result.
+- An open game changes at most every 5 seconds in each chat, and a busy chat does not hold back the others.
+- A message lists as many players as Telegram accepts: 1024 characters below media, 4096 without media. Tags do not count.
+- A name has up to 64 characters. A name that the last check before Telegram would take for a technical error is a link to the wallet.
+- The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
+- A chat that refuses media gets the game as text.
+- In chats that ask for join notices, a player without a name is a link to the wallet.
+
+### New games
+
+- One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
+- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired.
+- A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
+- When a menu cannot create its game, it comes back with all choices and with the reason.
+- Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.
+- A menu shows all digits of the stake.
+- A game with SOL can use the SOL and the wrapped SOL of the wallet, so the menus count both. A balance that nobody can read stops no menu, because the creation checks it again.
+
+### Joining and lists of games
+
+- Two presses of one person on **Join** join once. A press within 7 seconds after the join does not replace the first answer.
+- A player who joins from a list gets the message of the game in this chat first. A private game shows itself only in its own chat.
+- **Refresh** and **Join** on a finished game redraw the message in this chat and tell nobody again who won.
+- A game that nobody can read keeps its message, and the button says so.
+- A private chat gets the exact reason why there is no new game. A group gets the kind of the problem, because the exact reason can tell what is in a wallet.
+- A page of a list that no longer exists shows the last page. `/public SOL` also finds games with wrapped SOL.
+- `/games` leaves out a finished game without a result, and leaves out the amount of a token that it does not know.
+- `/leaderboard` remembers for 30 minutes who is a member, but only after a clear answer of Telegram.
+- A person without a known name is `Player` with the Telegram ID, and a wallet of another app is `Wallet` with its short address.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.

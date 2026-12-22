@@ -27,6 +27,7 @@ use timba_protocol::randomness::calculate_winner;
 use timba_protocol::transaction::{LegacyMessage, Transaction};
 use timba_protocol::{Address, Instruction};
 use timba_runtime::solana::rpc::RpcError;
+use timba_runtime::solana::ws::LogsNotification;
 use timba_runtime::solana::Keypair;
 use timba_runtime::time::now_ms;
 use tokio::time::Instant;
@@ -536,6 +537,14 @@ impl Table {
         let address = address_of(player);
         let refund = self.test.app.games.program.refund(game, &address, &TIMBA, &address);
         self.chain().outside(&[player], &[refund])
+    }
+
+    /// What a listener hears about a transaction on the chain.
+    pub fn logs(&self, signature: &str) -> LogsNotification {
+        let chain = self.chain();
+        let landed = &chain.ledger.transactions[signature];
+        let logs = landed.execution.logs.clone();
+        LogsNotification { slot: landed.slot, signature: signature.into(), err: None, logs }
     }
 
     /// The different transactions of the bot that reached an RPC, in order.

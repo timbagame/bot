@@ -35,3 +35,37 @@ pub async fn start(app: &Arc<App>) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use timba_protocol::contracts::ContractVersion;
+    use timba_runtime::solana::rpc::RpcError;
+
+    use super::super::testing::{table, table_with};
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_start_reads_the_rules_and_the_height() {
+        for (version, requests) in [(ContractVersion::V0_2_0, 0), (ContractVersion::V0_3_0, 1)] {
+            let table = table_with(version, |_| ());
+            start(&table.test.app).await.unwrap();
+            assert_eq!(table.test.app.games.program.max_players(), 40);
+            assert_eq!(table.oracle_requests("/token-policies").len(), requests);
+        }
+        let table = table();
+        let app = &table.test.app;
+        start(app).await.unwrap();
+        // The minute before the first refund runs from the start.
+        table.wait(Duration::from_secs(61)).await;
+        assert!(unclear::is_past_start(app).await.unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_bot_starts_without_an_answer() {
+        let table = table();
+        table.test.chain.rpc.on(|_, _, _| Some(Err(RpcError::http(500, "", None))));
+        start(&table.test.app).await.unwrap();
+    }
+}
