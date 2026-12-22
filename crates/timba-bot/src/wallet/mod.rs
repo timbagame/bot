@@ -16,7 +16,7 @@
 //! | `Refused` | no, it was never sent | show the problem |
 //! | `Failed` | no, only the network fee | show the problem |
 //! | `Expired` | no, and it cannot land any more | paying again is safe |
-//! | `OutcomeUnknown` | unknown | never pay again; ask [`Wallet::outcome`] later |
+//! | `OutcomeUnknown` | unknown | never pay again; ask [`Wallet::check`] later |
 //! | any other | no, it was never sent | show the problem |
 //!
 //! Dropping a payment future stops it halfway. Run payments with `app.tasks.spawn`, and never
@@ -61,7 +61,7 @@ pub use fees::{FeeBudget, FeePolicy};
 pub use game_transaction::GameTransaction;
 pub use keys::{EvmSigner, Mnemonic};
 pub use payment::{Payment, Prepared};
-pub use problem::{callback_text, shortfall_text, PaymentProblem};
+pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
 pub use submit::{Outcome, Probe};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
 pub use transfers::{Unwrap, Unwrapped, Withdrawal};
