@@ -356,6 +356,17 @@ async fn a_chat_gets_a_buy_once_from_both_sources() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_buy_is_known_for_an_hour() {
+    let world = world();
+    world.alerts(CHAT, |alerts| alerts.enabled = true);
+    for wait in [59 * 60, 60] {
+        post(&world.app, &swap("signature", None)).await.unwrap();
+        tokio::time::sleep(wait * SECOND).await;
+    }
+    assert_eq!(world.posted(CHAT).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_chat_gets_only_big_buys_and_few_of_them() {
     let world = world();
     world.alerts(CHAT, |alerts| (alerts.enabled, alerts.min_sol_lamports) = (true, Some(50_000_000)));
