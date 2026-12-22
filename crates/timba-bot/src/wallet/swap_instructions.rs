@@ -11,6 +11,7 @@ use timba_protocol::address::{
 };
 use timba_protocol::codec::{DecodeError, Reader};
 use timba_protocol::{Address, Instruction};
+use timba_runtime::solana::instructions::close_token_account;
 use timba_runtime::solana::token::{TokenProgram, TOKEN_2022_PROGRAM_ID};
 
 use crate::tokens::registry::{JUPITER_PROGRAM, OKX_PROGRAM};
@@ -122,6 +123,18 @@ fn transfer(instruction: &Instruction) -> Option<(Address, Address, u64)> {
     let [from, to] = &instruction.accounts[..] else { return None };
     let lamports = instruction.data.strip_prefix(&SYSTEM_TRANSFER)?.try_into().ok()?;
     (instruction.program_id == SYSTEM_PROGRAM_ID).then_some((from.address, to.address, u64::from_le_bytes(lamports)))
+}
+
+/// The end of each account that a swap opens for the taker and that is not for the tokens which it
+/// sells and buys. The rent goes back to the taker.
+pub fn closes_on_the_way(taker: &Address, traded: [Address; 2], swap: &[Instruction]) -> Vec<Instruction> {
+    let opens = swap.iter().filter(|instruction| instruction.program_id == ASSOCIATED_TOKEN_PROGRAM_ID);
+    let close = |instruction: &Instruction| {
+        let [_, account, owner, mint, _, program, ..] = &instruction.accounts[..] else { return None };
+        let is_on_the_way = owner.address == *taker && !traded.contains(&mint.address);
+        is_on_the_way.then(|| close_token_account(&program.address, &account.address, taker, taker))
+    };
+    opens.filter_map(close).collect()
 }
 
 impl Sponsor {
@@ -408,6 +421,31 @@ mod tests {
             close(TOKEN_2022_PROGRAM_ID),
         ];
         assert_eq!(check(&buys_usdc(), &usual), Ok(()));
+    }
+
+    #[test]
+    fn accounts_on_the_way_can_be_closed() {
+        let (usdc, sol, other) = (USDC_MINT, WRAPPED_SOL_MINT, Address([5; 32]));
+        let open = |owner: Address, mint: Address, program: Address| {
+            let account = Address([mint.0[0]; 32]);
+            call(ASSOCIATED_TOKEN_PROGRAM_ID, &[TAKER, account, owner, mint, SYSTEM_PROGRAM_ID, program], &[1])
+        };
+        let ways = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map(|program| open(TAKER, other, program));
+        let mut others = vec![
+            open(TAKER, usdc, TOKEN_PROGRAM_ID),
+            open(TAKER, sol, TOKEN_PROGRAM_ID),
+            open(STRANGER, other, TOKEN_PROGRAM_ID),
+            // The same accounts in an instruction of another program, and too few of them.
+            Instruction { program_id: JUPITER_PROGRAM, ..ways[0].clone() },
+            call(ASSOCIATED_TOKEN_PROGRAM_ID, &[TAKER, STRANGER, TAKER, other, SYSTEM_PROGRAM_ID], &[1]),
+        ];
+        assert_eq!(closes_on_the_way(&TAKER, [usdc, sol], &others), []);
+        others.extend(ways);
+        let closes = closes_on_the_way(&TAKER, [usdc, sol], &others);
+        let expected = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]
+            .map(|program| close_token_account(&program, &Address([5; 32]), &TAKER, &TAKER));
+        assert_eq!(closes, expected);
+        assert_eq!(check(&sponsored(), &closes), Ok(()));
     }
 
     #[test]

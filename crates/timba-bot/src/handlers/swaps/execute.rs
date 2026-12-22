@@ -975,6 +975,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_new_route_through_another_token_is_the_same_price() {
+        let market = Market::open();
+        market.fund(0);
+        (market.jupiter().amount_out, market.jupiter().least_out) = (4_000_000, 3_980_000);
+        let button = quoted(&market, "USDC_SOL_100%").await;
+        market.jupiter().has_way = true;
+        market.press(&button).await;
+        assert!(market.text().starts_with("✅ <b>Swap Completed</b>"), "{}", market.text());
+        assert_eq!(market.executions(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_operator_stops_paying_for_a_user_after_three_failures() {
         let failure = json!({ "InstructionError": [2, { "Custom": 1 }] });
         for (age_minutes, is_refused) in [(24 * 60 - 1, true), (24 * 60, false)] {

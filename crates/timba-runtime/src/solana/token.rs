@@ -109,6 +109,35 @@ fn optional<'a, T>(
     Ok(present.then_some(value))
 }
 
+/// The extensions of a Token-2022 account, as their kind and their value.
+fn read_extensions(data: &[u8]) -> Result<Vec<(u16, &[u8])>, DecodeError> {
+    let mut extensions = Vec::new();
+    let mut reader = Reader::new(data);
+    // The program leaves less than one header, or a zero type, after the last extension.
+    while reader.remaining() >= 4 {
+        let kind = u16::from_le_bytes(reader.array()?);
+        let length = u16::from_le_bytes(reader.array()?);
+        if kind == 0 {
+            break;
+        }
+        extensions.push((kind, reader.bytes(usize::from(length))?));
+    }
+    Ok(extensions)
+}
+
+/// Whether its owner can close a token account: it holds no tokens, and no fees of transfers wait
+/// in it.
+pub fn is_empty(account: &AccountInfo) -> bool {
+    let read = |account| {
+        let token = TokenAccount::decode(account)?;
+        let extensions = split(token.program, &account.data, TOKEN_ACCOUNT_BYTES, TYPE_ACCOUNT)?;
+        let has_fees =
+            |(kind, value): &(u16, &[u8])| *kind == TRANSFER_FEE_AMOUNT && value.iter().any(|byte| *byte != 0);
+        Ok::<_, DecodeError>(token.amount == 0 && !read_extensions(extensions)?.iter().any(has_fees))
+    };
+    read(account).unwrap_or(false)
+}
+
 impl TokenAccount {
     pub fn decode(account: &AccountInfo) -> Result<Self, DecodeError> {
         let program = program_of(account)?;
@@ -144,6 +173,7 @@ pub struct MintExtensions {
 }
 
 const TRANSFER_FEE_CONFIG: u16 = 1;
+const TRANSFER_FEE_AMOUNT: u16 = 2;
 const DEFAULT_ACCOUNT_STATE: u16 = 6;
 const NON_TRANSFERABLE: u16 = 9;
 const PERMANENT_DELEGATE: u16 = 12;
@@ -156,15 +186,8 @@ const NEWER_FEE_BPS_OFFSET: usize = 106;
 impl MintExtensions {
     fn decode(data: &[u8]) -> Result<Self, DecodeError> {
         let mut extensions = Self::default();
-        let mut reader = Reader::new(data);
-        // The program leaves less than one header, or a zero type, after the last extension.
-        while reader.remaining() >= 4 {
-            let kind = u16::from_le_bytes(reader.array()?);
-            let length = u16::from_le_bytes(reader.array()?);
-            if kind == 0 {
-                break;
-            }
-            let mut value = Reader::new(reader.bytes(usize::from(length))?);
+        for (kind, value) in read_extensions(data)? {
+            let mut value = Reader::new(value);
             match kind {
                 TRANSFER_FEE_CONFIG => {
                     value.bytes(NEWER_FEE_BPS_OFFSET)?;
@@ -357,6 +380,26 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_account_holds_no_tokens_and_no_fees() {
+        let extended = |extensions: &[u8]| account(TOKEN_2022_PROGRAM_ID, extended(TYPE_ACCOUNT, extensions));
+        for (account, expected) in [
+            (account(TOKEN_PROGRAM_ID, vec![0; TOKEN_ACCOUNT_BYTES]), true),
+            (extended(&[]), true),
+            // Its owner cannot change, and it never got a fee.
+            (extended(&[7, 0, 0, 0, 2, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]), true),
+            (extended(&[7, 0, 0, 0, 2, 0, 8, 0, 0, 1, 0, 0, 0, 0, 0, 0]), false),
+            (extended(&[3, 0, 1, 0, 1]), true),
+            (extended(&[2, 0, 8, 0, 0]), false),
+            (account(Address([1; 32]), vec![0; TOKEN_ACCOUNT_BYTES]), false),
+        ] {
+            assert_eq!(is_empty(&account), expected, "{account:?}");
+        }
+        let mut data = vec![0; TOKEN_ACCOUNT_BYTES];
+        data[64] = 1;
+        assert!(!is_empty(&account(TOKEN_PROGRAM_ID, data)));
+    }
+
+    #[test]
     fn extensions_end_where_the_program_stops_writing() {
         let decode = |bytes: &[u8]| {
             Mint::decode(&account(TOKEN_2022_PROGRAM_ID, extended(TYPE_MINT, bytes))).map(|mint| mint.extensions)
@@ -384,6 +427,7 @@ mod tests {
             for program in [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID] {
                 let _ = Mint::decode(&account(program, extended(kind, &data)));
                 let _ = TokenAccount::decode(&account(program, extended(kind, &data)));
+                let _ = is_empty(&account(program, extended(kind, &data)));
                 let _ = Mint::decode(&account(program, data.clone()));
                 let _ = TokenAccount::decode(&account(program, data.clone()));
             }

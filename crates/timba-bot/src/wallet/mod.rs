@@ -67,7 +67,7 @@ pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
 pub use submit::{Outcome, Probe, HISTORY_MS};
 #[cfg(test)]
 pub(crate) use swap_instructions::testing::route;
-pub use swap_instructions::LOAN;
+pub use swap_instructions::{closes_on_the_way, LOAN};
 pub use swap_transaction::{network_fee, SwapProbe, SwapRefusal, SwapTerms, MAX_SWAP_UNITS};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
 pub use transfers::{Unwrap, UnwrapPayment, Unwrapped};

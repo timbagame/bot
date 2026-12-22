@@ -19,7 +19,7 @@ use timba_runtime::solana::lookup_table::{LookupTable, LOOKUP_TABLE_PROGRAM_ID};
 use timba_runtime::solana::message::{sign, MessageError, MessageV0};
 use timba_runtime::solana::rpc::{AccountInfo, LatestBlockhash, RpcError};
 use timba_runtime::solana::token::{
-    AccountState, TokenAccount, TokenProgram, TOKEN_2022_PROGRAM_ID, TOKEN_ACCOUNT_BYTES,
+    is_empty, AccountState, TokenAccount, TokenProgram, TOKEN_2022_PROGRAM_ID, TOKEN_ACCOUNT_BYTES,
 };
 use timba_runtime::solana::Keypair;
 
@@ -73,13 +73,16 @@ fn unexpected(reason: impl std::fmt::Display) -> WalletError {
 }
 
 /// What a swap used in a simulation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwapProbe {
     pub units: u64,
     /// The lamports of the taker before it.
     pub taker_had: u64,
-    /// Lamports that the taker has more after it. The wrapped SOL that it gets does not count.
+    /// Lamports that the taker has more after it and after the closes. The wrapped SOL that it
+    /// gets does not count.
     pub taker_gain: i128,
+    /// The closes that work: of accounts that are new and empty.
+    pub closes: Vec<Instruction>,
 }
 
 /// What a swap may do to the wallets that sign it.
@@ -357,26 +360,38 @@ impl Wallet {
     }
 
     /// Runs a swap to wrapped SOL that the bot put together in a simulation, to learn its size and
-    /// its cost.
+    /// its cost, and which of the `closes` can follow it.
     pub async fn probe_swap(
         &self,
         payer: &Address,
         taker: &Address,
         instructions: &[Instruction],
         tables: &[LookupTable],
+        closes: Vec<Instruction>,
     ) -> Result<SwapProbe, WalletError> {
         // The node replaces the blockhash.
         let transaction = MessageV0::compile(payer, &Address([0; 32]), instructions, tables)?.into_transaction();
-        let accounts = [*taker, TokenProgram::Token.account_of(taker, &WRAPPED_SOL_MINT)];
+        let own = [*taker, TokenProgram::Token.account_of(taker, &WRAPPED_SOL_MINT)];
+        let closed = closes.iter().filter_map(|close| close.accounts.first()).map(|account| account.address);
+        let accounts = Vec::from_iter(own.into_iter().chain(closed));
         let before = self.rpc.get_multiple_accounts(&accounts).await?;
         let (units, after) = self.simulate_swap(&transaction, &accounts).await?;
-        let unwrapped = |accounts: &[Option<AccountInfo>]| -> i128 {
-            let wrapped = |account| token_account(Some(account)).map_or(0, |token| token.amount);
-            accounts.iter().flatten().map(|account| i128::from(account.lamports) - i128::from(wrapped(account))).sum()
+        let taker_had = before.first().and_then(Option::as_ref).map_or(0, |account| account.lamports);
+
+        let mut changes = before.iter().map(Option::as_ref).zip(after.iter().map(Option::as_ref));
+        let unwrapped = |account: Option<&AccountInfo>| {
+            let wrapped = token_account(account).map_or(0, |token| token.amount);
+            i128::from(account.map_or(0, |account| account.lamports)) - i128::from(wrapped)
         };
-        let taker_gain = unwrapped(&after) - unwrapped(&before);
-        let taker_had = before.into_iter().next().flatten().map_or(0, |account| account.lamports);
-        Ok(SwapProbe { units: units.unwrap_or(MAX_SWAP_UNITS), taker_had, taker_gain })
+        let gain: i128 = changes.by_ref().take(own.len()).map(|(old, new)| unwrapped(new) - unwrapped(old)).sum();
+        // An account that was there before stays, and so does one that still holds something.
+        let works = |old: Option<&AccountInfo>, new: Option<&AccountInfo>| {
+            new.filter(|new| token_account(old).is_none() && is_empty(new)).map(|new| i128::from(new.lamports))
+        };
+        let (closes, rents): (Vec<Instruction>, Vec<i128>) =
+            closes.into_iter().zip(changes).filter_map(|(close, (old, new))| Some((close, works(old, new)?))).unzip();
+        let taker_gain = gain + rents.into_iter().sum::<i128>();
+        Ok(SwapProbe { units: units.unwrap_or(MAX_SWAP_UNITS), taker_had, taker_gain, closes })
     }
 
     /// The compute units of a swap, and the accounts as it leaves them.
@@ -445,7 +460,9 @@ mod tests {
     use serde_json::Value;
     use timba_protocol::address::ASSOCIATED_TOKEN_PROGRAM_ID;
     use timba_protocol::AccountMeta;
-    use timba_runtime::solana::instructions::{set_compute_unit_limit, set_compute_unit_price, transfer_sol};
+    use timba_runtime::solana::instructions::{
+        close_token_account, set_compute_unit_limit, set_compute_unit_price, transfer_sol,
+    };
     use timba_runtime::solana::keypair::verify_signature;
 
     use super::*;
@@ -1163,8 +1180,8 @@ mod tests {
     async fn a_probe_tells_the_size_and_the_cost() {
         let world = world();
         let (payer, taker, swap) = (world.sponsor.address(), world.taker.address(), [world.swap()]);
-        let probe = async || world.wallet.probe_swap(&payer, &taker, &swap, &[]).await;
-        let expected = |taker_gain: i128| Ok(SwapProbe { units: 450, taker_had: SOL, taker_gain });
+        let probe = async || world.wallet.probe_swap(&payer, &taker, &swap, &[], Vec::new()).await;
+        let expected = |taker_gain: i128| Ok(SwapProbe { units: 450, taker_had: SOL, taker_gain, closes: Vec::new() });
         world.leaves_sol(&taker, SOL - 12_345);
         assert_eq!(probe().await, expected(-12_345));
         // Of a wrapped SOL account, only the deposit counts, before and after the swap.
@@ -1189,6 +1206,35 @@ mod tests {
             (method == "simulateTransaction").then(|| Ok(json!({ "context": { "slot": 1 }, "value": value })))
         });
         assert_eq!(probe().await.unwrap().units, 1_400_000, "the most that a node allows");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_probe_closes_only_new_and_empty_accounts() {
+        let world = world();
+        let (taker, stranger) = (world.taker.address(), STRANGER);
+        let (first, second) = (other_of(&taker), other_of(&stranger));
+        let close = |account: &Address| close_token_account(&TOKEN_PROGRAM_ID, account, &taker, &taker);
+        let probe = async || {
+            let closes = vec![close(&first), close(&second)];
+            let probe = world.wallet.probe_swap(&taker, &taker, &[world.swap()], &[], closes).await.unwrap();
+            (probe.taker_gain, probe.closes)
+        };
+        let after = |address: &Address, lamports: u64, amount: u64| {
+            let data = token_data(&OTHER_MINT, &taker, amount, None);
+            world.chain.simulate_account(address, Some((&TOKEN_PROGRAM_ID, lamports, &data)));
+        };
+        world.leaves_sol(&taker, SOL - 1_000);
+        assert_eq!(probe().await, (-1_000, vec![]), "the swap opens no account");
+        // The rent comes back, and with it SOL that was at the address before.
+        world.chain.fund(&second, 1);
+        after(&first, 300, 0);
+        after(&second, 50, 0);
+        assert_eq!(probe().await, (-650, vec![close(&first), close(&second)]));
+        after(&first, 300, 1);
+        assert_eq!(probe().await, (-950, vec![close(&second)]), "it holds something");
+        after(&first, 300, 0);
+        world.chain.set_account(&second, &TOKEN_PROGRAM_ID, 50, &token_data(&OTHER_MINT, &taker, 0, None));
+        assert_eq!(probe().await, (-700, vec![close(&first)]), "it was there before");
     }
 
     #[tokio::test(start_paused = true)]

@@ -23,6 +23,8 @@ use crate::wallet::{PaymentProblem, Unwrap, WalletError};
 const CUSHION: u64 = 1_400_000;
 /// How often the bot asks for another amount, to swap neither too many tokens nor too few.
 const TRIES: usize = 3;
+/// A swap for so many times the lamports that it costs is worth its costs.
+const WORTH_ITS_COSTS: u64 = 15;
 
 /// Tokens that the bot may swap for SOL, so that a wallet can pay the fees of a game.
 pub struct TopUp<'a> {
@@ -189,11 +191,27 @@ async fn swap(app: &App, order: &TopUp<'_>, gap: Gap, id: String) -> Result<(), 
 async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer, Problem> {
     let rate = Rate::find(app, &order.token.mint, order.token.decimals).await?;
     let mut amount = scaled(rate.units(gap.wish), 1, 1).clamp(1, order.spare);
+    let mut least = 1;
+    let mut problem = Problem::TooFewTokens;
     for tries_left in (0..TRIES).rev() {
-        let offer = rate.check(offer(app, order, amount).await?)?;
+        let offer = offer(app, order, amount).await?;
         let (value, gain) = (offer.least_value(), offer.least_gain());
-        // The network costs the same for every amount.
-        let better = scaled(amount, gap.wish.saturating_add(value - gain), value).min(order.spare);
+        // The costs are the same for every amount.
+        let costs = value - gain;
+        let is_good = rate.is_good_before_costs(&offer);
+        let offer = match rate.check(offer) {
+            Ok(offer) => offer,
+            Err(error) => {
+                // A larger swap has the same costs, so they can be a small enough part of it.
+                least = scaled(amount, costs.saturating_mul(WORTH_ITS_COSTS), value).min(order.spare);
+                if !is_good || least <= amount {
+                    return Err(error.into());
+                }
+                (amount, problem) = (least, error.into());
+                continue;
+            }
+        };
+        let better = scaled(amount, gap.wish.saturating_add(costs), value).clamp(least, order.spare);
         let is_enough = gain >= gap.need;
         let is_too_much = amount / 2 > better && tries_left > 0;
         if is_enough && !is_too_much {
@@ -202,11 +220,11 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
             return Ok(offer.limit_costs(spare));
         }
         if !is_enough && amount == order.spare {
-            break;
+            return Err(Problem::TooFewTokens);
         }
         amount = better;
     }
-    Err(Problem::TooFewTokens)
+    Err(problem)
 }
 
 async fn offer(app: &App, order: &TopUp<'_>, amount: u64) -> Result<Offer, SwapError> {
@@ -299,6 +317,66 @@ mod tests {
             assert_eq!((swap.input_ticker.as_str(), swap.output_ticker.as_str()), ("ANY", "SOL"));
             assert!(market.test.tg.methods().is_empty(), "the menu of the game talks to the user");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_on_the_way_does_not_change_the_amount() {
+        let market = market();
+        market.jupiter().has_way = true;
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 1_000_001).await, Ok(()));
+        let [amount] = amounts(&market)[..] else { panic!("one order") };
+        assert!(amount.abs_diff(usdc_for(&market, 1_000_001).await) <= 2, "{amount}");
+        assert_eq!(market.executions(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_larger_swap_is_worth_an_account_of_the_exchange() {
+        let costs = 682_375 + NETWORK;
+        // The value of 15 times the costs with 5% more, at 99% of the price.
+        let worth_it = (costs * 15 * 3 / 20 * 21 / 20 * 100).div_ceil(99);
+        // Of 1,155,000 units, nine tenths of the value are left.
+        for (spare, larger, result) in [
+            (5_000_000, worth_it, Ok(())),
+            (1_160_000, 1_160_000, Ok(())),
+            (1_150_000, 1_150_000, Err(BAD_PRICE.to_string())),
+        ] {
+            let market = market();
+            market.jupiter().opens = 682_375;
+            assert_eq!(ask(&market, USDC_MINT, spare, 1_000_001).await, result, "{spare}");
+            let first = usdc_for(&market, 1_000_001).await;
+            let asked = amounts(&market);
+            assert!(asked[0].abs_diff(first) <= 2 && asked.len() == 2, "{asked:?}");
+            assert!(asked[1].abs_diff(larger) <= 2, "{asked:?} {larger}");
+            assert_eq!(market.executions(), usize::from(result.is_ok()));
+        }
+        // All tokens are already in the first question, or the price itself is bad.
+        for (spare, rate, opens) in [(130_000, (20, 3), 682_375), (5_000_000, (59, 10), 0)] {
+            let market = market();
+            (market.jupiter().rate, market.jupiter().opens) = (Some(rate), opens);
+            assert_eq!(ask(&market, USDC_MINT, spare, 1_000_001).await, Err(BAD_PRICE.into()), "{rate:?}");
+            assert_eq!((amounts(&market).len(), market.executions()), (1, 0));
+        }
+        // The price leaves too little room for the costs, also in a larger swap.
+        let market = market();
+        (market.jupiter().rate, market.jupiter().opens) = (Some((62, 10)), 682_375);
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 1_000_001).await, Err(BAD_PRICE.into()));
+        assert!(amounts(&market).iter().all(|amount| *amount < 1_800_000), "{:?}", amounts(&market));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn costs_that_grow_with_each_answer_stop_the_swap() {
+        let market = Arc::new(market());
+        let jupiter = market.clone();
+        market.test.http.on(move |request| {
+            if request.url.contains("/build?") {
+                jupiter.jupiter().opens += 700_000;
+            }
+            None
+        });
+        assert_eq!(ask(&market, USDC_MINT, u64::MAX, 1_000_001).await, Err(BAD_PRICE.into()));
+        let [first, second, third] = amounts(&market)[..] else { panic!("three orders") };
+        assert!(first < second && second < third, "{first} {second} {third}");
+        assert_eq!(market.executions(), 0);
     }
 
     #[tokio::test(start_paused = true)]

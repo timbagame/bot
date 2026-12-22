@@ -34,13 +34,14 @@ fn written(instruction: &Instruction) -> Value {
 
 impl Jupiter {
     /// The instructions of a swap to SOL. The taker pays for all accounts.
-    pub(super) fn build(&mut self, taker: &Address, input: &Address, amount: u64) -> Value {
+    pub(super) fn build(&mut self, taker: &Address, input: &Address, amount: u64, markets: u8) -> Value {
         let (sol, wrapped) = (WRAPPED_SOL_MINT, account_of(taker, &WRAPPED_SOL_MINT));
         self.price(amount);
         let mut swap = route_v2(taker, (*input, sol), amount, self.least_out);
         if self.opens > 0 {
             swap.accounts.push(AccountMeta::writable(POOL_ACCOUNT));
         }
+        swap.accounts.extend((0..markets).map(|index| AccountMeta::readonly(Address([100 + index; 32]))));
         let mints = [sol].into_iter().chain(self.has_way.then_some(WAY_MINT));
         let setup: Vec<Value> = mints.map(|mint| written(&open(taker, taker, &mint))).collect();
         let mut build = json!({
@@ -69,7 +70,7 @@ impl Jupiter {
         let mut run = Run { chain, accounts: HashMap::new() };
         let fee = network_fee(transaction.signatures.len(), &instructions);
         let gives = self.gives.unwrap_or(self.amount_out);
-        let failure = run.take(&message.static_keys[0], fee).and_then(|()| run.all(&instructions, gives, self.opens));
+        let failure = run.take(&message.static_keys[0], fee).and_then(|()| run.all(&instructions, gives, self));
         let addresses = params[1]["accounts"]["addresses"].as_array()?;
         let accounts = addresses.iter().map(|address| run.read(&Address::parse(address.as_str().unwrap()).unwrap()));
         let accounts: Vec<Value> = accounts.collect();
@@ -124,7 +125,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn all(&mut self, instructions: &[Instruction], gives: u64, opens: u64) -> Result<(), Value> {
+    fn all(&mut self, instructions: &[Instruction], gives: u64, jupiter: &Jupiter) -> Result<(), Value> {
         for instruction in instructions {
             let place = |index: usize| instruction.accounts[index].address;
             let number = || u64::from_le_bytes(instruction.data[instruction.data.len() - 8..].try_into().unwrap());
@@ -148,14 +149,24 @@ impl Run<'_> {
                     let amount = u64::from_le_bytes(instruction.data[8..16].try_into().unwrap());
                     self.trade(&place(1), -i128::from(amount))?;
                     self.trade(&place(2), gives.into())?;
-                    self.take(&place(0), opens)?;
+                    if jupiter.leaves > 0 {
+                        self.trade(&account_of(&place(0), &WAY_MINT), jupiter.leaves.into())?;
+                    }
+                    let lamports = jupiter.opens;
+                    self.take(&place(0), lamports)?;
                     let data = Vec::new();
-                    let account = AccountInfo { lamports: opens, owner: TOKEN_PROGRAM_ID, data, executable: false };
+                    let account = AccountInfo { lamports, owner: TOKEN_PROGRAM_ID, data, executable: false };
                     self.accounts.insert(POOL_ACCOUNT, Some(account));
                 }
                 TOKEN_PROGRAM_ID if instruction.data == [9] => {
-                    let lamports = self.at(&place(0)).take().map_or(0, |account| account.lamports);
-                    self.give(&place(1), lamports);
+                    let account =
+                        self.at(&place(0)).take().ok_or(json!({ "InstructionError": [2, "InvalidAccountData"] }))?;
+                    let token = TokenAccount::decode(&account).unwrap();
+                    if token.amount > 0 && token.rent_reserve.is_none() {
+                        // It still holds tokens.
+                        return Err(json!({ "InstructionError": [2, { "Custom": 11 }] }));
+                    }
+                    self.give(&place(1), account.lamports);
                 }
                 _ => {}
             }
