@@ -134,7 +134,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
 - When a group becomes a supergroup, its open games get one new message there with their next change or the next join from a list, because a supergroup numbers its messages anew.
 - When the bot stops after it sent a message and before it knows the number of it, it sends the message again.
-- An edit that would change nothing is not sent. After the time of a game, its message stays until the end is known.
+- An edit that would change nothing is not sent, except once after a start. After the time of a game, its message stays until the end is known.
 
 ### New games
 

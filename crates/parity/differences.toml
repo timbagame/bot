@@ -708,9 +708,21 @@ reason = "The creation of a game ends with its message"
 
 [[difference]]
 scenario = "game-restart"
-place = "step 11. bot: start > chat club > 1 editMessageCaption"
+place = "step 8. bot: start > chat club > 1 editMessageCaption"
+candidate = "1/2 players"
+reason = "After a start, the bot draws each open game once more"
+
+[[difference]]
+scenario = "game-restart"
+place = "step 11. bot: start > chat club > * editMessageCaption"
 candidate = "2/2 players"
-reason = "After a start, the bot shows a join that is on the chain"
+reason = "After a start, the bot shows a join that is on the chain, and draws each open game once more"
+
+[[difference]]
+scenario = "game-restart"
+place = "step 15. bot: clean > chat club > 1 editMessageCaption"
+candidate = "1/2 players"
+reason = "After a start, the bot draws each open game once more"
 
 [[difference]]
 scenario = "game-restart"
