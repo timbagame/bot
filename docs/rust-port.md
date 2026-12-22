@@ -101,6 +101,9 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
 - Lightning deposits: dollars become sats with whole numbers, always rounded up.
 - Lightning deposits: an update that Telegram refuses to show in the card is not tried again.
+- Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
+- Buy alerts: a pool that DexScreener lists without its address is ignored.
+- Buy alerts: a buyer is new only when none of their token accounts had the token.
 
 ### Wallets and payments
 

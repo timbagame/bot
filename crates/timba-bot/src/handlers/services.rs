@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use timba_runtime::{warn, Shutdown};
 
+pub use buy_alerts::{announce_swap, follow_buys, Swapped};
 pub use deposits::{
     abandon_deposit, ask_lightning_amount, choose_lightning_amount, deposit_amount, follow_deposits, lightning_order,
     print_open_deposits, refuse_lightning_sats, show_deposit_menu, show_lightning_deposit, show_solana_deposit,
@@ -34,14 +35,6 @@ pub struct State {
 pub async fn fill_finance_history(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
     let _ = app;
     not_running("services::fill_finance_history")?;
-    shutdown.wait().await;
-    Ok(())
-}
-
-/// Posts token buys to the chats that asked for them, until the shutdown.
-pub async fn follow_buys(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
-    let _ = app;
-    not_running("services::follow_buys")?;
     shutdown.wait().await;
     Ok(())
 }

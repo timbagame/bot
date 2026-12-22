@@ -9,6 +9,7 @@ use super::fixedfloat::{invoice_asks_for, Budget};
 use super::market::Market;
 use super::*;
 use crate::config;
+use crate::handlers::services::detach_deposit;
 use crate::http::{HttpError, Response};
 use crate::store::lightning::Order;
 use crate::testing::{message, section, test_app, test_app_with, TestApp};
@@ -941,7 +942,7 @@ async fn a_card_follows_its_deposit_while_the_message_shows_it() {
     assert!(world.last("editMessageCaption")["caption"].as_str().unwrap().starts_with("⏳"));
 
     // Another menu took over the message.
-    world.journal().detach_message(OWNER, 5).unwrap();
+    detach_deposit(&world.message("/wallet", false), OWNER, MessageRef { chat_id: 7, message_id: 5 });
     world.provider(|provider| provider.status = "EMERGENCY");
     world.follow().await;
     assert_eq!((edits(), world.state().as_str()), (6, "emergency"));
