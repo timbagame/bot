@@ -20,7 +20,7 @@ mod top_up;
 
 pub use execute::recover;
 pub use side::Side;
-pub use stats::print_stats;
+pub use stats::stats;
 pub use sweep::{sweep_everything, sweep_fees};
 pub use top_up::{top_up, TopUp};
 

@@ -241,14 +241,8 @@ impl Lightning<'_> {
 
 const NOT_CONFIGURED: &str = "FixedFloat must be configured to read its journal";
 
-/// `lightning list`
-pub fn print_open_deposits(app: &App) -> anyhow::Result<()> {
-    println!("{}", open_deposits(app)?);
-    Ok(())
-}
-
-/// The deposits that need a person, as JSON without anything that gives access to an order.
-fn open_deposits(app: &App) -> anyhow::Result<String> {
+/// `lightning list`: the deposits that need a person, as JSON without anything that gives access to an order.
+pub fn open_deposits(app: &App) -> anyhow::Result<String> {
     let journal = app.stores.lightning.as_ref().context(NOT_CONFIGURED)?;
     let deposits: Vec<_> = readable(journal.unresolved()?)
         .iter()

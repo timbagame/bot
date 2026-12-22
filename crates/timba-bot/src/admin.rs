@@ -64,18 +64,20 @@ pub enum LightningCommand {
 }
 
 pub async fn run(app: &Arc<App>, command: Command) -> anyhow::Result<()> {
-    match command {
-        Command::CloseOrphanedGames => games::close_orphans(app).await,
-        Command::InitializeReferralTokenAccounts { mints } => wallet::open_referral_accounts(app, &mints).await,
-        Command::ListPendingGameCreations { game_address } => games::print_creations(app, game_address.as_deref()),
-        Command::ResolvePendingGameCreation(resolution) => games::resolve_creation(app, &resolution),
-        Command::ShowSwapStats => swaps::print_stats(app),
-        Command::SweepToSol => swaps::sweep_everything(app).await,
-        Command::Lightning(LightningCommand::List) => services::print_open_deposits(app),
+    let list = match command {
+        Command::CloseOrphanedGames => return games::close_orphans(app).await,
+        Command::InitializeReferralTokenAccounts { mints } => return wallet::open_referral_accounts(app, &mints).await,
+        Command::ListPendingGameCreations { game_address } => games::list_creations(app, game_address.as_deref())?,
+        Command::ResolvePendingGameCreation(resolution) => return games::resolve_creation(app, &resolution),
+        Command::ShowSwapStats => swaps::stats(app)?,
+        Command::SweepToSol => return swaps::sweep_everything(app).await,
+        Command::Lightning(LightningCommand::List) => services::open_deposits(app)?,
         Command::Lightning(LightningCommand::Abandon { id, reason, .. }) => {
-            services::abandon_deposit(app, &id, &reason)
+            return services::abandon_deposit(app, &id, &reason);
         }
-    }
+    };
+    println!("{list}");
+    Ok(())
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ pub use create::{create, minimum};
 pub use events::follow;
 pub use expiry::{clean_up, expire, KEPT_DAYS};
 pub use join::join;
-pub use operator::{close_orphans, print_creations, resolve_creation};
+pub use operator::{close_orphans, list_creations, resolve_creation};
 pub use oracle::{Commitment, Oracle, OracleError, OracleStats, PolicyProblem, TokenPolicy};
 pub use program::{GameTerms, Program};
 pub use progress::refresh;
