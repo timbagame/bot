@@ -49,9 +49,9 @@ async fn send_amounts(ctx: &Ctx, mint: &str) -> anyhow::Result<()> {
 }
 
 fn start_first(ctx: &Ctx) -> String {
-    let how = match ctx.app.tg.me().map(|me| me.username.as_str()) {
-        Some(username) if !username.is_empty() => format!("Tap @{username} and press Start, then tap Buy again."),
-        _ => "Open a private chat with the bot, tap Start, then tap Buy again.".into(),
+    let how = match ctx.app.tg.me() {
+        Some(me) => format!("Tap @{} and press Start, then tap Buy again.", me.username),
+        None => "Open a private chat with the bot, tap Start, then tap Buy again.".into(),
     };
     format!("I can’t DM you yet\n\nStart a private chat with the bot so I can share your balances.\n{how}")
 }
