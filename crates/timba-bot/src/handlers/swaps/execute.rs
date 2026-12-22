@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::handlers::services::announce_swap;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
-use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, Place, TgError};
+use crate::telegram::{Ctx, MessageRef, Outgoing, Place, TgError};
 use crate::wallet::{Payment, PaymentProblem, Prepared, Unwrap, WalletError};
 
 /// The IDs of the swaps that a task works on.
@@ -67,9 +67,9 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     // A task, so that nothing cuts off a payment halfway.
-    let task = ctx.app.tasks.spawn("swap", run(ctx.clone(), id, quote));
+    let task = ctx.app.tasks.run("swap", run(ctx.clone(), id, quote));
     ctx.with_grace("", async {
-        let toast = task.await.ok().flatten().context("the task of a swap stopped")??;
+        let toast = task.await.context("the task of a swap stopped")??;
         ctx.answer(toast).await;
         Ok(())
     })
@@ -222,10 +222,10 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
 
 /// Replaces the message of a swap, or sends a new one when that is not possible.
 async fn tell(app: &App, at: MessageRef, caption_first: bool, message: &Outgoing) -> Result<(), TgError> {
-    match after_rate_limits(|| app.tg.edit_menu(at, caption_first, message)).await {
+    match app.tg.edit_menu(at, caption_first, message).await {
         Err(error) if error.is_refused() => {
             warn!("Could not edit the message of a swap, sending a new one: {error}");
-            after_rate_limits(|| app.tg.send(at.chat_id, message.clone())).await.map(drop)
+            app.tg.send(at.chat_id, message.clone()).await.map(drop)
         }
         result => result,
     }
@@ -311,6 +311,7 @@ mod tests {
     use crate::router::route;
     use crate::store::history::Sponsor;
     use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
+    use crate::telegram::patience;
     use crate::tokens::registry::USDC_MINT;
     use crate::wallet::testing::status;
 
@@ -684,8 +685,8 @@ mod tests {
         let market = Market::open();
         let button = quoted(&market, "SOL_USDC_50%").await;
         market.test.tg.answer("editMessageText", Ok(json!({ "ok": true, "result": true })));
-        (0..3).for_each(|_| market.test.tg.limit("editMessageText", 100));
-        market.press(&button).await;
+        (0..2).for_each(|_| market.test.tg.limit("editMessageText", 40));
+        patience::limited(market.press(&button)).await;
         assert_eq!(market.open_swaps().len(), 1, "the user did not read the result");
         recover(market.test.app.clone()).await.unwrap();
         assert_eq!(market.text(), done(&market.signature()));

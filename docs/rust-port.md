@@ -17,7 +17,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - A feature is a module with its own `State` struct in `App`. Other features call its functions, never its fields.
 - `router.rs` decides who handles an update. The order equals the TypeScript registration order.
 - One thread runs everything, so code between two `await` points is atomic. Re-check state after every `await`.
-- **Payments never stop halfway.** Start them with `app.tasks.spawn`, and never put them inside `select!` or `timeout`: dropping a future stops it. A timeout may only stop the waiting. Reads may be dropped.
+- **Payments never stop halfway.** Start them with `app.tasks.spawn`, or with `app.tasks.run` when the update waits for the result, and never put them inside `select!` or `timeout`: dropping a future stops it. A timeout may only stop the waiting. Reads may be dropped.
 - Save a signature before sending the transaction. After an unclear answer, find out what happened before trying again.
 - Amounts are integers (`u64`, `u128`) in base units. Use `f64` only for prices and for text that the TypeScript bot computes with `Number`.
 - Only `UserError` text reaches users. Log other errors with `{error:#}` and show the generic message. Never log a URL, token, key or mnemonic.
@@ -48,6 +48,8 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 ### Updates and answers
 
 - When Telegram does not answer, a call ends within 50 seconds. Payment notices, swap results, claims and messages of games are sent later. The answer to a command is not: the user repeats the command.
+- A rate limit of Telegram holds up the updates of one user for at most a minute, all waits of an update together. After that, the update goes on without the messages that Telegram refuses. Payment notices, swap results, claims and messages of games are sent later.
+- Once a stop starts, the bot repeats no request to Telegram. What is stored goes on after the next start.
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
 - An unknown detail in an update no longer costs the whole update. Only the parts that the bot uses must have the right type.
@@ -198,7 +200,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - Only the user who opened a wrap or an unwrap can confirm it.
 - The message that starts a forum topic is not a message that `/tip` or a prompt answers.
 - Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
-- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. A stop waits for the deletion.
+- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. It tries until Telegram deletes the message. A stop waits until the key was there for its minute and tries once. When that fails, the next start deletes the message.
 
 ### Games
 

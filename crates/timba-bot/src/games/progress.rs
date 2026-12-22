@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::store::games::{CompletionFinance, CreationState, Game, GameStatus, CANCELLED};
 use crate::store::StoreError;
 use crate::telegram::order::Turn;
+use crate::telegram::patience;
 
 /// An event of the program can be faster than the accounts of an RPC.
 const ACCOUNT_WAITS: [Duration; 4] =
@@ -36,13 +37,13 @@ pub(super) async fn turn(app: &App, game: &Address) -> Turn {
     turn
 }
 
-/// Shows an event in the chats.
+/// Shows an event in the chats. The next work on the game waits for it, and so do its players.
 pub(super) async fn show(app: &Arc<App>, event: GameEvent) -> anyhow::Result<()> {
     #[cfg(test)]
     if let Some(answer) = app.games.stand_in.show(&event) {
         return answer;
     }
-    crate::handlers::games::show(app, &event).await
+    patience::limited(crate::handlers::games::show(app, &event)).await
 }
 
 /// [`view`](view::view), after everything that happened to the game reached its chats and the
@@ -53,7 +54,7 @@ pub async fn refresh(app: &Arc<App>, game: &Address) -> anyhow::Result<Option<Ga
         turn.ready().await;
         look(&bot, &address).await.map(drop)
     };
-    if let Ok(Some(Err(error))) = app.tasks.spawn("refresh a game", work).await {
+    if let Some(Err(error)) = app.tasks.run("refresh a game", work).await {
         warn!("Game {game} is not up to date: {error:#}");
     }
     view::view(app, game).await

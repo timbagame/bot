@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use timba_protocol::Address;
 use timba_runtime::solana::Network;
+use timba_runtime::Shutdown;
 
 use crate::config::Config;
 use crate::games::Games;
@@ -30,6 +31,8 @@ pub struct App {
     pub http: Http,
     /// Payments and other work that must not stop halfway run here.
     pub tasks: Tasks,
+    /// Starts when the process has to end. Work that can go on after the next start ends then.
+    pub shutdown: Shutdown,
     /// The order of the updates of each user.
     pub order: Sequencer,
     pub busy_chats: BusyChats,
@@ -64,7 +67,7 @@ impl App {
 
     /// An app on other transports, for tests.
     pub fn with_transports(config: Config, tg: Telegram, http: Http, wallet: Wallet) -> anyhow::Result<Self> {
-        let wallet = Arc::new(wallet);
+        let (wallet, shutdown) = (Arc::new(wallet), Shutdown::new());
         let (stores, known) = Stores::open(&config)?;
         let verified =
             Source { http: http.clone(), jupiter: config.hosts.jupiter.clone(), key: config.jupiter_key.clone() };
@@ -94,9 +97,10 @@ impl App {
             stores,
             wallet,
             config,
-            tg,
+            tg: tg.until(shutdown.clone()),
             http,
             tasks: Tasks::default(),
+            shutdown,
             order: Sequencer::default(),
             busy_chats: BusyChats::default(),
             prompts: Prompts::default(),

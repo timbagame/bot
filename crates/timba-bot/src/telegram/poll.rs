@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use timba_runtime::{error, warn, Shutdown};
 
-use super::{parse, Ctx, TgError};
+use super::{parse, patience, Ctx, TgError};
 use crate::app::App;
 use crate::limits::RateLimiter;
 use crate::router;
@@ -114,7 +114,7 @@ fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
             turn.ready().await;
         }
         // On the heap, so that an update needs little memory while it waits.
-        Box::pin(router::route(&ctx)).await;
+        Box::pin(patience::limited(router::route(&ctx))).await;
         drop(turn);
     }));
 }
@@ -289,6 +289,20 @@ mod tests {
         let answered: Vec<_> =
             test.tg.calls("answerCallbackQuery").iter().map(|call| call["callback_query_id"].clone()).collect();
         assert_eq!(answered, ["press of 9", "press of 10"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_chat_holds_up_a_person_for_a_minute_at_most() {
+        for (waits, seconds) in [([40, 40, 40], 40), ([100, 100, 100], 0)] {
+            let test = test_app();
+            waits.into_iter().for_each(|wait| test.tg.limit("sendMessage", wait));
+            let mut elsewhere = wrote(8, "/help");
+            elsewhere["message"]["chat"]["id"] = json!(-200);
+            let start = Instant::now();
+            take(&test, vec![wrote(8, "/help"), elsewhere], seconds + 1).await;
+            assert_eq!(start.elapsed().as_secs(), seconds + 1);
+            assert_eq!(test.tg.calls("sendMessage").last().unwrap()["chat_id"], -200);
+        }
     }
 
     #[tokio::test(start_paused = true)]

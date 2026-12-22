@@ -20,7 +20,7 @@ use crate::store::faucets::{
 };
 use crate::store::readable;
 use crate::telegram::display::display_name;
-use crate::telegram::{Ctx, EditQueue, MessageRef, Outgoing, TgError};
+use crate::telegram::{patience, Ctx, EditQueue, MessageRef, Outgoing, TgError};
 use crate::tokens::{Purpose, MAX_GAME_AMOUNT};
 use crate::wallet::{Outcome, Payment, PaymentProblem, Prepared, WalletError};
 
@@ -201,7 +201,7 @@ pub async fn claim_faucet(ctx: &Ctx, id: u64) -> anyhow::Result<()> {
     match store.reserve_claim(id, claimant, Some(&name), now_ms())? {
         Ok(faucet) => {
             let payment = collect(ctx.clone(), faucet, running);
-            app.tasks.spawn(format!("faucet claim {id}:{claimant}"), payment).await?.unwrap_or(Ok(()))
+            app.tasks.run(format!("faucet claim {id}:{claimant}"), payment).await.unwrap_or(Ok(()))
         }
         Err(refusal) => {
             drop(running);
@@ -406,14 +406,15 @@ fn place(faucet: &Faucet) -> Option<MessageRef> {
 async fn show(app: &App, id: i64) -> anyhow::Result<()> {
     let store = &app.stores.faucets;
     let Some(at) = store.faucet(id)?.as_ref().and_then(place) else { return Ok(()) };
-    // An edit can wait for the one before, so it reads the state when it runs.
-    let edit = async {
+    // An edit can wait for the one before, so it reads the state when it runs. The next one can be
+    // for a person who pressed a button.
+    let edit = patience::limited(async {
         let progress = store.progress(id)?.context("The faucet is gone")?;
         match app.tg.edit_text(at, &text::message(&progress)).await {
             Err(error) if !error.is_not_modified() => Err(error.into()),
             _ => Ok(()),
         }
-    };
+    });
     app.states.services.faucets.edits.run(at, edit).await.unwrap_or(Ok(()))
 }
 

@@ -580,6 +580,25 @@ async fn a_late_player_sees_the_end() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_busy_chat_holds_up_a_game_for_a_minute_at_most() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 2")).await.unwrap();
+    table.idle().await;
+    let (game, stranger) = (game(&table), table.stranger("eve"));
+    table.join_outside(&game, &stranger);
+    table.chain().settle(&game);
+    for method in ["editMessageMedia", "sendMessage"] {
+        table.test.tg.limit(method, 40);
+    }
+    let winners = || told(&table).iter().filter(|text| text.contains("🏆")).count();
+    let start = tokio::time::Instant::now();
+    games::refresh(&table.test.app, &game).await.unwrap();
+    assert_eq!((start.elapsed().as_secs(), winners()), (40, 1));
+    games::refresh(&table.test.app, &game).await.unwrap();
+    assert_eq!((start.elapsed().as_secs(), winners()), (40, 2), "the next look repeats it");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_late_player_learns_that_nobody_knows_the_result_yet() {
     let table = table();
     coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 2")).await.unwrap();

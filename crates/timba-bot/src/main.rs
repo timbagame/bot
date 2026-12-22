@@ -8,7 +8,7 @@ use timba_bot::http::Network;
 use timba_bot::wallet::Wallet;
 use timba_bot::{admin, startup, verify_state, App};
 use timba_runtime::signal::Termination;
-use timba_runtime::{error, http_client, info, Shutdown};
+use timba_runtime::{error, http_client, info};
 
 #[derive(Parser)]
 #[command(name = "timba-bot", version, about = "Timba Telegram bot")]
@@ -61,10 +61,10 @@ fn app() -> anyhow::Result<Arc<App>> {
 
 async fn serve() -> anyhow::Result<()> {
     // First of all: a stop during the start must end the bot, not be ignored.
-    let shutdown = Shutdown::new();
     let mut signals = Termination::listen();
+    let app = app()?;
     tokio::spawn({
-        let shutdown = shutdown.clone();
+        let shutdown = app.shutdown.clone();
         async move {
             loop {
                 let signal = signals.recv().await;
@@ -74,7 +74,7 @@ async fn serve() -> anyhow::Result<()> {
             }
         }
     });
-    startup::run(app()?, shutdown).await
+    startup::run(app).await
 }
 
 fn verify(files: &verify_state::Files) -> anyhow::Result<()> {

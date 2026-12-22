@@ -26,15 +26,16 @@ const SWAP_RECOVERY: Duration = Duration::from_secs(60);
 const CLEANUP: Duration = Duration::from_secs(86_400);
 
 /// Runs the bot until the shutdown. An error means that it must start again.
-pub async fn run(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
+    let shutdown = &app.shutdown;
     let jobs = Jobs::new(app.tasks.clone(), shutdown.clone());
     let ran = tokio::select! {
         biased;
         () = shutdown.wait() => Ok(()),
-        started = start(&app, &jobs, &shutdown) => started,
+        started = start(&app, &jobs, shutdown) => started,
     };
     let ran = match ran {
-        Ok(()) => poll::run(&app, &shutdown).await.context("Could not fetch updates"),
+        Ok(()) => poll::run(&app, shutdown).await.context("Could not fetch updates"),
         Err(error) => Err(error),
     };
     shutdown.trigger();
@@ -138,11 +139,11 @@ mod tests {
         })
     }
 
-    async fn stop_once_polling(test: &TestApp, shutdown: &Shutdown) {
+    async fn stop_once_polling(test: &TestApp) {
         while test.tg.calls("getUpdates").is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        shutdown.trigger();
+        test.app.shutdown.trigger();
     }
 
     #[tokio::test]
@@ -152,8 +153,7 @@ mod tests {
             test.tg.hang("getUpdates");
             let at = MessageRef { chat_id: 7, message_id: 50 };
             test.app.stores.key_messages.add(&KeyMessage { at, shown_at: 0 }).unwrap();
-            let shutdown = Shutdown::new();
-            let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop_once_polling(&test, &shutdown));
+            let (ran, ()) = tokio::join!(run(test.app.clone()), stop_once_polling(&test));
             ran.unwrap();
             assert_eq!(test.tg.calls("getMe").len(), 1);
             assert!(!test.tg.calls("setMyCommands").is_empty());
@@ -167,8 +167,7 @@ mod tests {
         let test = on_free_port(false);
         test.tg.hang("setMyCommands");
         test.tg.hang("getUpdates");
-        let shutdown = Shutdown::new();
-        let work = async { tokio::join!(run(test.app.clone(), shutdown.clone()), stop_once_polling(&test, &shutdown)) };
+        let work = async { tokio::join!(run(test.app.clone()), stop_once_polling(&test)) };
         let (ran, ()) = tokio::time::timeout(Duration::from_secs(5), work).await.unwrap();
         ran.unwrap();
         assert_eq!(test.app.tasks.running(), 0, "a stop does not wait for the menu");
@@ -178,12 +177,11 @@ mod tests {
     async fn a_shutdown_ends_a_start_that_hangs() {
         let test = test_app();
         test.chain.rpc.delay(OWN_RPC, Duration::from_secs(5));
-        let shutdown = Shutdown::new();
         let stop = async {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            shutdown.trigger();
+            test.app.shutdown.trigger();
         };
-        let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop);
+        let (ran, ()) = tokio::join!(run(test.app.clone()), stop);
         ran.unwrap();
         assert!(!test.chain.rpc.calls.lock().unwrap().is_empty());
         assert!(test.tg.methods().is_empty());
@@ -193,16 +191,15 @@ mod tests {
     async fn a_start_or_a_polling_that_fails_is_an_error() {
         let test = on_free_port(false);
         test.tg.refuse("getMe", 401, "Unauthorized");
-        let error = run(test.app.clone(), Shutdown::new()).await.unwrap_err();
+        let error = run(test.app.clone()).await.unwrap_err();
         assert!(format!("{error:#}").starts_with("Could not fetch updates: "), "{error:#}");
         assert!(test.tg.calls("getUpdates").is_empty());
 
         let test = on_free_port(false);
         test.tg.refuse("getUpdates", 409, "Conflict: terminated by other getUpdates request");
-        let shutdown = Shutdown::new();
-        let error = run(test.app.clone(), shutdown.clone()).await.unwrap_err();
+        let error = run(test.app.clone()).await.unwrap_err();
         assert!(format!("{error:#}").starts_with("Could not fetch updates: "), "{error:#}");
-        assert!(shutdown.is_triggered());
+        assert!(test.app.shutdown.is_triggered());
     }
 
     #[tokio::test]
@@ -210,7 +207,7 @@ mod tests {
         let taken = TcpListener::bind("0.0.0.0:0").await.unwrap();
         let port = taken.local_addr().unwrap().port();
         let test = test_app_with(|config| config.internal_port = port);
-        let error = run(test.app.clone(), Shutdown::new()).await.unwrap_err();
+        let error = run(test.app.clone()).await.unwrap_err();
         assert!(error.to_string().starts_with("Could not listen on "), "{error}");
         assert!(test.tg.calls("getUpdates").is_empty());
     }

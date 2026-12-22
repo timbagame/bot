@@ -180,7 +180,7 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
         save(app, &order.action, &progress);
     }
     let work = carry_out(app.clone(), turn, order, progress);
-    Ok(app.tasks.spawn("payment", work).await.ok().flatten().unwrap_or(Answer::Elsewhere))
+    Ok(app.tasks.run("payment", work).await.unwrap_or(Answer::Elsewhere))
 }
 
 async fn carry_out(app: Arc<App>, turn: Turn, order: Order, mut progress: Progress) -> Answer {
@@ -409,6 +409,7 @@ mod tests {
     use super::super::testing::{fund, SOL};
     use super::*;
     use crate::store::payments::Claim;
+    use crate::telegram::patience;
     use crate::testing::{message, test_app, TestApp};
     use crate::wallet::testing::{refusal, status};
 
@@ -768,6 +769,19 @@ mod tests {
         assert_eq!(texts(&test, "editMessageText"), ["✅ Paid", "✅ Paid"]);
         follow_all(&test).await;
         assert_eq!(texts(&test, "editMessageText").len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_holds_the_line_for_one_minute_of_waits() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.tg.limit("sendMessage", 30);
+        test.tg.limit("editMessageText", 31);
+        let answer = patience::limited(run(&test.message("/pay", false), order(&test))).await.unwrap();
+        assert!(matches!(answer, Answer::Paid) && !claim(&test).finished, "{answer:?}");
+        assert_eq!(texts(&test, "editMessageText").len(), 1, "a longer wait is for the search");
+        follow_all(&test).await;
+        assert!(claim(&test).finished && texts(&test, "editMessageText")[1].starts_with("✅"));
     }
 
     #[tokio::test(start_paused = true)]

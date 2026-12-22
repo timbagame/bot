@@ -10,6 +10,8 @@ use futures::FutureExt;
 use timba_runtime::error;
 use tokio::sync::Notify;
 
+use crate::telegram::patience;
+
 /// Spawned work, counted so that a shutdown can wait for it.
 #[derive(Clone, Default)]
 pub struct Tasks {
@@ -53,6 +55,16 @@ impl Tasks {
                 }
             }
         })
+    }
+
+    /// The same for a caller that needs the result. While it waits, the work shares its
+    /// [`patience`] with Telegram. A panic gives `None`.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        name: impl Into<String>,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> Option<T> {
+        self.spawn(name, patience::shared(work)).await.ok().flatten()
     }
 
     pub fn running(&self) -> usize {
@@ -103,6 +115,7 @@ mod tests {
     async fn a_panic_ends_only_its_own_task() {
         let tasks = Tasks::default();
         assert_eq!(tasks.spawn("broken", async { panic!("bug") }).await.unwrap(), None::<()>);
+        assert_eq!(tasks.run("broken", async { panic!("bug") }).await, None::<()>);
         assert_eq!(tasks.spawn("fine", async { 7 }).await.unwrap(), Some(7));
         assert!(tasks.wait_idle(Duration::from_secs(1)).await);
     }
