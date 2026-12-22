@@ -18,6 +18,9 @@ use crate::wallet::{sol_text, PaymentProblem, WalletError};
 const BALANCE_WAITS: [Duration; 4] =
     [Duration::ZERO, Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
 
+/// The bytes of an account that holds wrapped SOL.
+const TOKEN_ACCOUNT_SIZE: usize = 165;
+
 pub(super) struct Needs<'a> {
     pub key: &'a Arc<Keypair>,
     pub token: &'a Token,
@@ -142,7 +145,15 @@ async fn is_enough(app: &App, owner: &Address, lamports: u64) -> Result<(), Shor
 async fn wrap(app: &App, needs: &Needs<'_>, missing: u64) -> Result<(), Shortage> {
     let (wallet, owner) = (&app.wallet, needs.key.address());
     let sol = wallet.sol_balance(&owner).await?;
-    let required = missing.saturating_add(wallet.fee_budget().await.wrap).saturating_add(needs.lamports);
+    // The first wrap also pays the deposit for the account of the wrapped SOL.
+    let deposit = match wallet.token_seat(&owner, &WRAPPED_SOL_MINT, &owner).await?.create {
+        Some(_) => {
+            wallet.rpc().get_minimum_balance_for_rent_exemption(TOKEN_ACCOUNT_SIZE).await.map_err(WalletError::from)?
+        }
+        None => 0,
+    };
+    let costs = deposit.saturating_add(wallet.fee_budget().await.wrap).saturating_add(needs.lamports);
+    let required = missing.saturating_add(costs);
     if sol < required {
         return Err(Shortage::Sol { lamports: required - sol, reason: Reason::Stake });
     }
@@ -248,18 +259,32 @@ mod tests {
     async fn a_stake_in_sol_is_wrapped() {
         let table = table();
         let owner = table.user(7, SOL, 0);
-        let fee = table.test.app.wallet.fee_budget().await.wrap;
+        let (fee, deposit) = (table.test.app.wallet.fee_budget().await.wrap, parity::chain::programs::rent(165));
         assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 10, SOL / 10).await, Ok(()));
         assert_eq!((table.tokens(&owner, &WRAPPED_SOL_MINT), table.payments().len()), (SOL / 10, 1));
         assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 10, SOL / 10).await, Ok(()), "it is wrapped already");
         assert_eq!(table.payments().len(), 1);
         assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 5, SOL / 10).await, Ok(()));
         assert_eq!(table.tokens(&owner, &WRAPPED_SOL_MINT), SOL / 5, "only the missing part is wrapped");
+        // The account exists now, so nobody pays its deposit again.
+        let rest = SOL - SOL / 5;
+        table.chain().ledger.accounts.get_mut(&owner).unwrap().lamports = rest;
+        let short = check(&table, WRAPPED_SOL_MINT, SOL / 5 + rest, 0).await;
+        assert_eq!(sol_missing(short), (fee, Reason::Stake));
+
+        let needed = SOL / 10 + deposit + fee + SOL / 10;
+        for (lamports, is_enough) in [(needed - 1, false), (needed, true)] {
+            let table = super::super::testing::table();
+            table.user(7, lamports, 0);
+            let checked = check(&table, WRAPPED_SOL_MINT, SOL / 10, SOL / 10).await;
+            let expected = if is_enough { Ok(()) } else { Err(Shortage::Sol { lamports: 1, reason: Reason::Stake }) };
+            assert_eq!(checked, expected);
+        }
 
         let table = super::super::testing::table();
         table.user(7, SOL, 0);
         let short = check(&table, WRAPPED_SOL_MINT, SOL / 2, SOL / 2).await;
-        assert_eq!(sol_missing(short), (fee, Reason::Stake));
+        assert_eq!(sol_missing(short), (deposit + fee, Reason::Stake));
         assert!(table.payments().is_empty());
     }
 

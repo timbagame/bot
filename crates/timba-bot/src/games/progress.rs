@@ -431,7 +431,7 @@ mod tests {
 
         let app = &table.test.app;
         app.games.program.rules().await.unwrap();
-        table.wait(Duration::from_secs(600 + BUFFER + PATIENCE - 60)).await;
+        table.wait(Duration::from_secs(600 + BUFFER + 86_400 - 60)).await;
         assert!(looks(&table, &game).await.is_err());
         table.wait(Duration::from_secs(60)).await;
         assert_eq!(looks(&table, &game).await.unwrap(), ["cancelled [7]/3 for 5"]);
