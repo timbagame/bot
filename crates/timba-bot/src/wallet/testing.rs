@@ -49,6 +49,8 @@ pub struct ChainSettings {
     pub landing: Option<(Duration, Value)>,
     /// Always this blockhash, instead of a new one for each block.
     pub blockhash: Option<Address>,
+    /// Blocks until a new blockhash expires. 150 on mainnet, which is a minute.
+    pub blockhash_life: u64,
     pub fee: Option<u64>,
     /// Compute units in simulations. `None` makes them fail.
     pub units: Option<u64>,
@@ -94,7 +96,9 @@ impl Chain {
                 let mut hash = Address([7; 32]);
                 hash.0[..8].copy_from_slice(&height.to_le_bytes());
                 let hash = self.settings.blockhash.unwrap_or(hash);
-                with_slot(json!({ "blockhash": hash.to_base58(), "lastValidBlockHeight": height + 150 }))
+                with_slot(
+                    json!({ "blockhash": hash.to_base58(), "lastValidBlockHeight": height + self.settings.blockhash_life }),
+                )
             }
             "getAccountInfo" => with_slot(self.accounts.get(&key()).cloned().unwrap_or(Value::Null)),
             "getBalance" => {
@@ -152,6 +156,7 @@ impl Default for FakeChain {
             settings: ChainSettings {
                 landing: Some((Duration::ZERO, status("confirmed", Value::Null))),
                 blockhash: None,
+                blockhash_life: 150,
                 fee: Some(5_000),
                 units: Some(450),
                 priority_fee: None,
@@ -201,7 +206,11 @@ impl FakeChain {
     }
 
     pub fn set_status(&self, signature: &str, status: Value) {
-        self.chain().statuses.insert(signature.into(), (Instant::now(), status));
+        self.set_status_after(Duration::ZERO, signature, status);
+    }
+
+    pub fn set_status_after(&self, after: Duration, signature: &str, status: Value) {
+        self.chain().statuses.insert(signature.into(), (Instant::now() + after, status));
     }
 
     pub fn set_account(&self, address: &Address, owner: &Address, lamports: u64, data: &[u8]) {
@@ -266,4 +275,18 @@ pub fn write_secret(path: &std::path::Path, content: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, content).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// A token account without extensions. `rent` marks wrapped SOL.
+pub fn token_data(mint: &Address, owner: &Address, amount: u64, rent: Option<u64>) -> Vec<u8> {
+    let mut data = [&mint.0[..], &owner.0, &amount.to_le_bytes(), &[0; 36], &[1]].concat();
+    data.extend(u32::from(rent.is_some()).to_le_bytes());
+    data.extend(rent.unwrap_or_default().to_le_bytes());
+    data.extend([0; 44]);
+    data
+}
+
+/// A mint without extensions.
+pub fn mint_data(decimals: u8) -> Vec<u8> {
+    [&[0; 44][..], &[decimals, 1], &[0; 36]].concat()
 }

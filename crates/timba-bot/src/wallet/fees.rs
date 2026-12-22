@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use timba_protocol::Address;
 use timba_runtime::env::{js_trim, read_env};
-use timba_runtime::solana::instructions::transfer_sol_instruction;
+use timba_runtime::solana::instructions::transfer_sol;
 use timba_runtime::solana::message::MessageV0;
 use timba_runtime::solana::rpc::RpcError;
 use timba_runtime::warn;
@@ -161,7 +161,7 @@ impl Wallet {
 
     async fn base_fee(&self) -> Result<Option<u64>, RpcError> {
         let lifetime = self.rpc.get_latest_blockhash().await?;
-        let transfer = transfer_sol_instruction(&PLACEHOLDER, &PLACEHOLDER, 1);
+        let transfer = transfer_sol(&PLACEHOLDER, &PLACEHOLDER, 1);
         let message = MessageV0::compile(&PLACEHOLDER, &lifetime.blockhash, &[transfer], &[]);
         let message = message.map_err(|error| RpcError::decode(error.to_string()))?;
         self.rpc.get_fee_for_message(&message.encode()).await

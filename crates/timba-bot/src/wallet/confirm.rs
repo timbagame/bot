@@ -301,3 +301,379 @@ impl Watch<'_> {
         Err(unknown(self.prepared, format!("not confirmed after {} seconds", LIMIT.as_secs())))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+    use timba_protocol::Address;
+
+    use super::super::testing::{status, FakeChain, OTHER_RPC, OWN_RPC};
+    use super::*;
+
+    const OWN_TWIN: &str = "https://twin.own.example";
+
+    /// A lost transaction that expires after 8 seconds.
+    async fn lost(chain: &FakeChain, wallet: &Wallet) -> Prepared {
+        chain.lose();
+        chain.change(|settings| settings.blockhash_life = 20);
+        let payment = wallet.sol_transfer(&wallet.signer(7).unwrap(), &Address([8; 32]), 5).unwrap();
+        wallet.prepare(&payment).await.unwrap()
+    }
+
+    /// Changes the statuses that one RPC reports, and the slot it is at.
+    fn report(chain: &FakeChain, endpoint: &'static str, status: Value, slot: Option<u64>) {
+        chain.rpc.on(move |asked, method, _| {
+            (asked == endpoint && method == "getSignatureStatuses")
+                .then(|| Ok(json!({ "context": { "slot": slot }, "value": [status] })))
+        });
+    }
+
+    fn fail(chain: &FakeChain, endpoint: &'static str, method: &'static str) {
+        chain.rpc.on(move |asked, called, _| {
+            (asked == endpoint && called == method).then(|| Err(RpcError::json_rpc(-32602, "broken")))
+        });
+    }
+
+    fn is_expired(result: &Result<(), WalletError>) -> bool {
+        matches!(result, Err(WalletError::Expired { .. }))
+    }
+
+    fn is_unknown(result: &Result<(), WalletError>) -> bool {
+        matches!(result, Err(WalletError::OutcomeUnknown { .. }))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sees_a_confirmation_soon() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        chain.set_status(&prepared.signature, status("processed", Value::Null));
+        chain.set_status_after(Duration::from_secs(3), &prepared.signature, status("confirmed", Value::Null));
+        let started = Instant::now();
+        assert_eq!(wallet.confirm(&prepared).await, Ok(()));
+        assert_eq!(started.elapsed(), Duration::from_millis(3_200));
+        assert_eq!(chain.sent().len(), 1, "sent again after 2 seconds");
+        let searched = chain.rpc.calls_for("getSignatureStatuses");
+        assert!(searched.iter().all(|(_, params)| params.get(1).is_none()), "recent statuses need no search");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_on_the_chain_is_final_once_confirmed() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        // The fork with this failure is dropped, and the transaction lands on the other one.
+        chain.set_status(&prepared.signature, status("processed", json!("AccountInUse")));
+        let confirming = wallet.confirm(&prepared);
+        let landing = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            chain.set_status(&prepared.signature, status("confirmed", Value::Null));
+        };
+        assert_eq!(tokio::join!(confirming, landing).0, Ok(()));
+
+        chain.set_status(&prepared.signature, status("confirmed", json!("AccountInUse")));
+        let result = wallet.confirm(&prepared).await;
+        assert!(matches!(result, Err(WalletError::Failed { failure, .. }) if failure.is("AccountInUse")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sends_the_same_bytes_every_two_seconds() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet_on(&[OWN_RPC, OWN_TWIN]);
+        let prepared = lost(&chain, &wallet).await;
+        chain.set_status_after(Duration::from_secs(7), &prepared.signature, status("confirmed", Value::Null));
+        assert_eq!(wallet.confirm(&prepared).await, Ok(()));
+        let sends = chain.rpc.calls_for("sendTransaction");
+        assert_eq!(sends.len(), 6, "3 times to both RPCs");
+        let config = json!({ "encoding": "base64", "maxRetries": 0, "skipPreflight": true });
+        assert!(sends.iter().all(|(_, params)| *params == json!([prepared.wire, config])));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_only_costs_time() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        for _ in 0..5 {
+            chain.rpc.push("getSignatureStatuses", Err(RpcError::json_rpc(-32602, "broken")));
+        }
+        chain.set_status(&prepared.signature, status("confirmed", Value::Null));
+        let started = Instant::now();
+        assert_eq!(wallet.confirm(&prepared).await, Ok(()));
+        assert_eq!(started.elapsed(), Duration::from_secs(4), "5 reads, 800 ms apart");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn another_provider_can_confirm_after_8_seconds() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        chain.change(|settings| settings.blockhash_life = 1_000);
+        let prepared = Prepared { last_valid_block_height: prepared.last_valid_block_height + 1_000, ..prepared };
+        report(&chain, OTHER_RPC, status("confirmed", Value::Null), Some(9_000));
+        let started = Instant::now();
+        assert_eq!(wallet.confirm(&prepared).await, Ok(()));
+        assert_eq!(started.elapsed(), Duration::from_secs(8));
+        let searched = chain.rpc.calls_for("getSignatureStatuses");
+        assert_eq!(searched.last().unwrap().1, json!([[prepared.signature], { "searchTransactionHistory": true }]));
+
+        // A status that is not confirmed there proves nothing, and it is asked every 2 seconds.
+        let chain = FakeChain::default();
+        chain.lose();
+        let wallet = chain.wallet();
+        report(&chain, OTHER_RPC, status("processed", Value::Null), Some(9_000));
+        assert!(is_unknown(&wallet.confirm(&prepared).await));
+        let asked = chain.rpc.calls_for("getSignatureStatuses");
+        let asked = asked.iter().filter(|(endpoint, _)| endpoint == OTHER_RPC).count();
+        assert!((18..=20).contains(&asked), "{asked} times in 37 seconds");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_transaction_is_proven() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        let started = Instant::now();
+        let result = wallet.confirm(&prepared).await;
+        assert!(is_expired(&result), "{result:?}");
+        // 20 blocks and 3 more take 9.2 seconds. Then come 3 reads, 2 seconds apart.
+        let elapsed = started.elapsed();
+        assert!((13_200..=14_500).contains(&elapsed.as_millis()), "{elapsed:?}");
+        let last: Vec<String> = chain.rpc.calls_for("getSignatureStatuses").into_iter().map(|(rpc, _)| rpc).collect();
+        assert_eq!(last[last.len() - 6..], [OWN_RPC, OTHER_RPC, OWN_RPC, OTHER_RPC, OWN_RPC, OTHER_RPC]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transaction_expires_only_past_the_grace_blocks() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        for (height, expired) in [(20, false), (21, false), (22, false), (23, true)] {
+            let height = prepared.last_valid_block_height - 20 + height;
+            chain.rpc.on(move |_, method, _| {
+                (method == "getEpochInfo").then(|| Ok(json!({ "absoluteSlot": 5_000, "blockHeight": height })))
+            });
+            let result = wallet.confirm(&prepared).await;
+            assert_eq!((is_expired(&result), is_unknown(&result)), (expired, !expired), "{height}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn doubt_is_never_an_expiry() {
+        // What the own RPC and the other provider report: a status, and their slot.
+        let (behind, ahead) = (Some(5_001), Some(9_000));
+        let processed = || status("processed", Value::Null);
+        for (own, other) in [
+            // Behind the deadline: they have not seen where it landed.
+            ((Value::Null, behind), (Value::Null, ahead)),
+            ((Value::Null, ahead), (Value::Null, behind)),
+            ((Value::Null, None), (Value::Null, ahead)),
+            ((Value::Null, ahead), (Value::Null, None)),
+            // One of them has it in a block.
+            ((processed(), ahead), (Value::Null, ahead)),
+            ((Value::Null, ahead), (processed(), ahead)),
+        ] {
+            let chain = FakeChain::default();
+            let wallet = chain.wallet();
+            let prepared = lost(&chain, &wallet).await;
+            report(&chain, OWN_RPC, own.0.clone(), own.1);
+            report(&chain, OTHER_RPC, other.0.clone(), other.1);
+            let result = wallet.confirm(&prepared).await;
+            assert!(is_unknown(&result), "{own:?} {other:?} {result:?}");
+        }
+        for (endpoint, method) in [
+            (OWN_RPC, "getSignatureStatuses"),
+            (OTHER_RPC, "getSignatureStatuses"),
+            // Nobody knows whether the other provider serves the same chain.
+            (OWN_RPC, "getGenesisHash"),
+            (OWN_RPC, "getEpochInfo"),
+        ] {
+            let chain = FakeChain::default();
+            let wallet = chain.wallet();
+            let prepared = lost(&chain, &wallet).await;
+            fail(&chain, endpoint, method);
+            let result = wallet.confirm(&prepared).await;
+            assert!(is_unknown(&result), "{endpoint} {method} {result:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_doubt_starts_the_proof_again() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        // The other provider does not answer the second read of the first proof.
+        let reads = std::sync::atomic::AtomicU32::new(0);
+        chain.rpc.on(move |endpoint, method, params| {
+            let proof = endpoint == OTHER_RPC && method == "getSignatureStatuses" && params.get(1).is_some();
+            let slot = params[0][0].as_str().map(|_| 9_000);
+            proof.then(|| match reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                3 => Err(RpcError::timed_out()),
+                _ => Ok(json!({ "context": { "slot": slot }, "value": [null] })),
+            })
+        });
+        let started = Instant::now();
+        assert!(is_expired(&wallet.confirm(&prepared).await));
+        assert!(started.elapsed() > Duration::from_secs(16), "{:?}", started.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_witness_past_the_deadline_can_confirm() {
+        for (level, failure, confirmed) in
+            [("confirmed", Value::Null, true), ("finalized", json!("AccountInUse"), false)]
+        {
+            let chain = FakeChain::default();
+            let wallet = chain.wallet();
+            let prepared = lost(&chain, &wallet).await;
+            let found = status(level, failure);
+            // Its status shows up only when the deadline has passed.
+            let started = Instant::now();
+            chain.rpc.on(move |endpoint, method, _| {
+                let late = started.elapsed() > Duration::from_millis(9_200);
+                (late && endpoint == OTHER_RPC && method == "getSignatureStatuses")
+                    .then(|| Ok(json!({ "context": { "slot": 9_000 }, "value": [found] })))
+            });
+            match wallet.confirm(&prepared).await {
+                Ok(()) => assert!(confirmed),
+                Err(error) => assert!(!confirmed && matches!(error, WalletError::Failed { .. }), "{error}"),
+            }
+            assert!(started.elapsed() < Duration::from_secs(12));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transaction_that_was_in_a_block_does_not_expire() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        let seen = json!({ "context": { "slot": 5_000 }, "value": [status("processed", Value::Null)] });
+        chain.rpc.push("getSignatureStatuses", Ok(seen));
+        assert!(is_unknown(&wallet.confirm(&prepared).await));
+        assert!(chain.rpc.calls_for("getEpochInfo").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_rpc_of_one_provider_is_no_witness() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet_on(&[OWN_RPC, OWN_TWIN]);
+        let prepared = lost(&chain, &wallet).await;
+        report(&chain, OTHER_RPC, Value::Null, None);
+        let result = wallet.confirm(&prepared).await;
+        assert!(is_unknown(&result), "the twin has the same history: {result:?}");
+        let asked = chain.rpc.calls_for("getSignatureStatuses");
+        assert!(asked.iter().all(|(endpoint, _)| endpoint != OWN_TWIN));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn another_cluster_has_no_witness() {
+        // The public mainnet RPC cannot say anything about devnet.
+        let chain = FakeChain::default();
+        chain.rpc.on(|_, method, _| (method == "getGenesisHash").then(|| Ok(json!("devnet"))));
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        assert!(is_expired(&wallet.confirm(&prepared).await));
+        let asked = chain.rpc.calls_for("getSignatureStatuses");
+        assert!(asked.iter().all(|(endpoint, _)| endpoint == OWN_RPC));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limited_witness_is_left_alone() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        chain.rpc.on(|endpoint, method, _| {
+            (endpoint == OTHER_RPC && method == "getSignatureStatuses")
+                .then(|| Err(RpcError::http(429, "Too Many Requests", Some(3_600_000))))
+        });
+        assert!(is_unknown(&wallet.confirm(&prepared).await));
+        let asked = chain.rpc.calls_for("getSignatureStatuses");
+        assert_eq!(asked.iter().filter(|(endpoint, _)| endpoint == OTHER_RPC).count(), 1);
+    }
+
+    /// A chain whose blockhashes live too long for an expiry, with a transaction whose status
+    /// is not known for the whole time limit.
+    async fn slow(chain: &FakeChain, wallet: &Wallet) -> Prepared {
+        let prepared = lost(chain, wallet).await;
+        Prepared { last_valid_block_height: u64::MAX, ..prepared }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_look_asks_for_the_transaction_itself() {
+        let transaction = |failure: Value| json!({ "slot": 5_000, "meta": { "err": failure } });
+        for (answers, confirmed) in [
+            (vec![Ok(transaction(Value::Null))], Some(true)),
+            (vec![Ok(transaction(json!("AccountInUse")))], Some(false)),
+            // A failed read is tried again, twice.
+            (vec![Err(()), Err(()), Ok(transaction(Value::Null))], Some(true)),
+            (vec![Err(()), Err(()), Err(()), Ok(transaction(Value::Null))], None),
+            (vec![Ok(Value::Null), Ok(transaction(Value::Null))], None),
+        ] {
+            let chain = FakeChain::default();
+            let wallet = chain.wallet();
+            let prepared = slow(&chain, &wallet).await;
+            for answer in answers {
+                chain.rpc.push("getTransaction", answer.map_err(|()| RpcError::json_rpc(-32602, "broken")));
+            }
+            let started = Instant::now();
+            let result = wallet.confirm(&prepared).await;
+            match confirmed {
+                Some(true) => assert_eq!(result, Ok(())),
+                Some(false) => assert!(matches!(result, Err(WalletError::Failed { .. }))),
+                None => assert!(is_unknown(&result), "{result:?}"),
+            }
+            assert!((47..50).contains(&started.elapsed().as_secs()));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_look_asks_for_the_status_too() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = slow(&chain, &wallet).await;
+        // The transaction itself is not available, and its status appears in the last moment.
+        chain.rpc.on(|_, method, _| (method == "getTransaction").then(|| Ok(Value::Null)));
+        chain.set_status_after(Duration::from_millis(46_500), &prepared.signature, status("confirmed", Value::Null));
+        assert_eq!(wallet.confirm(&prepared).await, Ok(()));
+
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = slow(&chain, &wallet).await;
+        chain.rpc.on(|_, method, _| (method == "getTransaction").then(|| Ok(Value::Null)));
+        let started = Instant::now();
+        let signature = prepared.signature.clone();
+        chain.rpc.on(move |_, method, _| {
+            let failing = started.elapsed() > Duration::from_secs(45);
+            (failing && method == "getSignatureStatuses").then(|| Err(RpcError::json_rpc(-32602, "broken")))
+        });
+        assert!(is_unknown(&wallet.confirm(&prepared).await), "{signature}");
+        assert_eq!(chain.rpc.calls_for("getTransaction").len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_of_the_limit_checks_the_expiry_once_more() {
+        // The chain passes the deadline between the last check in the loop and the end.
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        let started = Instant::now();
+        chain.rpc.on(move |_, method, _| {
+            let early = started.elapsed() < Duration::from_secs(45);
+            (early && method == "getEpochInfo").then(|| Ok(json!({ "absoluteSlot": 1, "blockHeight": 1 })))
+        });
+        assert!(is_expired(&wallet.confirm(&prepared).await));
+        assert!(started.elapsed() < Duration::from_secs(50));
+
+        // The same for a status that only another provider has.
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = slow(&chain, &wallet).await;
+        let started = Instant::now();
+        chain.rpc.on(move |endpoint, method, _| {
+            let late = started.elapsed() >= Duration::from_secs(45);
+            (late && endpoint == OTHER_RPC && method == "getSignatureStatuses")
+                .then(|| Ok(json!({ "context": { "slot": 9_000 }, "value": [status("confirmed", Value::Null)] })))
+        });
+        assert_eq!(wallet.confirm(&prepared).await, Ok(()));
+        assert!(started.elapsed() < Duration::from_secs(46));
+    }
+}

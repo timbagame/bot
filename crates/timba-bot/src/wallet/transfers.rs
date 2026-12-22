@@ -5,7 +5,7 @@ use std::sync::Arc;
 use timba_protocol::address::{TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
 use timba_protocol::{Address, Instruction};
 use timba_runtime::solana::instructions::{
-    close_token_account, create_token_account, sync_native, transfer_sol_instruction, TokenTransfer,
+    close_token_account, create_token_account, sync_native, transfer_sol, TokenTransfer,
 };
 use timba_runtime::solana::message::MessageV0;
 use timba_runtime::solana::token::TokenProgram;
@@ -61,7 +61,7 @@ impl Wallet {
         if lamports == 0 {
             return Err(WalletError::ZeroAmount);
         }
-        let transfer = transfer_sol_instruction(&from.address(), to, lamports);
+        let transfer = transfer_sol(&from.address(), to, lamports);
         Ok(Payment::new("SOL transfer", from, vec![transfer]))
     }
 
@@ -110,7 +110,7 @@ impl Wallet {
             return Err(WalletError::NothingToWithdraw);
         }
         // The amount does not change the fee.
-        let fee = match self.fee_of(&sender, &[transfer_sol_instruction(&sender, to, 0)]).await {
+        let fee = match self.fee_of(&sender, &[transfer_sol(&sender, to, 0)]).await {
             Ok(fee) => fee,
             Err(error) => {
                 warn!("⚠️ Failed to estimate fee, falling back to default: {error}");
@@ -118,7 +118,7 @@ impl Wallet {
             }
         };
         let lamports = balance.checked_sub(fee).filter(|rest| *rest > 0).ok_or(WalletError::NotEnoughForFee)?;
-        let transfer = transfer_sol_instruction(&sender, to, lamports);
+        let transfer = transfer_sol(&sender, to, lamports);
         let signature = self.pay(&Payment::new("Withdraw SOL", from, vec![transfer])).await?;
         info!("[Withdraw SOL] Sent {lamports} of {balance} lamports, fee {fee}: {signature}");
         Ok(Withdrawal { signature, lamports })
@@ -141,10 +141,10 @@ impl Wallet {
         }
         let address = owner.address();
         let seat = self.seat_in(TokenProgram::Token, &address, &WRAPPED_SOL_MINT, &address).await?;
-        let instructions = seat.create.into_iter().chain([
-            transfer_sol_instruction(&address, &seat.address, lamports),
-            sync_native(&TOKEN_PROGRAM_ID, &seat.address),
-        ]);
+        let instructions = seat
+            .create
+            .into_iter()
+            .chain([transfer_sol(&address, &seat.address, lamports), sync_native(&seat.address)]);
         self.pay(&Payment::new("Wrap SOL", owner, instructions.collect())).await
     }
 
@@ -184,15 +184,13 @@ impl Wallet {
         let remaining =
             available.checked_sub(lamports).ok_or(WalletError::UnwrapTooLarge { requested: lamports, available })?;
         let account = wrapped_sol_account(owner);
-        let mut instructions = vec![
-            sync_native(&TOKEN_PROGRAM_ID, &account),
-            close_token_account(&TOKEN_PROGRAM_ID, &account, owner, owner),
-        ];
+        let mut instructions =
+            vec![sync_native(&account), close_token_account(&TOKEN_PROGRAM_ID, &account, owner, owner)];
         if remaining > 0 {
             instructions.extend([
                 create_token_account(payer, &account, owner, &WRAPPED_SOL_MINT, &TOKEN_PROGRAM_ID),
-                transfer_sol_instruction(owner, &account, remaining),
-                sync_native(&TOKEN_PROGRAM_ID, &account),
+                transfer_sol(owner, &account, remaining),
+                sync_native(&account),
             ]);
         }
         let (payer_rent, released_rent) = if remaining > 0 { (rent, 0) } else { (0, rent) };
@@ -220,7 +218,7 @@ impl Wallet {
         let mut plan = self.plan_unwrap(&address, &payer.address(), unwrap).await?;
         let mut payment = Payment::new("Unwrap WSOL", payer, std::mem::take(&mut plan.instructions));
         if sponsor.is_some() {
-            let repay = |lamports| transfer_sol_instruction(&address, &payer.address(), lamports);
+            let repay = |lamports| transfer_sol(&address, &payer.address(), lamports);
             payment.instructions.push(repay(0));
             // The sponsor must get back what it pays, so an estimate is not enough.
             let fee = self.fee_of(&payer.address(), &payment.instructions).await?;
@@ -244,5 +242,298 @@ impl Wallet {
         let shortfall = self.unwrap_shortfall(&owner.address(), unwrap).await?;
         let sponsor = if shortfall > 0 { Some(self.operator()?) } else { None };
         self.unwrap_sol(owner, unwrap, sponsor.as_ref()).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+    use serde_json::Value;
+    use timba_protocol::address::{ASSOCIATED_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID};
+    use timba_runtime::solana::rpc::RpcError;
+    use timba_runtime::solana::token::TOKEN_2022_PROGRAM_ID;
+
+    use super::super::testing::{in_child, message, mint_data, token_data, write_secret, FakeChain};
+    use super::*;
+
+    const FRIEND: Address = Address::from_static("AaFSjyXjYqZWwjkYEaf3oCBfJuJ7sb1nVqGtuxZ9pxnt");
+    const MINT: Address = Address::from_static("44tvhEzQfUMcAfYTCYzDqxjVTb3hVvYLg2ru4CCsoiiH");
+    const RENT: u64 = 2_039_280;
+
+    fn address(value: &Value) -> Address {
+        Address::parse(value.as_str().unwrap()).unwrap()
+    }
+
+    fn bytes(value: &Value) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD.decode(value.as_str().unwrap()).unwrap()
+    }
+
+    /// A chain with a user, and the wrapped SOL account of that user.
+    fn chain_with_wrapped(available: u64) -> (FakeChain, Wallet, Arc<Keypair>, Address) {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let owner = wallet.signer(7).unwrap();
+        let account = wrapped_sol_account(&owner.address());
+        let data = token_data(&WRAPPED_SOL_MINT, &owner.address(), 1, Some(RENT));
+        chain.set_account(&account, &TOKEN_PROGRAM_ID, RENT + available, &data);
+        (chain, wallet, owner, account)
+    }
+
+    fn lamports_of(instruction: &Instruction) -> u64 {
+        assert_eq!(instruction.program_id, SYSTEM_PROGRAM_ID);
+        u64::from_le_bytes(instruction.data[4..].try_into().unwrap())
+    }
+
+    /// The payments in `fixtures/wallet/payments.json` are what the TypeScript wallet sent.
+    #[tokio::test(start_paused = true)]
+    async fn sends_the_bytes_of_the_typescript_bot() {
+        let fixture: Value = serde_json::from_str(include_str!("../../fixtures/wallet/payments.json")).unwrap();
+        let operator = Arc::new(Keypair::from_seed(&bytes(&fixture["operatorSeed"]).try_into().unwrap()));
+        for payment in fixture["payments"].as_array().unwrap() {
+            let (call, state) = (&payment["call"], &payment["chain"]);
+            let chain = FakeChain::default();
+            chain.change(|settings| {
+                settings.blockhash = Some(address(&state["blockhash"]));
+                settings.fee = state["fee"].as_u64();
+                settings.units = Some(state["units"].as_u64().unwrap_or(0));
+                settings.priority_fee = state["priorityFee"].as_f64();
+            });
+            for (key, account) in state["accounts"].as_object().unwrap() {
+                let (owner, lamports) = (address(&account["owner"]), account["lamports"].as_u64().unwrap());
+                chain.set_account(&Address::parse(key).unwrap(), &owner, lamports, &bytes(&account["data"]));
+            }
+            let wallet = chain.wallet();
+            let user = wallet.signer(7).unwrap();
+            let number = |value: &Value| value.as_u64().unwrap();
+            let mut partial = false;
+            if let Some(call) = call.get("solTransfer") {
+                let payment = wallet.sol_transfer(&user, &address(&call["to"]), number(&call["lamports"])).unwrap();
+                wallet.pay(&payment).await.unwrap();
+            } else if let Some(call) = call.get("priorityPayment") {
+                let payment = wallet.sol_transfer(&user, &address(&call["to"]), number(&call["lamports"])).unwrap();
+                wallet.pay(&payment.with_priority_fee()).await.unwrap();
+            } else if let Some(call) = call.get("withdrawAll") {
+                let sent = wallet.withdraw_all_sol(&user, &address(&call["to"])).await.unwrap();
+                let balance = number(&state["accounts"][user.address().to_base58()]["lamports"]);
+                assert_eq!(sent.lamports, balance - number(&state["fee"]));
+            } else if let Some(call) = call.get("tokenTransfer") {
+                let decimals = number(&call["decimals"]).try_into().unwrap();
+                let (to, mint, amount) = (address(&call["to"]), address(&call["mint"]), number(&call["amount"]));
+                let payment = wallet.token_transfer(&user, &to, &mint, amount, decimals).await.unwrap();
+                wallet.pay(&payment).await.unwrap();
+            } else if let Some(call) = call.get("wrap") {
+                wallet.wrap_sol(&user, number(&call["lamports"])).await.unwrap();
+            } else {
+                let call = &call["unwrap"];
+                let unwrap = Unwrap { amount: call["amount"].as_u64(), expected_balance: Some(900_000) };
+                let sponsor = call["sponsored"].as_bool().unwrap().then_some(&operator);
+                let done = wallet.unwrap_sol(&user, unwrap, sponsor).await.unwrap();
+                assert_eq!(done.lamports, unwrap.amount.unwrap_or(900_000));
+                assert_eq!(done.remaining, 900_000 - done.lamports);
+                partial = done.remaining > 0;
+            }
+            let expected = payment["sent"].as_str().unwrap();
+            if partial {
+                // TypeScript creates the new account with an instruction that fails when the
+                // account exists. The bot uses the one that does not everywhere.
+                let (sent, mut expected) = (message(&chain.payments()[0]), message(expected));
+                let mut create = expected.instructions.iter_mut().filter(|ix| ix.data == [0]);
+                create.next().unwrap().data = vec![1];
+                assert!(create.next().is_none());
+                assert_eq!(sent, expected, "{call}");
+            } else {
+                assert_eq!(chain.payments(), [expected], "{call}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_amounts_are_not_sent() {
+        let (chain, wallet, owner, _) = chain_with_wrapped(5);
+        assert!(matches!(wallet.sol_transfer(&owner, &FRIEND, 0), Err(WalletError::ZeroAmount)));
+        assert!(matches!(wallet.token_transfer(&owner, &FRIEND, &MINT, 0, 6).await, Err(WalletError::ZeroAmount)));
+        assert!(matches!(wallet.wrap_sol(&owner, 0).await, Err(WalletError::ZeroAmount)));
+        let unwrap = Unwrap { amount: Some(0), expected_balance: None };
+        assert!(matches!(wallet.unwrap_sol(&owner, unwrap, None).await, Err(WalletError::ZeroAmount)));
+        assert!(chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_transfer_needs_the_confirmed_decimals() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let owner = wallet.signer(7).unwrap();
+        let send = |decimals| wallet.token_transfer(&owner, &FRIEND, &MINT, 5, decimals);
+        assert!(matches!(send(6).await, Err(WalletError::MintNotFound(MINT))));
+        chain.set_account(&MINT, &TOKEN_PROGRAM_ID, 1, &mint_data(9));
+        assert!(matches!(send(6).await, Err(WalletError::DecimalsChanged)));
+        assert!(send(9).await.is_ok());
+        // The mint is read each time, because a closed one can come back with other decimals.
+        chain.set_account(&MINT, &TOKEN_2022_PROGRAM_ID, 1, &mint_data(6));
+        assert!(matches!(send(9).await, Err(WalletError::DecimalsChanged)));
+        let payment = send(6).await.unwrap();
+        assert_eq!(payment.instructions.last().unwrap().program_id, TOKEN_2022_PROGRAM_ID);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tokens_do_not_go_to_an_account_that_changed_hands() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let owner = wallet.signer(7).unwrap();
+        chain.set_account(&MINT, &TOKEN_PROGRAM_ID, 1, &mint_data(9));
+        let account = TokenProgram::Token.account_of(&FRIEND, &MINT);
+        let creates = |payment: &Payment| {
+            let creates = payment.instructions.iter().filter(|ix| ix.program_id == ASSOCIATED_TOKEN_PROGRAM_ID);
+            creates.filter(|ix| ix.accounts[1].address == account).count()
+        };
+        chain.set_account(&account, &TOKEN_PROGRAM_ID, RENT, &token_data(&MINT, &FRIEND, 0, None));
+        assert_eq!(creates(&wallet.token_transfer(&owner, &FRIEND, &MINT, 5, 9).await.unwrap()), 0);
+        chain.set_account(&account, &TOKEN_PROGRAM_ID, RENT, &token_data(&MINT, &Address([9; 32]), 0, None));
+        assert_eq!(creates(&wallet.token_transfer(&owner, &FRIEND, &MINT, 5, 9).await.unwrap()), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_withdrawal_leaves_the_fee() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let owner = wallet.signer(7).unwrap();
+        let withdraw = || wallet.withdraw_all_sol(&owner, &FRIEND);
+        assert!(matches!(withdraw().await, Err(WalletError::NothingToWithdraw)));
+        for balance in [1, 5_000] {
+            chain.fund(&owner.address(), balance);
+            assert!(matches!(withdraw().await, Err(WalletError::NotEnoughForFee)));
+        }
+        assert!(chain.sent().is_empty());
+        // Without an answer about the fee, it leaves the fee of one signature.
+        chain.fund(&owner.address(), 5_001);
+        chain.change(|settings| settings.fee = None);
+        assert_eq!(withdraw().await.unwrap().lamports, 1);
+        assert_eq!(lamports_of(&message(&chain.sent()[0]).instructions(&[]).unwrap()[0]), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wrapped_sol_counts_lamports_that_were_only_sent() {
+        let (chain, wallet, owner, account) = chain_with_wrapped(77);
+        let read = || wallet.wrapped_sol(&FRIEND);
+        assert_eq!(wallet.wrapped_sol(&owner.address()).await.unwrap(), 77);
+        assert_eq!(read().await.unwrap(), 0, "no account");
+        let friend_account = wrapped_sol_account(&FRIEND);
+        chain.fund(&friend_account, 5);
+        assert_eq!(read().await.unwrap(), 0, "only SOL at the address of a missing account");
+        for (data, lamports) in [
+            (token_data(&WRAPPED_SOL_MINT, &owner.address(), 1, Some(RENT)), RENT),
+            (token_data(&MINT, &FRIEND, 1, Some(RENT)), RENT),
+            (token_data(&WRAPPED_SOL_MINT, &FRIEND, 1, None), RENT),
+            (token_data(&WRAPPED_SOL_MINT, &FRIEND, 1, Some(RENT)), RENT - 1),
+        ] {
+            chain.set_account(&friend_account, &TOKEN_PROGRAM_ID, lamports, &data);
+            assert!(matches!(read().await, Err(WalletError::InvalidWrappedSolAccount(_))));
+        }
+        chain.set_account(&account, &TOKEN_PROGRAM_ID, RENT, &[0; 5]);
+        assert!(matches!(wallet.wrapped_sol(&owner.address()).await, Err(WalletError::Account(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unwrap_needs_the_confirmed_balance() {
+        let (chain, wallet, owner, account) = chain_with_wrapped(100);
+        let plan = |amount, expected_balance| {
+            let (wallet, owner) = (&wallet, owner.address());
+            async move { wallet.plan_unwrap(&owner, &owner, Unwrap { amount, expected_balance }).await.map(|p| p.lamports) }
+        };
+        assert_eq!(plan(None, None).await.unwrap(), 100);
+        assert_eq!(plan(Some(100), Some(100)).await.unwrap(), 100);
+        assert!(matches!(plan(None, Some(99)).await, Err(WalletError::WrappedSolChanged)));
+        let error = plan(Some(101), None).await.unwrap_err();
+        assert!(matches!(error, WalletError::UnwrapTooLarge { requested: 101, available: 100 }));
+        chain.set_account(
+            &account,
+            &TOKEN_PROGRAM_ID,
+            RENT,
+            &token_data(&WRAPPED_SOL_MINT, &owner.address(), 0, Some(RENT)),
+        );
+        assert!(matches!(plan(None, None).await, Err(WalletError::WrappedSolEmpty)));
+        chain.remove_account(&account);
+        assert!(matches!(plan(None, None).await, Err(WalletError::NoWrappedSolAccount)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sponsor_gets_everything_back() {
+        let sponsor = Arc::new(Keypair::generate());
+        for (available, amount, funds, repaid) in [
+            // The rent of the closed account pays the fee when the balance does not.
+            (10, None, 0, Some(5_000)),
+            // A partial unwrap spends that rent on the new account.
+            (10_000, Some(5_000), 0, Some(5_000 + RENT)),
+            (10_000, Some(4_999), 1, Some(5_000 + RENT)),
+            (10_000, Some(4_999), 0, None),
+        ] {
+            let (chain, wallet, owner, _) = chain_with_wrapped(available);
+            chain.fund(&owner.address(), funds);
+            let unwrap = Unwrap { amount, expected_balance: None };
+            let result = wallet.unwrap_sol(&owner, unwrap, Some(&sponsor)).await;
+            let Some(repaid) = repaid else {
+                assert!(matches!(result, Err(WalletError::UnwrapCannotRepaySponsor)));
+                assert!(chain.sent().is_empty());
+                continue;
+            };
+            result.unwrap();
+            let message = message(&chain.payments()[0]);
+            assert_eq!(message.static_keys[0], sponsor.address(), "the sponsor pays the fee");
+            assert_eq!(message.header.num_required_signatures, 2);
+            let instructions = message.instructions(&[]).unwrap();
+            let last = instructions.last().unwrap();
+            assert_eq!((last.accounts[0].address, last.accounts[1].address), (owner.address(), sponsor.address()));
+            assert_eq!(lamports_of(last), repaid);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sponsor_needs_the_exact_fee() {
+        let (chain, wallet, owner, _) = chain_with_wrapped(100);
+        chain.change(|settings| settings.fee = None);
+        let sponsor = Arc::new(Keypair::generate());
+        let result = wallet.unwrap_sol(&owner, Unwrap::default(), Some(&sponsor)).await;
+        assert!(matches!(result, Err(WalletError::FeeUnknown)));
+        assert!(matches!(
+            wallet.unwrap_shortfall(&owner.address(), Unwrap::default()).await,
+            Err(WalletError::FeeUnknown)
+        ));
+        assert!(chain.sent().is_empty());
+    }
+
+    #[test]
+    fn the_operator_helps_only_users_without_sol_for_the_fee() {
+        let dir = tempfile::tempdir().unwrap();
+        let operator = Keypair::from_seed(&[3; 32]);
+        let file = serde_json::to_string(&operator.to_bytes().to_vec()).unwrap();
+        write_secret(&dir.path().join("operator-keypair.json"), &file);
+        let test = "wallet::transfers::tests::the_operator_helps_only_users_without_sol_for_the_fee";
+        if !in_child(test, dir.path(), &[]) {
+            return;
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
+        runtime.block_on(async {
+            for (funds, shortfall) in [(5_000, 0), (4_999, 1), (0, 5_000)] {
+                let (chain, wallet, owner, _) = chain_with_wrapped(100);
+                chain.fund(&owner.address(), funds);
+                let missing = wallet.unwrap_shortfall(&owner.address(), Unwrap::default()).await.unwrap();
+                assert_eq!(missing, shortfall);
+                wallet.unwrap_user_sol(&owner, Unwrap::default()).await.unwrap();
+                let payer = if shortfall == 0 { owner.address() } else { operator.address() };
+                assert_eq!(message(&chain.payments()[0]).static_keys[0], payer);
+            }
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_account_is_created_again() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let owner = wallet.signer(7).unwrap();
+        chain.rpc.push("getAccountInfo", Err(RpcError::json_rpc(-32603, "broken")));
+        wallet.wrap_sol(&owner, 5).await.unwrap();
+        let instructions = message(&chain.payments()[0]).instructions(&[]).unwrap();
+        assert_eq!(instructions[0].program_id, ASSOCIATED_TOKEN_PROGRAM_ID);
+        assert_eq!(lamports_of(&instructions[1]), 5);
     }
 }

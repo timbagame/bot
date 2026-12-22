@@ -181,3 +181,147 @@ impl Wallet {
         simulation.units_consumed.filter(|units| *units > 0 && simulation.err.is_none())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use timba_protocol::AccountMeta;
+    use timba_runtime::solana::instructions::transfer_sol;
+    use timba_runtime::solana::message::MessageError;
+
+    use super::super::testing::{message, FakeChain};
+    use super::*;
+
+    const FRIEND: Address = Address([8; 32]);
+
+    fn payment(wallet: &Wallet) -> Payment {
+        wallet.sol_transfer(&wallet.signer(7).unwrap(), &FRIEND, 5).unwrap()
+    }
+
+    #[test]
+    fn the_unit_limit_leaves_room() {
+        for (units, limit) in [
+            (1, 1_002),
+            (450, 1_540),
+            (451, 1_542),
+            (1_165_833, 1_400_000),
+            (u64::MAX, 1_400_000),
+            (1_165_000, 1_399_000),
+        ] {
+            assert_eq!(unit_limit(units), limit, "{units}");
+        }
+    }
+
+    #[test]
+    fn the_priority_fee_has_a_limit() {
+        for (estimate, limit, price) in [
+            (None, 1_000, 10_000),
+            (Some(0), 1_000, 10_000),
+            (Some(10_001), 1_000, 10_001),
+            (Some(500_001), 1_000, 500_000),
+            // 10,000 lamports for 200,000 units.
+            (Some(400_000), 200_000, 50_000),
+            (None, 1_400_000, 7_142),
+        ] {
+            assert_eq!(unit_price(estimate, limit), price, "{estimate:?} {limit}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn equal_payments_are_different_transactions() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let payment = payment(&wallet);
+        let first = wallet.prepare(&payment).await.unwrap();
+        // The cached blockhash would give the same signature, and the network would run it once.
+        let second = wallet.prepare(&payment).await.unwrap();
+        assert_ne!(first.signature, second.signature);
+        assert_ne!(first.blockhash, second.blockhash);
+        assert!(second.last_valid_block_height > first.last_valid_block_height);
+        let other = wallet.sol_transfer(&wallet.signer(7).unwrap(), &FRIEND, 6).unwrap();
+        assert_eq!(wallet.prepare(&other).await.unwrap().blockhash, second.blockhash, "others can share a blockhash");
+
+        chain.change(|settings| settings.blockhash = Some(Address([5; 32])));
+        assert!(wallet.prepare(&payment).await.is_ok(), "a new blockhash, once");
+        assert_eq!(wallet.prepare(&payment).await, Err(WalletError::NoFreshBlockhash));
+        // After three minutes the first transaction is long gone.
+        tokio::time::advance(SIGNATURE_LIFE).await;
+        assert!(wallet.prepare(&payment).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_blockhash_is_kept_for_10_seconds() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let first = wallet.blockhash().await.unwrap();
+        tokio::time::advance(Duration::from_secs(9)).await;
+        assert_eq!(wallet.blockhash().await.unwrap(), first);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let second = wallet.blockhash().await.unwrap();
+        assert_ne!(second, first);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let third = wallet.fresh_blockhash().await.unwrap();
+        assert_ne!(third, second);
+        assert_eq!(wallet.blockhash().await.unwrap(), third);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_priority_fee_names_the_written_accounts() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let user = wallet.address(7).unwrap();
+        let mut payment = payment(&wallet).with_priority_fee();
+        payment.instructions.push(transfer_sol(&user, &FRIEND, 6));
+        payment.instructions[0].accounts.push(AccountMeta::readonly(Address([9; 32])));
+        let prepared = wallet.prepare(&payment).await.unwrap();
+        assert_eq!(message(&prepared.wire).instructions.len(), 4);
+        let asked = chain.rpc.calls_for("getPriorityFeeEstimate");
+        let keys = [user.to_base58(), FRIEND.to_base58()];
+        assert_eq!(asked[0].1, json!([{ "accountKeys": keys, "options": { "priorityLevel": "High" } }]));
+        let simulated = chain.rpc.calls_for("simulateTransaction")[0].1[0].as_str().unwrap().to_string();
+        assert_eq!(message(&simulated).instructions.len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_without_a_simulation_has_no_budget() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let instructions = |wire: &str| message(wire).instructions.len();
+        assert_eq!(instructions(&wallet.prepare(&payment(&wallet)).await.unwrap().wire), 1, "it did not ask");
+        for units in [None, Some(0)] {
+            chain.change(|settings| settings.units = units);
+            let prepared = wallet.prepare(&payment(&wallet).with_priority_fee()).await.unwrap();
+            assert_eq!(instructions(&prepared.wire), 1);
+        }
+        // A payment with its own budget keeps it.
+        chain.change(|settings| settings.units = Some(450));
+        let mut own = payment(&wallet).with_priority_fee();
+        own.instructions.insert(0, set_compute_unit_limit(5));
+        let simulations = chain.rpc.calls_for("simulateTransaction").len();
+        assert_eq!(instructions(&wallet.prepare(&own).await.unwrap().wire), 2);
+        assert_eq!(chain.rpc.calls_for("simulateTransaction").len(), simulations);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_signer_must_be_there() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let (user, friend) = (wallet.signer(7).unwrap(), wallet.signer(8).unwrap());
+        let instructions = vec![transfer_sol(&friend.address(), &FRIEND, 5)];
+        let payment = Payment::new("test", &user, instructions);
+        assert_eq!(wallet.prepare(&payment).await, Err(WalletError::MissingSigner(friend.address())));
+        assert!(wallet.prepare(&payment.clone().cosigned_by(&friend)).await.is_ok());
+        let stranger = Arc::new(Keypair::generate());
+        let error = wallet.prepare(&payment.cosigned_by(&friend).cosigned_by(&stranger)).await.unwrap_err();
+        assert_eq!(error, WalletError::Message(MessageError::CannotSign(stranger.address())));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_oversized_payment_is_not_signed_for_sending() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let mut payment = payment(&wallet);
+        payment.instructions[0].data = vec![0; 1_300];
+        assert!(matches!(wallet.prepare(&payment).await, Err(WalletError::Message(MessageError::TooLarge(_)))));
+    }
+}
