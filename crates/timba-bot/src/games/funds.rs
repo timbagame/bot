@@ -8,6 +8,7 @@ use timba_protocol::Address;
 use timba_runtime::error;
 use timba_runtime::solana::Keypair;
 
+use super::unclear::{landed, pay_once, Action};
 use crate::app::App;
 use crate::format::{amount, escape_html};
 use crate::handlers::swaps::{self, TopUp};
@@ -53,6 +54,9 @@ pub(super) enum Shortage {
     /// Holds the text for the user.
     #[error("the SOL is not wrapped: {0}")]
     Wrap(String),
+    /// Holds the text for the user.
+    #[error("nobody knows yet whether the SOL is wrapped: {0}")]
+    Wrapping(String),
     #[error(transparent)]
     Wallet(#[from] WalletError),
 }
@@ -87,7 +91,7 @@ impl Shortage {
                 };
                 format!("💰 You need about {} SOL more to create this game.{why}\n\n{next}", sol_text(*lamports))
             }
-            Self::Swap(text) | Self::Wrap(text) => text.clone(),
+            Self::Swap(text) | Self::Wrap(text) | Self::Wrapping(text) => text.clone(),
             Self::Wallet(_) => return None,
         })
     }
@@ -100,7 +104,7 @@ pub(super) async fn secure(app: &App, needs: &Needs<'_>) -> Result<(), Shortage>
     // The stake comes first: for most tokens this read is enough to say no.
     let mut have = wallet.token_balance(&owner, mint).await?;
     if *mint == WRAPPED_SOL_MINT && have < needs.stake {
-        wrap(app, needs, needs.stake - have).await?;
+        wrap(app, needs, have).await?;
         have = needs.stake;
     }
     if have < needs.stake {
@@ -141,9 +145,19 @@ async fn is_enough(app: &App, owner: &Address, lamports: u64) -> Result<(), Shor
     }
 }
 
-/// Turns SOL into the wrapped SOL that is missing in the stake.
-async fn wrap(app: &App, needs: &Needs<'_>, missing: u64) -> Result<(), Shortage> {
+/// Turns SOL into the wrapped SOL that is missing in the stake. The wallet has less than the stake.
+async fn wrap(app: &App, needs: &Needs<'_>, mut have: u64) -> Result<(), Shortage> {
     let (wallet, owner) = (&app.wallet, needs.key.address());
+    let action = Action::Wrap(owner);
+    // An earlier wrap whose result was unknown counts first.
+    if landed(app, action).await.map_err(|error| no_wrap(app, &error))?.is_some() {
+        wallet.forget(&owner);
+        have = wrapped(app, needs).await?;
+        if have >= needs.stake {
+            return is_enough(app, &owner, needs.lamports).await;
+        }
+    }
+    let missing = needs.stake - have;
     let sol = wallet.sol_balance(&owner).await?;
     // The first wrap also pays the deposit for the account of the wrapped SOL.
     let deposit = match wallet.token_seat(&owner, &WRAPPED_SOL_MINT, &owner).await?.create {
@@ -157,22 +171,35 @@ async fn wrap(app: &App, needs: &Needs<'_>, missing: u64) -> Result<(), Shortage
     if sol < required {
         return Err(Shortage::Sol { lamports: required - sol, reason: Reason::Stake });
     }
-    if let Err(problem) = wallet.wrap_sol(needs.key, missing).await {
-        error!("❌ Could not wrap SOL for a game: {problem}");
-        let problem = match problem.problem() {
-            unclear @ PaymentProblem::StillConfirming { .. } => unclear,
-            _ => PaymentProblem::WrapFailed,
-        };
-        return Err(Shortage::Wrap(problem.text(&wallet.last_fee_budget())));
-    }
-    for wait in BALANCE_WAITS {
-        tokio::time::sleep(wait).await;
-        if wallet.token_balance(&owner, &WRAPPED_SOL_MINT).await? >= needs.stake {
-            return is_enough(app, &owner, needs.lamports).await;
-        }
+    let payment = wallet.wrap_payment(needs.key, missing).await.map_err(|error| no_wrap(app, &error))?;
+    pay_once(app, action, &payment, |_| Ok(())).await.map_err(|error| no_wrap(app, &error))?;
+    if wrapped(app, needs).await? >= needs.stake {
+        return is_enough(app, &owner, needs.lamports).await;
     }
     let text = "Wrap completed but WSOL balance is still below the required stake. Top up SOL and try again.";
     Err(Shortage::Wrap(text.into()))
+}
+
+/// The wrapped SOL of the wallet after a wrap, as soon as an RPC shows enough for the stake.
+async fn wrapped(app: &App, needs: &Needs<'_>) -> Result<u64, WalletError> {
+    let mut have = 0;
+    for wait in BALANCE_WAITS {
+        tokio::time::sleep(wait).await;
+        have = app.wallet.token_balance(&needs.key.address(), &WRAPPED_SOL_MINT).await?;
+        if have >= needs.stake {
+            break;
+        }
+    }
+    Ok(have)
+}
+
+fn no_wrap(app: &App, error: &WalletError) -> Shortage {
+    error!("❌ Could not wrap SOL for a game: {error}");
+    let text = |problem: PaymentProblem| problem.text(&app.wallet.last_fee_budget());
+    match error.problem() {
+        unclear @ PaymentProblem::StillConfirming { .. } => Shortage::Wrapping(text(unclear)),
+        _ => Shortage::Wrap(text(PaymentProblem::WrapFailed)),
+    }
 }
 
 /// Gives a wallet the SOL for the fee of a refund or a close, from its tokens when it has to.
@@ -299,10 +326,6 @@ mod tests {
             failed,
             Err(Shortage::Wrap(PaymentProblem::WrapFailed.text(&table.test.app.wallet.last_fee_budget())))
         );
-        table.chain().fates.push_back(Fate::Lost);
-        let Err(Shortage::Wrap(text)) = check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await else { panic!("wrapped") };
-        assert!(text.starts_with("⏳ Still confirming"), "{text}");
-
         // The wrap worked, and no node shows it.
         let seat = timba_protocol::contracts::ata(&owner, &WRAPPED_SOL_MINT).to_base58();
         table.test.chain.rpc.on(move |_, method, params| {
@@ -311,6 +334,30 @@ mod tests {
         });
         let Err(Shortage::Wrap(text)) = check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await else { panic!("wrapped") };
         assert!(text.starts_with("Wrap completed but WSOL balance is still below"), "{text}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrap_without_a_result_is_not_signed_again() {
+        use super::super::testing::Fate;
+        // Nothing, a part, and all of the next stake can come from the first wrap.
+        for (fate, stake, payments) in [
+            (Fate::Lost, SOL / 10, 2),
+            (Fate::Late(Duration::from_secs(50)), SOL / 5, 2),
+            (Fate::Late(Duration::from_secs(50)), SOL / 10, 1),
+        ] {
+            let table = table();
+            let owner = table.user(7, SOL, 0);
+            table.chain().fates.push_back(fate);
+            for _ in 0..2 {
+                let checked = check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await;
+                let Err(Shortage::Wrapping(text)) = checked else { panic!("{checked:?}") };
+                assert!(text.starts_with("⏳ Still confirming"), "{text}");
+                assert_eq!(table.payments().len(), 1);
+            }
+            table.wait(Duration::from_secs(20)).await;
+            assert_eq!(check(&table, WRAPPED_SOL_MINT, stake, 0).await, Ok(()));
+            assert_eq!((table.tokens(&owner, &WRAPPED_SOL_MINT), table.payments().len()), (stake, payments));
+        }
     }
 
     #[test]
@@ -326,6 +373,7 @@ mod tests {
             (sol(Reason::NoSpareTokens), TIMBA, "💰 You need about 0.012346 SOL more to create this game.\n\nYour 5 TIMBA balance only covers the stake, so the bot cannot swap extra TIMBA for SOL.\n\nAdd SOL or create a smaller game."),
             (Shortage::Swap("no route".into()), TIMBA, "no route"),
             (Shortage::Wrap("no wrap".into()), TIMBA, "no wrap"),
+            (Shortage::Wrapping("wait".into()), TIMBA, "wait"),
         ] {
             assert_eq!(text(shortage, mint).as_deref(), Some(expected));
         }

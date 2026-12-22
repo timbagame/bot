@@ -208,6 +208,7 @@ fn shortage_error(shortage: Shortage, token: &Token) -> JoinError {
     match shortage {
         Shortage::Tokens { .. } => JoinError::NotEnoughTokens(token.ticker.clone()),
         Shortage::Sol { .. } | Shortage::Swap(_) => JoinError::NotEnoughSol,
+        Shortage::Wrapping(_) => JoinError::Wrapping,
         Shortage::Wrap(_) => failed(shortage),
         Shortage::Wallet(error) => refusal(error, &token.ticker),
     }
@@ -516,6 +517,7 @@ mod tests {
         for (shortage, expected) in [
             (Shortage::Swap("no route".into()), JoinError::NotEnoughSol),
             (Shortage::Wrap("no".into()), JoinError::Failed),
+            (Shortage::Wrapping("wait".into()), JoinError::Wrapping),
             (Shortage::Wallet(failed(1100)), JoinError::Full),
         ] {
             assert_eq!(shortage_error(shortage, &token), expected);

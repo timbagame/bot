@@ -133,6 +133,9 @@ pub enum JoinError {
     /// itself.
     #[error("the result of the join {signature} is not known yet")]
     Pending { signature: String },
+    /// The stake is SOL, and nobody knows yet whether the bot wrapped it. Nothing was joined.
+    #[error("the SOL of the player is being wrapped")]
+    Wrapping,
     #[error("not enough SOL for the network fees")]
     NotEnoughSol,
     #[error("not enough {0}")]
@@ -151,6 +154,7 @@ impl JoinError {
             Self::AlreadyJoined => "You already joined this game.".into(),
             Self::NotForYou(text) => text.clone(),
             Self::Pending { .. } => "Your join is still confirming on Solana. Tap Refresh in a moment.".into(),
+            Self::Wrapping => "⏳ Your SOL is still being wrapped on Solana. Try again in a moment.".into(),
             Self::NotEnoughSol => "❌ Not enough SOL for network fees to join. Add SOL and try again.".into(),
             Self::NotEnoughTokens(ticker) => {
                 format!("❌ Not enough {ticker} to join this game. Check /balance and try again.")
@@ -308,6 +312,7 @@ mod tests {
             (JoinError::AlreadyJoined, "You already joined this game."),
             (JoinError::NotForYou("For Bob.".into()), "For Bob."),
             (JoinError::Pending { signature: "s".into() }, "Your join is still confirming"),
+            (JoinError::Wrapping, "⏳ Your SOL is still being wrapped on Solana."),
             (JoinError::NotEnoughSol, "❌ Not enough SOL for network fees"),
             (JoinError::NotEnoughTokens("TIMBA".into()), "❌ Not enough TIMBA to join this game."),
             (JoinError::Failed, "Failed to join game."),

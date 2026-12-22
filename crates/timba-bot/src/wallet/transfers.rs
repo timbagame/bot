@@ -136,11 +136,6 @@ impl Wallet {
 
     // -- wrapped SOL ----------------------------------------------------------
 
-    /// Converts SOL to wrapped SOL.
-    pub async fn wrap_sol(&self, owner: &Arc<Keypair>, lamports: u64) -> Result<String, WalletError> {
-        self.pay(&self.wrap_payment(owner, lamports).await?).await
-    }
-
     /// A payment that converts SOL to wrapped SOL.
     pub async fn wrap_payment(&self, owner: &Arc<Keypair>, lamports: u64) -> Result<Payment, WalletError> {
         if lamports == 0 {
@@ -357,7 +352,7 @@ mod tests {
                 let payment = wallet.token_transfer(&user, &to, &mint, amount, decimals).await.unwrap();
                 wallet.pay(&payment).await.unwrap();
             } else if let Some(call) = call.get("wrap") {
-                wallet.wrap_sol(&user, number(&call["lamports"])).await.unwrap();
+                wallet.pay(&wallet.wrap_payment(&user, number(&call["lamports"])).await.unwrap()).await.unwrap();
             } else {
                 let call = &call["unwrap"];
                 let unwrap = Unwrap { amount: call["amount"].as_u64(), expected_balance: Some(900_000) };
@@ -388,7 +383,7 @@ mod tests {
         let (chain, wallet, owner, _) = chain_with_wrapped(5);
         assert!(matches!(wallet.sol_transfer(&owner, &FRIEND, 0), Err(WalletError::ZeroAmount)));
         assert!(matches!(wallet.token_transfer(&owner, &FRIEND, &MINT, 0, 6).await, Err(WalletError::ZeroAmount)));
-        assert!(matches!(wallet.wrap_sol(&owner, 0).await, Err(WalletError::ZeroAmount)));
+        assert!(matches!(wallet.wrap_payment(&owner, 0).await, Err(WalletError::ZeroAmount)));
         let unwrap = Unwrap { amount: Some(0), expected_balance: None };
         assert!(matches!(wallet.unwrap_payment(&owner, unwrap, None).await, Err(WalletError::ZeroAmount)));
         assert!(chain.sent().is_empty());
@@ -566,7 +561,7 @@ mod tests {
         let wallet = chain.wallet();
         let owner = wallet.signer(7).unwrap();
         chain.rpc.push("getAccountInfo", Err(RpcError::json_rpc(-32603, "broken")));
-        wallet.wrap_sol(&owner, 5).await.unwrap();
+        wallet.pay(&wallet.wrap_payment(&owner, 5).await.unwrap()).await.unwrap();
         let instructions = message(&chain.payments()[0]).instructions(&[]).unwrap();
         assert_eq!(instructions[0].program_id, ASSOCIATED_TOKEN_PROGRAM_ID);
         assert_eq!(lamports_of(&instructions[1]), 5);
