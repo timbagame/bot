@@ -42,14 +42,17 @@ impl Rate {
         u64::try_from(u128::from(lamports) * UNITS / self.lamports.max(1)).unwrap_or(u64::MAX)
     }
 
-    /// Checks that an offer to SOL is close to the price.
-    pub fn check(self, offer: &Offer) -> Result<(), SwapError> {
+    /// Checks that an offer to SOL is close to the price, and lets it cost the taker only as much
+    /// as keeps it so.
+    pub fn check(self, offer: Offer) -> Result<Offer, SwapError> {
         let worth = u128::from(offer.trade.amount).saturating_mul(self.lamports) / UNITS;
-        let gives = offer.least_value();
-        if u128::from(gives) * 100 >= worth * LEAST_VALUE {
-            return Ok(());
+        let least = (worth * LEAST_VALUE).div_ceil(100);
+        let (gives, fee) = (offer.least_value(), offer.own_network_fee());
+        let spare = u64::try_from(least).ok().and_then(|least| gives.checked_sub(least));
+        if let Some(spare) = spare.filter(|spare| *spare >= fee) {
+            return Ok(offer.limit_costs(spare));
         }
-        let reason = format!("the swap gives at least {gives} lamports for tokens that are worth {worth}");
+        let reason = format!("the swap gives at least {gives} lamports for {worth} and costs {fee}");
         Err(SwapError::problem(PaymentProblem::PriceImpact, reason))
     }
 }
@@ -88,15 +91,46 @@ mod tests {
         let trade = Trade { input: USDC_MINT, output: WRAPPED_SOL_MINT, amount: 3_000_000, taker: market.owner() };
         // At $150 for one SOL.
         let rate = Rate::find(app, &USDC_MINT, 6).await.unwrap();
-        for (least_out, is_close) in [(18_000_000, true), (17_999_999, false), (SOL, true), (1, false)] {
+        for (least_out, is_close) in [(18_005_100, true), (18_005_099, false), (SOL, true), (1, false)] {
             (market.jupiter().amount_out, market.jupiter().least_out) = (SOL, least_out);
             let offer = Offer::find(app, &trade, None).await.unwrap();
-            assert_eq!(rate.check(&offer).is_ok(), is_close, "{least_out}");
+            assert_eq!(rate.check(offer).is_ok(), is_close, "{least_out}");
         }
         let offer = Offer::find(app, &trade, None).await.unwrap();
-        let reason = "the swap gives at least 1 lamports for tokens that are worth 20000000";
-        assert_eq!(rate.check(&offer).unwrap_err().to_string(), reason);
-        assert!(self::rate(f64::MAX, 0, 1e-9).check(&offer).is_err(), "more than any amount of SOL");
+        let reason = "the swap gives at least 1 lamports for 20000000 and costs 5100";
+        assert_eq!(rate.check(offer.clone()).unwrap_err().to_string(), reason);
+        assert!(self::rate(f64::MAX, 0, 1e-9).check(offer).is_err(), "more than any amount of SOL");
+        // Nine tenths of 11 lamports are 10 whole ones.
+        let few = Trade { amount: 7, ..trade };
+        let rate = self::rate(2.56, 6, 1_600.0);
+        for (least_out, is_close) in [(5_110, true), (5_109, false)] {
+            (market.jupiter().amount_out, market.jupiter().least_out) = (SOL, least_out);
+            let offer = Offer::find(app, &few, None).await.unwrap();
+            assert_eq!(rate.check(offer).is_ok(), is_close, "{least_out}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_costs_of_an_offer_leave_nine_tenths_of_the_value() {
+        let market = Market::open();
+        market.stock_operator(2 * SOL, &[(USDC_MINT, 3_000_000)]);
+        let (app, operator) = (&market.test.app, market.test.app.wallet.operator().unwrap());
+        let trade = Trade { input: USDC_MINT, output: WRAPPED_SOL_MINT, amount: 3_000_000, taker: market.operator };
+        let rate = Rate::find(app, &USDC_MINT, 6).await.unwrap();
+        // The network fee is 5,100, and a swap may open accounts for the rest.
+        for (least_out, opens, works) in [
+            (18_005_100, 0, true),
+            (18_005_100, 1, false),
+            (19_000_000, 994_900, true),
+            (19_000_000, 994_901, false),
+            (SOL, 10_000_000 - 5_100, true),
+            (SOL, 10_000_000 - 5_099, false),
+        ] {
+            (market.jupiter().amount_out, market.jupiter().least_out) = (least_out, least_out);
+            market.jupiter().opens = opens;
+            let offer = rate.check(Offer::find(app, &trade, None).await.unwrap()).unwrap();
+            assert_eq!(offer.sign(app, &operator, least_out).await.is_ok(), works, "{least_out} {opens}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

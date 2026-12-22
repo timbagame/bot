@@ -135,9 +135,8 @@ async fn swap(app: &App, operator: &Arc<Keypair>, mint: &Address, sol: &Quote) -
     }
     info!("Swapping {what}");
     let trade = Trade { input: *mint, output: WRAPPED_SOL_MINT, amount, taker };
-    let offer = Offer::find(app, &trade, None).await?;
     // Nobody confirms this swap, so its price must be close to the known one.
-    Rate::new(&price, decimals, sol).check(&offer)?;
+    let offer = Rate::new(&price, decimals, sol).check(Offer::find(app, &trade, None).await?)?;
     let signed = offer.sign(app, operator, offer.least_out).await?;
     let result = offer.send(app, &signed).await;
     app.wallet.forget(&taker);
@@ -333,11 +332,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn tokens_are_swapped_only_close_to_their_price() {
-        // 5 USDC are worth 1/30 SOL.
-        for (least_out, swaps) in [(29_999_999, 0), (30_000_000, 1)] {
+        // 5 USDC are worth 1/30 SOL. The network costs 5,100 lamports, and accounts of others more.
+        for (least_out, opens, swaps) in
+            [(30_005_099, 0, 0), (30_005_100, 0, 1), (31_000_000, 994_901, 0), (31_000_000, 994_900, 1)]
+        {
             let market = Market::open();
             market.stock_operator(LIMIT / 10, &[FIVE_DOLLARS]);
             (market.jupiter().amount_out, market.jupiter().least_out) = (33_000_000, least_out);
+            (market.jupiter().gives, market.jupiter().opens) = (Some(least_out), opens);
             sweep_fees(market.test.app.clone()).await.unwrap();
             assert_eq!((swapped(&market), market.executions()), (vec!["USDC"], swaps));
         }

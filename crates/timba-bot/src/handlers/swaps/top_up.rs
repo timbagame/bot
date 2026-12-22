@@ -7,7 +7,7 @@ use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time};
 
 use super::execute::{conclude, finish, is_old, pay, send, Work};
-use super::jupiter::{JupiterError, Trade};
+use super::jupiter::{JupiterError, Terms, Trade};
 use super::offer::Offer;
 use super::problem::SwapError;
 use super::rate::Rate;
@@ -190,15 +190,16 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
     let rate = Rate::find(app, &order.token.mint, order.token.decimals).await?;
     let mut amount = scaled(rate.units(gap.wish), 1, 1).clamp(1, order.spare);
     for tries_left in (0..TRIES).rev() {
-        let offer = offer(app, order, amount).await?;
-        rate.check(&offer)?;
+        let offer = rate.check(offer(app, order, amount).await?)?;
         let (value, gain) = (offer.least_value(), offer.least_gain());
         // The network costs the same for every amount.
         let better = scaled(amount, gap.wish.saturating_add(value - gain), value).min(order.spare);
         let is_enough = gain >= gap.need;
         let is_too_much = amount / 2 > better && tries_left > 0;
         if is_enough && !is_too_much {
-            return Ok(offer);
+            // Whatever the swap opens for others, the wallet can pay for the game after it.
+            let spare = offer.least_out - gap.need;
+            return Ok(offer.limit_costs(spare));
         }
         if !is_enough && amount == order.spare {
             break;
@@ -211,7 +212,8 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
 async fn offer(app: &App, order: &TopUp<'_>, amount: u64) -> Result<Offer, SwapError> {
     let trade = Trade { input: order.token.mint, output: WRAPPED_SOL_MINT, amount, taker: order.key.address() };
     let terms = sponsor::terms(app, &trade.taker, order.token, &sol(), amount).await?;
-    Offer::find(app, &trade, Some(&terms)).await
+    // Nobody confirms this swap, so it uses only the program whose limits the bot can read in full.
+    Offer::find(app, &trade, Some(&Terms { all_routers: false, ..terms })).await
 }
 
 /// The tokens for `lamports`, when `amount` of them give `value`, with 5% more for a worse price.
@@ -386,6 +388,33 @@ mod tests {
         market.jupiter().rate = Some((1, 1_000));
         assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, Err(BAD_PRICE.into()));
         assert_eq!((amounts(&market).len(), market.executions()), (1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn accounts_of_others_leave_the_sol_for_the_game() {
+        // A wallet with 0.012 SOL pays for its own swap. It gets 99% of what the price promises for
+        // 5% more than it wants, so that is 99% of 105%, and the network costs 5,100.
+        let swap = async |need: u64, least_out: u64, opens: u64| {
+            let market = market();
+            market.fund(12_000_000);
+            (market.jupiter().gives, market.jupiter().opens) = (Some(least_out), opens);
+            let result = ask(&market, USDC_MINT, 5_000_000, 12_000_000 + need).await;
+            let order = market.requests("/order?").pop().unwrap().url;
+            assert!(order.ends_with("&excludeRouters=jupiterz,dflow,okx"), "{order}");
+            (result, market.executions())
+        };
+        let refused = (Err(NOT_PREPARED.to_string()), 0);
+        // All of the lamports above the need.
+        let least_out = (9_000_000 + 200_000) * 21 / 20 * 99 / 100;
+        let spare = least_out - 9_000_000 - 5_100;
+        assert_eq!(swap(9_000_000, least_out, spare - 50).await, (Ok(()), 1));
+        assert_eq!(swap(9_000_000, least_out, spare + 50).await, refused);
+        // Never more than a tenth of the value.
+        let worth = (1_000_000 + 200_000) * 21 / 20;
+        let least_out = worth * 99 / 100;
+        let spare = least_out - worth * 9 / 10 - 5_100;
+        assert_eq!(swap(1_000_000, least_out, spare - 50).await, (Ok(()), 1));
+        assert_eq!(swap(1_000_000, least_out, spare + 50).await, refused);
     }
 
     #[tokio::test(start_paused = true)]
