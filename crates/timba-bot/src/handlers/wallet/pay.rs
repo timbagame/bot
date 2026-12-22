@@ -679,7 +679,7 @@ mod tests {
     async fn a_payment_that_was_never_sent_ends_as_not_sent() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);
-        stopped(&test, 4, &shown());
+        stopped(&test, 7, &shown());
         follow_all(&test).await;
         assert_eq!(texts(&test, "editMessageText"), [NOT_SENT]);
         assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
@@ -780,7 +780,7 @@ mod tests {
         // A claim without a transaction waits as long as its update can come again.
         let test = test_app();
         test.app.stores.payments.claim(ACTION, &shown(), AT).unwrap();
-        let patience = i64::try_from(test.app.config.max_message_age.as_millis()).unwrap() + MINUTE;
+        let patience = i64::try_from((test.app.config.max_message_age + LINE_LIMIT).as_millis()).unwrap();
         for (age, finished) in [(patience, false), (patience + 1, true)] {
             follow(&test.app, ACTION.into(), AT + age).await.unwrap();
             assert_eq!(claim(&test).finished, finished, "{age}");
@@ -931,8 +931,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_payment_that_never_had_a_message_ends_without_one() {
-        // The update can be a minute old when it comes again, and then wait in line for two.
-        for (age, is_over) in [(3 * MINUTE - 5_000, false), (3 * MINUTE + 1, true)] {
+        // The update can be a minute old when it comes again, and then it waits in line.
+        let patience = MINUTE + LINE_LIMIT.as_millis() as i64;
+        for (age, is_over) in [(patience - 5_000, false), (patience + 1, true)] {
             let test = test_app();
             test.app.stores.payments.claim(ACTION, &Progress::default(), time::now_ms() - age).unwrap();
             follow_all(&test).await;
@@ -1152,7 +1153,7 @@ mod tests {
     async fn the_search_leaves_a_running_payment_alone_and_forgets_old_ones() {
         let test = test_app();
         let payments = &test.app.stores.payments;
-        stopped(&test, 5, &shown());
+        stopped(&test, 7, &shown());
         let turn = test.app.states.wallet.running.start(ACTION);
         follow_all(&test).await;
         assert!(test.tg.methods().is_empty());

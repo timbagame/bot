@@ -14,9 +14,10 @@ use super::{is_shared_account, Telegram, TgError};
 use crate::app::App;
 use crate::error::UserError;
 
-/// How long a command or a press waits for the earlier ones of the same person. A slow payment or
-/// swap takes a minute and a half, so what comes after one still runs.
-pub const LINE_LIMIT: Duration = Duration::from_secs(120);
+/// How long a command or a press waits for the earlier ones of the same person. What comes after the
+/// slowest work still runs: a swap can take a little more than three minutes, and its messages can
+/// wait one more for Telegram. A test in `handlers/swaps/execute.rs` measures it.
+pub const LINE_LIMIT: Duration = Duration::from_secs(300);
 const MISSING_IDENTITY: &str = "❌ Telegram did not say who you are. Write as yourself, not as a group or a channel, or open a direct chat with the bot.";
 
 /// The person who wrote a message. One in the name of a group or a channel has none.

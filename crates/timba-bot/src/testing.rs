@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -136,6 +137,8 @@ type Handler = Box<dyn Fn(&Request) -> Option<Result<Response, HttpError>> + Sen
 pub struct FakeHttp {
     handlers: Mutex<Vec<Handler>>,
     pub requests: Mutex<Vec<Request>>,
+    /// Whether each answer comes in the last moment of its limit.
+    pub is_slow: AtomicBool,
 }
 
 impl FakeHttp {
@@ -157,8 +160,12 @@ impl HttpTransport for FakeHttp {
     fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, HttpError>> {
         let answer = self.handlers.lock().unwrap().iter().find_map(|handler| handler(&request));
         let answer = answer.unwrap_or_else(|| panic!("no fake answer for {} {}", request.method, request.url));
+        let delay = if self.is_slow.load(Ordering::SeqCst) { request.timeout } else { Duration::ZERO };
         self.requests.lock().unwrap().push(request);
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            answer
+        })
     }
 }
 

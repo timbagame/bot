@@ -43,13 +43,14 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - At most 20 updates of one user wait. The bot drops the updates after that, without an answer.
 - The bot starts without an answer of Telegram: payments, swaps and games go on at once, and the polling asks who the bot is.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
-- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
+- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. Updates that wait in line end at once. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
 
 ### Updates and answers
 
 - When Telegram does not answer, a call ends within 50 seconds. Payment notices, swap results, claims and messages of games are sent later. The answer to a command is not: the user repeats the command.
 - A rate limit of Telegram holds up the updates of one user for at most a minute, all waits of an update together. After that, the update goes on without the messages that Telegram refuses. Payment notices, swap results, claims and messages of games are sent later.
-- A command, a press or an answer to a question that waited in line for more than 2 minutes does nothing. Its user reads that, and can try again. The limit is longer than a slow payment or swap before it, which takes up to a minute and a half. The move of a group is never too late.
+- A command, a press or an answer to a question that waited in line for more than 5 minutes does nothing. The same is true for what still waits when a stop starts. Its user reads that the bot skipped it, and should look at the last messages and the balance before the next try, because an earlier press on the same button can have done the work. When the payment of a press or a command exists already, the bot adds no text. The move of a group is never too late.
+- The 5 minutes are longer than the slowest work before an update. A swap takes up to 185 seconds when Jupiter answers in the last moment, the nodes are slow and the network never confirms. Telegram can hold up its messages for one minute more. A test measures this and compares it with the limit.
 - Once a stop starts, the bot repeats no request to Telegram. What is stored goes on after the next start.
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
