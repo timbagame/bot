@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use timba_bot::config::{internal_port, Config};
-use timba_bot::{admin, startup, App};
+use timba_bot::config::{internal_port, secret, Config};
+use timba_bot::http::Network;
+use timba_bot::wallet::Wallet;
+use timba_bot::{admin, startup, verify_state, App};
 use timba_runtime::signal::Termination;
 use timba_runtime::{error, http_client, info, Shutdown};
 
@@ -21,6 +23,8 @@ enum Command {
     Serve,
     /// Exit 0 when the local bot answers `GET /health` (container probe).
     Healthcheck,
+    /// Check that this version can use the files of the running bot. Changes nothing.
+    VerifyState(verify_state::Files),
     #[command(flatten)]
     Admin(admin::Command),
 }
@@ -42,6 +46,7 @@ fn run(command: Command) -> anyhow::Result<()> {
         match command {
             Command::Serve => serve().await,
             Command::Healthcheck => healthcheck().await,
+            Command::VerifyState(files) => verify(&files),
             Command::Admin(command) => admin::run(&app()?, command).await,
         }
     });
@@ -70,6 +75,12 @@ async fn serve() -> anyhow::Result<()> {
         }
     });
     startup::run(app()?, shutdown).await
+}
+
+fn verify(files: &verify_state::Files) -> anyhow::Result<()> {
+    let secret = secret("FIXEDFLOAT_API_SECRET", "FixedFloat API secret")?;
+    let wallet = Wallet::from_config(&Config::from_env()?, Arc::new(Network::new()?))?;
+    verify_state::run(files, secret.as_deref(), |telegram_id| Ok(wallet.address(telegram_id)?))
 }
 
 async fn healthcheck() -> anyhow::Result<()> {

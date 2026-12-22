@@ -26,6 +26,7 @@ frankenstein.workspace = true
 futures.workspace = true
 hex.workspace = true
 hmac.workspace = true
+icu_collator.workspace = true
 indexmap.workspace = true
 k256.workspace = true
 rand.workspace = true
@@ -38,6 +39,7 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
 url.workspace = true
 zeroize.workspace = true
 

@@ -65,6 +65,31 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - The Wrapped post for a group is sent once, also after a lost answer. In TypeScript, the retries of `@grammyjs/auto-retry` can send it twice (`src/bot/wrapped-launch.ts`).
 
+### Stores, texts and tokens
+
+- `store/`: a failed database upgrade stops the start and changes nothing. TypeScript logs it and continues with the old columns.
+- `store/`: a row with an unexpected value gives an error with its table and column. Lists for people skip and log it, lists of payments return it, and a single lookup or a sum of reserved money fails.
+- `store/`: amounts between 2^53 and 2^63 stay exact. TypeScript rounds them.
+- `store/games`: the clean-up deletes only finished games older than 30 days, with their challenges and messages.
+- `store/games`: saving a wallet without a name keeps the stored name. TypeScript erases it.
+- `store/games`: the recent games of a player without a saved wallet include the games they joined.
+- `store/games`: player statistics follow the rules of the leaderboard, and their sums cannot overflow.
+- `store/lightning`: an order that the current API secret does not open is an error of that deposit only. In TypeScript one such order stops the checks and the messages of all deposits.
+- `store/lightning`: a deposit that changes while its message is edited gets another edit. TypeScript marks the new state as shown.
+- `store/evm`: an unreadable pending action blocks its wallet, not the other wallets.
+- `amounts`: percentages are exact. TypeScript multiplies with `Number`, so 29% of 100 units gives 28.
+- `amounts`: a payment can be larger than 2^53 base units. TypeScript refuses such an amount, and "max" can be off by the rounding of `Number`.
+- `keyboards`: a keyboard has no empty rows. grammY sends an empty last row, which Telegram ignores.
+- `setup`: suggested stakes have no more decimals than the token. In TypeScript the button of such a stake leads to an amount that the game refuses.
+- `setup`: the button of a minimum below 0.000001 works. TypeScript writes that amount with an exponent, which no handler reads.
+- `game_text`: token names of a running swap cannot add HTML.
+- `tokens`: an address is never read as a ticker, and a ticker prefers known and verified tokens.
+- `tokens`: when the default token of a chat is not readable, the command fails.
+- `tokens`: without the decimals from the chain there is no token.
+- `tokens`: a chat whose default token is SOL can start games without naming it. TypeScript refuses them.
+- `tokens`: after an error, the list of verified tokens is read again within 10 minutes. TypeScript waits 6 hours when it has an older list.
+- `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.

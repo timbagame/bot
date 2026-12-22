@@ -31,6 +31,7 @@ hex = "0.4"
 hmac = "0.13"
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["http1", "server", "server-graceful", "service", "tokio"] }
+icu_collator = "2.4"
 indexmap = "2"
 k256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 proptest = "1"
@@ -40,10 +41,11 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2"] }
 rqrr = { version = "0.11", default-features = false }
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["backup", "bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# Without `float_roundtrip`, a price can differ from what JavaScript reads in the last digit.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
@@ -53,6 +55,7 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 toml = "1"
 tower = "0.5"
 unicode-normalization = "0.1.26"
+unicode-segmentation = "1.14"
 url = "2"
 zeroize = "1"
 
