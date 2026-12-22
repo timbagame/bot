@@ -9,6 +9,7 @@ use std::sync::Arc;
 use timba_protocol::Address;
 
 use crate::config::Config;
+use crate::games::Games;
 use crate::handlers::{evm, games, services, swaps, wallet};
 use crate::http::{Http, Network};
 use crate::prices::{PriceSettings, Prices};
@@ -37,6 +38,7 @@ pub struct App {
     pub stores: Stores,
     pub tokens: Tokens,
     pub prices: Prices,
+    pub games: Games,
     pub states: States,
 }
 
@@ -81,6 +83,13 @@ impl App {
         Ok(Self {
             tokens: Tokens::new(known, wallet.clone(), verified, &config.database_dir, settings),
             prices: Prices::new(http.clone(), prices),
+            games: Games::new(
+                &wallet,
+                http.clone(),
+                config.contract_version,
+                &config.oracle_url,
+                config.oracle_token.clone(),
+            ),
             stores,
             wallet,
             config,

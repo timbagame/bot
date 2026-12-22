@@ -2,20 +2,13 @@
 
 use std::sync::Arc;
 
-use super::{not_ported, not_running};
+use super::not_ported;
 use crate::app::App;
 use crate::prompts::{Filling, Prompt};
 use crate::telegram::{Ctx, MessageRef};
 
 #[derive(Default)]
 pub struct State {}
-
-/// Connects to Solana before anything else starts: the program, the approved tokens, the oracle
-/// and its token policy. The bot does not start after an error.
-pub async fn start(app: &Arc<App>) -> anyhow::Result<()> {
-    let _ = app;
-    not_running("wallet::start")
-}
 
 /// `/balance`, `/wallet` and `/start`, which can carry a payload such as `buy_<mint>`.
 pub async fn open(ctx: &Ctx) -> anyhow::Result<()> {

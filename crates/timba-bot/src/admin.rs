@@ -6,7 +6,8 @@ use clap::builder::NonEmptyStringValueParser;
 use clap::Subcommand;
 
 use crate::app::App;
-use crate::handlers::{games, services, swaps, wallet};
+use crate::games;
+use crate::handlers::{services, swaps, wallet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {

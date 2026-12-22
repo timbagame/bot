@@ -8,7 +8,8 @@ use timba_runtime::{http, info, Shutdown};
 use tokio::net::TcpListener;
 
 use crate::app::App;
-use crate::handlers::{evm, games, services, wallet};
+use crate::games;
+use crate::handlers::{evm, services};
 use crate::jobs::Jobs;
 use crate::router::commands::publish_menu;
 use crate::server;
@@ -58,17 +59,16 @@ async fn finish(app: &App, jobs: &Jobs, ran: anyhow::Result<()>) -> anyhow::Resu
 /// A shutdown can stop this at any `await`, so payments run as jobs.
 async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Result<()> {
     app.tg.identify().await.context("Could not ask Telegram who the bot is")?;
-    wallet::start(app).await.context("Failed to set up the program client")?;
+    games::start(app).await.context("Failed to set up the program client")?;
     info!("Starting bot...");
     jobs.run("verified tokens", follow_verified_tokens(app.clone(), shutdown.clone()));
     evm::start(app, jobs, shutdown).await?;
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
     publish_menu(&app.tg).await;
 
-    games::reload_messages(app).await?;
-    info!("Reloaded game message mappings from database");
-    jobs.now_and_every("game recovery", CREATION_RECOVERY, repeat(app, games::recover_creations));
-    jobs.run("game events", games::follow_events(app.clone(), shutdown.clone()));
+    games::resume_recovery(app)?;
+    jobs.now_and_every("game recovery", CREATION_RECOVERY, repeat(app, games::recover));
+    jobs.run("game events", games::follow(app.clone(), shutdown.clone()));
 
     jobs.run("finance history", services::fill_finance_history(app.clone(), shutdown.clone()));
     info!("Finance history backfill worker scheduled");
