@@ -54,16 +54,6 @@ Bot-specific database and wallet maintenance runs inside the container with `pod
 
 ## Databases
 
-The bot keeps every database in `~/timba/bot/data` (`BOT_DB_DIR=/app/data` in the container). Mount the whole directory, never single files: SQLite keeps recent commits in a `-wal` file next to each database, and a file inside the container is deleted with it.
+The bot keeps its databases in `~/timba/bot/data` (`BOT_DB_DIR=/app/data` in the container). Lightning deposits are separate, in `~/timba/bot/lightning/deposits.sqlite`. Always mount whole directories, never single files: SQLite keeps recent commits in a `-wal` file next to each database, and a file inside the container is deleted with it.
 
-`games.sqlite` and `faucets.sqlite` hold pending transactions and claim reservations, which reconcile payments after an ambiguous RPC response. Back up the whole directory while the service is stopped, so the copy includes commits still in the `-wal` files.
-
-Hosts that still have `~/timba/bot/games.sqlite` run this once. It saves a copy in `backups/`, stops the bot, moves the databases, installs the new Quadlet and starts the bot again:
-
-```bash
-scripts/move-databases.sh deploy/quadlet/timba-bot.container
-```
-
-Until then, the new Quadlet refuses to start instead of starting with empty databases.
-
-To go back, stop the bot cleanly, move `data/*.sqlite` to `~/timba/bot`, and install the `timba-bot.container` that the script saved in `backups/`.
+`games.sqlite`, `faucets.sqlite` and `deposits.sqlite` hold pending transactions, claim reservations and orders, which reconcile payments after an ambiguous response. Stop the service, then back up both directories, including any `-wal` files.

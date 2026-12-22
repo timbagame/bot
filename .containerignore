@@ -8,9 +8,9 @@ coverage
 *.log
 *.sqlite
 data
-backups
 docs
 tmp
 scripts/smoke-image.sh
+scripts/smoke-databases.sh
 
 wrapped/node_modules

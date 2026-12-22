@@ -25,6 +25,12 @@ Volume=%h/timba/bot/data:/app/data:Z
 PublishPort=3000:3000
 # Keep internal API bound to loopback on host; Oracle and Wrapped use timba.network.
 PublishPort=127.0.0.1:3002:3002
+# The init process passes a stop on during startup, when the bot does not handle it yet. Without it
+# the bot ignores the stop and Podman kills it.
+RunInit=true
+# Podman kills a stopping bot after 10 seconds by default. Leave time for payments in progress, and
+# stay below TimeoutStopSec.
+StopTimeout=80
 NoNewPrivileges=true
 DropCapability=all
 PidsLimit=256
@@ -37,8 +43,6 @@ HealthStartPeriod=20s
 HealthOnFailure=kill
 
 [Service]
-# Refuse to start with empty databases on a host that has not run scripts/move-databases.sh yet.
-ExecStartPre=/usr/bin/test ! -e %h/timba/bot/games.sqlite
 Restart=always
 TimeoutStartSec=300
 TimeoutStopSec=90

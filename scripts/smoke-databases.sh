@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Checks that the Quadlet keeps every bot database through a crash: it runs the image with the
-# Quadlet's own mounts, commits a row to each database, kills the container, and starts it again
-# the way Quadlet does (the old container is deleted). Also checks scripts/move-databases.sh.
+# Checks that the bot keeps its databases through a crash and stops the way the Quadlet needs. It
+# runs the image with the Quadlet's own database mount and stop settings, and replaces a dead
+# container the way Quadlet does: the old one is deleted.
 # Usage: scripts/smoke-databases.sh <image>
 set -euo pipefail
 
 image=${1:?usage: scripts/smoke-databases.sh <image>}
-repo=$(cd "$(dirname "$0")/.." && pwd)
-quadlet=$repo/deploy/quadlet/timba-bot.container
+quadlet=$(cd "$(dirname "$0")/.." && pwd)/deploy/quadlet/timba-bot.container
 name=bot-databases-smoke-$$
 work=$(mktemp -d)
 trap 'podman rm --force --time 0 "$name" >/dev/null 2>&1 || true; podman unshare rm -rf "$work"' EXIT
@@ -27,37 +26,29 @@ for (const [name, db] of open) {
   console.log(`PROBE ${name} ${db.query("SELECT count(*) AS n FROM crash_probe").get().n}`);
   db.run("INSERT INTO crash_probe VALUES (1)");
 }
+// A payment in progress: the stop takes longer than Podman's default 10 seconds.
+if (process.argv[2] === "slow-stop") process.once("SIGTERM", () => setTimeout(() => process.exit(0), 12_000));
 console.log("PROBE ready");
-process.once("SIGTERM", () => process.exit(0));
 // The interval keeps the databases referenced: Bun closes and checkpoints one it can collect.
 setInterval(() => open.length, 1000);
 TS
 
-# The Quadlet's database mounts and location, with %h pointing at a throwaway home.
-new_mounts() {
-  sed -nE 's/^Volume=%h(.*(\.sqlite|\/data)):(\/app[^:]*):Z$/\1:\3/p' "$quadlet" | while IFS=: read -r source target; do
-    if [[ $source == *.sqlite ]]; then touch "$1$source"; else mkdir -p "$1$source"; fi
-    printf '%s\n' --volume "$1$source:$target:Z"
-  done
-  sed -nE 's/^Environment=(BOT_DB_DIR=.*)$/--env\n\1/p' "$quadlet"
-}
+setting() { sed -nE "s/^$1=//p" "$quadlet"; }
 
-# The mounts the Quadlet had before it mounted one directory.
-old_mounts() {
-  local file
-  for file in chat-settings games faucets tokens transaction-history; do
-    touch "$1/timba/bot/$file.sqlite"
-    printf '%s\n' --volume "$1/timba/bot/$file.sqlite:/app/$file.sqlite:Z"
-  done
-}
+mkdir -p "$work/timba/bot"
+flags=()
+while IFS=: read -r source target; do
+  mkdir -p "$work$source"
+  flags+=(--volume "$work$source:$target:Z")
+done < <(setting Volume | sed -nE 's/^%h(.*\/data):(\/app[^:]*):Z$/\1:\2/p')
+flags+=(--env "$(setting Environment | grep '^BOT_DB_DIR=')")
+flags+=(--init="$(setting RunInit)" --stop-timeout "$(setting StopTimeout)")
 
-# start <home> <old|new>: replaces the container and prints the rows each database had.
+# start [probe argument]: replaces the container and prints the rows each database had.
 start() {
-  local -a mounts
-  mapfile -t mounts < <("$2_mounts" "$1")
-  podman run --detach --replace --rm --name "$name" --network none "${mounts[@]}" \
+  podman run --detach --replace --rm --name "$name" --network none "${flags[@]}" \
     --env SOLANA_NETWORK=http://127.0.0.1:9 --volume "$work/probe.ts:/app/probe.ts:ro,Z" \
-    --entrypoint bun "$image" /app/probe.ts >/dev/null
+    --entrypoint bun "$image" /app/probe.ts "$@" >/dev/null
   for _ in {1..50}; do
     if podman logs "$name" 2>&1 | grep -q 'PROBE ready'; then
       podman logs "$name" 2>&1 | sed -nE 's/.*PROBE ([A-Za-z]+) ([0-9]+)$/\1 \2/p'
@@ -70,49 +61,20 @@ start() {
   return 1
 }
 
-kill_container() {
-  podman kill --signal KILL "$name" >/dev/null
-  podman wait --condition removing "$name" >/dev/null 2>&1 || true
+# stop_bot: stops the container the way the Quadlet does. Prints its exit code and the seconds.
+stop_bot() {
+  local began=$SECONDS code
+  podman wait "$name" >"$work/code" &
+  sleep 1
+  podman rm --volumes --force --ignore "$name" >/dev/null
+  wait $!
+  code=$(<"$work/code")
+  echo "$code $((SECONDS - began))"
 }
 
 failures=0
-# expect_rows <what> <rows> <probe output>
-expect_rows() {
-  local lost
-  lost=$(awk -v want="$2" '$2 != want {print $1 " has " $2}' <<<"$3")
-  if [[ $(wc -l <<<"$3") -ne 6 || -n $lost ]]; then
-    printf 'FAIL: %s: want %s row(s) in each of 6 databases\n%s\n' "$1" "$2" "$lost"
-    failures=$((failures + 1))
-  else
-    echo "ok: $1"
-  fi
-}
-
-home=$work/crash
-mkdir -p "$home/timba/bot"
-start "$home" new >/dev/null
-kill_container
-expect_rows "committed rows survive SIGKILL" 1 "$(start "$home" new)"
-
-# move <home> <stop command...>: runs scripts/move-databases.sh against a throwaway host whose
-# systemctl stops the container with the given command. The test starts the bot again itself.
-move() {
-  local home=$1
-  shift
-  mkdir -p "$home/bin" "$home/units"
-  [[ -e $home/units/timba-bot.container ]] || echo old >"$home/units/timba-bot.container"
-  cat >"$home/bin/systemctl" <<SH
-#!/bin/sh
-echo "\$*" >>"$home/systemctl.log"
-[ "\$2" != stop ] || $* >/dev/null
-SH
-  chmod +x "$home/bin/systemctl"
-  PATH="$home/bin:$PATH" TIMBA_BOT_DIR=$home/timba/bot TIMBA_QUADLET_DIR=$home/units \
-    TIMBA_BOT_CONTAINER=$name "$repo/scripts/move-databases.sh" "$quadlet" 2>&1
-}
-
-# expect <what> <command...>: the command must succeed.
-expect() {
+# check <what> <condition...>
+check() {
   local what=$1
   shift
   if "$@"; then
@@ -123,39 +85,26 @@ expect() {
   fi
 }
 
-# refuses <what> <message> <home> <stop command...>
-refuses() {
-  local what=$1 message=$2 output
-  shift 2
-  if output=$(move "$@") || [[ $output != *"$message"* ]]; then
-    printf 'FAIL: %s: want a refusal with "%s"\n%s\n' "$what" "$message" "$output"
-    failures=$((failures + 1))
-  else
-    echo "ok: $what"
-  fi
+# has_rows <rows> <probe output>: each of the 6 databases had that many rows.
+has_rows() {
+  local wrong
+  wrong=$(awk -v want="$1" '$2 != want {print "    " $1 " has " $2 " row(s), want " want}' <<<"$2")
+  [[ $(wc -l <<<"$2") -eq 6 && -z $wrong ]] || { echo "${wrong:-    want 6 databases, got: $2}"; return 1; }
 }
 
-home=$work/move
-mkdir -p "$home/timba/bot"
-start "$home" old >/dev/null
-echo stale >"$home/timba/bot/games.sqlite-wal"
-refuses "a -wal file on the host stops the move" "is not empty" "$home" "podman stop $name"
-expect "a refused move leaves the bot running" podman exec "$name" bun -e 0
-rm "$home/timba/bot/games.sqlite-wal"
-move "$home" "podman stop --time 10 $name"
-expect "the move installs the Quadlet" cmp -s "$quadlet" "$home/units/timba-bot.container"
-expect "the move starts the bot last" test "$(tail -1 "$home/systemctl.log")" = "--user start timba-bot.service"
-expect "no database stays at the old path" test -z "$(find "$home/timba/bot" -maxdepth 1 -name '*.sqlite*')"
-expect_rows "the move keeps every row, including hold marks" 1 "$(start "$home" new)"
-refuses "a second move changes nothing" "already moved" "$home" "podman stop $name"
+start >/dev/null
+podman kill --signal KILL "$name" >/dev/null
+podman wait --condition removing "$name" >/dev/null 2>&1 || true
+check "committed rows survive SIGKILL" has_rows 1 "$(start)"
 
-home=$work/killed
-mkdir -p "$home/timba/bot"
-start "$home" old >/dev/null
-refuses "a killed bot stops the move" "do not match" "$home" "podman kill --signal KILL $name"
-expect "a failed move does not start the bot" test "$(tail -1 "$home/systemctl.log")" = "--user stop timba-bot.service"
-mv "$home"/timba/bot/backups/databases-*/*.sqlite "$home/timba/bot/data/"
-expect_rows "the saved copy has every row" 1 "$(start "$home" new)"
+read -r code seconds < <(stop_bot)
+check "a stop that the bot does not handle yet ends at once (exit $code after ${seconds}s)" \
+  test "$code" -eq 143 -a "$seconds" -lt 8
+
+check "committed rows survive that stop" has_rows 2 "$(start slow-stop)"
+read -r code seconds < <(stop_bot)
+check "a stop waits for payments in progress (exit $code after ${seconds}s)" test "$code" -eq 0
+check "the Quadlet waits longer than Podman" test "$(setting TimeoutStopSec)" -gt "$(setting StopTimeout)"
 
 if [[ $failures -ne 0 ]]; then
   echo "$failures database smoke check(s) failed"
