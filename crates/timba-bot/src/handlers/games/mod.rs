@@ -25,7 +25,8 @@ use std::time::Duration;
 
 use timba_protocol::Address;
 
-pub use command::{coinflip, giveaway};
+pub use challenge::invites_someone;
+pub use command::{coinflip, giveaway, is_amount};
 pub use history::{my_games, refresh_games, show_games_tab};
 pub use join::{join, refresh};
 pub use leaderboards::{globalboard, leaderboard};

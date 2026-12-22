@@ -1,0 +1,24 @@
+title = "A token that both chains have, or none of them"
+covers = ["failure: foreign button", "failure: oracle down", "failure: duplicate update"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "Network" },
+  { from = "ana", chat = "club", press = "Parity Chain" },
+  { from = "ana", chat = "club", say = "/cf 1 USDC", deliveries = 2, transactions = 0, expect = ["Choose the token for this game:"] },
+  { from = "beto", chat = "club", press = "USDC on Parity Chain", expect = ["Only the creator can choose."] },
+  { from = "ana", chat = "club", press = "USDC on Parity Chain", transactions = 2, expect = ["1/2"] },
+  { from = "ana", chat = "club", say = "/cf 1 USDC 3", transactions = 0 },
+  { from = "ana", chat = "club", press = "USDC on Solana", transactions = 1 },
+  { from = "ana", chat = "club", press = "raw:game_choice:1:evm", to = "Choose the token", expect = ["Selection unavailable."] },
+  { from = "ana", chat = "club", say = "/cf 1 NOTHING", transactions = 0, expect = ["Token unavailable. Check its symbol or address."] },
+  { from = "ana", chat = "club", say = "/cf 300 TIMBA", transactions = 1 },
+  { from = "ana", chat = "club", say = "/ga 1 USDC", fault = { service = "oracle", call = "/evm/config", times = 0, refuse = { status = 503 } }, transactions = 0, expect = ["Token lookup is temporarily unavailable."] },
+  { clear_faults = true },
+  { from = "ana", chat = "club", say = "/cf USDC", expect = ["Choose the token for this game:"] },
+  { from = "ana", chat = "club", press = "USDC on Parity Chain", expect = ["Token: USDC (Parity Chain)"] },
+  { from = "ana", chat = "club", say = "/cf @beto_parity 1 GOLD", transactions = 0, expect = ["Challenges only work with Solana tokens."] },
+]
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20", USDC = "10" }

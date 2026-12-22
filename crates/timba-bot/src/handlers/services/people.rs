@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use timba_runtime::warn;
 
 use crate::app::App;
+use crate::handlers::evm;
 use crate::store::Result;
 use crate::telegram::Ctx;
 use crate::wrapped::{Identity, Tips, YEAR_START};
@@ -48,6 +49,7 @@ pub fn migrate_chat(ctx: &Ctx, old: i64, new: i64) -> anyhow::Result<()> {
         stores.chats.migrate_chat(old, new),
         stores.games.migrate_chat(old, new, ctx.received_at),
         stores.faucets.migrate_chat(old, new),
+        evm::migrate_chat(&ctx.app, old, new),
     ];
     Ok(moved.into_iter().collect::<Result<()>>()?)
 }

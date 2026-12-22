@@ -1,5 +1,6 @@
 //! The servers that the bot talks to. Every host of the bot ends here.
 
+pub mod evm;
 pub mod exchange;
 pub mod fixedfloat;
 pub mod form;
@@ -35,6 +36,9 @@ pub const TELEGRAM_HOST: &str = "telegram.parity.test";
 pub const ORACLE_HOST: &str = "oracle.parity.test";
 pub const ALPHA_HOST: &str = "rpc.alpha-node.test";
 pub const BETA_HOST: &str = "rpc.beta-node.test";
+/// Only for scenarios with an EVM chain.
+pub const EVM_ALPHA_HOST: &str = "rpc.evm-alpha.test";
+pub const EVM_BETA_HOST: &str = "rpc.evm-beta.test";
 /// Hosts that are fixed in the code of the bot. They need TLS.
 pub const TLS_HOSTS: &[(&str, &str)] = &[
     ("api.jup.ag", "jupiter"),
@@ -43,8 +47,14 @@ pub const TLS_HOSTS: &[(&str, &str)] = &[
     ("ff.io", "fixedfloat"),
     ("api.mainnet-beta.solana.com", "mainnet"),
 ];
-pub const PLAIN_HOSTS: &[(&str, &str)] =
-    &[(TELEGRAM_HOST, "telegram"), (ORACLE_HOST, "oracle"), (ALPHA_HOST, "alpha"), (BETA_HOST, "beta")];
+pub const PLAIN_HOSTS: &[(&str, &str)] = &[
+    (TELEGRAM_HOST, "telegram"),
+    (ORACLE_HOST, "oracle"),
+    (ALPHA_HOST, "alpha"),
+    (BETA_HOST, "beta"),
+    (EVM_ALPHA_HOST, "evm-alpha"),
+    (EVM_BETA_HOST, "evm-beta"),
+];
 
 pub struct Reply {
     status: u16,
@@ -173,7 +183,16 @@ async fn handle(world: &World, request: Request<hyper::body::Incoming>) -> Resul
 
 /// Requests of timers that run all the time. They do not show that the bot is busy.
 fn is_background(incoming: &Incoming) -> bool {
-    matches!(incoming.service, "geckoterminal" | "dexscreener")
+    match incoming.service {
+        "geckoterminal" | "dexscreener" | "evm-alpha" | "evm-beta" => true,
+        "oracle" => incoming.method == "GET" && incoming.path.starts_with(evm::ORACLE_PATH),
+        _ => false,
+    }
+}
+
+/// The services that speak JSON-RPC.
+fn is_node(service: &str) -> bool {
+    matches!(service, "alpha" | "beta" | "mainnet" | "evm-alpha" | "evm-beta")
 }
 
 fn respond(reply: Reply) -> Result<Response<Body>> {
@@ -191,7 +210,7 @@ fn refusal(service: &str, refusal: &Refusal, id: Value) -> Reply {
         403 => "Forbidden".into(),
         _ => "Internal Server Error".into(),
     });
-    let is_node = matches!(service, "alpha" | "beta" | "mainnet");
+    let is_node = is_node(service);
     let body = if let Some(body) = &refusal.body {
         body.clone()
     } else if service == "telegram" {
@@ -213,7 +232,7 @@ fn refusal(service: &str, refusal: &Refusal, id: Value) -> Reply {
 
 /// Closes the request in the recorder at the end, or earlier when it never gets an answer.
 async fn with_faults(world: &World, incoming: &Incoming, open: OpenRequest<'_>) -> Result<Reply> {
-    let node = matches!(incoming.service, "alpha" | "beta" | "mainnet");
+    let node = is_node(incoming.service);
     let body = String::from_utf8_lossy(&incoming.body);
     let request = if node { incoming.json_body()? } else { Value::Null };
     let call = if node {
@@ -288,9 +307,14 @@ fn answer(world: &World, incoming: &Incoming, call: &str, request: &Value) -> Re
             };
             return Ok(Reply::json(200, body));
         }
+        "evm-alpha" | "evm-beta" => return Ok(Reply::json(200, evm::answer(world, request)?)),
         "oracle" => {
             let authorized = incoming.authorization == format!("Bearer {}", oracle::TOKEN);
-            oracle::answer(world, method, path, authorized, &incoming.json_body()?)
+            if path.starts_with(evm::ORACLE_PATH) {
+                evm::oracle(world, method, path, authorized, &incoming.json_body()?)
+            } else {
+                oracle::answer(world, method, path, authorized, &incoming.json_body()?)
+            }
         }
         "jupiter" if incoming.api_key.as_deref() != Some(crate::bot::JUPITER_KEY) => {
             Some(Reply::json(401, json!({ "error": "Unauthorized" })))
@@ -310,7 +334,9 @@ fn answer(world: &World, incoming: &Incoming, call: &str, request: &Value) -> Re
         "fixedfloat" => fixedfloat::answer(world, path, &incoming.json_body()?),
         _ => None,
     };
-    record_service(world, incoming)?;
+    if path != evm::METADATA_PATH {
+        record_service(world, incoming)?;
+    }
     Ok(reply.unwrap_or_else(|| {
         world.recorder.problem(format!("{service} does not know {method} {path}"));
         Reply::json(404, json!({ "error": "Not found" }))

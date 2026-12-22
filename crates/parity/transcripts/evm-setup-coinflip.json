@@ -1,0 +1,1256 @@
+{
+  "scenario": "evm-setup-coinflip",
+  "title": "The coinflip menu on the EVM chain: every option, typed answers, back and cancel",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/settings\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"],
+                ["⛓️ Network => game_network"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "2. ana presses \"Network\" in club",
+      "presses": ["game_network"],
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_markup": {
+              "inline_keyboard": [["Solana => game_network:solana", "Parity Chain => game_network:evm"]]
+            },
+            "reply_parameters": { "message_id": 2 },
+            "text": [
+              "Network: Solana",
+              "This applies to new commands. Existing games and pending transactions stay on their original network."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000001" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "3. ana presses \"Parity Chain\" in club",
+      "presses": ["game_network:evm"],
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_markup": {
+              "inline_keyboard": [["Solana => game_network:solana", "Parity Chain => game_network:evm"]]
+            },
+            "reply_parameters": { "message_id": 3 },
+            "text": [
+              "Network: Parity Chain",
+              "This applies to new commands. Existing games and pending transactions stay on their original network."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000002" } }],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "4. ana says \"/cf\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 5 },
+            "text": "🪙 <b>Create Coinflip</b>"
+          }
+        },
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["0.5 => evs:1003:1:0", "1 => evs:1003:1:1"],
+                ["2.5 => evs:1003:1:2", "5 => evs:1003:1:3"],
+                ["✏️ Custom Amount => evs:1003:1:4"],
+                ["❌ Cancel => evs:1003:1:5"]
+              ]
+            },
+            "text": [
+              "🪙 <b>Create Coinflip</b>",
+              "",
+              "Token: <b>GOLD</b> (Parity Chain)",
+              "",
+              "Select stake per player:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "5. beto presses \"2.5\" in club",
+      "presses": ["evs:1003:1:2"],
+      "button answers": [
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000003", "text": "This setup is unavailable." }
+        }
+      ]
+    },
+    {
+      "step": "6. ana presses \"2.5\" in club",
+      "presses": ["evs:1003:1:2"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 2 => evs:1003:2:0", "👥 3 => evs:1003:2:1", "👥 4 => evs:1003:2:2"],
+                ["👥 5 => evs:1003:2:3", "👥 10 => evs:1003:2:4", "👥 15 => evs:1003:2:5"],
+                ["👥 20 => evs:1003:2:6", "👥 25 => evs:1003:2:7", "👥 50 => evs:1003:2:8"],
+                ["📊 Custom Players => evs:1003:2:9"],
+                ["← Back to Amount => evs:1003:2:10"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip - Choose Maximum Players</b>",
+              "",
+              "Amount: <b>2.5 GOLD</b>",
+              "",
+              "Select the number of players:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000004" } }]
+    },
+    {
+      "step": "7. ana presses \"👥 4\" in club",
+      "presses": ["evs:1003:2:2"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1003:3:0"],
+                [
+                  "-50% => evs:1003:3:1",
+                  "-25% => evs:1003:3:2",
+                  "⏱️ 1h => evs:1003:3:3",
+                  "+50% => evs:1003:3:4",
+                  "+100% => evs:1003:3:5"
+                ],
+                ["1h => evs:1003:3:6", "6h => evs:1003:3:7", "12h => evs:1003:3:8", "24h => evs:1003:3:9"],
+                ["🌐 Public => evs:1003:3:10"],
+                [
+                  "-50% => evs:1003:3:11",
+                  "-25% => evs:1003:3:12",
+                  "Min 2 => evs:1003:3:13",
+                  "+50% => evs:1003:3:14",
+                  "MAX => evs:1003:3:15"
+                ],
+                ["← Back to Players => evs:1003:3:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>2.5 GOLD</b>",
+              "Players: <b>4</b>",
+              "",
+              "Timeout: <b>1h</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/4</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }]
+    },
+    {
+      "step": "8. ana presses \"+50%\" in club",
+      "presses": ["evs:1003:3:4"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1003:4:0"],
+                [
+                  "-50% => evs:1003:4:1",
+                  "-25% => evs:1003:4:2",
+                  "⏱️ 1h 30m => evs:1003:4:3",
+                  "+50% => evs:1003:4:4",
+                  "+100% => evs:1003:4:5"
+                ],
+                ["1h => evs:1003:4:6", "6h => evs:1003:4:7", "12h => evs:1003:4:8", "24h => evs:1003:4:9"],
+                ["🌐 Public => evs:1003:4:10"],
+                [
+                  "-50% => evs:1003:4:11",
+                  "-25% => evs:1003:4:12",
+                  "Min 2 => evs:1003:4:13",
+                  "+50% => evs:1003:4:14",
+                  "MAX => evs:1003:4:15"
+                ],
+                ["← Back to Players => evs:1003:4:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>2.5 GOLD</b>",
+              "Players: <b>4</b>",
+              "",
+              "Timeout: <b>1h 30m</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/4</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }]
+    },
+    {
+      "step": "9. ana presses \"24h\" in club",
+      "presses": ["evs:1003:4:9"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1003:5:0"],
+                [
+                  "-50% => evs:1003:5:1",
+                  "-25% => evs:1003:5:2",
+                  "⏱️ 1d => evs:1003:5:3",
+                  "+50% => evs:1003:5:4",
+                  "+100% => evs:1003:5:5"
+                ],
+                ["1h => evs:1003:5:6", "6h => evs:1003:5:7", "12h => evs:1003:5:8", "24h => evs:1003:5:9"],
+                ["🌐 Public => evs:1003:5:10"],
+                [
+                  "-50% => evs:1003:5:11",
+                  "-25% => evs:1003:5:12",
+                  "Min 2 => evs:1003:5:13",
+                  "+50% => evs:1003:5:14",
+                  "MAX => evs:1003:5:15"
+                ],
+                ["← Back to Players => evs:1003:5:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>2.5 GOLD</b>",
+              "Players: <b>4</b>",
+              "",
+              "Timeout: <b>1d</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/4</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000007" } }]
+    },
+    {
+      "step": "10. ana presses \"Public\" in club",
+      "presses": ["evs:1003:5:10"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1003:6:0"],
+                [
+                  "-50% => evs:1003:6:1",
+                  "-25% => evs:1003:6:2",
+                  "⏱️ 1d => evs:1003:6:3",
+                  "+50% => evs:1003:6:4",
+                  "+100% => evs:1003:6:5"
+                ],
+                ["1h => evs:1003:6:6", "6h => evs:1003:6:7", "12h => evs:1003:6:8", "24h => evs:1003:6:9"],
+                ["🔒 Private => evs:1003:6:10"],
+                [
+                  "-50% => evs:1003:6:11",
+                  "-25% => evs:1003:6:12",
+                  "Min 2 => evs:1003:6:13",
+                  "+50% => evs:1003:6:14",
+                  "MAX => evs:1003:6:15"
+                ],
+                ["← Back to Players => evs:1003:6:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>2.5 GOLD</b>",
+              "Players: <b>4</b>",
+              "",
+              "Timeout: <b>1d</b>",
+              "Visibility: <b>Private</b>",
+              "Min players to start: <b>2/4</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000008" } }]
+    },
+    {
+      "step": "11. ana presses \"MAX\" in club",
+      "presses": ["evs:1003:6:15"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1003:7:0"],
+                [
+                  "-50% => evs:1003:7:1",
+                  "-25% => evs:1003:7:2",
+                  "⏱️ 1d => evs:1003:7:3",
+                  "+50% => evs:1003:7:4",
+                  "+100% => evs:1003:7:5"
+                ],
+                ["1h => evs:1003:7:6", "6h => evs:1003:7:7", "12h => evs:1003:7:8", "24h => evs:1003:7:9"],
+                ["🔒 Private => evs:1003:7:10"],
+                [
+                  "-50% => evs:1003:7:11",
+                  "-25% => evs:1003:7:12",
+                  "Min 4 => evs:1003:7:13",
+                  "+50% => evs:1003:7:14",
+                  "MAX => evs:1003:7:15"
+                ],
+                ["← Back to Players => evs:1003:7:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>2.5 GOLD</b>",
+              "Players: <b>4</b>",
+              "",
+              "Timeout: <b>1d</b>",
+              "Visibility: <b>Private</b>",
+              "Min players to start: <b>4/4</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000009" } }]
+    },
+    {
+      "step": "12. beto presses \"Create Game\" in club",
+      "presses": ["evs:1003:7:0"],
+      "button answers": [
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000010", "text": "This setup is unavailable." }
+        }
+      ]
+    },
+    {
+      "step": "13. ana presses \"Create Game\" in club",
+      "presses": ["evs:1003:7:0"],
+      "transactions": [
+        {
+          "via": "evm",
+          "transaction": "{evm tx 1}",
+          "from": "{ana's evm wallet}",
+          "to": "{evm GOLD}",
+          "value": "0",
+          "call": { "approve": { "spender": "{evm contract}", "amount": "2500000000000000000" } },
+          "nonce": 0,
+          "gas": 27800,
+          "highest fee": "13000000000",
+          "priority fee": "1000000000",
+          "result": "accepted"
+        },
+        {
+          "via": "evm",
+          "transaction": "{evm tx 2}",
+          "from": "{ana's evm wallet}",
+          "to": "{evm contract}",
+          "value": "0",
+          "call": {
+            "create game": {
+              "creator": "{ana's evm wallet}",
+              "token": "{evm GOLD}",
+              "type": 0,
+              "amount": "2500000000000000000",
+              "min players": 4,
+              "max players": 4,
+              "timeout": 86400,
+              "private": true,
+              "commitment": "{id 1}",
+              "nonce": "0",
+              "deadline": "{s: step 13 +5m}",
+              "signature": "{id 2}",
+              "creator plays": true
+            }
+          },
+          "nonce": 1,
+          "gas": 75800,
+          "highest fee": "13000000000",
+          "priority fee": "1000000000",
+          "result": "accepted"
+        }
+      ],
+      "chat club": [
+        { "editMessageText": { "message_id": 6, "text": "⏳ Creating game…" } },
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  "View game -> https://play.parity.test/en/play/games/{evm game 1}?chainId=31337&deployment={evm contract}"
+                ],
+                ["Join => evm:j:{evm game 1}", "Refund => evm:r:{evm game 1}", "Close => evm:c:{evm game 1}"]
+              ]
+            },
+            "text": [
+              "<b>🪙 Coinflip 🔎 • 2.5 GOLD</b>",
+              "Creator: {ana's evm wallet} • 1/4 players",
+              "Network: Parity Chain",
+              "",
+              "Prize pool: 2.5 GOLD",
+              "",
+              "{ana's evm wallet}",
+              "Status: ▰▱▱▱ Needs 3 more players to start",
+              "Game: {evm game 1}"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } },
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000011", "text": "This setup is unavailable." }
+        }
+      ],
+      "writes": [
+        {
+          "oracle: POST /evm/authorize": {
+            "body": {
+              "creator": "{ana's evm wallet}",
+              "token": "{evm GOLD}",
+              "gameType": 0,
+              "amount": "2500000000000000000",
+              "minPlayers": 4,
+              "maxPlayers": 4,
+              "timeout": 86400,
+              "isPrivate": true,
+              "nonce": "0",
+              "deadline": "{s: step 13 +5m}",
+              "proof": "{id 3}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "14. ana says \"/coinflip GOLD\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 7 },
+            "text": "🪙 <b>Create Coinflip</b>"
+          }
+        },
+        {
+          "editMessageText": {
+            "message_id": 8,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["0.5 => evs:1013:1:0", "1 => evs:1013:1:1"],
+                ["2.5 => evs:1013:1:2", "5 => evs:1013:1:3"],
+                ["✏️ Custom Amount => evs:1013:1:4"],
+                ["❌ Cancel => evs:1013:1:5"]
+              ]
+            },
+            "text": [
+              "🪙 <b>Create Coinflip</b>",
+              "",
+              "Token: <b>GOLD</b> (Parity Chain)",
+              "",
+              "Select stake per player:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "15. ana presses \"Custom Amount\" in club",
+      "presses": ["evs:1013:1:4"],
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_markup": { "force_reply": true },
+            "reply_parameters": { "message_id": 8 },
+            "text": "Reply with the amount in GOLD."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000012" } }]
+    },
+    {
+      "step": "16. ana replies \"nothing\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 10 },
+            "text": "Invalid value. Reply to the prompt again."
+          }
+        }
+      ]
+    },
+    {
+      "step": "17. ana says \"0.1\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 12 },
+            "text": "Invalid value. Reply to the prompt again."
+          }
+        }
+      ]
+    },
+    { "step": "18. beto says \"3\" in club" },
+    {
+      "step": "19. ana says \"3.25\" in club",
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 8,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 2 => evs:1013:2:0", "👥 3 => evs:1013:2:1", "👥 4 => evs:1013:2:2"],
+                ["👥 5 => evs:1013:2:3", "👥 10 => evs:1013:2:4", "👥 15 => evs:1013:2:5"],
+                ["👥 20 => evs:1013:2:6", "👥 25 => evs:1013:2:7", "👥 50 => evs:1013:2:8"],
+                ["📊 Custom Players => evs:1013:2:9"],
+                ["← Back to Amount => evs:1013:2:10"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip - Choose Maximum Players</b>",
+              "",
+              "Amount: <b>3.25 GOLD</b>",
+              "",
+              "Select the number of players:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "20. ana presses \"Custom Players\" in club",
+      "presses": ["evs:1013:2:9"],
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_markup": { "force_reply": true },
+            "reply_parameters": { "message_id": 8 },
+            "text": "Reply with the maximum number of players (up to 100)."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000013" } }]
+    },
+    {
+      "step": "21. ana replies \"101\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 17 },
+            "text": "Invalid value. Reply to the prompt again."
+          }
+        }
+      ]
+    },
+    {
+      "step": "22. ana says \"7\" in club",
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 8,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1013:3:0"],
+                [
+                  "-50% => evs:1013:3:1",
+                  "-25% => evs:1013:3:2",
+                  "⏱️ 1h => evs:1013:3:3",
+                  "+50% => evs:1013:3:4",
+                  "+100% => evs:1013:3:5"
+                ],
+                ["1h => evs:1013:3:6", "6h => evs:1013:3:7", "12h => evs:1013:3:8", "24h => evs:1013:3:9"],
+                ["🌐 Public => evs:1013:3:10"],
+                [
+                  "-50% => evs:1013:3:11",
+                  "-25% => evs:1013:3:12",
+                  "Min 2 => evs:1013:3:13",
+                  "+50% => evs:1013:3:14",
+                  "MAX => evs:1013:3:15"
+                ],
+                ["← Back to Players => evs:1013:3:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>3.25 GOLD</b>",
+              "Players: <b>7</b>",
+              "",
+              "Timeout: <b>1h</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/7</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "23. ana presses \"Back to Players\" in club",
+      "presses": ["evs:1013:3:16"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 8,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 2 => evs:1013:4:0", "👥 3 => evs:1013:4:1", "👥 4 => evs:1013:4:2"],
+                ["👥 5 => evs:1013:4:3", "👥 10 => evs:1013:4:4", "👥 15 => evs:1013:4:5"],
+                ["👥 20 => evs:1013:4:6", "👥 25 => evs:1013:4:7", "👥 50 => evs:1013:4:8"],
+                ["📊 Custom Players => evs:1013:4:9"],
+                ["← Back to Amount => evs:1013:4:10"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip - Choose Maximum Players</b>",
+              "",
+              "Amount: <b>3.25 GOLD</b>",
+              "",
+              "Select the number of players:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000014" } }]
+    },
+    {
+      "step": "24. ana presses \"Back to Amount\" in club",
+      "presses": ["evs:1013:4:10"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 8,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["0.5 => evs:1013:5:0", "1 => evs:1013:5:1"],
+                ["2.5 => evs:1013:5:2", "5 => evs:1013:5:3"],
+                ["✏️ Custom Amount => evs:1013:5:4"],
+                ["❌ Cancel => evs:1013:5:5"]
+              ]
+            },
+            "text": [
+              "🪙 <b>Create Coinflip</b>",
+              "",
+              "Token: <b>GOLD</b> (Parity Chain)",
+              "",
+              "Select stake per player:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000015" } }]
+    },
+    {
+      "step": "25. ana presses \"Cancel\" in club",
+      "presses": ["evs:1013:5:5"],
+      "chat club": [{ "editMessageText": { "message_id": 8, "text": "Game setup cancelled." } }],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000016" } }]
+    },
+    {
+      "step": "26. ana presses \"raw:evs:1:1:1\" in club",
+      "presses": ["evs:1:1:1"],
+      "button answers": [
+        {
+          "answerCallbackQuery": { "callback_query_id": "9000000000000000017", "text": "This setup is unavailable." }
+        }
+      ]
+    },
+    {
+      "step": "27. beto says \"/cf\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 20 },
+            "text": "🪙 <b>Create Coinflip</b>"
+          }
+        },
+        {
+          "editMessageText": {
+            "message_id": 21,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["0.5 => evs:1026:1:0", "1 => evs:1026:1:1"],
+                ["2.5 => evs:1026:1:2", "5 => evs:1026:1:3"],
+                ["✏️ Custom Amount => evs:1026:1:4"],
+                ["❌ Cancel => evs:1026:1:5"]
+              ]
+            },
+            "text": [
+              "🪙 <b>Create Coinflip</b>",
+              "",
+              "Token: <b>GOLD</b> (Parity Chain)",
+              "",
+              "Select stake per player:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "28. beto presses \"5\" in club",
+      "presses": ["evs:1026:1:0"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 21,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["👥 2 => evs:1026:2:0", "👥 3 => evs:1026:2:1", "👥 4 => evs:1026:2:2"],
+                ["👥 5 => evs:1026:2:3", "👥 10 => evs:1026:2:4", "👥 15 => evs:1026:2:5"],
+                ["👥 20 => evs:1026:2:6", "👥 25 => evs:1026:2:7", "👥 50 => evs:1026:2:8"],
+                ["📊 Custom Players => evs:1026:2:9"],
+                ["← Back to Amount => evs:1026:2:10"]
+              ]
+            },
+            "text": [
+              "<b>Coinflip - Choose Maximum Players</b>",
+              "",
+              "Amount: <b>0.5 GOLD</b>",
+              "",
+              "Select the number of players:",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000018" } }]
+    },
+    {
+      "step": "29. beto presses \"👥 2\" in club",
+      "presses": ["evs:1026:2:0"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 21,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => evs:1026:3:0"],
+                [
+                  "-50% => evs:1026:3:1",
+                  "-25% => evs:1026:3:2",
+                  "⏱️ 1h => evs:1026:3:3",
+                  "+50% => evs:1026:3:4",
+                  "+100% => evs:1026:3:5"
+                ],
+                ["1h => evs:1026:3:6", "6h => evs:1026:3:7", "12h => evs:1026:3:8", "24h => evs:1026:3:9"],
+                ["🌐 Public => evs:1026:3:10"],
+                [
+                  "-50% => evs:1026:3:11",
+                  "-25% => evs:1026:3:12",
+                  "Min 2 => evs:1026:3:13",
+                  "+50% => evs:1026:3:14",
+                  "MAX => evs:1026:3:15"
+                ],
+                ["← Back to Players => evs:1026:3:16"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>0.5 GOLD</b>",
+              "Players: <b>2</b>",
+              "",
+              "Timeout: <b>1h</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/2</b>",
+              "Network: Parity Chain"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000019" } }]
+    },
+    {
+      "step": "30. beto presses \"Create Game\" in club",
+      "presses": ["evs:1026:3:0"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000020",
+            "text": "Unable to continue. Check the amount, players and wallet balance."
+          }
+        }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "evm": {
+    "balances": {
+      "{ana's evm wallet}": { "coins": "998860400000000000", "GOLD": "17500000000000000000" },
+      "{beto's evm wallet}": { "coins": "1000000000000000000" },
+      "{caro's evm wallet}": {},
+      "{dino's evm wallet}": {},
+      "{root's evm wallet}": {},
+      "{outside evm wallet}": {},
+      "{evm contract}": { "GOLD": "2500000000000000000" }
+    },
+    "games": {
+      "{evm game 1}": { "status": "open", "players": ["{ana's evm wallet}"], "pot": "2500000000000000000" }
+    },
+    "transactions": { "{evm tx 1}": "landed", "{evm tx 2}": "landed" }
+  },
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "evm.sqlite": {
+      "actions": [
+        {
+          "id": "setup:1003",
+          "user": "700000001",
+          "chat": -1007000000001,
+          "message": 6,
+          "kind": "create",
+          "body": {
+            "json": {
+              "token": "{evm GOLD}",
+              "amount": "2500000000000000000",
+              "gameType": 0,
+              "minPlayers": 4,
+              "maxPlayers": 4,
+              "timeout": 86400,
+              "isPrivate": true,
+              "createdAt": "{ms: step 13}",
+              "request": {
+                "creator": "{ana's evm wallet}",
+                "token": "{evm GOLD}",
+                "gameType": 0,
+                "amount": "2500000000000000000",
+                "minPlayers": 4,
+                "maxPlayers": 4,
+                "timeout": 86400,
+                "isPrivate": true,
+                "nonce": "0",
+                "deadline": "{s: step 13 +5m}",
+                "commitment": "{id 1}"
+              },
+              "signature": "{id 2}",
+              "game": "{evm game 1}",
+              "approvalAmount": "2500000000000000000"
+            }
+          },
+          "phase": "done",
+          "raw": "{id 4}",
+          "hash": "{evm tx 2}",
+          "notified": 1
+        }
+      ],
+      "command_networks": [
+        { "id": "1003", "chain": "evm" },
+        { "id": "1013", "chain": "evm" },
+        { "id": "1026", "chain": "evm" }
+      ],
+      "game_messages": [
+        {
+          "game": "{evm game 1}",
+          "chat": -1007000000001,
+          "message": 6,
+          "body": [
+            "<b>🪙 Coinflip 🔎 • 2.5 GOLD</b>",
+            "Creator: {ana's evm wallet} • 1/4 players",
+            "Network: Parity Chain",
+            "",
+            "Prize pool: 2.5 GOLD",
+            "",
+            "{ana's evm wallet}",
+            "Status: ▰▱▱▱ Needs 3 more players to start",
+            "Game: {evm game 1}"
+          ],
+          "creator": "700000001",
+          "next_check": "{ms: step 6 +5m}"
+        }
+      ],
+      "identity": [{ "id": 1, "value": "31337:{evm contract}" }],
+      "invitations": [],
+      "network_preferences": [{ "chat": "-1007000000001", "chain": "evm" }],
+      "network_tokens": [],
+      "setups": [
+        {
+          "id": "1003",
+          "body": {
+            "json": {
+              "id": "1003",
+              "user": "700000001",
+              "chat": -1007000000001,
+              "message": 6,
+              "type": "coinflip",
+              "token": {
+                "address": "{evm GOLD}",
+                "symbol": "GOLD",
+                "decimals": 18,
+                "minimumAmount": "500000000000000000"
+              },
+              "amount": "2.5",
+              "players": 4,
+              "minPlayers": 4,
+              "timeoutSeconds": 86400,
+              "isPrivate": true,
+              "screen": "confirm",
+              "actions": [
+                "cg|c|0:0|4|1uo0|4|1|nbkrfgh",
+                "ct|c|0:0|4|-k0|nbkrfgh",
+                "ct|c|0:0|4|-a0|nbkrfgh",
+                "noop",
+                "noop",
+                "noop",
+                "ct|c|0:0|4|-12c|nbkrfgh",
+                "ct|c|0:0|4|-u0|nbkrfgh",
+                "ct|c|0:0|4|-k0|nbkrfgh",
+                "noop",
+                "cv|c|0:0|4|0|nbkrfgh",
+                "cm|c|0:0|4|-2|nbkrfgh",
+                "cm|c|0:0|4|-1|nbkrfgh",
+                "noop",
+                "noop",
+                "noop",
+                "ga|c|0:0|nbkrfgh"
+              ],
+              "generation": 7,
+              "done": true
+            }
+          }
+        },
+        {
+          "id": "1013",
+          "body": {
+            "json": {
+              "id": "1013",
+              "user": "700000001",
+              "chat": -1007000000001,
+              "message": 8,
+              "type": "coinflip",
+              "token": {
+                "address": "{evm GOLD}",
+                "symbol": "GOLD",
+                "decimals": 18,
+                "minimumAmount": "500000000000000000"
+              },
+              "amount": "3.25",
+              "players": 7,
+              "minPlayers": 2,
+              "timeoutSeconds": 3600,
+              "isPrivate": false,
+              "screen": "amount",
+              "actions": [
+                "amount:0.5",
+                "amount:1",
+                "amount:2.5",
+                "amount:5",
+                "custom_amount",
+                "cancel"
+              ],
+              "generation": 5,
+              "done": true
+            }
+          }
+        },
+        {
+          "id": "1026",
+          "body": {
+            "json": {
+              "id": "1026",
+              "user": "700000002",
+              "chat": -1007000000001,
+              "message": 21,
+              "type": "coinflip",
+              "token": {
+                "address": "{evm GOLD}",
+                "symbol": "GOLD",
+                "decimals": 18,
+                "minimumAmount": "500000000000000000"
+              },
+              "amount": "0.5",
+              "players": 2,
+              "minPlayers": 2,
+              "timeoutSeconds": 3600,
+              "isPrivate": false,
+              "screen": "confirm",
+              "actions": [
+                "cg|c|0:0|2|2s0|2|0|nbkrfgi",
+                "ct|c|0:0|2|-u|nbkrfgi",
+                "ct|c|0:0|2|-f|nbkrfgi",
+                "noop",
+                "ct|c|0:0|2|u|nbkrfgi",
+                "ct|c|0:0|2|1o|nbkrfgi",
+                "noop",
+                "ct|c|0:0|2|8c|nbkrfgi",
+                "ct|c|0:0|2|ic|nbkrfgi",
+                "ct|c|0:0|2|12c|nbkrfgi",
+                "cv|c|0:0|2|1|nbkrfgi",
+                "noop",
+                "noop",
+                "noop",
+                "noop",
+                "noop",
+                "ga|c|0:0|nbkrfgi"
+              ],
+              "generation": 3
+            }
+          }
+        }
+      ],
+      "token_choices": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 25}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "beto_parity",
+          "telegram_id": "700000002",
+          "display_name": "@beto_parity",
+          "updated_at": "{ms: step 30}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

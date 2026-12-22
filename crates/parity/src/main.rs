@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use parity::{cast, chain};
+use parity::{cast, chain, evm};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
@@ -69,6 +69,10 @@ enum Action {
 struct Run {
     #[arg(long, default_value = DEFAULT_IMAGE)]
     image: String,
+    /// The image that runs after each restart of a scenario. It continues with the databases of the
+    /// other one. Left out: the same image.
+    #[arg(long)]
+    after_restart: Option<String>,
     /// Scenarios to play, by name. Left out: all of them.
     scenarios: Vec<String>,
     /// Scenarios that run at the same time.
@@ -107,7 +111,12 @@ async fn record(home: &Path, run: &Run, out: &Path) -> Result<Vec<String>> {
     std::fs::create_dir_all(&run.work)?;
     std::fs::create_dir_all(out)?;
     let work = run.work.canonicalize()?;
-    let options = Arc::new(Options { image: run.image.clone(), clock_library: bot::build_clock(&work)?, work });
+    let options = Arc::new(Options {
+        image: run.image.clone(),
+        after_restart: run.after_restart.clone(),
+        clock_library: bot::build_clock(&work)?,
+        work,
+    });
     let authority = Arc::new(Authority::create()?);
     let places = Arc::new(Semaphore::new(run.jobs.max(1)));
     let mut runs = JoinSet::new();

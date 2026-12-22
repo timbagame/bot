@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use super::database;
 use super::normalize::Normalizer;
 use crate::cast::{wallet_key, Cast};
+use crate::fakes;
 use crate::record::Event;
 use crate::scenario::Scenario;
 use crate::sync::lock;
@@ -160,8 +161,11 @@ pub fn transcript(world: &World, scenario: &Scenario, state: &Path) -> Result<Va
     for (index, game) in lock(&world.chain).games.iter().enumerate() {
         names.insert(game.to_base58(), format!("game {}", index + 1));
     }
-    let mut normalizer = Normalizer::new(names, spans.clone())?;
     let cast = lock(&world.telegram).cast().clone();
+    let evm = world.evm.as_ref().map(lock);
+    let evm = evm.map(|evm| fakes::evm::summary(&evm, &cast)).transpose()?;
+    names.extend(evm.iter().flat_map(|(_, names)| names.clone()));
+    let mut normalizer = Normalizer::new(names, spans.clone())?;
     for user in cast.users.values() {
         // The keys are made up, but a scanner for secrets cannot know that.
         let key = STANDARD.encode(wallet_key(user.id)?.to_keypair_bytes());
@@ -184,6 +188,12 @@ pub fn transcript(world: &World, scenario: &Scenario, state: &Path) -> Result<Va
     }
     let steps: Vec<Value> =
         lists.into_iter().zip(&spans).map(|(list, span)| list.finish(&span.title, &mut normalizer)).collect();
-    let database = lines(normalizer.value(&database::dump(state)?));
-    Ok(json!({ "scenario": scenario.name, "title": scenario.title, "steps": steps, "database": database }))
+    let mut out = json!({ "scenario": scenario.name, "title": scenario.title, "steps": steps });
+    if let Some(fields) = out.as_object_mut() {
+        if let Some((summary, _)) = &evm {
+            fields.insert("evm".into(), normalizer.value(summary));
+        }
+        fields.insert("database".into(), lines(normalizer.value(&database::dump(state)?)));
+    }
+    Ok(out)
 }

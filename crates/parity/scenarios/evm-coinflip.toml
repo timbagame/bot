@@ -1,0 +1,22 @@
+title = "Coinflips on the EVM chain: created by a command, joined, settled and closed"
+covers = ["job: evm transactions", "job: evm messages", "failure: not enough money", "failure: wrong input", "failure: double press", "failure: duplicate update"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 2 GOLD", transactions = 2, expect = ["Creating game", "Coinflip", "1/2"] },
+  { from = "caro", chat = "club", press = "Join", transactions = 0 },
+  { title = "caro has nothing for the fee", advance = "3m", transactions = 0, expect = ["Your Parity Chain join could not complete."] },
+  { from = "ana", chat = "club", press = "Join", transactions = 0, expect = ["Check your wallet, invitation or pending transaction"] },
+  { from = "beto", chat = "club", press = "Refund", transactions = 0 },
+  { from = "beto", chat = "club", press = "Close", transactions = 0 },
+  { from = "beto", chat = "club", press = "Join", deliveries = 2, transactions = 2, expect = ["2/2"] },
+  { from = "beto", chat = "club", press = "Join", transactions = 0 },
+  { evm = { complete = true }, expect = ["Status: Completed", "Prize: 3.8 GOLD"] },
+
+  { title = "the token of both chains asks for the chain", from = "ana", chat = "club", say = "/cf 1 USDC", deliveries = 2 },
+  { from = "ana", chat = "club", say = "/cf 1.5 {mint:USDC}", transactions = 1 },
+]
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20", USDC = "10" }
+beto = { ETH = "1", GOLD = "5" }
+caro = { GOLD = "5" }

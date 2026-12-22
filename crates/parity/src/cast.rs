@@ -90,10 +90,14 @@ impl Cast {
     }
 }
 
-/// The custodial wallet of a user: the BIP-39 seed with the Telegram id as passphrase.
+/// What the wallets of a user come from: the BIP-39 seed with the Telegram id as passphrase.
+pub fn wallet_seed(telegram_id: i64) -> Result<[u8; 64]> {
+    Ok(Mnemonic::parse(MNEMONIC).context("test mnemonic")?.to_seed(telegram_id.to_string()))
+}
+
+/// The custodial wallet of a user on Solana.
 pub fn wallet_key(telegram_id: i64) -> Result<SigningKey> {
-    let mnemonic = Mnemonic::parse(MNEMONIC).context("test mnemonic")?;
-    let seed = mnemonic.to_seed(telegram_id.to_string());
+    let seed = wallet_seed(telegram_id)?;
     let secret: [u8; 32] = seed.get(..32).and_then(|bytes| bytes.try_into().ok()).context("short seed")?;
     Ok(SigningKey::from_bytes(&secret))
 }

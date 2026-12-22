@@ -1,0 +1,40 @@
+title = "A private giveaway on the EVM chain: the menu, invitations, the winner"
+covers = ["job: evm transactions", "job: evm messages", "failure: concurrent joins", "failure: wrong input"]
+
+steps = [
+  { from = "ana", say = "/evm" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Parity Chain" },
+  { from = "ana", say = "/ga", expect = ["Token: GOLD (Parity Chain)"] },
+  { from = "ana", press = "5" },
+  { from = "ana", press = "👥 5" },
+  { from = "ana", press = "Create Game", transactions = 2, expect = ["Giveaway", "0/5"] },
+  { from = "ana", say = "/invite", expect = ["Only the creator can invite"] },
+  { from = "beto", say = "/invite {evm:game} {id:beto}" },
+  { from = "ana", say = "/invite {evm:game} {id:beto}", expect = ["Invitation saved for five minutes."] },
+
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "Network" },
+  { from = "ana", chat = "club", press = "Parity Chain" },
+  { from = "ana", chat = "club", say = "/giveaway 3 GOLD 2 private", transactions = 2, expect = ["0/2"] },
+  { from = "beto", chat = "club", press = "Join", transactions = 0, expect = ["Check your wallet, invitation or pending transaction"] },
+  { from = "ana", chat = "club", say = "/invite {evm:game} {id:beto}", expect = ["Invitation saved for five minutes."] },
+  { from = "ana", chat = "club", say = "/invite {evm:game} {id:caro}", expect = ["Invitation saved for five minutes."] },
+  { together = [{ from = "beto", chat = "club", press = "Join" }, { from = "caro", chat = "club", press = "Join" }], transactions = 2, expect = ["2/2"] },
+  { evm = { complete = true, results_are_late = true }, expect = ["Status: Completed"] },
+  { evm = { results_are_late = false }, expect = ["Winner:"] },
+
+  { from = "ana", chat = "club", say = "/ga 1 GOLD 3 public", transactions = 2, expect = ["0/3"] },
+  { from = "ana", chat = "club", say = "/ga 500 GOLD", transactions = 0, expect = ["Insufficient GOLD."] },
+  { from = "ana", chat = "club", say = "/ga $5 GOLD", transactions = 0, expect = ["USD pricing is unavailable"] },
+  { from = "ana", chat = "club", say = "/ga 0.1 GOLD", transactions = 0, expect = ["Use /ga AMOUNT"] },
+  { from = "beto", chat = "club", press = "Join", transactions = 1, expect = ["1/3"] },
+]
+
+[evm]
+operator_is_contract = true
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20" }
+beto = { ETH = "1" }
+caro = { ETH = "1" }

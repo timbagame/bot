@@ -31,13 +31,6 @@ pub struct Order {
     pub challenge: Vec<ChallengedPlayer>,
 }
 
-pub fn name(game: GameType) -> &'static str {
-    match game {
-        GameType::Coinflip => "Coinflip",
-        GameType::Giveaway => "Giveaway",
-    }
-}
-
 /// The ticker of a token in HTML, as the user calls it: `SOL` also when the game holds wrapped SOL.
 pub fn ticker(token: &Token) -> String {
     escape_html(&symbol(&token.ticker, &token.mint.to_base58()))

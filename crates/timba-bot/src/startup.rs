@@ -64,7 +64,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     games::start(app).await.context("Failed to set up the program client")?;
     info!("Starting bot...");
     jobs.run("verified tokens", follow_verified_tokens(app.clone(), shutdown.clone()));
-    evm::start(app, jobs, shutdown).await?;
+    evm::start(app, jobs, shutdown)?;
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
     let tg = app.tg.clone();
     // Not even a stop waits for it.

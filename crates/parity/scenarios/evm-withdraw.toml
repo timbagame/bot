@@ -1,0 +1,36 @@
+title = "Withdrawals on the EVM chain: confirmed, cancelled, too late, and refused"
+covers = ["failure: wrong input", "failure: not enough money", "failure: double press", "failure: duplicate update", "failure: oracle down"]
+
+steps = [
+  { from = "ana", say = "/withdraw {evm:outside} 2.5 GOLD", transactions = 0, expect = ["Withdraw 2.5 GOLD on Parity Chain to"] },
+  { from = "ana", press = "Confirm withdrawal", deliveries = 2, transactions = 1, expect = ["Withdrawal confirmed on Parity Chain."] },
+  { from = "ana", say = "/wh {evm:outside} 0.25 ETH", expect = ["Withdraw 0.25 ETH"] },
+  { from = "ana", press = "Confirm withdrawal", transactions = 1, expect = ["Withdrawal confirmed on Parity Chain."] },
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD" },
+  { from = "ana", press = "Cancel", transactions = 0 },
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD" },
+  { advance = "6m" },
+  { from = "ana", press = "Confirm withdrawal", transactions = 0 },
+  { title = "more than the wallet has", from = "ana", say = "/withdraw {evm:outside} 100 GOLD" },
+  { from = "ana", press = "Confirm withdrawal", transactions = 0 },
+  { advance = "3m", expect = ["Withdrawal failed. Check your token and ETH balances."] },
+
+  { from = "ana", say = "/withdraw {evm:outside} 1 USDC", transactions = 0 },
+  { from = "ana", say = "/withdraw {evm:outside} nothing GOLD", expect = ["Use /withdraw ADDRESS AMOUNT TOKEN in private chat."] },
+  { from = "ana", say = "/withdraw {ana} 1 GOLD", expect = ["Use /withdraw ADDRESS AMOUNT TOKEN in private chat."] },
+  { from = "ana", say = "/withdraw {evm:outside} 0 GOLD", expect = ["Use /withdraw ADDRESS AMOUNT TOKEN in private chat."] },
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD", fault = { service = "oracle", call = "/evm/config", refuse = { status = 503 }, times = 0 }, expect = ["Token lookup is temporarily unavailable."] },
+  { clear_faults = true },
+  { from = "ana", chat = "club", say = "/withdraw {evm:outside} 1 GOLD", transactions = 0 },
+  { from = "ana", say = "/evm" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Parity Chain" },
+  { from = "ana", say = "/withdraw {evm:outside} 1 USDC", expect = ["Withdraw 1 USDC"] },
+  { from = "ana", press = "Confirm withdrawal", transactions = 1, expect = ["Withdrawal confirmed on Parity Chain."] },
+  { from = "ana", say = "/withdraw" },
+  { from = "ana", say = "/withdraw {evm:outside} 3 GOLD", deliveries = 2, expect = ["Withdraw 3 GOLD on Parity Chain to"] },
+  { from = "ana", press = "Confirm withdrawal", transactions = 1, expect = ["Withdrawal confirmed on Parity Chain."] },
+]
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20", USDC = "10" }

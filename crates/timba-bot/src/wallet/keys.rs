@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use alloy_primitives::{keccak256, Address as EvmAddress, Signature, B256};
 use bip32::{DerivationPath, XPrv};
-use k256::ecdsa::SigningKey;
+use k256::ecdsa::{RecoveryId, Signature as EcdsaSignature, SigningKey, VerifyingKey};
 use timba_runtime::solana::Keypair;
 use zeroize::Zeroizing;
 
@@ -76,10 +76,8 @@ pub struct EvmSigner {
 
 impl EvmSigner {
     fn new(key: SigningKey) -> Self {
-        let point = key.verifying_key().to_sec1_point(false);
-        // The hash covers the two coordinates, without the byte that marks an uncompressed key.
-        let hash = keccak256(point.as_bytes().get(1..).unwrap_or_default());
-        Self { key, address: EvmAddress::from_word(hash) }
+        let address = evm_address(key.verifying_key());
+        Self { key, address }
     }
 
     pub fn address(&self) -> EvmAddress {
@@ -92,6 +90,20 @@ impl EvmSigner {
         let (r, s) = signature.split_bytes();
         Signature::from_scalars_and_parity(B256::from_slice(&r), B256::from_slice(&s), recovery.is_y_odd())
     }
+}
+
+fn evm_address(key: &VerifyingKey) -> EvmAddress {
+    let point = key.to_sec1_point(false);
+    // The hash covers the two coordinates, without the byte that marks an uncompressed key.
+    EvmAddress::from_word(keccak256(point.as_bytes().get(1..).unwrap_or_default()))
+}
+
+/// The wallet that signed this hash.
+pub fn evm_signer_of(hash: &B256, signature: &Signature) -> Option<EvmAddress> {
+    let (r, s) = (B256::from(signature.r()), B256::from(signature.s()));
+    let scalars = EcdsaSignature::from_scalars(r.0, s.0).ok()?;
+    let recovery = RecoveryId::new(signature.v(), false);
+    VerifyingKey::recover_from_prehash(hash.as_slice(), &scalars, recovery).ok().map(|key| evm_address(&key))
 }
 
 pub(super) struct Keys {
@@ -187,7 +199,15 @@ mod tests {
             let hash = keccak256(text);
             let signature = signer.sign_hash(&hash);
             assert_eq!(format!("0x{}", hex::encode(signature.as_bytes())), signed["evm"]);
+            assert_eq!(evm_signer_of(&hash, &signature), Some(signer.address()));
+            assert_ne!(evm_signer_of(&keccak256(hash), &signature), Some(signer.address()));
         }
+    }
+
+    #[test]
+    fn a_broken_signature_has_no_signer() {
+        let zero = Signature::from_scalars_and_parity(B256::ZERO, B256::ZERO, false);
+        assert_eq!(evm_signer_of(&B256::ZERO, &zero), None);
     }
 
     #[test]
@@ -203,7 +223,8 @@ mod tests {
     fn an_account_of_many_people_has_no_wallet() {
         let keys = keys(PHRASE);
         for id in [1_087_968_824, 136_817_688, 777_000] {
-            assert!(keys.solana(id).is_err() && keys.evm(id).is_err(), "{id}");
+            assert!(matches!(keys.solana(id), Err(WalletError::SharedAccount)), "{id}");
+            assert!(matches!(keys.evm(id), Err(WalletError::SharedAccount)), "{id}");
             assert!(keys.solana(id + 1).is_ok() && keys.evm(id + 1).is_ok(), "{id}");
         }
     }

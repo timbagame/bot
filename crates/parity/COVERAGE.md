@@ -1,42 +1,44 @@
 # Coverage
 
-Made by `parity coverage` from 55 scenarios. Do not edit it: change `coverage.toml`.
+Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.toml`.
 
-## Commands: 29 of 29
+## Commands: 31 of 31
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
 | `active` | Games in progress | game-message-lost, group-moves, lists, updates-again |
-| `balance` | Wallet balances | completion-restart, completion-trouble, faucet, faucet-restart, 29 more |
-| `cf` | Alias of coinflip | cleanup, completion-restart, completion-trouble, fee-sweep, 14 more |
-| `coinflip` | Creates a coinflip | game-coinflip, game-coinflip-v3, game-named, game-operator-close, 5 more |
+| `balance` | Wallet balances | completion-restart, completion-trouble, evm-settings, faucet, 30 more |
+| `cf` | Alias of coinflip | cleanup, completion-restart, completion-trouble, evm-coinflip, 20 more |
+| `coinflip` | Creates a coinflip | evm-setup-coinflip, game-coinflip, game-coinflip-v3, game-named, 6 more |
 | `config` | Alias of settings | settings-buttons |
 | `configs` | Alias of settings | help-and-others |
 | `default` | Alias of settings | settings-prompts |
 | `deposit` | Ways to add money | help-and-others, lightning, lightning-trouble, wallet-menus |
+| `evm` | Wallet on the EVM chain | evm-giveaway, evm-settings, evm-withdraw |
 | `faucet` | Gives tokens to the first people who claim | faucet, faucet-restart, updates-again |
 | `finance` | Income report for the finance admin | admin, finance |
-| `ga` | Alias of giveaway | game-named, game-setup-giveaway, lists, settings-prompts |
+| `ga` | Alias of giveaway | evm-giveaway, evm-refund, evm-token-choice, game-named, 3 more |
 | `games` | Recent games of a person | cleanup, completion-restart, game-coinflip, game-operator-close, 4 more |
 | `gb` | Alias of globalboard | lists |
-| `giveaway` | Creates a giveaway | game-coinflip-v3, game-setup-giveaway, giveaway |
+| `giveaway` | Creates a giveaway | evm-giveaway, game-coinflip-v3, game-setup-giveaway, giveaway |
 | `globalboard` | Best players of all groups | lists |
 | `help` | Help text | help-and-others, trouble-hang, trouble-telegram, updates |
+| `invite` | Invites a person to a private game on the EVM chain | evm-giveaway, evm-settings |
 | `lb` | Alias of leaderboard | lists |
 | `leaderboard` | Best players of a group | lists |
 | `oracle` | Oracle settings for admins | admin |
 | `public` | Open public games | lists |
 | `rain` | Alias of faucet | faucet |
-| `settings` | Settings of a chat | buy-alerts, group-moves, settings-buttons, settings-prompts |
-| `start` | Opens the wallet, or a swap from a buy alert link | buy-alerts, help-and-others, start-balance-tip, wallet-menus, 1 more |
+| `settings` | Settings of a chat | buy-alerts, evm-giveaway, evm-settings, evm-setup-coinflip, 4 more |
+| `start` | Opens the wallet, or a swap from a buy alert link | buy-alerts, evm-settings, help-and-others, start-balance-tip, 2 more |
 | `status` | Health report for admins | admin |
-| `tip` | Sends money to a person | prices-and-rules, start-balance-tip, tip, tip-blocked, 9 more |
-| `wallet` | Wallet menu | cleanup, finance, help-and-others, old-buttons, 12 more |
-| `wh` | Alias of withdraw | withdraw-command |
-| `withdraw` | Sends money to an address | tip-same-twice, token-2022, updates-again, withdraw-command |
+| `tip` | Sends money to a person | evm-settings, prices-and-rules, start-balance-tip, tip, 10 more |
+| `wallet` | Wallet menu | cleanup, evm-settings, finance, help-and-others, 13 more |
+| `wh` | Alias of withdraw | evm-withdraw, withdraw-command |
+| `withdraw` | Sends money to an address | evm-restart, evm-trouble, evm-withdraw, tip-same-twice, 3 more |
 | `wrappedlaunch` | Announces Wrapped to a group | admin |
 
-## Buttons: 84 of 84
+## Buttons: 97 of 97
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
@@ -86,9 +88,22 @@ Made by `parity coverage` from 55 scenarios. Do not edit it: change `coverage.to
 | `custom_players_` | Game setup: players by text, long form | old-buttons |
 | `cv\|` | Game setup: public or private | game-setup-coinflip, game-setup-giveaway |
 | `deposit_solana` | Deposit on Solana | wallet-menus |
+| `evm:c:` | Closes a game on the EVM chain | evm-coinflip, evm-refund |
+| `evm:j:` | Joins a game on the EVM chain | evm-coinflip, evm-giveaway, evm-refund, evm-restart, 1 more |
+| `evm:r:` | Refunds a player on the EVM chain | evm-coinflip, evm-refund |
+| `evm:w:` | Confirms a withdrawal on the EVM chain | evm-restart, evm-trouble, evm-withdraw |
+| `evm:x:` | Cancels a withdrawal on the EVM chain | evm-withdraw |
+| `evm_wallet_refresh` | Refreshes the wallet on the EVM chain | evm-settings |
+| `evm_wallet_withdraw` | How to withdraw on the EVM chain | evm-settings |
+| `evs:` | Game setup on the EVM chain | evm-giveaway, evm-setup-coinflip |
 | `faucet:cancel:` | Closes a faucet | faucet |
 | `faucet:claim:` | Claims from a faucet | faucet, faucet-restart, updates-again |
 | `finance:` | Time range of /finance | finance |
+| `game_choice:` | Chooses the chain of a token that both have | evm-token-choice |
+| `game_network` | Networks of a chat | evm-giveaway, evm-settings, evm-setup-coinflip, evm-token-choice, 1 more |
+| `game_network:` | Chooses the network of a chat | evm-giveaway, evm-settings, evm-setup-coinflip, evm-token-choice, 1 more |
+| `game_network_token` | Tokens of a chat on the EVM chain | evm-settings |
+| `game_token:` | Chooses the token of a chat on the EVM chain | evm-settings |
 | `games_refresh:` | Refreshes /games | game-coinflip, lists |
 | `games_tab:` | Tabs and pages of /games | game-refund-alone, lists |
 | `ga\|` | Game setup: stake | game-setup-coinflip, game-setup-giveaway |
@@ -135,8 +150,8 @@ Made by `parity coverage` from 55 scenarios. Do not edit it: change `coverage.to
 | `chat players` | Default players of a chat | settings-prompts |
 | `chat timeout` | Default timeout of a chat | settings-prompts |
 | `chat token` | Default token of a chat | settings-prompts |
-| `game amount` | Stake of a game | game-setup-coinflip |
-| `game players` | Number of players | game-setup-coinflip, game-setup-giveaway |
+| `game amount` | Stake of a game | evm-setup-coinflip, game-setup-coinflip |
+| `game players` | Number of players | evm-setup-coinflip, game-setup-coinflip, game-setup-giveaway |
 | `lightning amount` | Dollars to deposit | lightning |
 | `swap amount` | Amount to swap | swap |
 | `swap token` | Token to buy | swap |
@@ -144,7 +159,7 @@ Made by `parity coverage` from 55 scenarios. Do not edit it: change `coverage.to
 | `withdraw amount` | Amount to send | withdraw-sol |
 | `wrap amount` | Amount to wrap | wrap |
 
-## Background jobs: 16 of 16
+## Background jobs: 18 of 18
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
@@ -153,6 +168,8 @@ Made by `parity coverage` from 55 scenarios. Do not edit it: change `coverage.to
 | `completion` | Announces the winner | completion-restart, completion-trouble, game-coinflip, game-coinflip-v3, 1 more |
 | `creation requests` | Finishes creations that were cut off | game-restart |
 | `database cleanup` | Deletes old rows once a day | cleanup |
+| `evm messages` | Shows the games of the EVM chain | evm-coinflip, evm-giveaway, evm-refund, evm-restart, 1 more |
+| `evm transactions` | Sends the transactions of the EVM chain and follows them to their receipt | evm-coinflip, evm-giveaway, evm-refund, evm-restart, 1 more |
 | `expired games` | Finds games whose time is over, refunds and closes them | game-refund, game-refund-alone, game-refund-v3 |
 | `faucet expiry` | Closes old faucets | faucet-restart |
 | `fee sweep` | Withdraws and burns the fees | fee-sweep, fee-sweep-v3 |
@@ -174,57 +191,57 @@ Made by `parity coverage` from 55 scenarios. Do not edit it: change `coverage.to
 | `/internal/wrapped/identity` | Checks a Mini App user | internal |
 | `/internal/wrapped/share` | Prepares a Wrapped card to share | internal |
 
-## Failures: 44 of 44
+## Failures: 45 of 45
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
-| `all nodes down` | No node answers | trouble-node |
+| `all nodes down` | No node answers | evm-trouble, trouble-node |
 | `bad update` | An update that cannot be parsed | updates |
 | `blocked bot` | The user blocked the bot | tip-blocked |
-| `clean restart` | SIGTERM and a new start | game-restart |
+| `clean restart` | SIGTERM and a new start | evm-restart, game-restart |
 | `concurrent claims` | Two people claim the last share | faucet-restart |
-| `concurrent joins` | Two people join at the same time | updates |
+| `concurrent joins` | Two people join at the same time | evm-giveaway, updates |
 | `deleted message` | The message to edit is gone | trouble-telegram |
 | `disabled token` | The oracle does not accept the token | game-tokens, prices-and-rules |
-| `double press` | A person presses a money button twice | updates |
-| `dropped transaction` | A node accepts a transaction that never lands | transfer-trouble |
+| `double press` | A person presses a money button twice | evm-coinflip, evm-withdraw, updates |
+| `dropped transaction` | A node accepts a transaction that never lands | evm-trouble, transfer-trouble |
 | `duplicate completion` | The oracle tells about a game twice | completion-trouble |
-| `duplicate update` | The same update arrives twice | updates |
+| `duplicate update` | The same update arrives twice | evm-coinflip, evm-token-choice, evm-withdraw, updates |
 | `equal transfers` | Two equal transfers in a few seconds | tip-same-twice |
 | `exchange down` | Jupiter does not answer | swap-trouble |
 | `exchange refuses` | Jupiter has no route or refuses to execute | swap-trouble |
 | `expired blockhash` | The blockhash is too old | transfer-trouble |
-| `failed transaction` | A transaction lands with an error | transfer-trouble |
+| `failed transaction` | A transaction lands with an error | evm-trouble, transfer-trouble |
 | `failed updates request` | getUpdates fails | trouble-telegram |
-| `foreign button` | A person presses a button of somebody else | game-setup-coinflip, settings-buttons |
-| `late transaction` | A transaction lands after the bot stopped waiting | transfer-trouble |
+| `foreign button` | A person presses a button of somebody else | evm-setup-coinflip, evm-token-choice, game-setup-coinflip, settings-buttons |
+| `late transaction` | A transaction lands after the bot stopped waiting | evm-restart, evm-trouble, transfer-trouble |
 | `lightning service down` | FixedFloat does not answer | lightning-trouble |
 | `lost completion` | The call of the oracle is lost | completion-trouble |
 | `lost lightning order` | The answer to a new order is lost | lightning-trouble |
-| `lost send answer` | A transaction lands, but the answer of the node is lost | transfer-trouble |
+| `lost send answer` | A transaction lands, but the answer of the node is lost | evm-trouble, transfer-trouble |
 | `lost telegram answer` | Telegram did it, but the answer is lost | trouble-telegram |
 | `lost telegram request` | Telegram never saw the call | trouble-telegram |
-| `node failover` | The first node is down | trouble-node |
+| `node failover` | The first node is down | evm-settings, evm-trouble, trouble-node |
 | `node rate limit` | 429 of the first node | trouble-node |
-| `non-admin` | A person without rights changes settings | admin, settings-buttons, settings-prompts |
-| `not enough money` | The wallet has too little | game-tokens, tip, withdraw-command |
+| `non-admin` | A person without rights changes settings | admin, evm-settings, settings-buttons, settings-prompts |
+| `not enough money` | The wallet has too little | evm-coinflip, evm-refund, evm-setup-coinflip, evm-withdraw, 3 more |
 | `old update` | A message from before the start | updates |
-| `oracle down` | The oracle does not answer | completion-trouble |
+| `oracle down` | The oracle does not answer | completion-trouble, evm-settings, evm-token-choice, evm-trouble, 1 more |
 | `price service down` | No prices | swap-trouble |
+| `replaced transaction` | Another program used the nonce of a transaction on the EVM chain | evm-trouble |
 | `restart in a claim` | The bot dies while it pays a faucet claim | faucet-restart |
-| `restart in a game creation` | The bot dies while a game is created | game-restart |
-| `restart in a join` | The bot dies while a person joins | game-restart |
+| `restart in a game creation` | The bot dies while a game is created | evm-restart, game-restart |
+| `restart in a join` | The bot dies while a person joins | evm-restart, game-restart |
 | `restart in a swap` | The bot dies while it swaps | swap-restart |
-| `restart in a transfer` | The bot dies while it sends money | tip-restart |
+| `restart in a transfer` | The bot dies while it sends money | evm-restart, tip-restart |
 | `service hangs` | A service takes the request and never answers | trouble-hang |
 | `telegram rate limit` | 429 with retry_after | trouble-telegram |
-| `telegram server error` | 5xx of Telegram | trouble-telegram |
+| `telegram server error` | 5xx of Telegram | evm-trouble, trouble-telegram |
 | `updates again after a restart` | The bot died before it confirmed an update | updates-again |
 | `websocket lost` | The log subscription ends | game-outside |
-| `wrong input` | Text that is no amount, address or player | game-setup-coinflip, game-tokens, settings-prompts, swap, 4 more |
+| `wrong input` | Text that is no amount, address or player | evm-coinflip, evm-giveaway, evm-setup-coinflip, evm-withdraw, 8 more |
 
 ## Not covered on purpose
 
 - **Claim of Jupiter referral fees**: The fee sweeper can claim fees from the referral program of Jupiter. The chain fake does not know this program, so these scenarios have no referral account.
-- **EVM games**: Need `EVM_BOT_CONFIG_FILE` and an Ethereum node. The task did not ask for a fake of it.
 - **Wrapped identity and share cards that work**: The bot accepts only data that Telegram signed with its production key. The scenarios cover the refusals.

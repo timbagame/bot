@@ -1,0 +1,41 @@
+title = "The coinflip menu on the EVM chain: every option, typed answers, back and cancel"
+covers = ["prompt: game amount", "prompt: game players", "failure: foreign button", "failure: wrong input", "failure: not enough money"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "Network" },
+  { from = "ana", chat = "club", press = "Parity Chain" },
+  { from = "ana", chat = "club", say = "/cf", deliveries = 2, expect = ["Token: GOLD (Parity Chain)"] },
+  { from = "beto", chat = "club", press = "2.5", expect = ["This setup is unavailable."] },
+  { from = "ana", chat = "club", press = "2.5" },
+  { from = "ana", chat = "club", press = "👥 4" },
+  { from = "ana", chat = "club", press = "+50%" },
+  { from = "ana", chat = "club", press = "24h" },
+  { from = "ana", chat = "club", press = "Public" },
+  { from = "ana", chat = "club", press = "MAX" },
+  { from = "beto", chat = "club", press = "Create Game", transactions = 0 },
+  { from = "ana", chat = "club", press = "Create Game", deliveries = 2, transactions = 2, expect = ["1/4"] },
+
+  { from = "ana", chat = "club", say = "/coinflip GOLD" },
+  { from = "ana", chat = "club", press = "Custom Amount", expect = ["Reply with the amount in GOLD."] },
+  { from = "ana", chat = "club", reply = "nothing", expect = ["Invalid value. Reply to the prompt again."] },
+  { from = "ana", chat = "club", to = "Reply with the amount", say = "0.1", expect = ["Invalid value. Reply to the prompt again."] },
+  { from = "beto", chat = "club", to = "Reply with the amount", say = "3" },
+  { from = "ana", chat = "club", to = "Reply with the amount", say = "3.25" },
+  { from = "ana", chat = "club", press = "Custom Players", expect = ["Reply with the maximum number of players"] },
+  { from = "ana", chat = "club", reply = "101", expect = ["Invalid value. Reply to the prompt again."] },
+  { from = "ana", chat = "club", to = "Reply with the maximum", say = "7" },
+  { from = "ana", chat = "club", press = "Back to Players" },
+  { from = "ana", chat = "club", press = "Back to Amount" },
+  { from = "ana", chat = "club", press = "Cancel", expect = ["Game setup cancelled."] },
+  { from = "ana", chat = "club", press = "raw:evs:1:1:1", to = "Game setup cancelled.", expect = ["This setup is unavailable."] },
+
+  { from = "beto", chat = "club", say = "/cf" },
+  { from = "beto", chat = "club", press = "5" },
+  { from = "beto", chat = "club", press = "👥 2" },
+  { from = "beto", chat = "club", press = "Create Game", transactions = 0, expect = ["Unable to continue."] },
+]
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20" }
+beto = { ETH = "1" }

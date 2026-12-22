@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use timba_protocol::address::find_associated_token_address;
@@ -21,12 +21,14 @@ use tokio::time::Instant;
 
 use crate::bot::{Bot, Ports};
 use crate::cast::{address_of, made_up_key, wallet_key, User};
+use crate::evm;
 use crate::fakes::fixedfloat::hmac_sha256;
 use crate::fakes::html::visible_text;
 use crate::fakes::{self, fixedfloat, oracle, solana};
 use crate::record::Event;
 use crate::scenario::{
-    duration, json_text, units, ChainStep, HttpStep, LightningStep, MarketStep, OutsideAction, Restart, Scenario, Step,
+    duration, json_text, units, ChainStep, EvmStep, Fate, HttpStep, LightningStep, MarketStep, OutsideAction, Restart,
+    Scenario, Step,
 };
 use crate::sync::lock;
 use crate::tls::Authority;
@@ -56,6 +58,8 @@ const STUCK: Duration = Duration::from_secs(60);
 
 pub struct Options {
     pub image: String,
+    /// The image after a restart, when it is another one.
+    pub after_restart: Option<String>,
     pub work: PathBuf,
     pub clock_library: PathBuf,
 }
@@ -68,6 +72,7 @@ pub struct Recording {
 
 struct Player<'a> {
     world: Arc<World>,
+    options: &'a Options,
     scenario: &'a Scenario,
     bot: Bot,
     ports: Ports,
@@ -106,7 +111,8 @@ pub async fn record(options: &Options, authority: &Authority, scenario: &Scenari
 
     let bot = Bot::prepare(container, &options.image, &directory, ports, scenario)?;
     bot.write_files(&options.clock_library, authority)?;
-    let mut player = Player { world: world.clone(), scenario, bot, ports, problems: Vec::new(), request: None };
+    let mut player =
+        Player { world: world.clone(), options, scenario, bot, ports, problems: Vec::new(), request: None };
     let played = player.play().await;
     if let Err(error) = &played {
         // Leaves no container behind, whatever went wrong.
@@ -286,7 +292,7 @@ impl Player<'_> {
                 Event::Answer(value) => collect_text(value, &mut shown),
                 Event::Transaction(entry) => {
                     let via = entry.get("via").and_then(Value::as_str).unwrap_or_default();
-                    transactions += usize::from(matches!(via, "rpc" | "jupiter"));
+                    transactions += usize::from(matches!(via, "rpc" | "jupiter" | "evm"));
                 }
                 Event::Service { .. } | Event::Press(_) => {}
             }
@@ -313,6 +319,9 @@ impl Player<'_> {
         }
         if let Some(chain) = &step.chain {
             self.chain(chain).await?;
+        }
+        if let Some(step) = &step.evm {
+            self.evm(step)?;
         }
         if let Some(market) = &step.market {
             self.market(market)?;
@@ -360,6 +369,9 @@ impl Player<'_> {
         if matches!(kind, Restart::Clean | Restart::Crash | Restart::Start) {
             // A fault can have killed the bot already. Its container has to be gone first.
             self.bot.crash().await?;
+            if let Some(image) = &self.options.after_restart {
+                self.bot.image.clone_from(image);
+            }
             self.start().await?;
         }
         Ok(())
@@ -415,7 +427,8 @@ impl Player<'_> {
         Ok(())
     }
 
-    /// Replaces `{ana}`, `{id:ana}`, `{mint:USDC}`, `{game}` and `{tx}` with real values.
+    /// Replaces `{ana}`, `{id:ana}`, `{mint:USDC}`, `{game}`, `{tx}`, `{evm:ana}` and `{evm:game}`
+    /// with real values.
     fn fill(&self, text: &str) -> Result<String> {
         if !text.contains('{') {
             return Ok(text.to_owned());
@@ -429,18 +442,28 @@ impl Player<'_> {
             out = out.replace("{tx}", signature);
         }
         drop(chain);
+        let evm = self.world.evm.as_ref().map(lock);
+        if let Some(game) = evm.as_ref().and_then(|evm| evm.newest_game()) {
+            out = out.replace("{evm:game}", &game.to_string());
+        }
+        drop(evm);
         for (ticker, listing) in &lock(&self.world.market).listings {
             out = out.replace(&format!("{{mint:{ticker}}}"), &listing.mint.to_base58());
         }
         let users = crate::world::cast(self.scenario).users;
         for (key, user) in &users {
             out = out.replace(&format!("{{id:{key}}}"), &user.id.to_string());
+            let marker = format!("{{evm:{key}}}");
+            if out.contains(&marker) {
+                out = out.replace(&marker, &evm::wallet_of(user.id)?.to_string());
+            }
             let marker = format!("{{{key}}}");
             if out.contains(&marker) {
                 out = out.replace(&marker, &address_of(&wallet_key(user.id)?).to_base58());
             }
         }
-        // A wallet outside the bot.
+        // Wallets outside the bot.
+        out = out.replace("{evm:outside}", &evm::made_up_address("outside wallet").to_string());
         Ok(out.replace("{outside}", &address_of(&made_up_key("outside wallet")).to_base58()))
     }
 
@@ -522,6 +545,33 @@ impl Player<'_> {
                 };
                 self.send(&step)?;
             }
+        }
+        Ok(())
+    }
+
+    fn evm(&self, step: &EvmStep) -> Result<()> {
+        let mut evm = lock(self.world.evm.as_ref().context("the scenario has no EVM chain")?);
+        evm.move_to(self.world.clock.now_secs());
+        if let Some(fate) = step.next {
+            evm.fates.push(match fate {
+                Fate::Drop => evm::Fate::Drop,
+                Fate::Fail => evm::Fate::Fail,
+                Fate::Wait => evm::Fate::Wait,
+            });
+        }
+        if step.land_waiting {
+            evm.release();
+        }
+        if let Some(owner) = &step.replace {
+            let id = lock(&self.world.telegram).cast().user(owner)?.id;
+            evm.replace(evm::wallet_of(id)?);
+        }
+        if let Some(late) = step.results_are_late {
+            evm.results_are_late = late;
+        }
+        if step.complete {
+            let game = evm.newest_game().context("no game on the EVM chain")?;
+            evm.complete(&game).map_err(|revert| anyhow!("the game cannot be completed: {}", revert.0))?;
         }
         Ok(())
     }

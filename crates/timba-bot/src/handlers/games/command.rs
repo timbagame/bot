@@ -3,12 +3,12 @@
 use frankenstein::types::Message;
 use timba_protocol::games::GameType;
 
-use super::create::{create, name, obstacle, Order, CREATING};
+use super::create::{create, obstacle, Order, CREATING};
 use super::show::delete_placeholder;
 use super::{challenge, player_limit, setup};
 use crate::args;
 use crate::games::{self, ChallengedPlayer, Place};
-use crate::setup::{default_players, min_players, Choices, Options};
+use crate::setup::{default_players, min_players, name, Choices, Options};
 use crate::telegram::Ctx;
 use crate::telegram::{MessageRef, Outgoing};
 use crate::tokens::Purpose;
@@ -54,7 +54,7 @@ pub fn asks_for(words: &[String]) -> Wish<'_> {
 }
 
 /// `5`, `.5` and `5.`, also with a dollar sign on each side.
-fn is_amount(word: &str) -> bool {
+pub fn is_amount(word: &str) -> bool {
     let number = word.strip_prefix('$').unwrap_or(word);
     let number = number.strip_suffix('$').unwrap_or(number);
     let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));

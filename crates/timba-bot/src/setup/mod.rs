@@ -2,9 +2,11 @@
 
 mod button;
 mod keyboard;
+mod text;
 
 pub use button::{Action, Press, Step};
 pub use keyboard::{amount_choice, amount_keyboard, amount_menu, confirm_keyboard, players_keyboard, stakes, Stake};
+pub use text::{confirm_text, headline, name, players_text};
 
 use timba_protocol::games::GameType;
 

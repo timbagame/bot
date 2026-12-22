@@ -61,7 +61,7 @@ pub use balances::Holding;
 pub use error::WalletError;
 pub use fees::{FeeBudget, FeePolicy};
 pub use game_transaction::GameTransaction;
-pub use keys::{EvmSigner, Mnemonic};
+pub use keys::{evm_signer_of, EvmSigner, Mnemonic};
 pub use payment::{Payment, Prepared};
 pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
 pub use submit::{Outcome, Probe};

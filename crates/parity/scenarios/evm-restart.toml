@@ -1,0 +1,23 @@
+title = "The bot dies between a transaction on the EVM chain and its receipt"
+covers = ["job: evm transactions", "job: evm messages", "failure: restart in a game creation", "failure: restart in a join", "failure: restart in a transfer", "failure: clean restart", "failure: late transaction"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 2 GOLD", fault = { service = "evm", call = "eth_sendRawTransaction", kill = "answer" }, transactions = 1 },
+  { restart = "start", transactions = 1, expect = ["1/2"] },
+  { evm = { next = "wait" }, from = "beto", chat = "club", press = "Join", transactions = 1 },
+  { restart = "crash", transactions = 0 },
+  { evm = { land_waiting = true }, transactions = 1, expect = ["2/2"] },
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD" },
+  { evm = { next = "wait" }, from = "ana", press = "Confirm withdrawal", transactions = 1 },
+  { restart = "clean", transactions = 0 },
+  { title = "the wallet waits", from = "ana", say = "/withdraw {evm:outside} 1 GOLD", expect = ["still has a transaction awaiting confirmation"] },
+  { evm = { land_waiting = true }, transactions = 0, expect = ["Withdrawal confirmed on Parity Chain."] },
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD" },
+  { restart = "crash" },
+  { from = "ana", press = "Confirm withdrawal", fault = { service = "evm", call = "eth_sendRawTransaction", kill = "request" }, transactions = 0 },
+  { restart = "start", transactions = 1, expect = ["Withdrawal confirmed on Parity Chain."] },
+]
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20" }
+beto = { ETH = "1", GOLD = "5" }

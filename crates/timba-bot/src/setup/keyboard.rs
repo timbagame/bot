@@ -5,7 +5,7 @@ use timba_protocol::games::GameType;
 use timba_runtime::warn;
 
 use super::button::{Action, Press, Step};
-use super::{clamp_players, clamp_timeout, min_players, Options};
+use super::{clamp_players, clamp_timeout, min_players, name, Options};
 use crate::format::{amount, amount_number, compact, duration, escape_html, number, to_fixed, token_amount, usd};
 use crate::keyboards::Keyboard;
 
@@ -73,11 +73,7 @@ fn is_same(left: f64, right: f64) -> bool {
 
 /// The question above [`amount_keyboard`]. `balance` and `minimum` are in base units.
 pub fn amount_choice(game: GameType, balance: u64, minimum: u64, decimals: u8, ticker: &str) -> String {
-    let game = match game {
-        GameType::Coinflip => "Coinflip",
-        GameType::Giveaway => "Giveaway",
-    };
-    let mut text = format!("💰 <b>Select Amount - {game}</b>\n\n");
+    let mut text = format!("💰 <b>Select Amount - {}</b>\n\n", name(game));
     if balance < minimum {
         let (balance, minimum) = (to_fixed(amount_number(balance, decimals), 0), amount(minimum, decimals));
         let ticker = escape_html(ticker);

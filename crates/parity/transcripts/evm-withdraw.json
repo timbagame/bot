@@ -1,0 +1,782 @@
+{
+  "scenario": "evm-withdraw",
+  "title": "Withdrawals on the EVM chain: confirmed, cancelled, too late, and refused",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/withdraw {evm:outside} 2.5 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 1 },
+            "text": "Withdraw 2.5 GOLD on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 2,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1000", "Cancel => evm:x:1000"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "2. ana presses \"Confirm withdrawal\"",
+      "presses": ["evm:w:1000"],
+      "transactions": [
+        {
+          "via": "evm",
+          "transaction": "{evm tx 1}",
+          "from": "{ana's evm wallet}",
+          "to": "{evm GOLD}",
+          "value": "0",
+          "call": { "transfer": { "to": "{outside evm wallet}", "amount": "2500000000000000000" } },
+          "nonce": 0,
+          "gas": 27800,
+          "highest fee": "13000000000",
+          "priority fee": "1000000000",
+          "result": "accepted"
+        }
+      ],
+      "chat ana": [
+        { "editMessageReplyMarkup": { "message_id": 2, "reply_markup": { "inline_keyboard": [] } } },
+        {
+          "editMessageText": {
+            "message_id": 2,
+            "text": "Withdrawal confirmed on Parity Chain. Transaction: {evm tx 1}"
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000001" } },
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000001",
+            "show_alert": true,
+            "text": "Action unavailable. Check your wallet, invitation or pending transaction."
+          }
+        }
+      ]
+    },
+    {
+      "step": "3. ana says \"/wh {evm:outside} 0.25 ETH\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 3 },
+            "text": "Withdraw 0.25 ETH on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 4,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1002", "Cancel => evm:x:1002"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "4. ana presses \"Confirm withdrawal\"",
+      "presses": ["evm:w:1002"],
+      "transactions": [
+        {
+          "via": "evm",
+          "transaction": "{evm tx 2}",
+          "from": "{ana's evm wallet}",
+          "to": "{outside evm wallet}",
+          "value": "250000000000000000",
+          "call": "payment",
+          "nonce": 1,
+          "gas": 21000,
+          "highest fee": "13000000000",
+          "priority fee": "1000000000",
+          "result": "accepted"
+        }
+      ],
+      "chat ana": [
+        { "editMessageReplyMarkup": { "message_id": 4, "reply_markup": { "inline_keyboard": [] } } },
+        {
+          "editMessageText": {
+            "message_id": 4,
+            "text": "Withdrawal confirmed on Parity Chain. Transaction: {evm tx 2}"
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000002" } }]
+    },
+    {
+      "step": "5. ana says \"/withdraw {evm:outside} 1 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 5 },
+            "text": "Withdraw 1 GOLD on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 6,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1004", "Cancel => evm:x:1004"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "6. ana presses \"Cancel\"",
+      "presses": ["evm:x:1004"],
+      "chat ana": [
+        { "editMessageReplyMarkup": { "message_id": 6, "reply_markup": { "inline_keyboard": [] } } },
+        { "editMessageText": { "message_id": 6, "text": "Withdrawal failed. Check your token and ETH balances." } }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }]
+    },
+    {
+      "step": "7. ana says \"/withdraw {evm:outside} 1 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 7 },
+            "text": "Withdraw 1 GOLD on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 8,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1006", "Cancel => evm:x:1006"]] }
+          }
+        }
+      ]
+    },
+    { "step": "8. 6m pass" },
+    {
+      "step": "9. ana presses \"Confirm withdrawal\"",
+      "presses": ["evm:w:1006"],
+      "chat ana": [
+        { "editMessageReplyMarkup": { "message_id": 8, "reply_markup": { "inline_keyboard": [] } } },
+        { "editMessageText": { "message_id": 8, "text": "Withdrawal failed. Check your token and ETH balances." } }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000004" } }]
+    },
+    {
+      "step": "10. more than the wallet has",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 9 },
+            "text": "Withdraw 100 GOLD on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 10,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1008", "Cancel => evm:x:1008"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "11. ana presses \"Confirm withdrawal\"",
+      "presses": ["evm:w:1008"],
+      "chat ana": [{ "editMessageReplyMarkup": { "message_id": 10, "reply_markup": { "inline_keyboard": [] } } }],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }]
+    },
+    {
+      "step": "12. 3m pass",
+      "chat ana": [
+        { "editMessageText": { "message_id": 10, "text": "Withdrawal failed. Check your token and ETH balances." } }
+      ]
+    },
+    {
+      "step": "13. ana says \"/withdraw {evm:outside} 1 USDC\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 11 },
+            "text": "Invalid wallet address. Please provide a valid Solana address."
+          }
+        }
+      ]
+    },
+    {
+      "step": "14. ana says \"/withdraw {evm:outside} nothing GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 13 },
+            "text": "Use /withdraw ADDRESS AMOUNT TOKEN in private chat."
+          }
+        }
+      ]
+    },
+    {
+      "step": "15. ana says \"/withdraw {ana} 1 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 15 },
+            "text": "Use /withdraw ADDRESS AMOUNT TOKEN in private chat."
+          }
+        }
+      ]
+    },
+    {
+      "step": "16. ana says \"/withdraw {evm:outside} 0 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 17 },
+            "text": "Use /withdraw ADDRESS AMOUNT TOKEN in private chat."
+          }
+        }
+      ]
+    },
+    {
+      "step": "17. ana says \"/withdraw {evm:outside} 1 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 19 },
+            "text": "Token lookup is temporarily unavailable. Please try again shortly."
+          }
+        }
+      ]
+    },
+    { "step": "18. trouble ends" },
+    { "step": "19. ana says \"/withdraw {evm:outside} 1 GOLD\" in club" },
+    {
+      "step": "20. ana says \"/evm\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💸 Withdraw => evm_wallet_withdraw"],
+                ["🔁 Refresh => evm_wallet_refresh"],
+                ["⚙️ Settings => game_network"]
+              ]
+            },
+            "reply_parameters": { "message_id": 21 },
+            "text": [
+              "Parity Chain address 🔎",
+              "",
+              "<code>{ana's evm wallet}</code> (Tap to copy)",
+              "",
+              "ETH: <code>0.7494632</code>",
+              "GOLD: <code>17.5</code>",
+              "USDC: <code>10</code>"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "21. ana presses \"Settings\"",
+      "presses": ["game_network"],
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_markup": {
+              "inline_keyboard": [["Solana => game_network:solana", "Parity Chain => game_network:evm"]]
+            },
+            "reply_parameters": { "message_id": 22 },
+            "text": [
+              "Network: Solana",
+              "This applies to new commands. Existing games and pending transactions stay on their original network."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }]
+    },
+    {
+      "step": "22. ana presses \"Parity Chain\"",
+      "presses": ["game_network:evm"],
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_markup": {
+              "inline_keyboard": [["Solana => game_network:solana", "Parity Chain => game_network:evm"]]
+            },
+            "reply_parameters": { "message_id": 23 },
+            "text": [
+              "Network: Parity Chain",
+              "This applies to new commands. Existing games and pending transactions stay on their original network."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000007" } }]
+    },
+    {
+      "step": "23. ana says \"/withdraw {evm:outside} 1 USDC\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 25 },
+            "text": "Withdraw 1 USDC on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 26,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1019", "Cancel => evm:x:1019"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "24. ana presses \"Confirm withdrawal\"",
+      "presses": ["evm:w:1019"],
+      "transactions": [
+        {
+          "via": "evm",
+          "transaction": "{evm tx 3}",
+          "from": "{ana's evm wallet}",
+          "to": "{evm USDC}",
+          "value": "0",
+          "call": { "transfer": { "to": "{outside evm wallet}", "amount": "1000000" } },
+          "nonce": 2,
+          "gas": 27800,
+          "highest fee": "13000000000",
+          "priority fee": "1000000000",
+          "result": "accepted"
+        }
+      ],
+      "chat ana": [
+        { "editMessageReplyMarkup": { "message_id": 26, "reply_markup": { "inline_keyboard": [] } } },
+        {
+          "editMessageText": {
+            "message_id": 26,
+            "text": "Withdrawal confirmed on Parity Chain. Transaction: {evm tx 3}"
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000008" } }]
+    },
+    {
+      "step": "25. ana says \"/withdraw\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 27 },
+            "text": "Use /withdraw ADDRESS AMOUNT TOKEN in private chat."
+          }
+        }
+      ]
+    },
+    {
+      "step": "26. ana says \"/withdraw {evm:outside} 3 GOLD\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 29 },
+            "text": "Withdraw 3 GOLD on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 30,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1022", "Cancel => evm:x:1022"]] }
+          }
+        },
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 29 },
+            "text": "Withdraw 3 GOLD on Parity Chain to {outside evm wallet}? Network fees are paid from this wallet's ETH balance."
+          }
+        },
+        {
+          "editMessageReplyMarkup": {
+            "message_id": 31,
+            "reply_markup": { "inline_keyboard": [["Confirm withdrawal => evm:w:1022", "Cancel => evm:x:1022"]] }
+          }
+        }
+      ]
+    },
+    {
+      "step": "27. ana presses \"Confirm withdrawal\"",
+      "presses": ["evm:w:1022"],
+      "transactions": [
+        {
+          "via": "evm",
+          "transaction": "{evm tx 4}",
+          "from": "{ana's evm wallet}",
+          "to": "{evm GOLD}",
+          "value": "0",
+          "call": { "transfer": { "to": "{outside evm wallet}", "amount": "3000000000000000000" } },
+          "nonce": 3,
+          "gas": 27800,
+          "highest fee": "13000000000",
+          "priority fee": "1000000000",
+          "result": "accepted"
+        }
+      ],
+      "chat ana": [
+        { "editMessageReplyMarkup": { "message_id": 31, "reply_markup": { "inline_keyboard": [] } } },
+        {
+          "editMessageText": {
+            "message_id": 30,
+            "text": "Withdrawal confirmed on Parity Chain. Transaction: {evm tx 4}"
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000009" } }]
+    },
+    { "step": "stop" }
+  ],
+  "evm": {
+    "balances": {
+      "{ana's evm wallet}": { "coins": "748851600000000000", "GOLD": "14500000000000000000", "USDC": "9000000" },
+      "{beto's evm wallet}": {},
+      "{caro's evm wallet}": {},
+      "{dino's evm wallet}": {},
+      "{root's evm wallet}": {},
+      "{outside evm wallet}": { "coins": "250000000000000000", "GOLD": "5500000000000000000", "USDC": "1000000" },
+      "{evm contract}": {}
+    },
+    "games": {},
+    "transactions": {
+      "{evm tx 1}": "landed",
+      "{evm tx 2}": "landed",
+      "{evm tx 3}": "landed",
+      "{evm tx 4}": "landed"
+    }
+  },
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "evm.sqlite": {
+      "actions": [
+        {
+          "id": "1000",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 2,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "token": "{evm GOLD}",
+              "native": false,
+              "amount": "2500000000000000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 1}"
+            }
+          },
+          "phase": "done",
+          "raw": "{id 1}",
+          "hash": "{evm tx 1}",
+          "notified": 1
+        },
+        {
+          "id": "1002",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 4,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "native": true,
+              "amount": "250000000000000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 3}"
+            }
+          },
+          "phase": "done",
+          "raw": "{id 2}",
+          "hash": "{evm tx 2}",
+          "notified": 1
+        },
+        {
+          "id": "1004",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 6,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "token": "{evm GOLD}",
+              "native": false,
+              "amount": "1000000000000000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 5}"
+            }
+          },
+          "phase": "failed",
+          "raw": null,
+          "hash": null,
+          "notified": 1
+        },
+        {
+          "id": "1006",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 8,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "token": "{evm GOLD}",
+              "native": false,
+              "amount": "1000000000000000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 7}"
+            }
+          },
+          "phase": "failed",
+          "raw": null,
+          "hash": null,
+          "notified": 1
+        },
+        {
+          "id": "1008",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 10,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "token": "{evm GOLD}",
+              "native": false,
+              "amount": "100000000000000000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 10}"
+            }
+          },
+          "phase": "failed",
+          "raw": null,
+          "hash": null,
+          "notified": 1
+        },
+        {
+          "id": "1019",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 26,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "token": "{evm USDC}",
+              "native": false,
+              "amount": "1000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 23}"
+            }
+          },
+          "phase": "done",
+          "raw": "{id 3}",
+          "hash": "{evm tx 3}",
+          "notified": 1
+        },
+        {
+          "id": "1022",
+          "user": "700000001",
+          "chat": 700000001,
+          "message": 30,
+          "kind": "withdraw",
+          "body": {
+            "json": {
+              "token": "{evm GOLD}",
+              "native": false,
+              "amount": "3000000000000000000",
+              "recipient": "{outside evm wallet}",
+              "createdAt": "{ms: step 26}"
+            }
+          },
+          "phase": "done",
+          "raw": "{id 4}",
+          "hash": "{evm tx 4}",
+          "notified": 1
+        }
+      ],
+      "command_networks": [
+        { "id": "1000", "chain": "evm" },
+        { "id": "1002", "chain": "evm" },
+        { "id": "1004", "chain": "evm" },
+        { "id": "1006", "chain": "evm" },
+        { "id": "1008", "chain": "evm" },
+        { "id": "1010", "chain": "solana" },
+        { "id": "1011", "chain": "evm" },
+        { "id": "1012", "chain": "evm" },
+        { "id": "1013", "chain": "evm" },
+        { "id": "1015", "chain": "evm" },
+        { "id": "1019", "chain": "evm" },
+        { "id": "1021", "chain": "evm" },
+        { "id": "1022", "chain": "evm" }
+      ],
+      "game_messages": [],
+      "identity": [{ "id": 1, "value": "31337:{evm contract}" }],
+      "invitations": [],
+      "network_preferences": [{ "chat": "700000001", "chain": "evm" }],
+      "network_tokens": [],
+      "setups": [],
+      "token_choices": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 20}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

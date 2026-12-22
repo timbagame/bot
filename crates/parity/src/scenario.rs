@@ -34,6 +34,8 @@ pub struct Scenario {
     pub groups: IndexMap<String, Group>,
     #[serde(default)]
     pub tokens: IndexMap<String, Token>,
+    /// The bot also has games on an EVM chain.
+    pub evm: Option<EvmChain>,
     pub steps: Vec<Step>,
 }
 
@@ -74,6 +76,17 @@ impl UserPatch {
             user.blocked = blocked;
         }
     }
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct EvmChain {
+    /// Money in whole coins, by person and name: `ana = { ETH = "1", GOLD = "20" }`.
+    pub wallets: IndexMap<String, IndexMap<String, String>>,
+    /// The operator of the contract is a contract itself, see ERC-1271.
+    pub operator_is_contract: bool,
+    /// A chain from before EIP-1559.
+    pub old_fees: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -160,6 +173,7 @@ pub struct Step {
 
     // The world around the bot.
     pub chain: Option<ChainStep>,
+    pub evm: Option<EvmStep>,
     pub market: Option<MarketStep>,
     pub lightning: Option<LightningStep>,
     /// Calls the internal HTTP server of the bot.
@@ -207,6 +221,21 @@ pub struct ChainStep {
     pub drop_sockets: bool,
     /// Changes the policy of a token: `{ token = "USDC", playable = false }`.
     pub policy: Option<Policy>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct EvmStep {
+    /// What happens to the next transaction on the EVM chain: `drop`, `fail` or `wait`.
+    pub next: Option<Fate>,
+    /// Lands the transactions that wait.
+    pub land_waiting: bool,
+    /// Another program of this person uses the nonce of the transaction that waits.
+    pub replace: Option<String>,
+    /// The oracle settles the newest game.
+    pub complete: bool,
+    /// The oracle knows a settled game, but not its winner yet.
+    pub results_are_late: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -358,6 +387,8 @@ impl Step {
             "raw update".into()
         } else if self.chain.is_some() {
             "chain".into()
+        } else if self.evm.is_some() {
+            "evm chain".into()
         } else if self.market.is_some() {
             "market".into()
         } else if self.lightning.is_some() {
