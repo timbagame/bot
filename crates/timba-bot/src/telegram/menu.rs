@@ -124,18 +124,24 @@ where
 mod tests {
     use super::*;
     use crate::testing::{alice, message, test_app, TestApp};
-    use serde_json::json;
+    use serde_json::{json, Value};
     use tokio::time::Instant;
 
     const PRESSED: MessageRef = MessageRef { chat_id: -100, message_id: 5 };
     const OTHER: MessageRef = MessageRef { chat_id: -100, message_id: 9 };
 
-    fn press_on_photo(test: &TestApp) -> Ctx {
-        let mut photo = message(5, "", true);
-        photo["caption"] = json!("menu");
+    /// A press under a message that has this field instead of a text.
+    fn press_on(test: &TestApp, field: &str, value: Value) -> Ctx {
+        let mut pressed = message(5, "", true);
+        pressed.as_object_mut().unwrap().remove("text");
+        pressed[field] = value;
         test.ctx(json!({ "update_id": 1, "callback_query": {
-            "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "message": photo,
+            "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "message": pressed,
         }}))
+    }
+
+    fn press_on_photo(test: &TestApp) -> Ctx {
+        press_on(test, "caption", json!("menu"))
     }
 
     fn busy(test: &TestApp, method: &str, seconds: u64) {
@@ -157,6 +163,22 @@ mod tests {
         assert!(!press_on_photo(&test).show(Outgoing::html("new")).await.unwrap().is_new);
         assert_eq!(test.tg.methods(), ["editMessageText", "editMessageText", "editMessageCaption"]);
         assert_eq!(test.tg.calls("editMessageText")[0]["link_preview_options"], json!({ "is_disabled": true }));
+    }
+
+    #[tokio::test]
+    async fn every_kind_of_media_has_a_caption() {
+        let test = test_app();
+        let file = json!({ "file_id": "f", "file_unique_id": "u", "width": 1, "height": 1, "duration": 1 });
+        for (field, value) in [
+            ("photo", json!([file])),
+            ("video", file.clone()),
+            ("animation", file.clone()),
+            ("document", file.clone()),
+            ("audio", file.clone()),
+        ] {
+            press_on(&test, field, value).show(Outgoing::html("new")).await.unwrap();
+            assert_eq!(test.tg.methods().last().unwrap(), "editMessageCaption", "{field}");
+        }
     }
 
     #[tokio::test]

@@ -52,11 +52,16 @@ pub async fn identity(app: Arc<App>, headers: HeaderMap, body: Bytes) -> Respons
         return refused.into_response();
     }
     let Ok(request) = serde_json::from_slice::<IdentityRequest>(&body) else { return bad_request() };
-    if request.cutoff <= YEAR_START || request.cutoff > YEAR_END {
+    if !is_moment_of_the_year(request.cutoff) {
         return bad_request();
     }
     let Some(visitor) = visitor(&app, &request.init_data, IDENTITY_AGE) else { return bad_request() };
     identity_answer(services::wrapped_identity(&app, visitor.id, request.cutoff))
+}
+
+/// The year ends with the first second of the next one.
+fn is_moment_of_the_year(time: i64) -> bool {
+    time > YEAR_START && time <= YEAR_END
 }
 
 fn identity_answer(identity: anyhow::Result<Option<Identity>>) -> Response {
@@ -274,6 +279,12 @@ mod tests {
             assert_eq!(request(age, cutoff.clone()).await, (400, String::new()), "{age} {cutoff}");
         }
         assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
+    }
+
+    #[test]
+    fn the_year_has_exact_ends() {
+        let ends = [YEAR_START, YEAR_START + 1, YEAR_END, YEAR_END + 1];
+        assert_eq!(ends.map(is_moment_of_the_year), [false, true, true, false]);
     }
 
     #[tokio::test]
