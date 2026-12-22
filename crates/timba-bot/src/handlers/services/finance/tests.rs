@@ -410,8 +410,10 @@ async fn the_bot_finds_fees_that_come_after_the_old_history() {
 
     // Another transaction, and an account for another token.
     world.play("later", time + 99, [created(1, USDC), completed(1, 40, 0)].concat());
+    let looks = || world.chain.rpc.calls_for("getSignaturesForAddress").len();
+    let known = looks();
     tokio::time::sleep(HOUR + 20 * SECOND).await;
-    assert_eq!(world.known().len(), 1);
+    assert_eq!((world.known().len(), looks()), (1, known + 1), "it looks once in an hour");
     let before = read();
     world.play("even later", time + 100, [created(2, USDC), completed(2, 40, 0)].concat());
     world.chain.hold(&REFERRAL_ACCOUNT, &TOKEN_PROGRAM_ID, &address(TIMBA), 5, 6);
@@ -587,6 +589,7 @@ async fn the_deposits_are_the_rent_of_the_contract() {
     deploy(&world, &[(USDC, 0), (&sol, 0)]);
     let deposits = || capital::deposits(&world.app);
     assert_eq!(deposits().await, Deposits { lamports: 127, estimated: false });
+    assert_eq!(ledger::claimable(&world.app).await, Some(Claimable::default()), "a token without fees is not listed");
 
     let unknown = Deposits { lamports: 2_437_788_720, estimated: true };
     let vault = |mint: &str| {
