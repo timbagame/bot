@@ -24,7 +24,7 @@ const SWEEP: &str = "all games";
 /// Looks at every open game: shows what nobody showed yet, and gives the stakes back where the
 /// time is over and the oracle picks no winner.
 pub async fn expire(app: Arc<App>) -> anyhow::Result<()> {
-    let turn = app.games.order.enqueue(vec![SWEEP.into()]);
+    let turn = app.games.order.enqueue(SWEEP);
     if !turn.is_first() {
         return Ok(());
     }
@@ -164,7 +164,7 @@ mod tests {
         let game = table.play(table.wish(GameType::Coinflip)).await;
         table.join_outside(&game, &table.stranger("bob"));
         table.shown();
-        let running = app.games.order.enqueue(vec![SWEEP.into()]);
+        let running = app.games.order.enqueue(SWEEP);
         assert!(sweep(&table).await.is_empty());
         drop(running);
         assert_eq!(sweep(&table).await.len(), 1);

@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Context;
+use futures::{stream, StreamExt};
 use timba_protocol::Address;
 use timba_runtime::time::now_ms;
 use timba_runtime::{error, warn};
@@ -19,7 +20,7 @@ use crate::store::faucets::{
 };
 use crate::store::readable;
 use crate::telegram::display::display_name;
-use crate::telegram::{Ctx, EditQueue, MessageRef, Outgoing};
+use crate::telegram::{Ctx, EditQueue, MessageRef, Outgoing, TgError};
 use crate::tokens::{Purpose, MAX_GAME_AMOUNT};
 use crate::wallet::{Outcome, Payment, PaymentProblem, Prepared, WalletError};
 
@@ -33,6 +34,8 @@ const ABANDONED_AFTER_MS: i64 = 5 * MINUTE_MS;
 const LANDED_WITHIN_MS: i64 = 60 * MINUTE_MS;
 /// Waits before each new try to tell someone about their payment.
 const NOTIFICATION_RETRIES_MS: [i64; 4] = [MINUTE_MS, 5 * MINUTE_MS, 15 * MINUTE_MS, 60 * MINUTE_MS];
+/// How many messages the job sends or edits at the same time.
+const MESSAGES_AT_ONCE: usize = 4;
 
 type ClaimKey = (i64, u64);
 
@@ -41,11 +44,17 @@ pub struct State {
     /// Claims that a task works on.
     running: Mutex<HashSet<ClaimKey>>,
     edits: EditQueue<MessageRef>,
+    /// Faucets whose message lacks a change that Telegram could not take.
+    outdated: Mutex<HashSet<i64>>,
 }
 
 impl State {
     fn running(&self) -> MutexGuard<'_, HashSet<ClaimKey>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn outdated(&self) -> MutexGuard<'_, HashSet<i64>> {
+        self.outdated.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -370,10 +379,12 @@ async fn show(app: &App, id: i64) -> anyhow::Result<()> {
     app.states.services.faucets.edits.run(at, edit).await.unwrap_or(Ok(()))
 }
 
-/// The same, where nothing else depends on it.
+/// The same, where nothing else depends on it. After a problem of Telegram, the job tries again.
 async fn render(app: &App, id: i64) {
-    if let Err(error) = show(app, id).await {
-        warn!("Could not show faucet {id}: {error:#}");
+    let Err(error) = show(app, id).await else { return };
+    warn!("Could not show faucet {id}: {error:#}");
+    if error.downcast_ref().is_some_and(|error: &TgError| !error.is_refused()) {
+        app.states.services.faucets.outdated().insert(id);
     }
 }
 
@@ -395,14 +406,15 @@ pub async fn expire_faucets(app: Arc<App>) -> anyhow::Result<()> {
             }
         }));
     }
-    for faucet in ended {
-        render(&app, faucet.id).await;
-    }
-    for faucet in store.to_post_again()? {
+    let outdated = std::mem::take(&mut *app.states.services.faucets.outdated());
+    let changed = ended.into_iter().map(|faucet| faucet.id).chain(outdated);
+    stream::iter(changed).for_each_concurrent(MESSAGES_AT_ONCE, |id| render(&app, id)).await;
+    let move_to_new_chat = async |faucet: Faucet| {
         if let Err(error) = post_again(&app, &faucet).await {
             warn!("Could not send faucet {} to its new chat: {error:#}", faucet.id);
         }
-    }
+    };
+    stream::iter(store.to_post_again()?).for_each_concurrent(MESSAGES_AT_ONCE, move_to_new_chat).await;
     Ok(())
 }
 

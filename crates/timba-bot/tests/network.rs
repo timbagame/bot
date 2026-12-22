@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use timba_bot::http::{HttpError, HttpTransport, Network, Request};
 use timba_bot::telegram::api::{Body, BotTransport, HttpBotTransport, Upload};
 use timba_bot::telegram::{Outgoing, Telegram, TgError};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 
 async fn serve(router: Router) -> SocketAddr {
@@ -65,6 +66,28 @@ async fn an_error_never_shows_the_token() {
         let error = transport.send("getMe", &Body::Json(json!({}))).await.unwrap_err();
         assert!(matches!(error, TgError::NoAnswer { .. }), "{error:?}");
         assert!(!format!("{error} {error:?}").contains("secret"), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_wait_for_updates_is_long() {
+    for (method, seconds) in [("sendMessage", 20), ("getUpdates", 60)] {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = format!("http://{}", server.local_addr().unwrap());
+        let transport = HttpBotTransport::new(&root, "1:x").unwrap();
+        let body = Body::Json(json!({}));
+        let silence = async {
+            let (mut connection, _) = server.accept().await.unwrap();
+            connection.read_u8().await.unwrap();
+            // The request is there. From now on, only the clock moves.
+            tokio::time::pause();
+            let start = tokio::time::Instant::now();
+            (connection, start)
+        };
+        let (error, (_connection, start)) = tokio::join!(transport.send(method, &body), silence);
+        assert!(matches!(error, Err(TgError::NoAnswer { .. })), "{error:?}");
+        assert_eq!(start.elapsed().as_secs_f64().round(), f64::from(seconds));
+        tokio::time::resume();
     }
 }
 

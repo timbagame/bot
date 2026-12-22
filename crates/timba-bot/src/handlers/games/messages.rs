@@ -19,8 +19,8 @@ use crate::telegram::{Media, MessageRef, Outgoing, Telegram, TgError};
 
 /// How many chats of a game get a message at the same time.
 pub const CHATS_AT_ONCE: usize = 4;
-/// Tries to edit a message while Telegram has problems.
-const TRIES: u32 = 5;
+/// Tries to send or edit a message while Telegram has problems.
+pub const TRIES: u32 = 5;
 
 /// Whether the same request will never work, or already did.
 pub fn is_final(error: &anyhow::Error) -> bool {
@@ -28,6 +28,11 @@ pub fn is_final(error: &anyhow::Error) -> bool {
         error.downcast_ref(),
         Some(TgError::Refused { code: 400 | 403, migrate_to_chat_id: None, .. } | TgError::Decode { .. })
     )
+}
+
+/// Whether the same request can work once Telegram has no problems any more.
+pub fn is_outage(error: &anyhow::Error) -> bool {
+    error.downcast_ref().is_some_and(TgError::is_outage)
 }
 
 /// The message of a game in a chat. It can be lost.
@@ -38,7 +43,7 @@ pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Opt
 
 /// Waits until nobody else sends the message of this game to this chat.
 async fn turn_to_send(app: &App, game: &Address, chat_id: i64) -> Turn {
-    let turn = app.states.games.sends.enqueue(vec![format!("{game} {chat_id}")]);
+    let turn = app.states.games.sends.enqueue(format!("{game} {chat_id}"));
     turn.ready().await;
     turn
 }
@@ -68,20 +73,18 @@ pub async fn deliver(app: &App, game: &GameView, chat_id: i64, reply_to: Option<
 }
 
 /// Shows an open game in a chat that did not see its start, for example a chat that follows public
-/// games.
-pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: Option<i32>) {
+/// games. An error means that the chat has no message.
+pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: Option<i32>) -> anyhow::Result<()> {
     let newest = || app.states.games.board.newest(&game.address);
     let before = newest();
     let game = before.as_ref().map_or(game, |version| &version.game);
     if is_over(game) {
-        return;
+        return Ok(());
     }
-    if let Err(error) = deliver(app, game, chat_id, reply_to).await {
-        return warn!("Could not show game {} in chat {chat_id}: {error:#}", game.address);
-    }
+    deliver(app, game, chat_id, reply_to).await?;
     // While the message was on its way, other edits did not know about it.
     let Some(after) = newest().filter(|after| before.is_none_or(|before| before.number != after.number)) else {
-        return;
+        return Ok(());
     };
     if !is_over(&after.game) {
         let card = Card::draw(app, &after.game).await;
@@ -89,6 +92,7 @@ pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: 
     } else if let Err(error) = End::read(app, &after.game).await.show(app, chat_id).await {
         warn!("Chat {chat_id} does not see the end of game {}: {error:#}", after.game.address);
     }
+    Ok(())
 }
 
 async fn send(
@@ -155,14 +159,11 @@ pub async fn edit_current(app: &Arc<App>, version: &Version, card: &Card, chat_i
     let edit = async {
         for _ in 0..TRIES {
             let Err(error) = refresh(app, &tg, &version.game, card, chat_id).await else { return };
-            let has_problems = match error.downcast_ref() {
-                Some(TgError::Unwanted { .. }) => return,
-                Some(TgError::NoAnswer { .. }) => true,
-                Some(error) => error.code().is_some_and(|code| code >= 500),
-                None => false,
-            };
+            if matches!(error.downcast_ref(), Some(TgError::Unwanted { .. })) {
+                return;
+            }
             warn!("Could not update the message of game {address} in chat {chat_id}: {error:#}");
-            if !has_problems {
+            if !is_outage(&error) {
                 return;
             }
             tokio::time::sleep(PAUSE).await;
