@@ -15,6 +15,8 @@ use crate::cast::{address_of, made_up_key, wallet_key, Cast, Group, User};
 use crate::chain::ledger::Ledger;
 use crate::chain::token::MintSpec;
 use crate::clock::Clock;
+use crate::evm::Evm;
+use crate::fakes;
 use crate::fakes::fixedfloat::FixedFloat;
 use crate::fakes::market::{Listing, Market};
 use crate::fakes::oracle::{Oracle, TokenPolicy};
@@ -37,6 +39,7 @@ pub struct World {
     pub market: Mutex<Market>,
     pub oracle: Mutex<Oracle>,
     pub fixedfloat: Mutex<FixedFloat>,
+    pub evm: Option<Mutex<Evm>>,
     /// Readable names of addresses.
     pub names: IndexMap<String, String>,
     container: String,
@@ -237,6 +240,11 @@ impl World {
                 names.insert(account.to_base58(), format!("{owner_name} {} account", listing.ticker));
             }
         }
+        let evm =
+            scenario.evm.as_ref().map(|settings| fakes::evm::chain(settings, &cast, clock.now_secs())).transpose()?;
+        if let Some(evm) = &evm {
+            names.extend(fakes::evm::names(evm, &cast)?);
+        }
         Ok(Self {
             recorder: Recorder::create(&directory.join("events.jsonl"))?,
             clock,
@@ -246,6 +254,7 @@ impl World {
             market: Mutex::new(market),
             oracle: Mutex::new(oracle),
             fixedfloat: Mutex::default(),
+            evm: evm.map(Mutex::new),
             names,
             container: container.to_owned(),
             wake: watch::Sender::new(0),

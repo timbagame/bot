@@ -1,0 +1,45 @@
+title = "The network and the token of a chat, and the wallet on the EVM chain"
+covers = ["failure: non-admin", "failure: oracle down", "failure: node failover"]
+
+steps = [
+  { from = "ana", say = "/balance", expect = ["USDC: 50"] },
+  { from = "ana", say = "/evm" },
+  { from = "ana", say = "/invite" },
+  { from = "ana", say = "/settings" },
+  { from = "ana", press = "Settings", expect = ["Network: Solana"] },
+  { from = "ana", press = "Parity Chain", expect = ["Network: Parity Chain"] },
+  { from = "ana", press = "raw:game_network_token", to = "Network: Parity Chain", expect = ["Default token on Parity Chain: GOLD"] },
+  { from = "ana", press = "USDC", expect = ["Default token on Parity Chain: USDC"] },
+  { from = "ana", press = "data:game_token:", expect = ["Default token on Parity Chain: GOLD"] },
+
+  { from = "ana", say = "/balance", expect = ["Parity Chain address", "ETH: 1.5"] },
+  { from = "ana", press = "data:evm_wallet_refresh", expect = ["1.5"] },
+  { from = "ana", press = "data:evm_wallet_withdraw", expect = ["use /withdraw ADDRESS AMOUNT TOKEN"] },
+  { from = "ana", press = "data:game_network", expect = ["Network: Parity Chain"] },
+  { from = "ana", say = "/start", expect = ["Parity Chain address"] },
+  { from = "ana", say = "/wallet", fault = { service = "evm-alpha", times = 0, refuse = { status = 503 } }, expect = ["Parity Chain address"] },
+  { from = "ana", say = "/wallet", fault = { service = "evm-beta", times = 0, refuse = { status = 503 } }, expect = ["Parity Chain wallet is temporarily unavailable"] },
+  { clear_faults = true },
+  { from = "ana", say = "/wallet", fault = { service = "oracle", call = "/evm/config", times = 0, refuse = { status = 503 } }, expect = ["temporarily unavailable"] },
+  { from = "ana", press = "raw:game_network_token", to = "Network: Parity Chain", expect = ["temporarily unavailable"] },
+  { clear_faults = true },
+  { restart = "clean" },
+  { from = "ana", say = "/wallet", expect = ["Parity Chain address"] },
+
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "beto", chat = "club", press = "Network", expect = ["Only group admins can change the network."] },
+  { from = "ana", chat = "club", press = "Network", expect = ["Network: Solana"] },
+  { from = "beto", chat = "club", press = "Parity Chain", expect = ["Only group admins can change the network."] },
+  { from = "ana", chat = "club", press = "Parity Chain", expect = ["Network: Parity Chain"] },
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "beto", chat = "club", press = "Default token", expect = ["Only group admins can change the token."] },
+  { from = "ana", chat = "club", press = "Default token" },
+  { from = "ana", chat = "club", press = "USDC", expect = ["Default token on Parity Chain: USDC"] },
+  { from = "beto", chat = "club", say = "/balance", expect = ["Open a private chat with me"] },
+  { from = "ana", chat = "club", press = "data:game_network:solana", expect = ["Network: Solana"] },
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", say = "/tip @beto_parity 1 USDC", chat = "club", transactions = 1 },
+]
+
+[evm.wallets]
+ana = { ETH = "1.5", GOLD = "20", USDC = "7.25" }

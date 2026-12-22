@@ -1,0 +1,25 @@
+title = "Games on the EVM chain that did not start: refunds, and the end by the creator"
+covers = ["job: evm transactions", "job: evm messages", "failure: not enough money"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 2 GOLD 3", transactions = 2, expect = ["1/3"] },
+  { from = "ana", chat = "club", press = "Close", transactions = 0 },
+  { from = "beto", chat = "club", press = "Join", transactions = 2, expect = ["2/3"] },
+  { from = "beto", chat = "club", press = "Refund", transactions = 0 },
+  { advance = "2h" },
+  { from = "beto", chat = "club", press = "Refund", transactions = 1, expect = ["1/3"] },
+  { title = "ana closes the game, which first refunds her", from = "ana", chat = "club", press = "Close", transactions = 2, settle = "15s", expect = ["Status: Closed"] },
+  { from = "ana", chat = "club", say = "/ga 1 GOLD 3 public", transactions = 2, expect = ["0/3"] },
+  { from = "beto", chat = "club", press = "Join", transactions = 1, expect = ["1/3"] },
+  { advance = "3h" },
+  { from = "ana", chat = "club", press = "Close", transactions = 1, expect = ["Status: Closed"] },
+  { from = "ana", chat = "club", say = "/ga 1 GOLD 3 public", transactions = 2, expect = ["0/3"] },
+  { from = "ana", chat = "club", press = "Close", transactions = 1, expect = ["Status: Closed"] },
+]
+
+[evm]
+old_fees = true
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20" }
+beto = { ETH = "1", GOLD = "5" }

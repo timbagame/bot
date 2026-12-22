@@ -16,6 +16,7 @@ alloy-sol-types.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+bip32.workspace = true
 bip39.workspace = true
 bs58.workspace = true
 clap.workspace = true

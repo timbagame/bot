@@ -11,8 +11,8 @@ use crate::sync::lock;
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Fault {
-    /// `telegram`, `rpc` (both nodes), `alpha`, `beta`, `mainnet`, `oracle`, `jupiter`, `geckoterminal`,
-    /// `dexscreener` or `fixedfloat`.
+    /// `telegram`, `rpc` (both nodes), `alpha`, `beta`, `mainnet`, `evm` (both nodes), `evm-alpha`,
+    /// `evm-beta`, `oracle`, `jupiter`, `geckoterminal`, `dexscreener` or `fixedfloat`.
     pub service: String,
     /// Method or path. Every call when left out.
     pub call: Option<String>,
@@ -72,7 +72,9 @@ pub struct Faults {
 }
 
 fn covers(wanted: &str, service: &str) -> bool {
-    wanted == service || (wanted == "rpc" && matches!(service, "alpha" | "beta"))
+    wanted == service
+        || (wanted == "rpc" && matches!(service, "alpha" | "beta"))
+        || (wanted == "evm" && matches!(service, "evm-alpha" | "evm-beta"))
 }
 
 impl Fault {

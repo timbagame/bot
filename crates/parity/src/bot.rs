@@ -13,7 +13,7 @@ use tokio::process::{Child, Command};
 
 use crate::cast::{made_up_key, MNEMONIC};
 use crate::fakes::{
-    fixedfloat, oracle, telegram, ALPHA_HOST, BETA_HOST, ORACLE_HOST, PLAIN_HOSTS, TELEGRAM_HOST, TLS_HOSTS,
+    evm, fixedfloat, oracle, telegram, ALPHA_HOST, BETA_HOST, ORACLE_HOST, PLAIN_HOSTS, TELEGRAM_HOST, TLS_HOSTS,
 };
 use crate::scenario::Scenario;
 use crate::tls::Authority;
@@ -41,7 +41,7 @@ pub struct Ports {
 
 pub struct Bot {
     pub name: String,
-    image: String,
+    pub image: String,
     directory: PathBuf,
     ports: Ports,
     environment: IndexMap<String, String>,
@@ -125,7 +125,9 @@ impl Bot {
         authority.write(&mount.join("ca.pem"))?;
         write_secret(&mount.join("mnemonic"), MNEMONIC)?;
         let operator = made_up_key("operator").to_keypair_bytes().to_vec();
-        write_secret(&mount.join("operator.json"), &json!(operator).to_string())
+        write_secret(&mount.join("operator.json"), &json!(operator).to_string())?;
+        write_secret(&mount.join("oracle-token"), oracle::TOKEN)?;
+        Ok(fs::write(mount.join("evm.json"), evm::configuration().to_string())?)
     }
 
     pub fn prepare(name: String, image: &str, directory: &Path, ports: Ports, scenario: &Scenario) -> Result<Self> {
@@ -158,6 +160,9 @@ impl Bot {
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
+        if scenario.evm.is_some() {
+            environment.insert("EVM_BOT_CONFIG_FILE".into(), "/parity/evm.json".into());
+        }
         environment.extend(scenario.env.clone());
         environment.retain(|_, value| !value.is_empty());
         Ok(Self {

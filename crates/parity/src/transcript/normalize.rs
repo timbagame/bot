@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::Engine;
 use indexmap::IndexMap;
 use regex::{Captures, Regex};
 use serde_json::{json, Map, Value};
@@ -19,6 +20,8 @@ use crate::record::StepSpan;
 /// fits names a time, so round numbers come first.
 const OFFSETS: &[(i64, i64, &str)] =
     &[(86_400, 1, "d"), (3600, 1, "h"), (1800, 30, "m"), (900, 15, "m"), (300, 5, "m"), (60, 1, "m")];
+/// How long an authorization for a new game or an invited player is valid.
+const AUTHORIZATION_SECONDS: u64 = 300;
 const YEAR_MS: u64 = 366 * 86_400_000;
 
 pub struct Normalizer {
@@ -68,6 +71,8 @@ impl Normalizer {
     pub fn new(names: IndexMap<String, String>, steps: Vec<StepSpan>) -> Result<Self> {
         let pattern = Regex::new(concat!(
             r"(?P<swap>swap_(?:from|to|amount|retry)_[A-Za-z0-9_-]+)",
+            r"|(?P<evm_game>\bevm:[a-z]:[A-Za-z0-9_-]{43}\b)",
+            r"|(?P<evm>\b0x[0-9a-fA-F]{40,}\b)",
             r"|(?P<uuid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
             r"|(?P<random>tx_\d{13}_[A-Za-z0-9_-]{22})",
             r"|(?P<date>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{3})?Z?)",
@@ -141,12 +146,33 @@ impl Normalizer {
         Some(format!("{{signed {}}}", self.label("tx", &transaction.id())))
     }
 
+    /// Addresses, hashes, signatures and signed bytes of the EVM chain. Upper case is only a check there.
+    fn evm(&mut self, text: &str) -> String {
+        let text = text.to_ascii_lowercase();
+        match self.names.get(&text) {
+            Some(name) => format!("{{{name}}}"),
+            None if text.len() == 42 => format!("{{{}}}", self.label("address", &text)),
+            None => format!("{{{}}}", self.label("id", &text)),
+        }
+    }
+
+    /// The button of a game on the EVM chain: `evm:j:` and the bytes of its id.
+    fn evm_game(&mut self, data: &str) -> Option<String> {
+        let (action, id) = data.rsplit_once(':')?;
+        let id = URL_SAFE_NO_PAD.decode(id).ok()?;
+        Some(format!("{action}:{}", self.evm(&format!("0x{}", hex::encode(id)))))
+    }
+
     fn token(&mut self, found: &Captures<'_>) -> String {
         let whole = found.get(0).map(|part| part.as_str()).unwrap_or_default();
         let part = |name: &str| found.name(name).map(|part| part.as_str());
         let label = if let Some(data) = part("swap") {
             let name = |text: String, id: &str| text.replace(id, &format!("{{{}}}", self.label("id", id)));
             Some(swap_ids(data).into_iter().fold(data.to_owned(), name))
+        } else if part("evm_game").is_some() {
+            self.evm_game(whole)
+        } else if part("evm").is_some() {
+            Some(self.evm(whole))
         } else if part("uuid").is_some() || part("random").is_some() {
             Some(format!("{{{}}}", self.label("id", whole)))
         } else if let Some(date) = part("date") {
@@ -179,6 +205,14 @@ impl Normalizer {
         self.time(ms).map(|time| format!("{{{unit}: {time}}}"))
     }
 
+    /// The end of an authorization on the EVM chain, as five minutes after the step that asked for it.
+    /// Another step is often at that time.
+    fn deadline(&self, key: &str, value: &Value) -> Option<String> {
+        let digits = value.as_str().filter(|_| key == "deadline")?;
+        let asked = digits.parse::<u64>().ok()?.checked_sub(AUTHORIZATION_SECONDS)?;
+        self.time(asked * 1000).map(|time| format!("{{s: {time} +5m}}"))
+    }
+
     pub fn text(&mut self, text: &str) -> String {
         let pattern = self.pattern.clone();
         let named =
@@ -201,6 +235,8 @@ impl Normalizer {
                     // The bot draws this number, to know the answer to a question for a group.
                     let item = if key == "request_id" && item.is_number() {
                         json!(format!("{{{}}}", self.label("request", &item.to_string())))
+                    } else if let Some(deadline) = self.deadline(key, item) {
+                        json!(deadline)
                     } else {
                         self.value(item)
                     };
@@ -220,7 +256,8 @@ impl Normalizer {
             if found.name("swap").is_some() {
                 return swap_ids(whole).into_iter().fold(whole.to_owned(), |text, id| text.replace(id, "?"));
             }
-            self.names.get(whole).cloned().unwrap_or_else(|| "?".into())
+            let name = self.names.get(whole).or_else(|| self.names.get(&whole.to_ascii_lowercase()));
+            name.cloned().unwrap_or_else(|| "?".into())
         });
         replaced.into_owned()
     }
@@ -249,6 +286,9 @@ mod tests {
         assert_eq!(at(10 + 3600), "step 1 +1h");
         assert_eq!(at(25 - 86_400), "step 2 -1d");
         assert_eq!(normalizer.epoch("1800014405"), Some("{s: step 0}".into()));
+        assert_eq!(normalizer.deadline("deadline", &json!("1800014710")), Some("{s: step 1 +5m}".into()));
+        assert_eq!(normalizer.deadline("deadline", &json!("0")), None);
+        assert_eq!(normalizer.deadline("amount", &json!("1800014710")), None);
         assert_eq!(parse_date("2027-01-15T12:00:00.000Z"), Some(START_MS));
         assert_eq!(parse_date("2027-01-15 12:00:01"), Some(START_MS + 1000));
     }
@@ -274,6 +314,26 @@ mod tests {
         assert_eq!(normalizer.text("swap_retry_a_-Zb19Q"), "swap_retry_{id 2}");
         assert_eq!(normalizer.masked(&json!("swap_to_SOL_adoopgawf3t")), "\"swap_to_SOL_?\"");
         assert_eq!(normalizer.text("swap_from_MAGAIBA"), "swap_from_MAGAIBA");
+    }
+
+    #[test]
+    fn evm_values_have_names_in_any_case() {
+        let owner = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+        let game = format!("0x{}", "ab".repeat(32));
+        let names = [(owner.to_ascii_lowercase(), "ana's evm wallet"), (game.clone(), "evm game 1")];
+        let names = names.map(|(value, name)| (value, name.to_owned())).into();
+        let mut normalizer = Normalizer::new(names, Vec::new()).unwrap();
+        assert_eq!(normalizer.text(&format!("<code>{owner}</code>")), "<code>{ana's evm wallet}</code>");
+        assert_eq!(
+            normalizer.text(&format!("https://x/games/{game}?deployment={owner}")),
+            "https://x/games/{evm game 1}?deployment={ana's evm wallet}"
+        );
+        let button = format!("evm:j:{}", URL_SAFE_NO_PAD.encode([0xab; 32]));
+        assert_eq!(normalizer.text(&button), "evm:j:{evm game 1}");
+        assert_eq!(normalizer.text(&format!("0x{}", "11".repeat(20))), "{address 1}");
+        assert_eq!(normalizer.text(&format!("0x{}", "11".repeat(65))), "{id 1}");
+        assert_eq!(normalizer.masked(&json!(owner)), "\"ana's evm wallet\"");
+        assert_eq!(normalizer.text("evm:w:12"), "evm:w:12");
     }
 
     #[test]

@@ -1,0 +1,31 @@
+title = "Trouble with the nodes, the oracle and Telegram during games on the EVM chain"
+covers = [
+  "job: evm transactions", "job: evm messages",
+  "failure: failed transaction", "failure: dropped transaction", "failure: late transaction", "failure: lost send answer",
+  "failure: replaced transaction", "failure: node failover", "failure: all nodes down", "failure: oracle down", "failure: telegram server error",
+]
+
+steps = [
+  { title = "the first node is down", from = "ana", chat = "club", say = "/cf 1 GOLD", fault = { service = "evm-alpha", times = 0, refuse = { status = 503 } }, transactions = 2, expect = ["1/2"] },
+  { clear_faults = true },
+  { title = "a node takes the join, but its answer is lost", from = "beto", chat = "club", press = "Join", fault = { service = "evm", call = "eth_sendRawTransaction", lose = "answer" }, transactions = 2, expect = ["2/2"] },
+
+  { evm = { next = "fail" }, title = "the creation fails on the chain", from = "ana", chat = "club", say = "/cf 1 GOLD", transactions = 1, expect = ["Game creation failed. Check your Parity Chain wallet balance."] },
+  { evm = { next = "drop" }, title = "the nodes forget a transaction, which goes out again", from = "ana", chat = "club", say = "/cf 1 GOLD", transactions = 2, settle = "15s", expect = ["1/2"] },
+  { evm = { next = "fail" }, title = "a join fails on the chain", from = "beto", chat = "club", press = "Join", transactions = 1, expect = ["Your Parity Chain join could not complete."] },
+
+  { title = "the oracle is down", from = "ana", chat = "club", say = "/cf 1 GOLD", fault = { service = "oracle", call = "/evm/authorize", times = 0, refuse = { status = 503 } }, transactions = 0, expect = ["Game creation failed."] },
+  { clear_faults = true },
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD" },
+  { title = "Telegram fails at the news of a withdrawal", from = "ana", press = "Confirm withdrawal", fault = { service = "telegram", call = "editMessageText", refuse = { status = 500 } }, transactions = 1, expect = ["Withdrawal confirmed on Parity Chain."] },
+
+  { from = "ana", say = "/withdraw {evm:outside} 1 GOLD" },
+  { evm = { next = "wait" }, from = "ana", press = "Confirm withdrawal", transactions = 1 },
+  { title = "another program uses the nonce", evm = { replace = "ana" } },
+  { advance = "10m", transactions = 0 },
+  { from = "ana", chat = "club", say = "/cf 1 GOLD", transactions = 0, expect = ["still has a transaction awaiting confirmation"] },
+]
+
+[evm.wallets]
+ana = { ETH = "1", GOLD = "20" }
+beto = { ETH = "1", GOLD = "5" }

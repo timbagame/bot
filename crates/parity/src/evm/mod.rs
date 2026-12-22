@@ -3,6 +3,7 @@
 //! It knows only what the bot uses. [`node`] answers JSON-RPC, and [`oracle`] the HTTP routes.
 
 pub mod contract;
+pub mod describe;
 pub mod node;
 pub mod oracle;
 pub mod transaction;
@@ -14,11 +15,14 @@ use std::collections::HashMap;
 
 use alloy_primitives::{keccak256, Address, Signature, B256, U256};
 use anyhow::{Context, Result};
+use bip32::{DerivationPath, XPrv};
 use k256::ecdsa::{RecoveryId, Signature as EcdsaSignature, SigningKey, VerifyingKey};
 use timba_protocol::evm::client::{EvmDeployment, EVM_CONTRACT_VERSION};
 
 use contract::{Call, State};
 use transaction::Transaction;
+
+use crate::cast::wallet_seed;
 
 /// Seconds between two blocks.
 pub const BLOCK_TIME: u64 = 2;
@@ -99,6 +103,13 @@ fn signer_of(hash: &B256, signature: &Signature) -> Option<Address> {
     VerifyingKey::recover_from_prehash(hash.as_slice(), &scalars, recovery).ok().map(|key| address_of(&key))
 }
 
+/// The custodial wallet of a user on EVM chains, see BIP-44.
+pub fn wallet_of(telegram_id: i64) -> Result<Address> {
+    let path: DerivationPath = "m/44'/60'/0'/0/0".parse().ok().context("the path of a wallet")?;
+    let key = XPrv::derive_from_path(&wallet_seed(telegram_id)?, &path).ok().context("the key of a wallet")?;
+    Ok(address_of(key.private_key().verifying_key()))
+}
+
 /// The address of a role or a place, such as a token.
 pub fn made_up_address(name: &str) -> Address {
     Address::from_word(keccak256(format!("parity {name}")))
@@ -131,6 +142,10 @@ impl Evm {
         let address = made_up_address(&format!("token {symbol}"));
         self.tokens.push(Token { address, symbol: symbol.into(), decimals, minimum });
         address
+    }
+
+    pub fn newest_game(&self) -> Option<B256> {
+        self.state.games.last().map(|(id, _)| *id)
     }
 
     fn operator(&self) -> Address {

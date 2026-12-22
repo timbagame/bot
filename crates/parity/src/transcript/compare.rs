@@ -14,6 +14,8 @@ use serde_json::{Map, Value};
 const GAP: f64 = 0.55;
 /// Lists whose order says nothing.
 const UNORDERED: &[&str] = &["bot", "lookups", "reads"];
+/// The field with the money and the games on the EVM chain.
+const EVM: &str = "evm";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Difference {
@@ -251,7 +253,7 @@ impl Comparison {
             what: what.to_owned(),
             reference: left.map(shown),
             candidate: right.map(shown),
-            money: place.contains("> transactions"),
+            money: place.contains("> transactions") || place.starts_with(EVM),
             reason: None,
         });
     }
@@ -380,9 +382,10 @@ pub fn compare(reference: &Value, candidate: &Value) -> Result<Vec<Difference>> 
     let mut comparison = Comparison { scenario: name, pairs: Pairs::new()?, found: Vec::new() };
     let steps = |side: &Value| side.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
     comparison.steps(&steps(reference), &steps(candidate));
-    let nothing = Value::Null;
-    let database = |side: &'_ Value| side.get("database").cloned().unwrap_or(nothing.clone());
-    comparison.value("database", &database(reference), &database(candidate));
+    for field in [EVM, "database"] {
+        let side = |side: &Value| side.get(field).cloned().unwrap_or_default();
+        comparison.value(field, &side(reference), &side(candidate));
+    }
     Ok(comparison.found)
 }
 

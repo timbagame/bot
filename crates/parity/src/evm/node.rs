@@ -1,6 +1,7 @@
 //! JSON-RPC, with the methods that the bot uses.
 
 use alloy_primitives::{hex, keccak256, Address, Bytes, B256, U256};
+use alloy_sol_types::SolValue;
 use serde_json::{json, Value};
 
 use super::contract::Call;
@@ -13,6 +14,8 @@ const REVERTED: i64 = 3;
 const UNKNOWN_METHOD: i64 = -32601;
 const REFUSED: i64 = -32000;
 const PRIORITY_FEE: u64 = GWEI;
+/// The size of an address, a hash and a signature of 65 bytes as arguments of a contract.
+const SIGNATURE_CHECK: usize = 7 * 32;
 
 struct Problem {
     code: i64,
@@ -72,6 +75,7 @@ impl Evm {
                 let waiting = self.pending.iter().filter(|pending| pending.transaction.from == owner).count();
                 number(if params[1] == "pending" { mined + waiting as u64 } else { mined })
             }
+            "eth_call" if first["to"].is_null() => json!(self.check_signature(&first["data"])?),
             "eth_call" => json!(self.simulate(first)?),
             "eth_estimateGas" => {
                 self.simulate(first)?;
@@ -98,6 +102,17 @@ impl Evm {
                 return Err(Problem { code: UNKNOWN_METHOD, message });
             }
         })
+    }
+
+    /// Some libraries check a signature with a call that creates a contract. That contract knows
+    /// ERC-1271, and it answers 1 or 0. Its arguments are at the end of the data.
+    fn check_signature(&self, data: &Value) -> Result<Bytes, Problem> {
+        let data: Bytes = serde_json::from_value(data.clone()).map_err(|_| refused("invalid bytes"))?;
+        let arguments = data.len().checked_sub(SIGNATURE_CHECK).and_then(|start| data.get(start..));
+        let decoded = arguments.and_then(|bytes| <(Address, B256, Bytes)>::abi_decode_params(bytes).ok());
+        let (signer, hash, signature) = decoded.ok_or_else(|| refused("contract creation is not supported"))?;
+        let is_valid = signer == self.operator() && self.is_from_operator(&hash, &signature);
+        Ok(vec![u8::from(is_valid)].into())
     }
 
     fn simulate(&self, call: &Value) -> Result<Bytes, Problem> {

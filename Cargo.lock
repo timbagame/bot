@@ -2858,6 +2858,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "bip32",
  "bip39",
  "bs58",
  "clap",

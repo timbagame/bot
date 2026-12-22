@@ -22,7 +22,7 @@ It ends with an error when a scenario fails or when there is a difference that [
 | `parity compare REFERENCE OTHER` | Compares two folders with transcripts                                     |
 | `parity coverage`                | Writes `COVERAGE.md` and prints what has no scenario                      |
 
-`--image` is the bot image (`localhost/timba-bot:smoke`), `--jobs` how many scenarios run at once, and `--work` the folder for files of the run (`target/parity`). All scenarios take 3 to 6 minutes with `--jobs 8`. Two runs at the same time need different `--work` folders. After a run, `target/parity/<scenario>/` has the log of the bot (`bot.log`), every request and answer (`events.jsonl`) and the databases (`state/`).
+`--image` is the bot image (`localhost/timba-bot:smoke`), `--jobs` how many scenarios run at once, and `--work` the folder for files of the run (`target/parity`). All scenarios take 3 to 6 minutes with `--jobs 8`. Two runs at the same time need different `--work` folders. `--after-restart` is another image that takes over at each restart of a scenario, to check that one bot can finish what the other began. After a run, `target/parity/<scenario>/` has the log of the bot (`bot.log`), every request and answer (`events.jsonl`) and the databases (`state/`).
 
 The host needs Linux on x86-64, podman with pasta, and `cc`.
 
@@ -31,6 +31,7 @@ The host needs Linux on x86-64, podman with pasta, and `cc`.
 - **Network.** The fakes listen on loopback ports of the host. The bot container uses a pasta network that forwards three ports to them and binds every other connection to its own loopback device, so nothing in the container can reach the internet. `--add-host` sends the names of all services to the fakes. The hosts file of the host is not copied.
 - **TLS.** The bot calls some hosts with fixed names (`api.jup.ag`, `api.geckoterminal.com`, `api.dexscreener.com`, `ff.io`, `api.mainnet-beta.solana.com`). Each run makes a new certificate authority. The bot trusts it through `NODE_EXTRA_CA_CERTS` (Bun) or `SSL_CERT_FILE` (Rust).
 - **Chain.** The Solana fake keeps accounts in memory and runs the instructions that the bot uses: system, token, Token-2022, associated token account, and the Timba program in contracts 0.2.0 and 0.3.0. Transactions need valid signatures, a fresh blockhash and enough money for the fee.
+- **EVM chain.** Only for scenarios with `[evm]`, whose bot gets an `EVM_BOT_CONFIG_FILE`. The fake keeps balances, tokens and the Timba contract in memory, makes a block every 2 seconds, and checks signatures, nonces and fees of transactions. It also answers the `/evm/` routes of the oracle.
 - **Clock.** `clock/clock.c` is preloaded into the bot. The clock stands still while the bot works. When the bot only waits for timers, the harness moves the clock to the end of the shortest wait. A timer of 3 seconds ends after exactly 3 seconds, one day passes in moments, and a slow machine gives the same transcript.
 - **Steps.** A step starts about 10 seconds after the one before and ends after 7 seconds of bot time without work. The exact times are odd (10.257 s, 20.264 s, …), so that no timer of the bot ends at the start of a step.
 
@@ -69,6 +70,7 @@ sol = "3"
 | `users`, `groups` | Changes one of the usual people or groups, or adds one                           |
 | `tokens`          | Adds tokens: price, decimals, `playable`, `token_2022`, `transfer_hook` and more |
 | `operator`        | SOL and tokens of the oracle operator                                            |
+| `evm`             | Turns the EVM chain on. `[evm.wallets]` has the money of people on it            |
 
 The usual people are `ana` (2 SOL, 50 USDC, 10 000 TIMBA, owner of the group `club`), `beto` (2 SOL, 50 USDC), `caro` (2 SOL, no username), `dino` (no money) and `root` (admin of the bot). `/finance` answers only the Telegram id 5162530, which is in the code of the bot.
 
@@ -88,13 +90,14 @@ The usual people are `ana` (2 SOL, 50 USDC, 10 000 TIMBA, owner of the group `cl
 | `restart`                            | `clean`, `crash`, `stop`, `kill` or `start`                                                   |
 | `fault`, `clear_faults`              | Trouble with a service, and its end                                                           |
 | `chain`                              | The next transaction fails, deposits, other apps, expired blockhashes, the oracle settles     |
+| `evm`                                | The same for the EVM chain: `next`, `land_waiting`, `replace` and `complete`                  |
 | `market`, `lightning`                | Prices and buys, status of a Lightning order                                                  |
 | `http`                               | Calls the internal server of the bot                                                          |
 | `expect`, `transactions`             | Text that a call of this step must have, and the number of transactions                       |
 
-Texts can have placeholders: `@[beto]` mentions a person without a username, `{beto}` is a wallet, `{id:ana}` a Telegram id, `{mint:USDC}` a token, `{game}` the newest game, `{tx}` the newest transaction and `{outside}` a wallet of nobody.
+Texts can have placeholders: `@[beto]` mentions a person without a username, `{beto}` is a wallet, `{id:ana}` a Telegram id, `{mint:USDC}` a token, `{game}` the newest game, `{tx}` the newest transaction and `{outside}` a wallet of nobody. On the EVM chain these are `{evm:beto}`, `{evm:game}` and `{evm:outside}`.
 
-A fault has a `service` (`telegram`, `rpc` for both nodes, `alpha`, `beta`, `mainnet`, `oracle`, `jupiter`, `geckoterminal`, `dexscreener` or `fixedfloat`), and optional `call`, `contains`, `times` (default 1, and 0 means until `clear_faults`) and `spare` (how many of the `times` may find no request, default 0). It does one of these:
+A fault has a `service` (`telegram`, `rpc` for both nodes, `alpha`, `beta`, `mainnet`, `evm` for both nodes of that chain, `evm-alpha`, `evm-beta`, `oracle`, `jupiter`, `geckoterminal`, `dexscreener` or `fixedfloat`), and optional `call`, `contains`, `times` (default 1, and 0 means until `clear_faults`) and `spare` (how many of the `times` may find no request, default 0). It does one of these:
 
 | Effect                                                   | Meaning                                                |
 | -------------------------------------------------------- | ------------------------------------------------------ |
@@ -107,9 +110,9 @@ A fault that no request used is an error of the scenario.
 
 ## Transcripts
 
-Each step shows the transactions with their effect on balances, the calls to Telegram for each chat, and the calls to other services (`writes` in order, `reads` and `lookups` as sorted sets). At the end come the rows of every SQLite table.
+Each step shows the transactions with their effect on balances, the calls to Telegram for each chat, and the calls to other services (`writes` in order, `reads` and `lookups` as sorted sets). At the end come the money and the games on the EVM chain, if the scenario has one, and the rows of every SQLite table.
 
-Reads from the Solana nodes are not in the transcript, because two libraries ask in different ways. `events.jsonl` has them.
+Reads from the nodes, and the question of which tokens games on the EVM chain take, are not in the transcript, because two libraries ask in different ways. `events.jsonl` has them.
 
 Values that differ between two runs become labels. The same value has the same label in the whole transcript:
 

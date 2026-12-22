@@ -1,9 +1,9 @@
-use alloy_primitives::{hex, Address, U256};
+use alloy_primitives::{Address, U256};
 use serde_json::{json, Value};
 
 use super::*;
 
-/// The first account of `test test test … junk`, and what viem signs with it.
+/// The first account of `test test test … junk`.
 const OWNER: &str = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 const CONTRACT: Address = Address::repeat_byte(0x11);
 
@@ -33,5 +33,4 @@ fn time_makes_blocks() {
     assert_eq!((evm.block, evm.time), (103, 1_800_000_006));
     evm.mine(2);
     assert_eq!((evm.block, evm.time), (105, 1_800_000_010));
-    assert!(hex::decode(OWNER).is_ok());
 }

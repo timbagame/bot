@@ -989,3 +989,41 @@ reason = "The bot makes every database when it starts"
 scenario = "prices-and-rules"
 place = "database > games.sqlite > player_mappings > *"
 reason = "The first wallet in the list belongs to the person who used the bot first"
+
+# --- Games on the EVM chain ---
+
+[[difference]]
+scenario = "evm-*"
+place = "database > evm.sqlite > actions > * > body > json > createdAt"
+reason = "An action gets its time for each transaction that it signs, and a withdrawal from its confirmation"
+
+[[difference]]
+scenario = "evm-*"
+place = "database > evm.sqlite > game_messages > * > next_check"
+reason = "When the bot looks at a game again is its own business"
+
+[[difference]]
+scenario = "evm-settings"
+place = "step 4. ana says \"/settings\" > chat ana > 1 > sendMessage > parse_mode"
+reference = "HTML"
+reason = "A text without tags is sent as plain text"
+
+[[difference]]
+scenario = "evm-token-choice"
+place = "step * ana presses \"USDC on *\" in club > chat club > 1 > sendMessage > reply_parameters"
+reason = "The answer points to the command, also after the choice of its chain"
+
+[[difference]]
+scenario = "evm-withdraw"
+place = "step 26. * > chat ana > *"
+reason = "A command that arrives twice makes one proposal"
+
+[[difference]]
+scenario = "evm-withdraw"
+place = "step 27. * > chat ana > * > message_id"
+reason = "The proposal is the only one"
+
+[[difference]]
+scenario = "evm-withdraw"
+place = "database > evm.sqlite > actions > * > message"
+reason = "The proposal is the only one"
