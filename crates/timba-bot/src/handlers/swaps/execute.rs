@@ -476,6 +476,23 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_word_of_jupiter_is_not_a_result() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.jupiter().execution = (200, None);
+        market.jupiter().claim = Some("Success");
+        market.test.chain.lose();
+        market.press(&button).await;
+        assert_eq!(market.executions(), 1);
+        assert!(market.text().starts_with("⏳ <b>Still confirming</b>"), "{}", market.text());
+        assert!(market.history().is_empty());
+        advance(Duration::from_secs(60)).await;
+        recover(market.test.app.clone()).await.unwrap();
+        assert!(market.text().starts_with("⛔ Transaction dropped"), "{}", market.text());
+        assert!(market.history().is_empty() && market.open_swaps().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_swap_that_failed_on_the_chain_changed_nothing() {
         let market = Market::open();
         let button = quoted(&market, "SOL_USDC_50%").await;

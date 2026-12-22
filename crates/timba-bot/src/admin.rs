@@ -86,6 +86,7 @@ mod tests {
     use super::*;
     use crate::testing::test_app;
     use clap::{CommandFactory, Parser};
+    use timba_protocol::address::WRAPPED_SOL_MINT;
 
     #[derive(Parser)]
     struct Cli {
@@ -107,7 +108,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn tokens_become_sol_with_the_key_of_the_operator() {
-        let error = run(&test_app().app, parse("bot sweep-to-sol").unwrap()).await.unwrap_err();
+        let test = test_app();
+        let price = serde_json::json!({ WRAPPED_SOL_MINT.to_base58(): { "usdPrice": 150 } });
+        test.http.json("/price/v3", 200, price);
+        let error = run(&test.app, parse("bot sweep-to-sol").unwrap()).await.unwrap_err();
         assert!(error.to_string().contains("Operator keypair"), "{error}");
         let market = crate::handlers::swaps::testing::Market::open();
         run(&market.test.app, parse("bot sweep-to-sol").unwrap()).await.unwrap();
