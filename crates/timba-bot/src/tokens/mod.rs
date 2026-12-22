@@ -191,6 +191,11 @@ impl Tokens {
         }
     }
 
+    /// The token with this address. Does not remember a new one: nobody of the bot chose it.
+    pub async fn by_address(&self, mint: &Address) -> Result<Token, TokenProblem> {
+        self.by_mint(mint, &mint.to_base58(), false).await
+    }
+
     /// The token that a user names with a ticker or an address. Remembers a new one.
     pub async fn find(&self, text: &str) -> Result<Token, TokenProblem> {
         self.look_up(js_trim(text), None, true).await

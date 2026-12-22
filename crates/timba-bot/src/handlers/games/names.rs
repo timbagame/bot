@@ -11,7 +11,7 @@ use crate::format::short_mint;
 use crate::game_text;
 use crate::games::{GameView, Player, Stage};
 use crate::telegram::contains_raw_error_details;
-use crate::telegram::display::display_name;
+use crate::telegram::display::{display_name, without_mention};
 
 /// Longer names are cut.
 const NAME_LENGTH: usize = 64;
@@ -64,6 +64,20 @@ impl Named {
     pub fn listed(&self) -> game_text::Player<'_> {
         self.text(Some(&self.label))
     }
+}
+
+/// The name behind an ID in the database, for a list that must not notify anybody. Asks the chat
+/// for a name that the bot does not know.
+pub async fn quiet_name(app: &App, chat_id: Option<i64>, id: &str) -> String {
+    let saved = || app.stores.games.player_display_name(id).ok()?.and_then(|name| presentable(&name));
+    let Ok(telegram_id) = id.parse() else {
+        // The ID of a wallet of another app is its address.
+        return format!("Wallet {}", short_mint(id));
+    };
+    if let (None, Some(chat_id), Ok(address)) = (saved(), chat_id, app.wallet.address(telegram_id)) {
+        ask(app, chat_id, &Player { address, telegram_id: Some(telegram_id), name: None }).await;
+    }
+    saved().map_or_else(|| format!("Player {id}"), |name| without_mention(&name))
 }
 
 /// Asks Telegram for the names in a game that the bot does not know, and saves them.

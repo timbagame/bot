@@ -5,10 +5,15 @@ mod card;
 mod challenge;
 mod command;
 mod create;
+mod history;
 mod join;
+mod leaderboards;
+mod lists;
 mod menus;
 mod messages;
 mod names;
+mod public;
+mod rates;
 mod setup;
 mod show;
 #[cfg(test)]
@@ -19,16 +24,19 @@ use std::time::Duration;
 use timba_protocol::Address;
 
 pub use command::{coinflip, giveaway};
+pub use history::{my_games, refresh_games, show_games_tab};
 pub use join::{join, refresh};
+pub use leaderboards::{globalboard, leaderboard};
+pub use lists::{active, show_active_page};
+pub use public::{public, show_public_page};
 pub use setup::{expects_reply, press as setup_press, reply as setup_reply};
 pub use show::show;
 
-use super::not_ported;
 use crate::app::App;
 use crate::cache::Cache;
 use crate::limits::RateLimiter;
 use crate::telegram::timed::Timed;
-use crate::telegram::{Ctx, EditQueue, MessageRef};
+use crate::telegram::{EditQueue, MessageRef};
 use board::Board;
 use setup::Setup;
 
@@ -71,56 +79,4 @@ pub fn start(app: &App) -> anyhow::Result<()> {
 /// The most players that a game can have.
 pub fn player_limit(app: &App) -> u32 {
     app.games.program.max_players()
-}
-
-/// `/active`
-pub async fn active(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::active")
-}
-
-/// `/public`
-pub async fn public(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::public")
-}
-
-/// `/games`
-pub async fn my_games(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::my_games")
-}
-
-/// `/leaderboard`
-pub async fn leaderboard(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::leaderboard")
-}
-
-/// `/globalboard`
-pub async fn globalboard(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::globalboard")
-}
-
-pub async fn show_active_page(ctx: &Ctx, page: u32) -> anyhow::Result<()> {
-    let _ = (ctx, page);
-    not_ported("games::show_active_page")
-}
-
-/// The page and the filters, such as `0:coinflip:TIMBA`.
-pub async fn show_public_page(ctx: &Ctx, page: &str) -> anyhow::Result<()> {
-    let _ = (ctx, page);
-    not_ported("games::show_public_page")
-}
-
-/// The tab, the page and the owner of the list, such as `won:0:123`.
-pub async fn show_games_tab(ctx: &Ctx, tab: &str) -> anyhow::Result<()> {
-    let _ = (ctx, tab);
-    not_ported("games::show_games_tab")
-}
-
-pub async fn refresh_games(ctx: &Ctx, owner: &str) -> anyhow::Result<()> {
-    let _ = (ctx, owner);
-    not_ported("games::refresh_games")
 }

@@ -1,12 +1,14 @@
 //! Games for the tests of this folder.
 
+use serde_json::json;
 use timba_protocol::contracts::GameType;
 use timba_protocol::Address;
 use timba_runtime::time::now_ms;
 
 use crate::games::{ChallengedPlayer, GameView, Player, Stage};
-use crate::store::games::{GameMessage, NewGame};
+use crate::store::games::{GameMessage, NewGame, CANCELLED};
 use crate::testing::{test_app_with, TestApp};
+use crate::tokens::registry::USDC_MINT;
 use crate::tokens::Token;
 
 pub const GAME: Address = Address([9; 32]);
@@ -76,4 +78,47 @@ pub fn save(test: &TestApp, game: &GameView, chats: &[i64]) {
     for (chat_id, message_id) in chats.iter().zip(50..) {
         games.save_message(&address, GameMessage { chat_id: *chat_id, message_id }, now_ms()).unwrap();
     }
+}
+
+/// Saves a finished coinflip for 1.5 USDC of the people with these IDs, the creator first. It
+/// ended at this time. Without a winner it was cancelled.
+pub fn play(test: &TestApp, id: u8, people: &[u64], winner: Option<u64>, ended_at: i64) -> Address {
+    let (app, address) = (&test.app, Address([id; 32]));
+    let (game, usdc) = (address.to_base58(), USDC_MINT.to_base58());
+    let wallet = |id: u64| app.wallet.address(id).unwrap().to_base58();
+    let row = NewGame {
+        game_address: &game,
+        creator_telegram_id: &people[0].to_string(),
+        amount: 1_500_000,
+        game_type: "coinflip",
+        token_mint: Some(&usdc),
+        token_ticker: Some("USDC"),
+        max_players: Some(3),
+        chat_id: Some(GROUP),
+        created_at: ended_at - 1,
+        ..NewGame::default()
+    };
+    let games = &app.stores.games;
+    games.save_game(&row).unwrap();
+    for person in people {
+        let (id, wallet) = (person.to_string(), wallet(*person));
+        games.save_player(&wallet, &id, None).unwrap();
+        games.save_participant(&game, &id, &wallet, None, true, ended_at - 1).unwrap();
+    }
+    let pot = winner.map(|_| 1_500_000 * people.len() as u64);
+    games.complete_game(&game, &winner.map_or_else(|| CANCELLED.into(), wallet), ended_at, pot).unwrap();
+    address
+}
+
+/// Saves the name of a user.
+pub fn name(test: &TestApp, id: u64, name: &str) {
+    let wallet = test.app.wallet.address(id).unwrap().to_base58();
+    test.app.stores.games.save_player(&wallet, &id.to_string(), Some(name)).unwrap();
+}
+
+/// An app where USDC costs a dollar.
+pub fn app_with_prices() -> TestApp {
+    let test = test_app_with(|config| config.price_url = "https://prices.example/v3".into());
+    test.http.json("https://prices.example/v3", 200, json!({ USDC_MINT.to_base58(): { "usdPrice": 1.0 } }));
+    test
 }

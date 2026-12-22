@@ -8,7 +8,7 @@ use timba_runtime::warn;
 
 use super::names::{self, Named};
 use crate::app::App;
-use crate::format::{amount, amount_number, escape_html, symbol, usd};
+use crate::format::{amount, amount_number, compact, escape_html, symbol, usd};
 use crate::game_text::{self, Money};
 use crate::games::{ChallengedPlayer, GameView, Player, Stage};
 use crate::keyboards::Keyboard;
@@ -28,6 +28,15 @@ pub fn label(kind: GameType) -> &'static str {
     match kind {
         GameType::Coinflip => "🪙 Coinflip",
         GameType::Giveaway => "🎁 Giveaway",
+    }
+}
+
+/// The button that lets people into a game. Only the challenged people can accept a challenge.
+pub fn join_label(game: &GameView) -> &'static str {
+    if game.challenge.is_empty() {
+        "🎮 Join"
+    } else {
+        "⚔️ Accept"
     }
 }
 
@@ -60,6 +69,12 @@ impl Worth {
             ticker: ticker(token),
             usd: value.map(|value| format!("${}", usd(value))),
         }
+    }
+
+    /// Without the ticker: `0.05 ($7.5)`.
+    pub fn short(&self) -> String {
+        let usd = self.usd.as_ref().map(|usd| format!(" ({usd})")).unwrap_or_default();
+        compact(&self.amount) + &usd
     }
 
     pub fn money(&self) -> Money<'_> {
@@ -112,13 +127,12 @@ impl Card {
             // Names next to each other can also read like a technical error.
             drawing = Drawing::new(app, game, price, false);
         }
-        let join = if game.challenge.is_empty() { "🎮 Join" } else { "⚔️ Accept" };
         let is_over = is_over(game);
         Self {
             is_over,
             caption: drawing.fit(CAPTION_LENGTH),
             text: drawing.fit(TEXT_LENGTH),
-            keyboard: (!is_over).then(|| refresh(Keyboard::new().text(join, format!("join_{address}")))),
+            keyboard: (!is_over).then(|| refresh(Keyboard::new().text(join_label(game), format!("join_{address}")))),
         }
     }
 
