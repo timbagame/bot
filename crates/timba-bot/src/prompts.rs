@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crate::handlers::swaps::Side;
 use crate::telegram::timed::Timed;
 use crate::telegram::MessageRef;
 
@@ -27,14 +28,11 @@ pub enum PromptKind {
     },
     WrapAmount,
     SwapToken {
-        from: String,
+        from: Side,
     },
     SwapAmount {
-        from: String,
-        to: String,
-        to_name: String,
-        to_mint: Option<String>,
-        to_decimals: Option<u8>,
+        from: Side,
+        to: Side,
     },
     ChatSetting(ChatSetting),
 }

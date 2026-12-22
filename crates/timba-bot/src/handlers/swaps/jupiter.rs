@@ -73,19 +73,25 @@ pub struct Terms {
 }
 
 /// A quote with its transaction. The amounts are what Jupiter says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Order {
     pub trade: Trade,
     pub amount_out: u64,
     /// The swap fails on the chain when it would give less.
     pub least_out: u64,
     pub slippage_bps: u64,
+    /// How much the swap changes the value, in percent. Negative for a loss. Only to show it.
+    pub price_impact: Option<f64>,
     pub fee_mint: Option<Address>,
     pub fee_amount: Option<u64>,
     /// `None` when Jupiter does not say it, which only a swap without [`Terms`] can have.
     pub fee_bps: Option<u16>,
+    /// The fee with everything that Jupiter takes, which is what a user reads.
+    pub whole_fee_bps: Option<u16>,
     /// What the payer spends besides the swap, in lamports.
     pub cost: u64,
+    /// The part of the cost that is not a deposit for new accounts.
+    pub network_fee: u64,
     pub request_id: String,
     pub transaction: Transaction,
     pub last_valid_block_height: Option<u64>,
@@ -145,6 +151,7 @@ struct RawOrder {
     other_amount_threshold: Whole,
     swap_mode: String,
     slippage_bps: Whole,
+    price_impact: Option<f64>,
     fee_mint: Option<String>,
     fee_bps: Option<u16>,
     platform_fee: Option<RawFee>,
@@ -273,10 +280,9 @@ impl RawOrder {
             }
         }
         let lamports = |number: Option<Whole>| whole(number).unwrap_or(0);
-        let cost = lamports(self.signature_fee_lamports)
-            .checked_add(lamports(self.prioritization_fee_lamports))
-            .and_then(|cost| cost.checked_add(lamports(self.rent_fee_lamports)))
-            .ok_or_else(|| bad_answer("the network fee is too large"))?;
+        let network_fee = lamports(self.signature_fee_lamports).checked_add(lamports(self.prioritization_fee_lamports));
+        let cost = network_fee.and_then(|fee| Some((fee, fee.checked_add(lamports(self.rent_fee_lamports))?)));
+        let (network_fee, cost) = cost.ok_or_else(|| bad_answer("the network fee is too large"))?;
         let missing = |name: &str| bad_answer(format!("no {name}"));
         let transaction = self.transaction.filter(|text| !text.is_empty()).ok_or_else(|| missing("transaction"))?;
         Ok(Order {
@@ -284,10 +290,13 @@ impl RawOrder {
             amount_out: out.0,
             least_out: out.1,
             slippage_bps: self.slippage_bps.0,
+            price_impact: self.price_impact,
             fee_mint: self.fee_mint.and_then(|mint| Address::parse(&mint).ok()),
             fee_amount: self.platform_fee.and_then(|fee| whole(fee.amount)),
             fee_bps,
+            whole_fee_bps: self.fee_bps.or(fee_bps),
             cost,
+            network_fee,
             request_id: self.request_id.filter(|id| !id.is_empty()).ok_or_else(|| missing("request ID"))?,
             transaction: Transaction::from_base64(&transaction).map_err(bad_answer)?,
             last_valid_block_height: whole(self.last_valid_block_height),

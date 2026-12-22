@@ -8,7 +8,7 @@ use timba_runtime::{http, info, Shutdown};
 use tokio::net::TcpListener;
 
 use crate::app::App;
-use crate::handlers::{evm, games, services, wallet};
+use crate::handlers::{evm, games, services, swaps, wallet};
 use crate::jobs::Jobs;
 use crate::router::commands::publish_menu;
 use crate::server;
@@ -19,6 +19,7 @@ const FINISH_LIMIT: Duration = Duration::from_secs(70);
 const CREATION_RECOVERY: Duration = Duration::from_secs(3);
 const FAUCET_EXPIRY: Duration = Duration::from_secs(60);
 const GAME_EXPIRY: Duration = Duration::from_secs(60);
+const SWAP_RECOVERY: Duration = Duration::from_secs(60);
 /// A day.
 const CLEANUP: Duration = Duration::from_secs(86_400);
 
@@ -70,6 +71,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     jobs.now_and_every("game recovery", CREATION_RECOVERY, repeat(app, games::recover_creations));
     jobs.run("game events", games::follow_events(app.clone(), shutdown.clone()));
 
+    jobs.now_and_every("swap recovery", SWAP_RECOVERY, repeat(app, swaps::recover));
     jobs.run("finance history", services::fill_finance_history(app.clone(), shutdown.clone()));
     info!("Finance history backfill worker scheduled");
     jobs.run("buy alerts", services::follow_buys(app.clone(), shutdown.clone()));
