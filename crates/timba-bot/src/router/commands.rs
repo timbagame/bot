@@ -2,6 +2,7 @@
 
 use frankenstein::types::Message;
 use serde_json::{json, Map};
+use timba_protocol::schema::is_js_whitespace;
 use timba_runtime::{error, info};
 
 use crate::telegram::Telegram;
@@ -89,14 +90,9 @@ fn split_command(text: &str) -> Option<(&str, &str)> {
         let end = rest.find(['@', ' ']).unwrap_or(rest.len());
         let (name, after) = rest.split_at(end);
         let target = after.strip_prefix('@').unwrap_or_default();
-        let target = target.split(is_space).next().unwrap_or_default();
+        let target = target.split(is_js_whitespace).next().unwrap_or_default();
         (!name.is_empty()).then_some((name, target))
     })
-}
-
-/// `\s` in JavaScript.
-fn is_space(character: char) -> bool {
-    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
 /// The description of a command, when a menu shows it.

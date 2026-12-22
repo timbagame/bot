@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use frankenstein::types::{Message, MessageEntity, MessageEntityType, User};
+use timba_protocol::schema::is_js_whitespace;
 use timba_runtime::env::js_trim;
 use timba_runtime::error;
 
@@ -60,10 +61,6 @@ struct Word {
     span: Range<usize>,
 }
 
-fn is_space(character: char) -> bool {
-    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
-}
-
 /// The words of a text with their UTF-16 positions.
 fn words(text: &str) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
@@ -71,7 +68,7 @@ fn words(text: &str) -> Vec<Word> {
     let mut at = 0;
     for character in text.chars() {
         let end = at + character.len_utf16();
-        if is_space(character) {
+        if is_js_whitespace(character) {
             inside = false;
         } else {
             match words.last_mut().filter(|_| inside) {
@@ -102,7 +99,7 @@ fn span(entity: &MessageEntity) -> Range<usize> {
 fn person(entity: &MessageEntity, text: &str) -> Option<Named> {
     let marked = slice(text, span(entity));
     if let Some(user) = &entity.user {
-        let label = if marked.chars().all(is_space) { user.first_name.clone() } else { marked };
+        let label = if marked.chars().all(is_js_whitespace) { user.first_name.clone() } else { marked };
         return Some(Named { who: Who::Picked(Box::new(user.clone())), label: Some(label) });
     }
     (entity.type_field == MessageEntityType::Mention && !marked.is_empty())

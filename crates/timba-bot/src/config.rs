@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use timba_protocol::contracts::ContractVersion;
+use timba_protocol::schema::js_to_number;
 use timba_runtime::env::js_trim;
 use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::warn;
@@ -357,21 +358,7 @@ impl Env<'_> {
 
 /// `Number(text)` in JavaScript, when that is a finite number.
 fn js_number(text: &str) -> Option<f64> {
-    let text = js_trim(text);
-    let radix = |prefixes: [&str; 2], radix| {
-        let digits = prefixes.iter().find_map(|prefix| text.strip_prefix(prefix))?;
-        // A sign after the prefix is not a number.
-        digits.bytes().all(|byte| byte.is_ascii_alphanumeric()).then(|| u64::from_str_radix(digits, radix).ok())?
-    };
-    if text.is_empty() {
-        return Some(0.0);
-    }
-    if let Some(number) = radix(["0x", "0X"], 16).or_else(|| radix(["0b", "0B"], 2)).or_else(|| radix(["0o", "0O"], 8))
-    {
-        return Some(number as f64);
-    }
-    // Rust also reads names such as `inf`, which JavaScript does not.
-    text.parse().ok().filter(|number: &f64| number.is_finite())
+    Some(js_to_number(text)).filter(|number| number.is_finite())
 }
 
 #[cfg(test)]
