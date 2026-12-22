@@ -344,6 +344,8 @@ async fn a_lost_payment_frees_its_claim() {
     claim(&test, id, 8).await;
     assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Submitted, false));
     tokio::time::sleep(Duration::from_secs(60)).await;
+    // The bot was off for 23 hours.
+    edit(&test, "UPDATE faucet_claims SET updated_at = updated_at - 82800000");
     job(&test).await;
     assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
     test.chain.land(Duration::ZERO, status("confirmed", Value::Null));
