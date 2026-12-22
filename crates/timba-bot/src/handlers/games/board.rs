@@ -164,7 +164,7 @@ mod tests {
         let other = |id| GameView { address: Address([id; 32]), ..with_players(1) };
         board.finish(other(1));
         board.change(other(2));
-        advance(MEMORY).await;
+        advance(Duration::from_secs(900)).await;
         board.finish(other(3));
         assert!(board.newest(&Address([1; 32])).is_some());
         advance(Duration::from_millis(1)).await;

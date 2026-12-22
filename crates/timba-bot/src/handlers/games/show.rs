@@ -417,6 +417,8 @@ mod tests {
     async fn a_game_that_stays_unreadable_changes_nothing() {
         let test = app();
         look_again(test.app.clone(), GAME).await;
+        damage(&test, "games.sqlite", "DROP TABLE games");
+        look_again(test.app.clone(), GAME).await;
         assert!(test.tg.methods().is_empty());
     }
 
