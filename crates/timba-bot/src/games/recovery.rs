@@ -301,7 +301,7 @@ pub(super) async fn deliver(
     let view = open_view(app, game, account, saved.as_ref()).await?;
     hand_over(app, row, view.clone()).await?;
     if !account.is_private {
-        app.games.public.remove(&());
+        app.games.public.changed();
         if let Err(error) = progress::show(app, GameEvent::Announced { game: view.clone() }).await {
             warn!("Game {address} is not announced: {error:#}");
         }
@@ -362,6 +362,7 @@ fn mark(app: &App, row: &PendingCreation, from: &[CreationState], to: CreationSt
 mod tests {
     use serde_json::json;
     use timba_protocol::contracts::ContractVersion;
+    use timba_runtime::solana::rpc::RpcError;
 
     use super::super::create::prepare;
     use super::super::testing::{table_with, Fate, Table, ONE, SOL};
@@ -454,6 +455,21 @@ mod tests {
         assert_eq!(round(&table, 2).await.len(), 0, "the next try is not due");
         assert_eq!(round(&table, 5).await.len(), 2);
         assert_eq!((row(&table, &game), table.payments().len()), (None, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_proof_that_could_not_start_goes_on_later() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
+        let first = known(&table, &game);
+        table.wait(MINUTE).await;
+        table.test.chain.rpc.on(|_, method, _| (method == "getBlock").then(|| Err(RpcError::http(502, "", None))));
+        assert!(round(&table, 1).await.is_empty());
+        let waiting = known(&table, &game);
+        assert_eq!((waiting.recovery_checkpoint.as_ref(), waiting.replacement_count), (None, 0));
+        assert_eq!(waiting.recovery_retry_not_before, Some(waiting.next_attempt_at));
+        assert_eq!(waiting.transaction_signature, first.transaction_signature);
+        assert_eq!(table.payments().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

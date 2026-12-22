@@ -109,8 +109,11 @@ impl Round<'_> {
     ) -> bool {
         let app = self.app;
         let budget = app.wallet.fee_budget().await.game;
+        let mut keys: Vec<Arc<Keypair>> = approvers.iter().filter_map(|address| key_of(app, address)).collect();
+        // The creator can be the player.
+        keys.dedup_by_key(|key| key.address());
         let mut poor = Vec::new();
-        for key in approvers.iter().filter_map(|address| key_of(app, address)) {
+        for key in keys {
             match app.wallet.sol_balance(&key.address()).await {
                 Ok(lamports) if lamports >= budget => {}
                 _ => {
@@ -386,5 +389,44 @@ mod tests {
         assert!(!is_ours(app, &with(bob, vec![bob], GameType::Coinflip)));
         assert!(!give_back(app, &game, &with(bob, vec![bob], GameType::Coinflip)).await.unwrap());
         assert_eq!(app.games.pauses.stale(&game), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_payment_after_a_swap_leaves_the_game_open() {
+        let table = table();
+        let creator = table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        time_is_over(&table).await;
+        table.test.app.wallet.forget(&creator);
+        table.user(7, 0, 85 * ONE);
+        table.swaps(Ok((SOL, 80 * ONE)));
+        table.chain().fates.push_back(Fate::Fails(1));
+        let account = table.chain().game(&game).unwrap();
+        assert!(!give_back(&table.test.app, &game, &account).await.unwrap());
+        assert_eq!(table.answers(|answers| answers.top_ups.len()), 1);
+        assert!(table.chain().game(&game).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refund_counts_when_its_news_come_later() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        time_is_over(&table).await;
+        table.shown();
+        table.answers(|answers| answers.refusals = 2);
+        assert!(sweep(&table).await.is_empty());
+        assert_eq!(table.chain().game(&game), None);
+        // The next look finds what the chat missed.
+        assert_eq!(sweep(&table).await, ["cancelled [7]/3 for 5"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wallet_with_an_unreadable_owner_is_nobodys() {
+        let (table, game, _) = two_players(ContractVersion::V0_2_0).await;
+        let account = table.chain().game(&game).unwrap();
+        assert!(is_ours(&table.test.app, &account));
+        table.sql("DROP TABLE player_mappings");
+        assert!(!is_ours(&table.test.app, &account));
     }
 }

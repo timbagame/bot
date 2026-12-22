@@ -23,6 +23,7 @@ mod operator;
 pub mod oracle;
 pub mod program;
 mod progress;
+mod public;
 mod recovery;
 mod settle;
 mod startup;
@@ -31,8 +32,6 @@ pub mod testing;
 mod types;
 mod unclear;
 mod view;
-
-use std::sync::Arc;
 
 use timba_protocol::contracts::ContractVersion;
 use timba_protocol::Address;
@@ -46,13 +45,14 @@ pub use operator::{close_orphans, print_creations, resolve_creation};
 pub use oracle::{Commitment, Oracle, OracleError, OracleStats, PolicyProblem, TokenPolicy};
 pub use program::{GameTerms, Program};
 pub use progress::refresh;
+pub use public::public_games;
 pub use recovery::{recover, resume_recovery};
 pub use startup::start;
 pub use types::{
     ChallengedPlayer, CreateError, GameEvent, GameView, JoinError, JoinRequest, Joined, NewGame, Person, Place, Player,
     Stage,
 };
-pub use view::{active_games, chat_games, public_games, view};
+pub use view::{active_games, chat_games, view};
 
 use crate::cache::Cache;
 use crate::http::Http;
@@ -66,8 +66,7 @@ pub struct Games {
     /// The work on each game. The router keeps its own order for button presses, so that a press
     /// can wait here while it holds its place there.
     order: Sequencer,
-    /// The open public games. The list is short-lived, and any change ends it.
-    public: Cache<(), Arc<Vec<GameView>>>,
+    public: public::PublicList,
     /// Payments whose result nobody knows yet.
     unclear: unclear::Unclear,
     /// How often in a row a game could not be settled. The next try waits for the end of the entry.
@@ -85,7 +84,7 @@ impl Games {
             oracle: Oracle::new(http, url, token),
             program: Program::new(wallet.rpc().clone(), version),
             order: Sequencer::default(),
-            public: Cache::new(1),
+            public: public::PublicList::default(),
             unclear: unclear::Unclear::default(),
             pauses: Cache::new(MOST_PAUSES),
             #[cfg(test)]
@@ -107,7 +106,7 @@ impl Games {
     fn forget(&self, game: &Address) {
         self.unclear.forget(game);
         self.pauses.remove(game);
-        self.public.remove(&());
+        self.public.changed();
     }
 }
 
