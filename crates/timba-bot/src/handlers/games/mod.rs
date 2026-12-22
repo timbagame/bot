@@ -5,6 +5,7 @@ mod card;
 mod challenge;
 mod command;
 mod create;
+mod join;
 mod menus;
 mod messages;
 mod names;
@@ -18,11 +19,13 @@ use std::time::Duration;
 use timba_protocol::Address;
 
 pub use command::{coinflip, giveaway};
+pub use join::{join, refresh};
 pub use setup::{expects_reply, press as setup_press, reply as setup_reply};
 pub use show::show;
 
 use super::not_ported;
 use crate::app::App;
+use crate::cache::Cache;
 use crate::limits::RateLimiter;
 use crate::telegram::timed::Timed;
 use crate::telegram::{Ctx, EditQueue, MessageRef};
@@ -39,7 +42,12 @@ pub struct State {
     join_notices: RateLimiter<i64>,
     /// The open menus for new games.
     setups: Timed<MessageRef, Setup>,
+    /// Who just joined a game.
+    joined: Cache<(Address, u64), ()>,
 }
+
+/// More than the people who join within a few seconds.
+const JOINED: usize = 1_000;
 
 impl Default for State {
     fn default() -> Self {
@@ -49,6 +57,7 @@ impl Default for State {
             asked_names: Timed::default(),
             join_notices: RateLimiter::new(Duration::from_secs(60)),
             setups: Timed::default(),
+            joined: Cache::new(JOINED),
         }
     }
 }
@@ -92,16 +101,6 @@ pub async fn leaderboard(ctx: &Ctx) -> anyhow::Result<()> {
 pub async fn globalboard(ctx: &Ctx) -> anyhow::Result<()> {
     let _ = ctx;
     not_ported("games::globalboard")
-}
-
-pub async fn join(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
-    let _ = (ctx, address);
-    not_ported("games::join")
-}
-
-pub async fn refresh(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
-    let _ = (ctx, address);
-    not_ported("games::refresh")
 }
 
 pub async fn show_active_page(ctx: &Ctx, page: u32) -> anyhow::Result<()> {

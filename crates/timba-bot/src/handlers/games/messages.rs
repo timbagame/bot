@@ -8,7 +8,7 @@ use timba_runtime::time::now_ms;
 use timba_runtime::warn;
 
 use super::board::{Version, PAUSE};
-use super::card::{media, Card, Worth};
+use super::card::{is_over, media, Card, Worth};
 use super::names::Named;
 use crate::app::App;
 use crate::game_text;
@@ -30,7 +30,7 @@ pub fn is_final(error: &anyhow::Error) -> bool {
 }
 
 /// The message of a game in a chat.
-fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Option<GameMessage>> {
+pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Option<GameMessage>> {
     let messages = app.stores.games.messages(&game.to_base58())?;
     Ok(messages.into_iter().find(|message| message.chat_id == chat_id))
 }
@@ -52,6 +52,30 @@ pub async fn deliver(app: &App, game: &GameView, chat_id: i64, reply_to: Option<
         }
     }
     Ok(())
+}
+
+/// Shows an open game in a chat that did not see its start, for example a chat that follows public
+/// games.
+pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: Option<i32>) {
+    let newest = || app.states.games.board.newest(&game.address);
+    let before = newest();
+    let game = before.as_ref().map_or(game, |version| &version.game);
+    if is_over(game) {
+        return;
+    }
+    if let Err(error) = deliver(app, game, chat_id, reply_to).await {
+        return warn!("Could not show game {} in chat {chat_id}: {error:#}", game.address);
+    }
+    // While the message was on its way, other edits did not know about it.
+    let Some(after) = newest().filter(|after| before.is_none_or(|before| before.number != after.number)) else {
+        return;
+    };
+    if !is_over(&after.game) {
+        let card = Card::draw(app, &after.game).await;
+        edit_current(app, &after, &card, chat_id).await;
+    } else if let Err(error) = End::read(app, &after.game).await.show(app, chat_id).await {
+        warn!("Chat {chat_id} does not see the end of game {}: {error:#}", after.game.address);
+    }
 }
 
 async fn send(
@@ -185,6 +209,14 @@ pub async fn finish(app: &App, game: &GameView) -> anyhow::Result<()> {
     let chats = stream::iter(messages).map(|message| end.show(app, message.chat_id));
     let shown: Vec<anyhow::Result<()>> = chats.buffer_unordered(CHATS_AT_ONCE).collect().await;
     shown.into_iter().collect()
+}
+
+/// Shows the last state of a game in one chat, without telling again who won.
+pub async fn redraw(app: &App, game: &GameView, chat_id: i64) -> anyhow::Result<()> {
+    let card = Card::draw(app, game).await;
+    let edit = refresh(app, &app.tg, game, &card, chat_id);
+    // Without an answer, a newer edit took the place of this one.
+    app.states.games.edits.run((game.address, chat_id), edit).await.unwrap_or(Ok(()))
 }
 
 /// What each chat gets at the end of a game.

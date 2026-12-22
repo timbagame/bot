@@ -7,8 +7,8 @@ use futures::{stream, StreamExt};
 use timba_protocol::Address;
 use timba_runtime::warn;
 
-use super::card::{is_over, Card};
-use super::messages::{deliver, edit_current, finish, is_final, update, End, CHATS_AT_ONCE};
+use super::card::is_over;
+use super::messages::{deliver, finish, introduce, is_final, update, CHATS_AT_ONCE};
 use super::names::Named;
 use crate::app::App;
 use crate::games::{self, GameEvent, GameView, Place, Player, Stage};
@@ -114,29 +114,7 @@ async fn announce(app: Arc<App>, game: GameView) {
         Err(error) => return warn!("Could not find the chats that follow public games: {error}"),
     };
     let others = chats.into_iter().filter(|chat_id| Some(*chat_id) != game.chat_id);
-    stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, |chat_id| announce_in(&app, &game, chat_id)).await;
-}
-
-async fn announce_in(app: &Arc<App>, game: &GameView, chat_id: i64) {
-    let newest = || app.states.games.board.newest(&game.address);
-    let before = newest();
-    let game = before.as_ref().map_or(game, |version| &version.game);
-    if is_over(game) {
-        return;
-    }
-    if let Err(error) = deliver(app, game, chat_id, None).await {
-        return warn!("Could not announce game {} in chat {chat_id}: {error:#}", game.address);
-    }
-    // While the message was on its way, other edits did not know about it.
-    let Some(after) = newest().filter(|after| before.is_none_or(|before| before.number != after.number)) else {
-        return;
-    };
-    if !is_over(&after.game) {
-        let card = Card::draw(app, &after.game).await;
-        edit_current(app, &after, &card, chat_id).await;
-    } else if let Err(error) = End::read(app, &after.game).await.show(app, chat_id).await {
-        warn!("Chat {chat_id} does not see the end of game {}: {error:#}", after.game.address);
-    }
+    stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, |chat_id| introduce(&app, &game, chat_id, None)).await;
 }
 
 /// Tells the chats that want to know who joined.
