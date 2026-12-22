@@ -37,7 +37,7 @@ names! {
 
 impl CreationState {
     /// Whether the transaction may still be sent.
-    fn is_open(self) -> bool {
+    pub fn is_open(self) -> bool {
         matches!(self, Self::Prepared | Self::Submitted | Self::Unknown)
     }
 }
@@ -134,6 +134,16 @@ pub(super) fn read_creation(row: &Record) -> Result<PendingCreation> {
 }
 
 impl PendingCreation {
+    /// Whether the time of the automatic recovery is over. A new start does not renew it.
+    pub fn is_out_of_time(&self, now: i64) -> bool {
+        let (started, limit) = if self.state.is_open() {
+            (self.recovery_started_at, RECOVERY_MS)
+        } else {
+            (self.delivery_recovery_started_at, DELIVERY_RECOVERY_MS)
+        };
+        started.is_some_and(|started| now - started >= limit)
+    }
+
     fn has_other_lease(&self, lease_id: &str, now: i64) -> bool {
         let held = self.submission_lease_id.as_deref().is_some_and(|holder| !holder.is_empty() && holder != lease_id);
         held && self.submission_lease_expires_at.is_none_or(|expiry| expiry > now)
