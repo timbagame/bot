@@ -668,6 +668,12 @@ reason = "After a start, the bot shows a new game that has no message yet"
 
 [[difference]]
 scenario = "game-message-lost"
+place = "step 10. * > chat club > 1 editMessageCaption"
+candidate = "{game 3}"
+reason = "After a start, the bot draws each open game once more, one game in each round"
+
+[[difference]]
+scenario = "game-message-lost"
 place = "step 11. * > chat club > *"
 reason = "Each game has its message, and the message about its creation is gone"
 
