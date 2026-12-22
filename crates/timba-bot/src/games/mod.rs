@@ -22,6 +22,8 @@ pub mod oracle;
 pub mod program;
 mod recovery;
 mod startup;
+#[cfg(test)]
+pub mod testing;
 mod types;
 mod view;
 

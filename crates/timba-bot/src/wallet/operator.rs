@@ -65,6 +65,11 @@ impl OperatorKeys {
         loaded.oracle = Some(keypair.clone());
         Ok(keypair)
     }
+
+    #[cfg(test)]
+    pub fn set(&self, keypair: Keypair) {
+        self.0.lock().unwrap().operator = Some(Arc::new(keypair));
+    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::future::{BoxFuture, Shared};
 use futures::FutureExt;
 use serde_json::{json, Value};
-use timba_protocol::contracts::{find_game_pda, GameType, PROGRAM_ID};
+use timba_protocol::contracts::{find_game_pda, PROGRAM_ID};
 use timba_protocol::http::oracle::{
     evaluate_token_policy, TokenPolicyDecision, TokenPolicyTerms, COMPLETE_GAME_NOW_RESPONSE,
     CREATION_POLICY_REJECTION, GENERATE_HASH_RESPONSE, ORACLE_HEALTH_RESPONSE, ORACLE_STATS_RESPONSE,
@@ -241,8 +241,8 @@ impl Oracle {
     }
 
     /// Asks for the commitment of a new game.
-    pub async fn commit(&self, kind: GameType) -> Result<Commitment, OracleError> {
-        let request = Request::post_json(self.url("/generate-hash"), &json!({ "gameType": kind.name() }), LIMIT);
+    pub async fn commit(&self) -> Result<Commitment, OracleError> {
+        let request = Request::post_json(self.url("/generate-hash"), &json!({}), LIMIT);
         let answer = self.ask(self.signed(request), &GENERATE_HASH_RESPONSE).await?;
         let mut random_hash = [0; 32];
         hex::decode_to_slice(text(&answer, "randomHash")?, &mut random_hash)
@@ -295,5 +295,156 @@ impl Oracle {
         let rejection = response.json().ok().and_then(|body| schema::parse(&CREATION_POLICY_REJECTION, &body).ok());
         let problem = rejection.as_ref().and_then(|body| PolicyProblem::from_code(body["code"].as_str()?));
         Err(problem.map_or(OracleError::Status(response.status), OracleError::Policy))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use timba_protocol::address::WRAPPED_SOL_MINT;
+
+    use super::super::testing::{body, envelope, table, Table, ONE, TIMBA};
+    use super::*;
+    use crate::http::Response;
+
+    const UNKNOWN: Address = Address([9; 32]);
+
+    /// The next answers of one endpoint.
+    fn answer(table: &Table, path: &str, status: u16, body: Value) {
+        table.test.http.json(path, status, body);
+    }
+
+    fn rejection(code: &str) -> Value {
+        let mut body = envelope(json!({ "error": "no", "code": code, "mint": TIMBA.to_base58() }));
+        body["success"] = json!(false);
+        body
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn health_needs_an_answer_that_says_healthy() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        assert!(oracle.is_healthy().await);
+        answer(&table, "/health", 200, envelope(json!({ "status": "starting" })));
+        assert!(!oracle.is_healthy().await);
+        answer(&table, "/health", 503, envelope(json!({ "status": "healthy" })));
+        assert!(!oracle.is_healthy().await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reads_the_statistics() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        let expected = OracleStats {
+            total_secrets: 9,
+            used_secrets: 4,
+            pending_games: 3,
+            completed_games: 2,
+            cancelled_games: 1,
+            event_listening: true,
+            active_listeners: 1,
+        };
+        assert_eq!(oracle.stats().await, Some(expected));
+        answer(&table, "/stats", 500, json!({}));
+        assert_eq!(oracle.stats().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_must_be_known_enabled_and_above_its_minimum() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        let policy = oracle.token_policy(&TIMBA, Some(ONE)).await.unwrap();
+        assert_eq!((policy.minimum, policy.accepted_minimum, policy.enabled), (ONE, ONE, true));
+        assert_eq!(oracle.token_policy(&TIMBA, None).await, Ok(policy));
+        assert_eq!(oracle.token_policy(&TIMBA, Some(ONE - 1)).await, Err(PolicyProblem::BelowMinimum));
+        assert_eq!(oracle.token_policy(&UNKNOWN, None).await, Err(PolicyProblem::Unsupported));
+        table.chain().policies = vec![(TIMBA, false, ONE)];
+        assert!(oracle.token_policy(&TIMBA, None).await.is_ok(), "the policies are 5 seconds old at most");
+        table.wait(POLICY_LIFE).await;
+        assert_eq!(oracle.token_policy(&TIMBA, None).await, Err(PolicyProblem::Disabled));
+        assert_eq!(oracle.token_policy(&WRAPPED_SOL_MINT, None).await, Err(PolicyProblem::Unsupported));
+        assert_eq!(table.oracle_requests("/token-policies").len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn everybody_waits_for_the_same_policies() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        let both = tokio::join!(oracle.token_policies(), oracle.token_policies());
+        assert!(both.0.is_ok() && both.1.is_ok());
+        assert_eq!(table.oracle_requests("/token-policies").len(), 1);
+
+        table.wait(POLICY_LIFE).await;
+        answer(&table, "/token-policies", 503, rejection("policy_unavailable"));
+        assert_eq!(oracle.token_policies().await, Err(PolicyProblem::Unavailable));
+        answer(&table, "/token-policies", 200, envelope(json!({ "policies": "none" })));
+        assert_eq!(oracle.token_policies().await, Err(PolicyProblem::Unavailable));
+        answer(&table, "/token-policies", 200, envelope(json!({ "policies": [] })));
+        assert_eq!(oracle.token_policies().await, Ok(Arc::default()), "a failure is not remembered");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_commitment_belongs_to_the_address_of_the_game() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        let first = oracle.commit().await.unwrap();
+        let second = oracle.commit().await.unwrap();
+        assert_ne!(first.game, second.game);
+        assert_eq!(first.game, find_game_pda(&first.random_hash, &PROGRAM_ID));
+        assert_eq!(first.operator, table.chain().settings.operator);
+        let other = json!({
+            "randomHash": hex::encode(first.random_hash), "gameAddress": second.game.to_base58(),
+            "oracleOperator": first.operator.to_base58(),
+        });
+        answer(&table, "/generate-hash", 200, envelope(other));
+        let error = oracle.commit().await.unwrap_err();
+        assert_eq!(error, OracleError::Answer("the hash belongs to another game".into()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_names_the_rule() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        let codes = [
+            ("unsupported_mint", PolicyProblem::Unsupported, "not supported"),
+            ("token_disabled", PolicyProblem::Disabled, "temporarily disabled"),
+            ("amount_below_minimum", PolicyProblem::BelowMinimum, "below the current minimum"),
+            ("policy_unavailable", PolicyProblem::Unavailable, "try again later"),
+        ];
+        for (code, problem, text) in codes {
+            answer(&table, "/sign-game-transaction", 422, rejection(code));
+            assert_eq!(oracle.sign_creation("wire").await, Err(OracleError::Policy(problem)));
+            assert!(problem.text().contains(text), "{}", problem.text());
+        }
+        assert_eq!(table.oracle_requests("/sign-game-transaction")[0], json!({ "txBase64": "wire" }));
+        answer(&table, "/sign-game-transaction", 500, json!({ "error": "no" }));
+        assert_eq!(oracle.sign_creation("wire").await, Err(OracleError::Status(500)));
+        answer(&table, "/sign-game-transaction", 200, envelope(json!({ "txBase64": "c2lnbmVk" })));
+        assert_eq!(oracle.sign_creation("wire").await.unwrap(), "c2lnbmVk");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_up_never_fails() {
+        let table = table();
+        let oracle = &table.test.app.games.oracle;
+        oracle.wake(&UNKNOWN).await;
+        assert_eq!(table.oracle_requests("/games/complete-now"), [json!({ "gameAddress": UNKNOWN.to_base58() })]);
+        answer(&table, "/games/complete-now", 500, json!({}));
+        oracle.wake(&UNKNOWN).await;
+        table.test.http.on(|request| {
+            request.url.ends_with("/complete-now").then(|| Err(HttpError::Timeout { host: "oracle".into() }))
+        });
+        oracle.wake(&UNKNOWN).await;
+    }
+
+    #[tokio::test]
+    async fn the_token_is_optional() {
+        let http = Arc::new(crate::testing::FakeHttp::default());
+        http.on(|request| {
+            assert_eq!(request.headers, []);
+            assert_eq!(body(request), Value::Null);
+            let body = envelope(json!({ "policies": [] })).to_string().into_bytes();
+            Some(Ok(Response { status: 200, headers: Vec::new(), body }))
+        });
+        assert_eq!(Oracle::new(http, "http://localhost:3001", None).token_policies().await, Ok(Arc::default()));
     }
 }
