@@ -224,4 +224,19 @@ mod tests {
             }
         }
     }
+
+    /// What the database has can come from another version of the bot.
+    #[tokio::test(start_paused = true)]
+    async fn a_stored_command_that_is_no_game_does_nothing() {
+        let test = evm();
+        let ctx = test.said(9, 7, GROUP, "/help");
+        run(&ctx, test.evm(), Network::Evm).await.unwrap();
+        assert!(test.tg.methods().is_empty());
+        test.chain().add_token("USDC", 6, U256::from(1));
+        test.say(1, 7, GROUP, "/cf 1 usdc").await;
+        let stored = test.evm().store.token_choice("1").unwrap().unwrap().body;
+        let mut question: Question = serde_json::from_str(&stored).unwrap();
+        question.update = serde_json::json!({ "update_id": 1 });
+        assert!(with_token(&ctx, question, Network::Evm).is_none(), "it has no message");
+    }
 }
