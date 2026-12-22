@@ -104,6 +104,13 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
 - Buy alerts: a pool that DexScreener lists without its address is ignored.
 - Buy alerts: a buyer is new only when none of their token accounts had the token.
+- `/finance`: the bot looks for new fees every hour once the old history is complete, and the report says that the history is complete only while this works.
+- `/finance`: a transaction that no node returns is read again later, and stops the history until then.
+- `/finance`: a list shows the 10 most valuable tokens and says how many more there are. A token without known decimals shows its base units and has no value.
+- `/finance`: the capital in the contract is the rent of its accounts, without the stakes of players in wrapped SOL.
+- `/finance`: one request gets all prices of a report.
+- `/status`: an RPC that does not answer shows a reason in the words of the bot, such as `answered 503`, and never the text of the node.
+- `/status`: the callback answer queue and the heap are gone, because the Rust bot has neither.
 
 ### Wallets and payments
 

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use timba_protocol::contracts::ContractVersion;
 use timba_protocol::schema::js_to_number;
+use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::warn;
@@ -17,6 +18,8 @@ use crate::wrapped::TELEGRAM_KEY;
 
 /// Who runs the bot. `BOT_ADMIN_TELEGRAM_IDS` adds more admins, but only these see the finances.
 pub const FINANCE_ADMINS: &[u64] = &[5_162_530];
+/// The account at Jupiter that owns the token accounts with the fees of swaps.
+pub const REFERRAL_ACCOUNT: Address = Address::from_static("GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U");
 
 const TIMBA_MINT: &str = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 
@@ -390,12 +393,8 @@ mod tests {
         assert_eq!((config.database_dir, config.internal_port), (PathBuf::from("."), 3002));
         assert!(config.evm_file.is_none() && config.lightning.is_none() && config.wrapped.share_key.is_none());
         assert_eq!(config.lightning_database, "lightning.sqlite");
-        let sweep = FeeSweep {
-            enabled: true,
-            interval: Duration::from_secs(3600),
-            threshold_usd: 15.0,
-            price_max_drift: 0.2,
-        };
+        let sweep =
+            FeeSweep { enabled: true, interval: Duration::from_secs(3600), threshold_usd: 15.0, price_max_drift: 0.2 };
         assert_eq!(config.fee_sweep, sweep);
         let limits = Limits {
             username_cache: Duration::from_secs(300),

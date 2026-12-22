@@ -3,23 +3,27 @@
 mod buy_alerts;
 mod deposits;
 mod faucets;
+mod finance;
 mod people;
 mod settings;
+mod status;
 
 use std::sync::Arc;
 
-use timba_runtime::{warn, Shutdown};
+use timba_runtime::warn;
 
-pub use buy_alerts::{announce_swap, follow_buys, Swapped};
+pub use buy_alerts::{announce_swap, follow_buys};
 pub use deposits::{
     abandon_deposit, ask_lightning_amount, choose_lightning_amount, deposit_amount, follow_deposits, lightning_order,
     print_open_deposits, refuse_lightning_sats, show_deposit_menu, show_lightning_deposit, show_solana_deposit,
 };
 pub use faucets::{cancel_faucet, claim_faucet, expire_faucets, faucet};
+pub use finance::{fill_finance_history, finance, show_finance};
 pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
 pub use settings::{change_setting, settings, settings_press};
+pub use status::{oracle, status};
 
-use super::{not_ported, not_running, swaps};
+use super::swaps;
 use crate::app::App;
 use crate::telegram::{Ctx, MessageRef};
 
@@ -28,43 +32,14 @@ pub struct State {
     buy_alerts: buy_alerts::State,
     deposits: deposits::State,
     faucets: faucets::State,
+    finance: finance::State,
     people: people::State,
-}
-
-/// Fills the finance history with old transactions until the shutdown.
-pub async fn fill_finance_history(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
-    let _ = app;
-    not_running("services::fill_finance_history")?;
-    shutdown.wait().await;
-    Ok(())
+    status: status::State,
 }
 
 /// Collects the fees, and turns them into SOL when the operator has little.
 pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
     swaps::sweep_fees(app).await
-}
-
-/// `/finance`
-pub async fn finance(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::finance")
-}
-
-/// `/status`
-pub async fn status(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::status")
-}
-
-/// `/oracle`
-pub async fn oracle(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::oracle")
-}
-
-pub async fn show_finance(ctx: &Ctx, period: &str) -> anyhow::Result<()> {
-    let _ = (ctx, period);
-    not_ported("services::show_finance")
 }
 
 /// Stops updating the deposit shown in this message, because another menu replaces it.
