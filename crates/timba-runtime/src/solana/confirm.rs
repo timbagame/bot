@@ -173,6 +173,17 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_refusal_for_another_reason_is_final() {
+        let transport = FakeTransport::new();
+        transport.on(|_, m, _| (m == "getLatestBlockhash").then(|| Ok(blockhash())));
+        transport.push("sendTransaction", Err(RpcError::json_rpc(-32002, "custom program error: 0x1")));
+        let pool = RpcPool::with_transport(&["https://a".into()], transport.clone()).unwrap();
+        let error = submit_transaction(&pool, |_| Ok("wire".into()), None).await.unwrap_err();
+        assert!(error.to_string().contains("custom program error: 0x1"), "{error}");
+        assert_eq!(transport.calls_for("sendTransaction").len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn retries_once_after_expiry() {
         let transport = FakeTransport::new();
         transport.on(|_, m, _| (m == "getLatestBlockhash").then(|| Ok(blockhash())));
