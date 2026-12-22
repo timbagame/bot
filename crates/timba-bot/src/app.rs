@@ -7,10 +7,12 @@
 use std::sync::Arc;
 
 use timba_protocol::Address;
+use timba_runtime::solana::Network;
 
 use crate::config::Config;
+use crate::games::Games;
 use crate::handlers::{evm, games, services, swaps, wallet};
-use crate::http::{Http, Network};
+use crate::http::{self, Http};
 use crate::prices::{PriceSettings, Prices};
 use crate::prompts::Prompts;
 use crate::store::Stores;
@@ -37,6 +39,7 @@ pub struct App {
     pub stores: Stores,
     pub tokens: Tokens,
     pub prices: Prices,
+    pub games: Games,
     pub states: States,
 }
 
@@ -54,7 +57,7 @@ pub struct States {
 impl App {
     pub fn new(config: Config) -> anyhow::Result<Self> {
         let telegram = HttpBotTransport::new(&config.telegram_root, &config.telegram_token)?;
-        let http: Http = Arc::new(Network::new()?);
+        let http: Http = Arc::new(http::Network::new()?);
         let wallet = Wallet::from_config(&config, http.clone())?;
         Self::with_transports(config, Telegram::new(Arc::new(telegram)), http, wallet)
     }
@@ -81,6 +84,13 @@ impl App {
         Ok(Self {
             tokens: Tokens::new(known, wallet.clone(), verified, &config.database_dir, settings),
             prices: Prices::new(http.clone(), prices),
+            games: Games::new(
+                &wallet,
+                http.clone(),
+                config.contract_version,
+                &config.oracle_url,
+                config.oracle_token.clone(),
+            ),
             stores,
             wallet,
             config,
@@ -92,6 +102,12 @@ impl App {
             prompts: Prompts::default(),
             states: States::default(),
         })
+    }
+
+    /// The cluster that links to Solscan name.
+    pub fn explorer(&self) -> Network {
+        let named = self.config.explorer_endpoint.as_deref().and_then(Network::parse);
+        named.unwrap_or_else(|| self.wallet.network())
     }
 }
 
@@ -128,7 +144,9 @@ mod tests {
         let lightning = Lightning { key: "key".into(), secret: "secret".into(), refcode: String::new() };
         let test = test_app_with(|config| config.lightning = Some(lightning));
         assert!(test.app.stores.lightning.is_some());
-        for name in ["games", "faucets", "chat-settings", "transaction-history", "hold-marks", "tokens", "lightning"] {
+        for name in
+            ["games", "faucets", "chat-settings", "transaction-history", "hold-marks", "tokens", "swaps", "lightning"]
+        {
             assert!(test.dir.path().join(format!("{name}.sqlite")).exists(), "{name}");
         }
     }
@@ -141,6 +159,16 @@ mod tests {
             std::fs::create_dir(config.database("faucets.sqlite")).unwrap();
         });
         assert!(error.starts_with("Could not open the database faucets.sqlite: "), "{error}");
+    }
+
+    #[tokio::test]
+    async fn links_name_the_cluster_of_the_explorer_setting() {
+        let explorer = |endpoint: Option<&str>| {
+            test_app_with(|config| config.explorer_endpoint = endpoint.map(String::from)).app.explorer()
+        };
+        assert_eq!(explorer(None), Network::Mainnet);
+        assert_eq!(explorer(Some("https://api.devnet.solana.com")), Network::Devnet);
+        assert_eq!(explorer(Some("no network")), Network::Mainnet);
     }
 
     #[tokio::test]

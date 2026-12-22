@@ -1,0 +1,1169 @@
+{
+  "pools": [
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "pairs": [],
+      "pools": []
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "pairs": [
+        {
+          "chainId": "solana",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/small",
+          "pairAddress": "small",
+          "baseToken": {
+            "address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+            "symbol": "TIMBA",
+            "name": "Timba"
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112",
+            "symbol": "SOL",
+            "name": "Wrapped SOL"
+          },
+          "priceUsd": "0.0021",
+          "liquidity": {
+            "usd": 10
+          },
+          "marketCap": 2100000,
+          "priceChange": {
+            "h24": -3.456
+          }
+        },
+        {
+          "chainId": "solana",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/quote",
+          "pairAddress": "quote",
+          "baseToken": {
+            "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "symbol": "USDC",
+            "name": "USD Coin"
+          },
+          "quoteToken": {
+            "address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+            "symbol": "TIMBA",
+            "name": "Timba"
+          },
+          "priceUsd": "0.0021",
+          "liquidity": {
+            "usd": 9000000
+          },
+          "marketCap": 5,
+          "priceChange": {
+            "h24": 1
+          }
+        },
+        {
+          "chainId": "solana",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/big",
+          "pairAddress": "big",
+          "baseToken": {
+            "address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+            "symbol": "TIMBA",
+            "name": "Timba"
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112",
+            "symbol": "SOL",
+            "name": "Wrapped SOL"
+          },
+          "priceUsd": "0.0021",
+          "liquidity": {
+            "usd": "5000.5"
+          },
+          "fdv": "12345",
+          "priceChange": {
+            "h24": "12.5"
+          }
+        },
+        {
+          "chainId": "ethereum",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/other-chain",
+          "pairAddress": "other-chain",
+          "baseToken": {
+            "address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+            "symbol": "TIMBA",
+            "name": "Timba"
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112",
+            "symbol": "SOL",
+            "name": "Wrapped SOL"
+          },
+          "priceUsd": "0.0021",
+          "liquidity": {
+            "usd": 1000000000
+          }
+        },
+        {
+          "chainId": "solana",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/other-tokens",
+          "pairAddress": "other-tokens",
+          "baseToken": {
+            "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "symbol": "USDC"
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112",
+            "symbol": "SOL",
+            "name": "Wrapped SOL"
+          },
+          "priceUsd": "0.0021",
+          "liquidity": {
+            "usd": 1000000000
+          }
+        },
+        {
+          "chainId": "Solana",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/no-money",
+          "pairAddress": "no-money",
+          "baseToken": {
+            "address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+            "symbol": "TIMBA",
+            "name": "Timba"
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112",
+            "symbol": "SOL",
+            "name": "Wrapped SOL"
+          },
+          "priceUsd": "?",
+          "marketCap": "much",
+          "fdv": 7
+        },
+        {
+          "chainId": "solana",
+          "dexId": " ",
+          "url": " ",
+          "pairAddress": "no-money-either",
+          "baseToken": {
+            "address": " TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz ",
+            "symbol": " TIMBA ",
+            "name": " "
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112",
+            "symbol": "SOL",
+            "name": "Wrapped SOL"
+          },
+          "priceUsd": "0.0021"
+        },
+        {
+          "chainId": "solana",
+          "dexId": "raydium",
+          "url": "https://dexscreener.com/solana/no-symbols",
+          "pairAddress": "no-symbols",
+          "baseToken": {
+            "address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+          },
+          "quoteToken": {
+            "address": "So11111111111111111111111111111111111111112"
+          },
+          "priceUsd": "0.0021",
+          "marketCap": 0
+        }
+      ],
+      "pools": [
+        {
+          "priceUsd": 0.0021,
+          "marketCapUsd": 12345,
+          "priceChangeH24": 12.5,
+          "url": "https://dexscreener.com/solana/big",
+          "dexId": "raydium",
+          "quoteSymbol": "SOL",
+          "pairAddress": "big",
+          "tokenName": "Timba"
+        },
+        {
+          "priceUsd": 0.0021,
+          "marketCapUsd": 2100000,
+          "priceChangeH24": -3.456,
+          "url": "https://dexscreener.com/solana/small",
+          "dexId": "raydium",
+          "quoteSymbol": "SOL",
+          "pairAddress": "small",
+          "tokenName": "Timba"
+        },
+        {
+          "priceUsd": null,
+          "marketCapUsd": 7,
+          "priceChangeH24": null,
+          "url": "https://dexscreener.com/solana/no-money",
+          "dexId": "raydium",
+          "quoteSymbol": "SOL",
+          "pairAddress": "no-money",
+          "tokenName": "Timba"
+        },
+        {
+          "priceUsd": 0.0021,
+          "marketCapUsd": null,
+          "priceChangeH24": null,
+          "url": null,
+          "dexId": null,
+          "quoteSymbol": "SOL",
+          "pairAddress": "no-money-either",
+          "tokenName": "TIMBA"
+        },
+        {
+          "priceUsd": 0.0021,
+          "marketCapUsd": 0,
+          "priceChangeH24": null,
+          "url": "https://dexscreener.com/solana/no-symbols",
+          "dexId": "raydium",
+          "quoteSymbol": null,
+          "pairAddress": "no-symbols",
+          "tokenName": null
+        },
+        {
+          "priceUsd": null,
+          "marketCapUsd": null,
+          "priceChangeH24": null,
+          "url": "https://dexscreener.com/solana/quote",
+          "dexId": "raydium",
+          "quoteSymbol": "USDC",
+          "pairAddress": "quote",
+          "tokenName": "Timba"
+        }
+      ]
+    }
+  ],
+  "trades": [
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1.2345678,
+        "inputAmount": 1.2345678,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000.5,
+        "dex": "raydium",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": null,
+      "symbol": null,
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1.2345678,
+        "inputAmount": 1.2345678,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000.5,
+        "dex": "unknown",
+        "dexId": null,
+        "quoteSymbol": "SOL"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": " signature ",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": 0.05,
+        "to_token_amount": 12,
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": " orca ",
+      "symbol": " WSOL ",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 0.05,
+        "inputAmount": 0.05,
+        "inputSymbol": "WSOL",
+        "tokenAmount": 12,
+        "dex": "unknown",
+        "dexId": "orca",
+        "quoteSymbol": "WSOL"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "meteora",
+      "symbol": "USDC",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 1.2345678,
+        "inputSymbol": "USDC",
+        "tokenAmount": 75000.5,
+        "dex": "unknown",
+        "dexId": "meteora",
+        "quoteSymbol": "USDC"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "meteora",
+      "symbol": null,
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 1.2345678,
+        "inputSymbol": null,
+        "tokenAmount": 75000.5,
+        "dex": "unknown",
+        "dexId": "meteora",
+        "quoteSymbol": null
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "meteora",
+      "symbol": "USDC",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 1.2345678,
+        "inputSymbol": "USDC",
+        "tokenAmount": 75000.5,
+        "dex": "unknown",
+        "dexId": "meteora",
+        "quoteSymbol": "USDC"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "0",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 0,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000.5,
+        "dex": "raydium",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": null,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000.5,
+        "dex": "raydium",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "-1",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": null,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000.5,
+        "dex": "raydium",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      }
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "0",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "many",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": " ",
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_from_address": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "trade": {
+        "tx_hash": "signature",
+        "from_token_amount": "1.2345678",
+        "to_token_amount": "75000.5",
+        "from_token_address": "So11111111111111111111111111111111111111112",
+        "to_token_address": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+      },
+      "dexId": "raydium",
+      "symbol": "SOL",
+      "buy": null
+    }
+  ],
+  "alerts": [
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 2100000,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": true,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL ($150)\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\nNew Holder!\n📈 MarketCap: $2.1M\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1.23456789,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 2100000,
+        "priceChangeH24": -0.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 151.237,
+      "newHolder": false,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1.2346</code> SOL ($186.71)\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $2.1M\n24h: -0.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 0.00004,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 999,
+        "priceChangeH24": 0,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>0</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $999\n24h: 0%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": 0,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": null,
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": null,
+        "quoteSymbol": null
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 📊 Unknown Unknown\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": null,
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": null,
+        "quoteSymbol": null
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 2100000,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "pumpswap",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 1,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL ($1)\nGot: <code>75K</code> TIM&amp;BA\nDEX: 💊 PumpSwap SOL\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $2.1M\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 1234.5,
+        "inputSymbol": "USDC",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "USDC"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 1234,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1.23K</code> USDC\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM USDC\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $1.23K\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 1500000,
+        "inputSymbol": "<b>",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "<b>"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 1000000000,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1.5M</code> &lt;b&gt;\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM &lt;b&gt;\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $1B\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": 0.129,
+        "inputSymbol": null,
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": null
+      },
+      "pair": {
+        "priceUsd": 0,
+        "marketCapUsd": 0,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>0.13</code>\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": null,
+        "inputAmount": null,
+        "inputSymbol": "USDC",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "USDC"
+      },
+      "pair": {
+        "priceUsd": null,
+        "marketCapUsd": null,
+        "priceChangeH24": null,
+        "url": null,
+        "dexId": "raydium",
+        "quoteSymbol": null,
+        "pairAddress": "pool",
+        "tokenName": null
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: Unknown\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM USDC\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 999.999,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": {
+        "priceUsd": 1.2e-8,
+        "marketCapUsd": 0.5,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL ($150)\nGot: <code>1000</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: $0.000000012 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $0.5\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 0.001,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 1000,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL ($150)\nGot: <code>0</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $1K\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 2500000000,
+        "dex": "unknown",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL"
+      },
+      "pair": {
+        "priceUsd": 0.0021,
+        "marketCapUsd": 1000000,
+        "priceChangeH24": 12.5,
+        "url": "https://dexscreener.com/solana/pool?a=1&b=2",
+        "dexId": "raydium",
+        "quoteSymbol": "SOL",
+        "pairAddress": "pool",
+        "tokenName": "Timba <3"
+      },
+      "solPriceUsd": 150,
+      "newHolder": null,
+      "text": "<b>💰 BUY - Timba &lt;3</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL ($150)\nGot: <code>2.5B</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: $0.0021 | <a href=\"https://solscan.io/tx/signature\">[Txn]</a>\n📈 MarketCap: $1M\n24h: +12.5%\n\n🔗 <a href=\"https://dexscreener.com/solana/pool?a=1&amp;b=2\">DexScreener</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "pump",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 💊 Pump.fun SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "pumpfun",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 💊 Pump.fun SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "PumpSwap",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 💊 PumpSwap SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "pump-amm",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 💊 PumpSwap SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "pump",
+        "dexId": "pump-fun",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 💊 Pump.fun SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "raydium-clmm",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: ⚡ Raydium AMM SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "meteora-dlmm",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: ☄️ Meteora SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "orca",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 🐋 Orca SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "whirlpool",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 🐋 Orca SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "jupiter",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 🪐 Jupiter SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    },
+    {
+      "buy": {
+        "signature": "signature",
+        "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+        "trader": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "solAmount": 1,
+        "inputAmount": 1,
+        "inputSymbol": "SOL",
+        "tokenAmount": 75000,
+        "dex": "unknown",
+        "dexId": "Phoenix & co",
+        "quoteSymbol": "SOL"
+      },
+      "pair": null,
+      "solPriceUsd": null,
+      "newHolder": null,
+      "text": "<b>💰 BUY - TIM&amp;BA</b>\n\n<a href=\"https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\">9WzDXw...AWWM</a>\nSpent: <code>1</code> SOL\nGot: <code>75K</code> TIM&amp;BA\nDEX: 📊 Phoenix &amp; co SOL\nPrice: <a href=\"https://solscan.io/tx/signature\">[Txn]</a>"
+    }
+  ],
+  "buttons": [
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "ticker": "TIMBA",
+      "bot": "timba_bot",
+      "keyboard": [
+        [
+          {
+            "text": "BUY TIMBA",
+            "url": "https://t.me/timba_bot?start=ba_TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+          }
+        ]
+      ]
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "ticker": "timba",
+      "keyboard": [
+        [
+          {
+            "text": "BUY TIMBA",
+            "callback_data": "buy_alert_TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+          }
+        ]
+      ]
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "ticker": " my token ",
+      "bot": "timba_bot",
+      "keyboard": [
+        [
+          {
+            "text": "BUY MYTOKEN",
+            "url": "https://t.me/timba_bot?start=ba_TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+          }
+        ]
+      ]
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "ticker": " ",
+      "bot": "timba_bot",
+      "keyboard": [
+        [
+          {
+            "text": "BUY TOKEN",
+            "url": "https://t.me/timba_bot?start=ba_TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+          }
+        ]
+      ]
+    },
+    {
+      "mint": "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz",
+      "ticker": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bot": "timba_bot",
+      "keyboard": [
+        [
+          {
+            "text": "BUY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "url": "https://t.me/timba_bot?start=ba_TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz"
+          }
+        ]
+      ]
+    }
+  ]
+}

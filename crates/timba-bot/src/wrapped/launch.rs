@@ -426,12 +426,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn nothing_is_posted_without_a_reservation() {
+    async fn a_group_gets_one_post() {
         let test = admin_app().await;
-        let key = previewed(&test).await;
-        chat(&test, "supergroup", "Test");
-        assert!(post(&test.press("", false), &key).await.is_err(), "the store is not ported yet");
-        assert_eq!(test.tg.calls("sendPhoto").len(), 1);
+        for _ in 0..2 {
+            let key = previewed(&test).await;
+            chat(&test, "supergroup", "Test");
+            post(&test.press("", false), &key).await.unwrap();
+        }
+        let answers = [
+            "Published to Test. No private invitations were sent.",
+            "Already submitted. Check the group before taking any action.",
+        ];
+        assert_eq!(texts(&test, "editMessageText"), answers);
+        let is_public = |call: &Value| call["chat_id"] != 7;
+        assert_eq!(test.tg.calls("sendPhoto").into_iter().filter(is_public).count(), 1);
     }
 
     #[tokio::test(start_paused = true)]

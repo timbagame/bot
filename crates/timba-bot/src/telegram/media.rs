@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::hash::Hash;
 use std::sync::{Mutex, PoisonError};
 
 use frankenstein::types::Message;
@@ -25,13 +26,18 @@ impl Telegram {
 }
 
 /// Edits of the same message, one at a time. While one runs, only the newest of the others waits:
-/// what the ones before it would show is already outdated.
-#[derive(Default)]
-pub struct EditQueue(Mutex<HashMap<MessageRef, Option<oneshot::Sender<()>>>>);
+/// what the ones before it would show is already outdated. The key names the message.
+pub struct EditQueue<K: Eq + Hash = MessageRef>(Mutex<HashMap<K, Option<oneshot::Sender<()>>>>);
 
-impl EditQueue {
+impl<K: Eq + Hash> Default for EditQueue<K> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<K: Copy + Eq + Hash> EditQueue<K> {
     /// Runs the edit, or returns `None` when a newer edit of the message took its place.
-    pub async fn run<T>(&self, at: MessageRef, edit: impl Future<Output = T>) -> Option<T> {
+    pub async fn run<T>(&self, at: K, edit: impl Future<Output = T>) -> Option<T> {
         let turn = {
             let mut edits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             match edits.get_mut(&at) {
@@ -56,12 +62,12 @@ impl EditQueue {
 }
 
 /// Starts the waiting edit when the running one ends in any way.
-struct StartNext<'a> {
-    queue: &'a EditQueue,
-    at: MessageRef,
+struct StartNext<'a, K: Eq + Hash> {
+    queue: &'a EditQueue<K>,
+    at: K,
 }
 
-impl Drop for StartNext<'_> {
+impl<K: Eq + Hash> Drop for StartNext<'_, K> {
     fn drop(&mut self) {
         let mut edits = self.queue.0.lock().unwrap_or_else(PoisonError::into_inner);
         let started = edits.get_mut(&self.at).and_then(Option::take).is_some_and(|start| start.send(()).is_ok());
@@ -74,7 +80,7 @@ impl Drop for StartNext<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telegram::outgoing::Media;
+    use crate::telegram::outgoing::{Media, MessageRef};
     use crate::testing::test_app;
     use futures::future::join_all;
     use std::time::Duration;

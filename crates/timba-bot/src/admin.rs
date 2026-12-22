@@ -6,7 +6,8 @@ use clap::builder::NonEmptyStringValueParser;
 use clap::Subcommand;
 
 use crate::app::App;
-use crate::handlers::{games, services, swaps, wallet};
+use crate::games;
+use crate::handlers::{services, swaps, wallet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
@@ -69,7 +70,7 @@ pub async fn run(app: &Arc<App>, command: Command) -> anyhow::Result<()> {
         Command::ListPendingGameCreations { game_address } => games::print_creations(app, game_address.as_deref()),
         Command::ResolvePendingGameCreation(resolution) => games::resolve_creation(app, &resolution),
         Command::ShowSwapStats => swaps::print_stats(app),
-        Command::SweepToSol => services::sweep_everything(app).await,
+        Command::SweepToSol => swaps::sweep_everything(app).await,
         Command::Lightning(LightningCommand::List) => services::print_open_deposits(app),
         Command::Lightning(LightningCommand::Abandon { id, reason, .. }) => {
             services::abandon_deposit(app, &id, &reason)
@@ -95,24 +96,48 @@ mod tests {
 
     #[tokio::test]
     async fn every_command_runs_its_part() {
-        for (line, part) in [
-            ("bot close-orphaned-games", "games::close_orphans"),
-            ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
-            ("bot list-pending-game-creations", "games::print_creations"),
-            ("bot list-pending-game-creations game", "games::print_creations"),
-            (
-                "bot resolve-pending-game-creation game --state unknown --confirm --reason seen",
-                "games::resolve_creation",
-            ),
-            ("bot show-swap-stats", "swaps::print_stats"),
-            ("bot sweep-to-sol", "services::sweep_everything"),
-            ("bot lightning list", "services::print_open_deposits"),
-            ("bot lightning abandon id --confirm --reason said", "services::abandon_deposit"),
-        ] {
-            let command = parse(line).expect(line);
-            let error = run(&test_app().app, command).await.unwrap_err();
-            assert_eq!(error.to_string(), format!("{part} is not ported yet"));
+        for line in ["bot lightning list", "bot lightning abandon id --confirm --reason said"] {
+            let error = run(&test_app().app, parse(line).expect(line)).await.unwrap_err();
+            assert_eq!(error.to_string(), "FixedFloat must be configured to read its journal");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tokens_become_sol_with_the_key_of_the_operator() {
+        let error = run(&test_app().app, parse("bot sweep-to-sol").unwrap()).await.unwrap_err();
+        assert!(error.to_string().contains("Operator keypair"), "{error}");
+        let market = crate::handlers::swaps::testing::Market::open();
+        run(&market.test.app, parse("bot sweep-to-sol").unwrap()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_statistics_need_the_history() {
+        let test = test_app();
+        run(&test.app, parse("bot show-swap-stats").unwrap()).await.unwrap();
+        let file = rusqlite::Connection::open(test.dir.path().join("transaction-history.sqlite")).unwrap();
+        file.execute_batch("DROP TABLE swap_stats").unwrap();
+        run(&test.app, parse("bot show-swap-stats").unwrap()).await.unwrap_err();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_commands_of_games_run_their_part() {
+        let table = crate::games::testing::table();
+        for line in
+            ["bot close-orphaned-games", "bot list-pending-game-creations", "bot list-pending-game-creations game"]
+        {
+            run(&table.test.app, parse(line).expect(line)).await.expect(line);
+        }
+        let line = "bot resolve-pending-game-creation game --state unknown --confirm --reason seen";
+        let error = run(&table.test.app, parse(line).unwrap()).await.unwrap_err();
+        assert_eq!(error.to_string(), "No game creation intent found for game");
+    }
+
+    #[tokio::test]
+    async fn the_accounts_for_swap_fees_need_real_mints() {
+        let command = parse("bot initialize-referral-token-accounts a b").unwrap();
+        let error = run(&test_app().app, command).await.unwrap_err();
+        assert_eq!(error.to_string(), "a is not the address of a mint");
+        assert_eq!(parse("bot initialize-referral-token-accounts"), None);
     }
 
     #[test]

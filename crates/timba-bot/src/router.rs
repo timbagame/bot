@@ -221,7 +221,7 @@ fn media_prompt(ctx: &Ctx, message: &Message, user: u64) -> Option<Prompt> {
 async fn run_command(ctx: &Ctx, command: Command) -> anyhow::Result<()> {
     match command {
         Command::Balance | Command::Wallet => wallet::open(ctx).await,
-        Command::Deposit => services::deposit(ctx).await,
+        Command::Deposit => services::show_deposit_menu(ctx).await,
         Command::Withdraw => wallet::withdraw(ctx).await,
         Command::Tip => wallet::tip(ctx).await,
         Command::Coinflip => games::coinflip(ctx).await,
@@ -397,6 +397,7 @@ mod tests {
     use crate::prompts::ChatSetting;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
+    use timba_runtime::solana::rpc::RpcError;
 
     const PRIVATE: i64 = 7;
     const GROUP: i64 = -100;
@@ -454,6 +455,13 @@ mod tests {
 
     fn texts(test: &TestApp, method: &str) -> Vec<String> {
         test.tg.calls(method).iter().map(|call| call["text"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    /// The next change of a chat setting is by an admin, but the database is broken.
+    fn break_settings(test: &TestApp) {
+        test.tg.answer("getChatMember", Ok(json!({ "ok": true, "result": { "status": "creator" } })));
+        let file = rusqlite::Connection::open(test.dir.path().join("chat-settings.sqlite")).unwrap();
+        file.execute("DROP TABLE IF EXISTS chat_game_settings", []).unwrap();
     }
 
     #[tokio::test]
@@ -577,6 +585,7 @@ mod tests {
         assert_eq!(texts(&test, "sendMessage"), [SEND_DIRECTLY]);
         assert!(test.app.prompts.at(at(GROUP, 5)).is_some());
         assert_eq!(step(&media(&test, json!({ "photo": photo() }))), Step::Nothing, "only a direct reply now");
+        break_settings(&test);
         route(&media(
             &test,
             json!({
@@ -591,11 +600,13 @@ mod tests {
     #[tokio::test]
     async fn a_failed_reply_closes_its_prompt() {
         let test = test_app();
+        test.chain.rpc.on(|_, method, _| (method == "getBalance").then(|| Err(RpcError::json_rpc(-32000, "down"))));
         for kind in [
-            PromptKind::SendAmount { token: "SOL".into(), decimals: None },
-            PromptKind::SwapToken { from: "SOL".into() },
+            PromptKind::SendAmount { token: "native-sol".into(), decimals: 9 },
+            PromptKind::WrapAmount,
             PromptKind::ChatSetting(ChatSetting::Timeout),
         ] {
+            break_settings(&test);
             open(&test, at(GROUP, 5), 7, kind);
             route(&reply(&test, "5", true, 5)).await;
             assert_eq!(test.app.prompts.at(at(GROUP, 5)), None);
@@ -634,12 +645,14 @@ mod tests {
     #[tokio::test]
     async fn a_command_that_fails_says_so_to_its_sender() {
         let test = test_app();
-        route(&test.message("/tip 5", true)).await;
+        test.chain.rpc.on(|_, method, _| (method == "getBalance").then(|| Err(RpcError::json_rpc(-32000, "down"))));
+        let command = test.message("/withdraw 11111111111111111111111111111112 all", true);
+        route(&command).await;
         let sent = test.tg.calls("sendMessage").remove(0);
         assert_eq!(sent["text"], GENERIC_ERROR);
         assert_eq!(sent["ephemeral_message_parameters"]["receiver_user_id"], 7);
         (0..2).for_each(|_| test.tg.refuse("sendMessage", 403, "Forbidden"));
-        route(&test.message("/tip 5", true)).await;
+        route(&command).await;
         route(&test.message("/help", true)).await;
         route(&test.message("just talking", true)).await;
         assert_eq!(test.tg.calls("sendMessage").len(), 4);
@@ -712,6 +725,7 @@ mod tests {
     #[tokio::test]
     async fn every_press_gets_an_answer() {
         let test = test_app();
+        test.chain.rpc.on(|_, _, _| Some(Err(RpcError::json_rpc(-32000, "down"))));
         for (data, answer) in [
             ("noop", ""),
             ("from an old version", ""),
@@ -719,8 +733,8 @@ mod tests {
             ("confirm_game_x", RETIRED_SETUP),
             ("active_list:noop", "Select a join button below to enter a game."),
             ("cmd_swap", GENERIC_ERROR),
-            ("finance:7d", "Unable to load finance report"),
-            ("buy_alert_x", "Couldn't open Swap"),
+            ("finance:7d", ""),
+            ("buy_alert_x", "This token isn't available to buy here."),
         ] {
             route(&test.press(data, true)).await;
             assert_eq!(texts(&test, "answerCallbackQuery").pop().as_deref(), Some(answer), "{data}");
@@ -741,7 +755,7 @@ mod tests {
             (press("noop", now - 86_390), ""),
             (press("noop", now - 86_410), EXPIRED),
             (press("noop", 0), ""),
-            (press("cmd_wrap", now - 86_410), GENERIC_ERROR),
+            (press("cmd_wrap", now - 86_410), "🔧 Select wrap amount"),
             (
                 json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "inline_message_id": "i" }),
                 EXPIRED,
@@ -762,13 +776,13 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn every_command_reaches_its_handler() {
         let test = test_app();
         for (command, handler) in [
             (Command::Balance, "wallet::open"),
             (Command::Wallet, "wallet::open"),
-            (Command::Deposit, "services::deposit"),
+            (Command::Deposit, "services::show_deposit_menu"),
             (Command::Withdraw, "wallet::withdraw"),
             (Command::Tip, "wallet::tip"),
             (Command::Coinflip, "games::coinflip"),
@@ -790,7 +804,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn every_button_reaches_its_handler() {
         let test = test_app();
         for (button, handler) in [
@@ -856,9 +870,11 @@ mod tests {
         let take = |ctx: Ctx| async move { take_message(&ctx, ctx.message().unwrap()).await };
         open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
         assert_reached("services::deposit_amount", take(test.message("10", false)).await);
-        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_some(), "the amount was not accepted");
+        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_none(), "the prompt has done its work");
+        open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
         let busy = test.app.prompts.fill(at(PRIVATE, 5));
         take(test.message("10", false)).await.unwrap();
+        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_some(), "another reply is in work");
         drop(busy);
         let shared = json!({ "chat_shared": { "request_id": 1, "chat_id": -5 } });
         take(media(&test, shared)).await.unwrap();

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use timba_protocol::contracts::ContractVersion;
 use timba_protocol::schema::js_to_number;
+use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::warn;
@@ -17,6 +18,8 @@ use crate::wrapped::TELEGRAM_KEY;
 
 /// Who runs the bot. `BOT_ADMIN_TELEGRAM_IDS` adds more admins, but only these see the finances.
 pub const FINANCE_ADMINS: &[u64] = &[5_162_530];
+/// The account at Jupiter that owns the token accounts with the fees of swaps.
+pub const REFERRAL_ACCOUNT: Address = Address::from_static("GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U");
 
 const TIMBA_MINT: &str = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 
@@ -114,8 +117,8 @@ pub struct FeeSweep {
     pub interval: Duration,
     /// Sweep when the operator has less SOL than this many dollars.
     pub threshold_usd: f64,
-    pub price_max_age: Duration,
-    /// Prices that differ by a larger part than this are not trusted.
+    /// A new price of SOL that differs from the last one by a larger part is not trusted. 0 turns
+    /// this check off.
     pub price_max_drift: f64,
 }
 
@@ -139,8 +142,6 @@ pub struct Limits {
     pub price_timeout: Duration,
     /// Lamports a wallet needs before Jupiter may build a swap that pays its own fee.
     pub swap_min_lamports: u64,
-    /// Jupiter pays the fee of swaps from this many dollars.
-    pub gasless_min_usd: f64,
     /// Lamports that "Max" leaves in the wallet at most.
     pub sol_max_buffer: u64,
 }
@@ -184,7 +185,6 @@ impl Config {
                     || env.is("ENABLE_FEE_SWEEPER", "1"),
                 interval: millis("FEE_SWEEP_INTERVAL_MS", 60 * 60_000),
                 threshold_usd: env.positive("FEE_SWEEP_SOL_USD_THRESHOLD", 15.0),
-                price_max_age: millis("FEE_SWEEP_SOL_PRICE_MAX_AGE_MS", 60_000),
                 price_max_drift: env.not_negative("FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO", 0.2),
             },
             limits: Limits {
@@ -200,7 +200,6 @@ impl Config {
                 price_cache: millis("PRICES_CACHE_TTL_MS", 60_000),
                 price_timeout: millis("PRICES_TIMEOUT_MS", 3_000),
                 swap_min_lamports: whole("JUPITER_MIN_SOL_BALANCE_LAMPORTS", 10_000_000),
-                gasless_min_usd: env.positive("JUPITER_GASLESS_MIN_TRADE_USD", 10.0),
                 sol_max_buffer: whole("USER_SOL_MAX_BUFFER_LAMPORTS", 500_000),
             },
             debug: env.is("TIMBA_DEBUG", "true"),
@@ -394,13 +393,8 @@ mod tests {
         assert_eq!((config.database_dir, config.internal_port), (PathBuf::from("."), 3002));
         assert!(config.evm_file.is_none() && config.lightning.is_none() && config.wrapped.share_key.is_none());
         assert_eq!(config.lightning_database, "lightning.sqlite");
-        let sweep = FeeSweep {
-            enabled: true,
-            interval: Duration::from_secs(3600),
-            threshold_usd: 15.0,
-            price_max_age: Duration::from_secs(60),
-            price_max_drift: 0.2,
-        };
+        let sweep =
+            FeeSweep { enabled: true, interval: Duration::from_secs(3600), threshold_usd: 15.0, price_max_drift: 0.2 };
         assert_eq!(config.fee_sweep, sweep);
         let limits = Limits {
             username_cache: Duration::from_secs(300),
@@ -415,7 +409,6 @@ mod tests {
             price_cache: Duration::from_secs(60),
             price_timeout: Duration::from_secs(3),
             swap_min_lamports: 10_000_000,
-            gasless_min_usd: 10.0,
             sol_max_buffer: 500_000,
         };
         assert_eq!(config.limits, limits);
@@ -437,7 +430,6 @@ mod tests {
             ("EVM_BOT_CONFIG_FILE", "/evm.json"),
             ("GAME_MESSAGE_UPDATE_DEBOUNCE_MS", "250.5"),
             ("USER_WALLET_RPC_MAX_CALLS", "2.9"),
-            ("JUPITER_GASLESS_MIN_TRADE_USD", "0.5"),
         ])
         .unwrap();
         assert_eq!((config.telegram_token.as_str(), config.telegram_root.as_str()), ("2:x", "http://telegram:8081"));
@@ -450,7 +442,7 @@ mod tests {
         assert!(!config.prices_enabled && config.debug);
         assert_eq!(config.evm_file, Some(PathBuf::from("/evm.json")));
         assert_eq!(config.limits.game_message_delay, Duration::from_micros(250_500));
-        assert_eq!((config.limits.wallet_calls, config.limits.gasless_min_usd), (2, 0.5));
+        assert_eq!(config.limits.wallet_calls, 2);
         let ticker =
             read(&[("DEFAULT_TOKEN_MINT", "mint"), ("DEFAULT_TOKEN_TICKER", "ABC")]).unwrap().default_token.ticker;
         assert_eq!(ticker, "ABC");

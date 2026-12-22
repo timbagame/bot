@@ -18,6 +18,20 @@ pub async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::
     not_running("evm::start")
 }
 
+/// The EVM chain of a chat that plays on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatNetwork {
+    pub name: String,
+    /// The token that the chat chose.
+    pub token: Option<String>,
+}
+
+/// `None` for a chat that plays on Solana.
+pub fn chat_network(app: &App, chat_id: i64) -> Option<ChatNetwork> {
+    let _ = (app, chat_id);
+    None
+}
+
 /// Takes a message that belongs to the EVM bot: a game command in a chat that plays on the EVM
 /// chain, a reply to one of its setups, or one of its own commands. Returns whether it did.
 ///

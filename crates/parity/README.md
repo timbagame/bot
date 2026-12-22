@@ -94,7 +94,7 @@ The usual people are `ana` (2 SOL, 50 USDC, 10 000 TIMBA, owner of the group `cl
 
 Texts can have placeholders: `@[beto]` mentions a person without a username, `{beto}` is a wallet, `{id:ana}` a Telegram id, `{mint:USDC}` a token, `{game}` the newest game, `{tx}` the newest transaction and `{outside}` a wallet of nobody.
 
-A fault has a `service` (`telegram`, `rpc` for both nodes, `alpha`, `beta`, `mainnet`, `oracle`, `jupiter`, `geckoterminal`, `dexscreener` or `fixedfloat`), and optional `call`, `contains` and `times` (default 1, and 0 means until `clear_faults`). It does one of these:
+A fault has a `service` (`telegram`, `rpc` for both nodes, `alpha`, `beta`, `mainnet`, `oracle`, `jupiter`, `geckoterminal`, `dexscreener` or `fixedfloat`), and optional `call`, `contains`, `times` (default 1, and 0 means until `clear_faults`) and `spare` (how many of the `times` may find no request, default 0). It does one of these:
 
 | Effect                                                   | Meaning                                                |
 | -------------------------------------------------------- | ------------------------------------------------------ |

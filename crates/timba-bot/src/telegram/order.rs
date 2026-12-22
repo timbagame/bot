@@ -43,13 +43,18 @@ impl Sequencer {
         Turn { sequencer: self.clone(), id, keys, waits_for, _finish: finish }
     }
 
-    #[cfg(test)]
-    fn keys(&self) -> usize {
-        self.last.lock().unwrap().len()
+    /// How many keys have work in progress or waiting.
+    pub fn keys(&self) -> usize {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 }
 
 impl Turn {
+    /// Whether no earlier work with the same keys is in progress or waiting.
+    pub fn is_first(&self) -> bool {
+        self.waits_for.is_empty()
+    }
+
     /// Waits until all earlier work with the same keys is done.
     pub async fn ready(&self) {
         join_all(self.waits_for.iter().cloned()).await;
@@ -84,6 +89,7 @@ mod tests {
         let other = order.enqueue(keys(&["carol"]));
         let is_ready = |turn: &Turn| turn.ready().now_or_never().is_some();
         assert!(is_ready(&first) && is_ready(&other));
+        assert_eq!([&first, &second, &third, &other].map(Turn::is_first), [true, false, false, true]);
         assert!(!is_ready(&second), "the game is busy");
         assert!(!is_ready(&third), "bob is waiting for the game");
         drop(first);
@@ -103,6 +109,7 @@ mod tests {
         assert_eq!(order.keys(), 1, "the game key is gone and alice belongs to the second turn");
         drop(second);
         assert_eq!(order.keys(), 0);
+        assert!(order.enqueue(keys(&["alice"])).is_first());
         order.enqueue(Vec::new()).ready().await;
     }
 }

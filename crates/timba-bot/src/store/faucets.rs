@@ -3,6 +3,8 @@
 //! A claim holds a slot from `processing` until its payment is `paid` or `failed`. Only the
 //! chain decides that a `submitted` payment failed: a claim that is released too early is paid
 //! twice. Times are in milliseconds.
+//!
+//! `faucet_commands` and `faucet_transactions` are tables that the TypeScript bot does not have.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -10,9 +12,10 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use super::{
-    add_columns, clip, count, one, readable, reader, rows, run, Db, Durability, Layout, Record, Result, Rows,
+    add_columns, clip, count, one, readable, reader, rows, run, Amount, Db, Durability, Layout, Record, Result, Rows,
     StoreError,
 };
+use crate::wallet::Prepared;
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS faucets (
@@ -51,6 +54,21 @@ CREATE TABLE IF NOT EXISTS faucet_claims (
     FOREIGN KEY (faucet_id) REFERENCES faucets(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_faucet_claims_status ON faucet_claims(faucet_id, status);
+CREATE TABLE IF NOT EXISTS faucet_commands (
+    chat_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    faucet_id INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS faucet_transactions (
+    faucet_id INTEGER NOT NULL,
+    telegram_id TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    wire TEXT NOT NULL,
+    blockhash TEXT NOT NULL,
+    last_valid_block_height INTEGER NOT NULL,
+    PRIMARY KEY (faucet_id, telegram_id)
+);
 ";
 
 const ADDED_COLUMNS: &[(&str, &[&str])] = &[
@@ -78,6 +96,9 @@ names! {
     }
 }
 
+/// The `token_mint` of SOL itself, which has no mint.
+pub const NATIVE: &str = "SOL";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize))]
 pub struct Faucet {
@@ -86,10 +107,10 @@ pub struct Faucet {
     pub chat_id: i64,
     pub message_id: Option<i32>,
     pub creator_display_name: Option<String>,
+    /// [`NATIVE`] for a faucet of SOL itself.
     pub token_mint: String,
     pub token_ticker: String,
     pub decimals: u8,
-    /// Pays SOL itself. `token_mint` is then the wrapped SOL mint.
     pub is_sol: bool,
     pub amount_per_claim: u64,
     pub max_claims: u32,
@@ -123,6 +144,8 @@ fn read_faucet(row: &Record) -> Result<Faucet> {
 pub struct NewFaucet<'a> {
     pub creator_id: u64,
     pub chat_id: i64,
+    /// The message with the command, which creates only one faucet.
+    pub command: Option<i32>,
     pub creator_display_name: &'a str,
     pub token_mint: &'a str,
     pub token_ticker: &'a str,
@@ -152,9 +175,10 @@ pub struct Claim {
     pub telegram_id: u64,
     pub status: ClaimStatus,
     pub transaction_signature: Option<String>,
-    /// The claimant still has to get the message about the payment.
+    /// The claimant is paid and does not have the message about it yet.
     pub needs_notification: bool,
     pub notification_attempts: u32,
+    pub updated_at: i64,
 }
 
 fn read_claim(row: &Record) -> Result<Claim> {
@@ -165,6 +189,16 @@ fn read_claim(row: &Record) -> Result<Claim> {
         transaction_signature: row.opt_text("transaction_signature")?,
         needs_notification: row.opt_text("notification_status")?.as_deref() == Some("pending"),
         notification_attempts: row.int("notification_attempts")?,
+        updated_at: row.int("updated_at")?,
+    })
+}
+
+fn read_transaction(row: &Record) -> Result<Prepared> {
+    Ok(Prepared {
+        signature: row.text("signature")?,
+        wire: row.text("wire")?,
+        blockhash: row.text("blockhash")?,
+        last_valid_block_height: row.int("last_valid_block_height")?,
     })
 }
 
@@ -207,7 +241,12 @@ pub struct Progress {
 }
 
 pub(crate) fn layout() -> Layout {
-    Layout { upgrade, readers: vec![reader("faucets", read_faucet), reader("faucet_claims", read_claim)] }
+    let readers = vec![
+        reader("faucets", read_faucet),
+        reader("faucet_claims", read_claim),
+        reader("faucet_transactions", read_transaction),
+    ];
+    Layout { upgrade, readers }
 }
 
 pub struct Faucets(Db);
@@ -238,7 +277,8 @@ fn count_unsettled(conn: &Connection, faucet_id: i64) -> Result<u32> {
 
 impl Faucets {
     pub fn open(path: &Path) -> Result<Self> {
-        Db::open(path, Durability::Normal, upgrade).map(Self)
+        // A signature that a power cut loses would let its claim be paid again.
+        Db::open(path, Durability::Full, upgrade).map(Self)
     }
 
     pub fn create(&self, faucet: &NewFaucet) -> Result<Faucet> {
@@ -264,8 +304,20 @@ impl Faucets {
                     faucet.expires_at,
                 ],
             )?;
-            load(tx, tx.last_insert_rowid())?.ok_or(StoreError::Refused("The new faucet is missing"))
+            let id = tx.last_insert_rowid();
+            if let Some(command) = faucet.command {
+                let sql = "INSERT INTO faucet_commands (chat_id, message_id, faucet_id) VALUES (?, ?, ?)";
+                run(tx, sql, params![faucet.chat_id.to_string(), command, id])?;
+            }
+            load(tx, id)?.ok_or(StoreError::Refused("The new faucet is missing"))
         })
+    }
+
+    /// The faucet that a command already created.
+    pub fn created_by(&self, chat_id: i64, command: i32) -> Result<Option<Faucet>> {
+        let sql = "SELECT faucets.* FROM faucet_commands JOIN faucets ON faucets.id = faucet_id
+            WHERE faucet_commands.chat_id = ? AND faucet_commands.message_id = ?";
+        self.0.one("faucets", sql, params![chat_id.to_string(), command], read_faucet)
     }
 
     pub fn set_message(&self, id: i64, message_id: i32) -> Result<()> {
@@ -293,21 +345,37 @@ impl Faucets {
         Ok(Some(Progress { faucet, paid_claims: count_paid(&conn, id)?, collectors: readable(collectors) }))
     }
 
-    /// What the open faucets of a creator still promise in one token. An unreadable faucet is
+    /// What the faucets of a creator still promise in one token: every unpaid claim of an open
+    /// faucet, and the claims of an ended one whose payment has no result. An unreadable faucet is
     /// an error: without its amount the sum is too low, and funds would be promised twice.
     pub fn reserved_amount(&self, creator_id: u64, token_mint: &str, is_sol: bool, now: i64) -> Result<u128> {
         let conn = self.0.conn();
-        let sql = "SELECT * FROM faucets
-            WHERE creator_id = ? AND token_mint = ? AND is_sol = ? AND status = 'active' AND expires_at > ?";
+        let sql = "SELECT * FROM faucets WHERE creator_id = ? AND token_mint = ? AND is_sol = ? AND (
+                status = 'active' AND expires_at > ? OR EXISTS (
+                    SELECT 1 FROM faucet_claims
+                    WHERE faucet_id = faucets.id AND faucet_claims.status IN ('processing', 'submitted')))";
         let mut reserved = 0;
         for faucet in
             rows(&conn, "faucets", sql, params![creator_id.to_string(), token_mint, is_sol, now], read_faucet)?
         {
             let faucet = faucet?;
-            let unpaid = faucet.max_claims.saturating_sub(count_paid(&conn, faucet.id)?);
-            reserved += u128::from(faucet.amount_per_claim) * u128::from(unpaid);
+            let is_open = faucet.status == FaucetStatus::Active && faucet.expires_at > now;
+            let promised = if is_open {
+                faucet.max_claims.saturating_sub(count_paid(&conn, faucet.id)?)
+            } else {
+                count_unsettled(&conn, faucet.id)?
+            };
+            reserved += u128::from(faucet.amount_per_claim) * u128::from(promised);
         }
         Ok(reserved)
+    }
+
+    /// Ends the faucets that were created before `cutoff` and still have no message: nobody can
+    /// claim from them or cancel them.
+    pub fn cancel_unposted(&self, cutoff: i64) -> Result<usize> {
+        let sql = "UPDATE faucets SET status = 'cancelled'
+            WHERE status = 'active' AND message_id IS NULL AND created_at <= ?";
+        self.0.run(sql, [cutoff])
     }
 
     /// Ends the faucets whose time is over, and returns them.
@@ -359,18 +427,51 @@ impl Faucets {
         })
     }
 
-    /// Stores the signature before the transaction is sent. An error means: do not send it.
-    pub fn record_signature(&self, faucet_id: i64, telegram_id: u64, signature: &str, now: i64) -> Result<()> {
-        let changed = self.0.run(
-            "UPDATE faucet_claims SET status = 'submitted', transaction_signature = ?, updated_at = ?
-            WHERE faucet_id = ? AND telegram_id = ? AND status = 'processing'",
-            params![signature, now, faucet_id, telegram_id.to_string()],
-        )?;
-        if changed == 1 {
+    /// Stores a transaction before it is sent. An error means: do not send it. A claim takes
+    /// another transaction only in place of `expired`, which can no longer land.
+    pub fn record_transaction(
+        &self,
+        faucet_id: i64,
+        telegram_id: u64,
+        expired: Option<&str>,
+        transaction: &Prepared,
+        now: i64,
+    ) -> Result<()> {
+        let user = telegram_id.to_string();
+        self.0.write(|tx| {
+            let changed = run(
+                tx,
+                "UPDATE faucet_claims SET status = 'submitted', transaction_signature = ?, updated_at = ?
+                WHERE faucet_id = ? AND telegram_id = ? AND (
+                    status = 'processing' OR status = 'submitted' AND transaction_signature = ?)",
+                params![transaction.signature, now, faucet_id, user, expired],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::Refused("Faucet claim is no longer processing"));
+            }
+            run(
+                tx,
+                "INSERT OR REPLACE INTO faucet_transactions
+                    (faucet_id, telegram_id, signature, wire, blockhash, last_valid_block_height)
+                VALUES (?, ?, ?, ?, ?, ?)",
+                params![
+                    faucet_id,
+                    user,
+                    transaction.signature,
+                    transaction.wire,
+                    transaction.blockhash,
+                    Amount(transaction.last_valid_block_height),
+                ],
+            )?;
             Ok(())
-        } else {
-            Err(StoreError::Refused("Faucet claim is no longer processing"))
-        }
+        })
+    }
+
+    /// The signed transaction of a claim. The TypeScript bot keeps only its signature.
+    pub fn transaction(&self, claim: &Claim) -> Result<Option<Prepared>> {
+        let sql = "SELECT * FROM faucet_transactions WHERE faucet_id = ? AND telegram_id = ? AND signature = ?";
+        let key = params![claim.faucet_id, claim.telegram_id.to_string(), claim.transaction_signature];
+        self.0.one("faucet_transactions", sql, key, read_transaction)
     }
 
     /// The claims whose payment has no known result. The caller must report unreadable rows.
@@ -513,6 +614,7 @@ mod tests {
         NewFaucet {
             creator_id,
             chat_id: -100,
+            command: None,
             creator_display_name: "Ana",
             token_mint: "Mint",
             token_ticker: "AAA",
@@ -526,6 +628,15 @@ mod tests {
         }
     }
 
+    fn signed(signature: &str) -> Prepared {
+        Prepared {
+            signature: signature.into(),
+            wire: "wire".into(),
+            blockhash: "hash".into(),
+            last_valid_block_height: 9,
+        }
+    }
+
     #[test]
     fn open_faucets_reserve_their_unpaid_claims() {
         let (faucets, conn, _directory) = store();
@@ -535,16 +646,69 @@ mod tests {
         let reserved = |now| faucets.reserved_amount(7, "Mint", false, now);
         assert_eq!(reserved(NOW).unwrap(), 3 * u128::from(u64::MAX) + 20);
         faucets.reserve_claim(first.id, 9, None, NOW).unwrap().unwrap();
-        faucets.record_signature(first.id, 9, "sig", NOW).unwrap();
+        faucets.record_transaction(first.id, 9, None, &signed("sig"), NOW).unwrap();
         assert_eq!(reserved(NOW).unwrap(), 3 * u128::from(u64::MAX) + 20, "an open payment stays reserved");
         assert!(faucets.complete_claim(first.id, 9, "sig", NOW).unwrap());
         assert!(!faucets.complete_claim(first.id, 9, "sig", NOW).unwrap());
         assert_eq!(reserved(NOW).unwrap(), 2 * u128::from(u64::MAX) + 20);
         assert_eq!(reserved(NOW + 1000).unwrap(), 0, "expired");
+        faucets.reserve_claim(first.id, 10, None, NOW).unwrap().unwrap();
+        assert_eq!(reserved(NOW).unwrap(), 2 * u128::from(u64::MAX) + 20);
+        let ended = "an open payment stays reserved after the end";
+        assert_eq!(reserved(NOW + 1000).unwrap(), u64::MAX.into(), "{ended}");
+        faucets.mark_empty(first.id).unwrap();
+        assert_eq!(reserved(NOW).unwrap(), u128::from(u64::MAX) + 20, "{ended}");
+        faucets.fail_claim(first.id, 10, "refused", NOW).unwrap();
+        assert_eq!(reserved(NOW).unwrap(), 20);
         assert_eq!(faucets.reserved_amount(7, "Mint", true, NOW).unwrap(), 0);
         conn.execute_batch("UPDATE faucets SET amount_per_claim = 'x' WHERE id = 2").unwrap();
         let error = reserved(NOW).unwrap_err().to_string();
         assert_eq!(error, "unreadable faucets.amount_per_claim: text that is not a number in range");
+    }
+
+    #[test]
+    fn a_claim_keeps_one_transaction_at_a_time() {
+        let (faucets, ..) = store();
+        let id = faucets.create(&new_faucet(7, 10, 2)).unwrap().id;
+        let record = |expired, signature| faucets.record_transaction(id, 9, expired, &signed(signature), NOW).is_ok();
+        assert!(!record(None, "early"), "no claim");
+        faucets.reserve_claim(id, 9, None, NOW).unwrap().unwrap();
+        assert!(record(None, "first"));
+        let kept = || faucets.transaction(&faucets.claim(id, 9).unwrap().unwrap()).unwrap();
+        assert_eq!(kept(), Some(signed("first")));
+        assert!(!record(None, "second"), "the first one can still land");
+        assert!(!record(Some("other"), "second"));
+        assert!(record(Some("first"), "second"));
+        assert_eq!(kept(), Some(signed("second")));
+        assert!(faucets.complete_claim(id, 9, "second", NOW).unwrap());
+        assert!(!record(Some("second"), "third"), "paid");
+        let old = Claim { transaction_signature: Some("first".into()), ..faucets.claim(id, 9).unwrap().unwrap() };
+        assert_eq!(faucets.transaction(&old).unwrap(), None);
+    }
+
+    #[test]
+    fn a_command_creates_one_faucet() {
+        let (faucets, ..) = store();
+        let command = NewFaucet { command: Some(5), ..new_faucet(7, 10, 2) };
+        assert_eq!(faucets.created_by(-100, 5).unwrap(), None);
+        let faucet = faucets.create(&command).unwrap();
+        assert!(faucets.create(&command).is_err());
+        assert_eq!(faucets.reserved_amount(7, "Mint", false, NOW).unwrap(), 20, "a refused faucet leaves no row");
+        assert_eq!(faucets.created_by(-100, 5).unwrap().unwrap(), faucet);
+        faucets.migrate_chat(-100, -200).unwrap();
+        assert_eq!(faucets.created_by(-100, 5).unwrap().unwrap().id, faucet.id, "the command stays where it was");
+        assert_eq!(faucets.created_by(-200, 5).unwrap(), None, "message IDs start again in a new chat");
+    }
+
+    #[test]
+    fn a_faucet_without_a_message_ends() {
+        let (faucets, ..) = store();
+        let ids = [(); 2].map(|()| faucets.create(&new_faucet(7, 10, 2)).unwrap().id);
+        faucets.set_message(ids[0], 6).unwrap();
+        assert_eq!(faucets.cancel_unposted(NOW - 1).unwrap(), 0);
+        assert_eq!(faucets.cancel_unposted(NOW).unwrap(), 1);
+        let status = ids.map(|id| faucets.faucet(id).unwrap().unwrap().status);
+        assert_eq!(status, [FaucetStatus::Active, FaucetStatus::Cancelled]);
     }
 
     #[test]
@@ -555,7 +719,7 @@ mod tests {
         assert_eq!(faucets.cancel(id, 8).unwrap(), Err(CancelRefusal::NotCreator));
         faucets.reserve_claim(id, 9, None, NOW).unwrap().unwrap();
         assert_eq!(faucets.cancel(id, 7).unwrap(), Err(CancelRefusal::Processing));
-        faucets.record_signature(id, 9, "sig", NOW).unwrap();
+        faucets.record_transaction(id, 9, None, &signed("sig"), NOW).unwrap();
         assert_eq!(faucets.cancel(id, 7).unwrap(), Err(CancelRefusal::Processing));
         assert!(faucets.complete_claim(id, 9, "sig", NOW).unwrap());
         assert_eq!(faucets.reserve_claim(id, 9, None, NOW).unwrap(), Err(ClaimRefusal::AlreadyPaid));
@@ -569,7 +733,7 @@ mod tests {
         let (faucets, conn, _directory) = store();
         let id = faucets.create(&new_faucet(7, 10, 2)).unwrap().id;
         faucets.reserve_claim(id, 9, None, NOW).unwrap().unwrap();
-        faucets.record_signature(id, 9, "sig", NOW).unwrap();
+        faucets.record_transaction(id, 9, None, &signed("sig"), NOW).unwrap();
         assert!(faucets.complete_claim(id, 9, "sig", NOW).unwrap());
         let attempts = |now| {
             let claims = faucets.pending_notifications(now).unwrap();
@@ -590,7 +754,7 @@ mod tests {
         let faucet = faucets.create(&new_faucet(7, 10, 3)).unwrap();
         for user in [8, 9] {
             faucets.reserve_claim(faucet.id, user, None, NOW).unwrap().unwrap();
-            faucets.record_signature(faucet.id, user, "sig", NOW).unwrap();
+            faucets.record_transaction(faucet.id, user, None, &signed("sig"), NOW).unwrap();
         }
         conn.execute_batch("UPDATE faucet_claims SET telegram_id = 'x' WHERE telegram_id = '8'").unwrap();
         let claims = faucets.submitted_claims().unwrap();

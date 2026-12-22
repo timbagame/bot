@@ -6,6 +6,7 @@ use std::sync::Arc;
 use frankenstein::types::{CallbackQuery, Chat, ChatType, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
 
+use super::api::OFFICIAL_API_ROOT;
 use super::outgoing::{MessageRef, Outgoing};
 use super::{Telegram, TgError};
 use crate::app::App;
@@ -16,6 +17,12 @@ const MISSING_IDENTITY: &str = "❌ Telegram did not say who you are. Write as y
 /// The person who wrote a message. One in the name of a group or a channel has none.
 pub fn author(message: &Message) -> Option<&User> {
     message.from.as_deref().filter(|_| message.sender_chat.is_none())
+}
+
+/// The message that this one answers. In a forum, one that answers nothing names the start of its
+/// topic, which is not what its author means.
+pub fn answered(message: &Message) -> Option<&Message> {
+    message.reply_to_message.as_deref().filter(|answered| answered.forum_topic_created.is_none())
 }
 
 /// Handle on one incoming update. Cheap to clone into a task.
@@ -151,6 +158,18 @@ impl Ctx {
         }
     }
 
+    /// Replies in a group with something that nobody but the sender may see. Sends nothing where
+    /// Telegram cannot hide it.
+    pub async fn reply_in_secret(&self, message: impl Into<Outgoing>) -> Result<(), TgError> {
+        // A server of someone else can ignore that the message is for one user.
+        let Some(user_id) = self.ephemeral_receiver().filter(|_| self.app.config.telegram_root == OFFICIAL_API_ROOT)
+        else {
+            return Ok(());
+        };
+        let (chat_id, message) = self.addressed(message.into())?;
+        self.tg.send_secret(chat_id, user_id, message).await.map(drop)
+    }
+
     /// Replies under the pressed button with something that concerns only who pressed it.
     pub(super) async fn reply_to_press(&self, text: &str) -> Result<(), TgError> {
         let message = Outgoing::text(text).silent();
@@ -192,7 +211,7 @@ impl Ctx {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{alice, message, test_app};
+    use crate::testing::{alice, message, test_app, test_app_with};
     use frankenstein::types::InaccessibleMessage;
     use serde_json::{json, Value};
 
@@ -219,6 +238,20 @@ mod tests {
         assert_eq!(press.menu_message().unwrap().text.as_deref(), Some("menu"));
         assert!(press.message().is_none() && press.words().is_empty() && press.is_private());
         assert_eq!(press.user_id(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn the_start_of_a_topic_is_not_an_answered_message() {
+        let test = test_app();
+        let answered_id = |start: Value| {
+            let mut answers = message(4, "hi", true);
+            answers.as_object_mut().unwrap().extend(start.as_object().unwrap().clone());
+            let ctx = test.ctx(update(message(5, "/tip 5", true), json!({ "reply_to_message": answers })));
+            answered(ctx.message().unwrap()).map(|message| message.message_id)
+        };
+        assert_eq!(answered_id(json!({})), Some(4));
+        assert_eq!(answered_id(json!({ "forum_topic_created": { "name": "Games", "icon_color": 1 } })), None);
+        assert!(answered(test.message("hi", true).message().unwrap()).is_none());
     }
 
     #[tokio::test]
@@ -300,6 +333,24 @@ mod tests {
         let audiences: Vec<_> =
             test.tg.calls("sendMessage").iter().map(|call| call.get("ephemeral_message_parameters").cloned()).collect();
         assert_eq!(audiences, [Some(json!({ "receiver_user_id": 7 })), None, None]);
+    }
+
+    #[tokio::test]
+    async fn a_secret_reply_has_one_reader_or_none() {
+        let test = test_app();
+        test.message("/balance", true).reply_in_secret("5 SOL").await.unwrap();
+        let sent = json!({
+            "chat_id": -100, "text": "5 SOL", "reply_parameters": { "message_id": 5 },
+            "ephemeral_message_parameters": { "receiver_user_id": 7 },
+        });
+        assert_eq!(test.tg.calls("sendMessage"), [sent]);
+        test.tg.refuse("sendMessage", 400, "Bad Request: BOT_NOT_ADMIN");
+        assert!(test.message("/balance", true).reply_in_secret("5 SOL").await.unwrap_err().needs_admin());
+        test.message("/balance", false).reply_in_secret("5 SOL").await.unwrap();
+        assert_eq!(test.tg.calls("sendMessage").len(), 2);
+        let own_server = test_app_with(|config| config.telegram_root = "http://localhost:8081".into());
+        own_server.message("/balance", true).reply_in_secret("5 SOL").await.unwrap();
+        assert!(own_server.tg.methods().is_empty());
     }
 
     #[tokio::test]

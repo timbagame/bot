@@ -7,6 +7,9 @@ use rusqlite::{named_params, params, Connection};
 use super::{add_columns, one, readable, reader, run, Amount, Db, Durability, Layout, Record, Result};
 use crate::format::own_ticker;
 
+/// Stands in a media column of a chat that wants text only.
+pub const NO_MEDIA: &str = "__DISABLED__";
+
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS chat_token_configs (
     chat_id INTEGER PRIMARY KEY,
@@ -101,7 +104,7 @@ pub struct GameSettings {
     pub timeout_seconds: Option<i64>,
     pub coinflip_default_privacy: Option<Privacy>,
     pub giveaway_default_privacy: Option<Privacy>,
-    /// A Telegram file ID, or the marker for messages without media.
+    /// A Telegram file ID, or [`NO_MEDIA`].
     pub coinflip_video_id: Option<String>,
     pub giveaway_video_id: Option<String>,
     pub coinflip_media_type: Option<MediaType>,
@@ -122,6 +125,7 @@ pub struct BuyAlerts {
     pub token_mint: Option<String>,
     pub token_ticker: Option<String>,
     pub min_sol_lamports: Option<u64>,
+    /// A Telegram file ID, or [`NO_MEDIA`].
     pub media_file_id: Option<String>,
     pub media_type: Option<MediaType>,
     pub set_by_telegram_id: Option<String>,
@@ -144,6 +148,11 @@ fn read_privacy(row: &Record, column: &'static str) -> Result<Option<Privacy>> {
     Ok(name.map(|name| if name == "public" { Privacy::Public } else { Privacy::Private }))
 }
 
+/// An empty text also stands for no choice.
+fn read_media(row: &Record, column: &'static str) -> Result<Option<String>> {
+    Ok(row.opt_text(column)?.filter(|media| !media.is_empty()))
+}
+
 fn read_media_type(row: &Record, column: &'static str) -> Result<Option<MediaType>> {
     Ok(row.opt_text(column)?.and_then(|name| MediaType::parse(&name)))
 }
@@ -155,8 +164,8 @@ fn read_game_settings(row: &Record) -> Result<GameSettings> {
         timeout_seconds: row.opt_int("timeout_seconds")?,
         coinflip_default_privacy: read_privacy(row, "coinflip_default_privacy")?,
         giveaway_default_privacy: read_privacy(row, "giveaway_default_privacy")?,
-        coinflip_video_id: row.opt_text("coinflip_video_id")?,
-        giveaway_video_id: row.opt_text("giveaway_video_id")?,
+        coinflip_video_id: read_media(row, "coinflip_video_id")?,
+        giveaway_video_id: read_media(row, "giveaway_video_id")?,
         coinflip_media_type: read_media_type(row, "coinflip_media_type")?,
         giveaway_media_type: read_media_type(row, "giveaway_media_type")?,
         join_notifications_external: row.opt_flag("join_notifications_external")?,
@@ -177,7 +186,7 @@ fn read_buy_alerts(row: &Record) -> Result<BuyAlerts> {
         },
         token_mint,
         min_sol_lamports: row.opt_amount("min_sol_lamports")?,
-        media_file_id: row.opt_text("media_file_id")?,
+        media_file_id: read_media(row, "media_file_id")?,
         media_type: read_media_type(row, "media_type")?,
         set_by_telegram_id: row.opt_text("set_by_telegram_id")?,
     })

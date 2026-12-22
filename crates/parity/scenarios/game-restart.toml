@@ -10,6 +10,7 @@ steps = [
   { advance = "1m" },
   { title = "The bot dies before the join is on the chain", from = "beto", chat = "club", press = "Join", fault = { service = "rpc", call = "sendTransaction", kill = "request" } },
   { restart = "start" },
+  { title = "The earlier join can no longer land", advance = "2m" },
   { title = "The bot dies after the join is on the chain", from = "beto", chat = "club", press = "Join", fault = { service = "rpc", call = "sendTransaction", kill = "answer" } },
   { restart = "start" },
   { title = "The oracle draws the full game by itself", chain = { complete = "1" } },

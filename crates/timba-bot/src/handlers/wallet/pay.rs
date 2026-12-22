@@ -1,0 +1,817 @@
+//! Payments that a user asked for. Each one is made once, and its message ends with the result.
+//!
+//! The database knows a payment from before it is made. When Telegram sends the update again,
+//! nothing is paid again. When the bot stops in between, or when nobody knows the result yet,
+//! [`follow_payments`] finds out what happened, never signs again, and tells the user.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures::StreamExt;
+use timba_protocol::Address;
+use timba_runtime::solana::Keypair;
+use timba_runtime::{error, info, time, warn};
+
+use super::receipt::transaction_link;
+use crate::app::App;
+use crate::format::escape_html;
+use crate::keyboards;
+use crate::store::payments::{Ending, Progress, Sent, Tip};
+use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
+use crate::wallet::{Outcome, Payment, Prepared, Unwrap, UnwrapPayment, Wallet, WalletError};
+
+const MINUTE: i64 = 60 * 1_000;
+/// The network forgets a transaction after about a minute. After this time it cannot land.
+const TRANSACTION_LIFE: i64 = 2 * MINUTE;
+/// An unknown result stays unknown after this time.
+const FOLLOWED: i64 = 24 * 60 * MINUTE;
+/// Telegram repeats an update for up to a day.
+const REMEMBERED: i64 = 7 * 24 * 60 * MINUTE;
+/// Payments whose result is searched at the same time.
+const SEARCHES: usize = 4;
+
+const NOT_SENT: &str = "⛔ Not sent\nThe bot restarted before it sent this payment, so nothing was paid. Try again.";
+
+const NOTHING_WRAPPED: &str = "❌ <b>Unwrap Failed</b>\n\nYour WSOL account is already empty.";
+
+/// The payments that this process works on now.
+#[derive(Clone, Default)]
+pub(super) struct Running(Arc<Mutex<HashSet<String>>>);
+
+/// The right to work on one payment.
+struct Turn {
+    running: Running,
+    action: String,
+}
+
+impl Running {
+    /// `None` while someone else works on it.
+    fn start(&self, action: &str) -> Option<Turn> {
+        let is_free = self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(action.into());
+        is_free.then(|| Turn { running: self.clone(), action: action.into() })
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.running.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.action);
+    }
+}
+
+/// What leaves a wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Transfer {
+    Sol {
+        to: Address,
+        lamports: u64,
+    },
+    AllSol {
+        to: Address,
+    },
+    Token {
+        to: Address,
+        mint: Address,
+        amount: u64,
+        decimals: u8,
+    },
+    /// SOL that becomes wrapped SOL.
+    Wrap {
+        lamports: u64,
+    },
+    Unwrap(Unwrap),
+}
+
+impl Transfer {
+    /// The payment, and what it moves in base units.
+    async fn payment(&self, wallet: &Wallet, from: &Arc<Keypair>) -> Result<(Payment, u64), WalletError> {
+        match self {
+            Self::Sol { to, lamports } => Ok((wallet.sol_transfer(from, to, *lamports)?, *lamports)),
+            Self::AllSol { to } => wallet.all_sol_transfer(from, to).await,
+            Self::Token { to, mint, amount, decimals } => {
+                Ok((wallet.token_transfer(from, to, mint, *amount, *decimals).await?, *amount))
+            }
+            Self::Wrap { lamports } => Ok((wallet.wrap_payment(from, *lamports).await?, *lamports)),
+            Self::Unwrap(unwrap) => {
+                let UnwrapPayment { payment, lamports, .. } = wallet.user_unwrap_payment(from, *unwrap).await?;
+                Ok((payment, lamports))
+            }
+        }
+    }
+}
+
+/// HTML for a confirmed payment, from what it moved in base units and the link to it.
+pub(super) type Receipt = Box<dyn Fn(u64, &str) -> String + Send + Sync>;
+
+/// A payment that a user asked for.
+pub(super) struct Order {
+    /// Names what the user did. It is the same when Telegram sends the update again.
+    pub action: String,
+    pub owner: u64,
+    pub transfer: Transfer,
+    /// Shown until the result is there.
+    pub waiting: Outgoing,
+    /// Shows it in place of the pressed menu, and not as an answer.
+    pub in_menu: bool,
+    pub receipt: Receipt,
+    pub tip: Option<Tip>,
+}
+
+#[derive(Debug)]
+pub(super) enum Answer {
+    Paid,
+    Failed(WalletError),
+    /// Nothing to add: the update came before, or [`follow_payments`] will find out the result.
+    Elsewhere,
+}
+
+/// The name of the payment that a command asks for.
+pub(super) fn command_action(ctx: &Ctx) -> anyhow::Result<String> {
+    let at = ctx.at().ok_or_else(|| anyhow::anyhow!("the command has no message"))?;
+    Ok(format!("command:{}:{}", at.chat_id, at.message_id))
+}
+
+/// Makes a payment and shows its result. An error means that nothing was paid, and that the user
+/// does not know it yet.
+pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
+    let app = &ctx.app;
+    let payments = &app.stores.payments;
+    let Some(turn) = app.states.wallet.running.start(&order.action) else { return Ok(Answer::Elsewhere) };
+    let mut progress = Progress {
+        message: ctx.at().filter(|_| order.in_menu),
+        menu: order.in_menu,
+        tip: order.tip.clone(),
+        ..Progress::default()
+    };
+    if let Some(earlier) = payments.claim(&order.action, &progress, time::now_ms())? {
+        // Without a transaction, nothing was paid before the bot stopped.
+        if earlier.finished || earlier.progress.sent.is_some() || earlier.progress.ending.is_some() {
+            info!("Payment {} was already made", order.action);
+            return Ok(Answer::Elsewhere);
+        }
+        progress.message = earlier.progress.message;
+    }
+    if order.in_menu || progress.message.is_none() {
+        let waiting = order.waiting.clone();
+        let shown = if order.in_menu {
+            ctx.show(waiting).await.map(|shown| shown.at)
+        } else {
+            ctx.reply(waiting).await.map(|message| MessageRef::from(&message))
+        };
+        match shown {
+            Ok(at) => progress.message = Some(at),
+            // Nobody would see what happens to the money.
+            Err(error) => {
+                payments.release(&order.action)?;
+                return Err(error.into());
+            }
+        }
+        save(app, &order.action, &progress);
+    }
+    let work = carry_out(app.clone(), turn, order, progress);
+    Ok(app.tasks.spawn("payment", work).await.ok().flatten().unwrap_or(Answer::Elsewhere))
+}
+
+async fn carry_out(app: Arc<App>, turn: Turn, order: Order, mut progress: Progress) -> Answer {
+    let result = pay(&app, &order, &mut progress).await;
+    close(&app, &turn.action, progress, &result).await;
+    match result {
+        Ok(()) => Answer::Paid,
+        Err(error) => Answer::Failed(error),
+    }
+}
+
+async fn pay(app: &App, order: &Order, progress: &mut Progress) -> Result<(), WalletError> {
+    let signer = app.wallet.signer(order.owner)?;
+    let (payment, moved) = order.transfer.payment(&app.wallet, &signer).await?;
+    let save = |prepared: &Prepared| {
+        let receipt = (order.receipt)(moved, &transaction_link(app, &prepared.signature));
+        progress.sent = Some(Sent { transaction: prepared.clone(), at: time::now_ms(), receipt });
+        Ok(app.stores.payments.save(&order.action, progress)?)
+    };
+    app.wallet.pay_with(&payment, save, None).await.map(drop)
+}
+
+/// Stores progress that a payment can do without.
+fn save(app: &App, action: &str, progress: &Progress) {
+    if let Err(error) = app.stores.payments.save(action, progress) {
+        error!("Could not store the progress of payment {action}: {error}");
+    }
+}
+
+/// Stores what became of a payment and shows it. The user reads only what is stored, so nothing
+/// that they were told changes after a crash.
+async fn close(app: &App, action: &str, mut progress: Progress, result: &Result<(), WalletError>) {
+    let text = match result {
+        Ok(()) => progress.sent.as_ref().map(|sent| sent.receipt.clone()).unwrap_or_default(),
+        Err(error) => explain(app, error).await,
+    };
+    if let Err(error) = result {
+        warn!("Payment {action}: {error}");
+        if error.is_outcome_unknown() {
+            if !progress.unclear {
+                progress.unclear = true;
+                save(app, action, &progress);
+                show_unclear(app, &progress, text).await;
+            }
+            return;
+        }
+    }
+    end(app, action, progress, Ending { paid: result.is_ok(), text }).await;
+}
+
+/// HTML about a payment that did not work, or whose result is not known yet.
+pub(super) async fn explain(app: &App, error: &WalletError) -> String {
+    let text = escape_html(&error.problem().text(&app.wallet.fee_budget().await));
+    match error {
+        WalletError::OutcomeUnknown { signature, .. } => format!("{text}\n\n{}", transaction_link(app, signature)),
+        WalletError::WrappedSolEmpty | WalletError::NoWrappedSolAccount => NOTHING_WRAPPED.into(),
+        _ => text,
+    }
+}
+
+async fn show_unclear(app: &App, progress: &Progress, text: String) {
+    let Some(at) = progress.message else { return };
+    // From now on, a press on the menu replaces this text.
+    app.states.wallet.presses.remove(&at);
+    if let Err(error) = show(app, at, progress, &text).await {
+        warn!("Could not show a payment without a result: {error}");
+    }
+}
+
+async fn end(app: &App, action: &str, mut progress: Progress, ending: Ending) {
+    progress.ending = Some(ending);
+    save(app, action, &progress);
+    tell(app, action, &progress).await;
+}
+
+/// Shows the stored result of a payment, and finishes it once its user could see it.
+async fn tell(app: &App, action: &str, progress: &Progress) {
+    let Some(ending) = &progress.ending else { return };
+    if let Some(at) = progress.message {
+        if let Err(error) = show(app, at, progress, &ending.text).await {
+            warn!("Could not show the result of payment {action}: {error}");
+            // The next search tries again, unless Telegram will never take it.
+            if !error.is_refused() {
+                return;
+            }
+        }
+    }
+    let tip = progress.tip.as_ref().zip(progress.sent.as_ref()).filter(|_| ending.paid);
+    if let Some((tip, sent)) = tip {
+        remember_tip(app, tip, &sent.transaction.signature);
+    }
+    if let Err(error) = app.stores.payments.finish(action) {
+        // The next search comes back here, and must not send the notice each time.
+        error!("Could not finish payment {action}: {error}");
+        return;
+    }
+    if let Some((tip, _)) = tip {
+        notify(app, tip).await;
+    }
+}
+
+/// Shows the state of a payment in its message, or in a new one when that is gone or shows
+/// another menu now.
+async fn show(app: &App, at: MessageRef, progress: &Progress, text: &str) -> Result<(), TgError> {
+    let message = Outgoing::html(text).no_preview();
+    let message = if progress.menu { message.keyboard(keyboards::back_to_wallet()) } else { message };
+    let is_replaced = progress.menu && progress.unclear && app.states.wallet.presses.get(&at).is_some();
+    if !is_replaced {
+        match app.tg.edit_menu(at, progress.menu, &message).await {
+            Err(error) if error.is_refused() => warn!("Could not edit the message of a payment: {error}"),
+            result => return result,
+        }
+    }
+    app.tg.send(at.chat_id, message.reply_to(at.message_id)).await.map(drop)
+}
+
+/// A tip counts for Timba Wrapped. The payment is good without that.
+fn remember_tip(app: &App, tip: &Tip, signature: &str) {
+    for address in [tip.from, tip.to].iter().filter_map(|user| app.wallet.address(*user).ok()) {
+        app.wallet.forget(&address);
+    }
+    let (from, to) = (tip.from.to_string(), tip.to.to_string());
+    if let Err(error) = app.stores.games.record_wrapped_tip(signature, &from, &to, time::now_ms()) {
+        warn!("Could not record a tip for Wrapped: {error}");
+    }
+}
+
+async fn notify(app: &App, tip: &Tip) {
+    let Ok(chat) = i64::try_from(tip.to) else { return };
+    if let Err(error) = app.tg.send(chat, Outgoing::html(&tip.notice)).await {
+        info!("Could not tell user {} about a tip: {error}", tip.to);
+    }
+}
+
+/// Finds out what became of the payments that this process does not work on.
+pub async fn follow_payments(app: Arc<App>) -> anyhow::Result<()> {
+    let payments = &app.stores.payments;
+    payments.forget_finished(time::now_ms() - REMEMBERED)?;
+    let actions = futures::stream::iter(payments.open_actions()?);
+    actions
+        .for_each_concurrent(SEARCHES, |action| async {
+            if let Err(error) = follow(&app, action).await {
+                error!("Could not follow a payment: {error:#}");
+            }
+        })
+        .await;
+    Ok(())
+}
+
+async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
+    let Some(turn) = app.states.wallet.running.start(&action) else { return Ok(()) };
+    // The list can be older than the end of the payment.
+    let Some(claim) = app.stores.payments.get(&turn.action)?.filter(|claim| !claim.finished) else { return Ok(()) };
+    let progress = claim.progress;
+    if progress.ending.is_some() {
+        tell(app, &action, &progress).await;
+        return Ok(());
+    }
+    let now = time::now_ms();
+    let Some(sent) = &progress.sent else {
+        // Until then, the same update can come again and make the payment.
+        let patience = i64::try_from(app.config.max_message_age.as_millis())?.saturating_add(MINUTE);
+        if now - claim.claimed_at > patience {
+            end(app, &action, progress, Ending { paid: false, text: NOT_SENT.into() }).await;
+        }
+        return Ok(());
+    };
+    let result = search(&app.wallet, sent, progress.unclear, now).await;
+    match &result {
+        Err(error) if error.is_outcome_unknown() && now - sent.at > FOLLOWED => {
+            let text = explain(app, error).await;
+            end(app, &action, progress, Ending { paid: false, text }).await;
+        }
+        _ => close(app, &action, progress, &result).await,
+    }
+    Ok(())
+}
+
+/// What became of a transaction. Never signs a new one.
+async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Result<(), WalletError> {
+    let prepared = &sent.transaction;
+    if !unclear {
+        // The bot stopped, perhaps before the network got it. The user still waits for it.
+        if let Err(error) = wallet.resend(prepared).await {
+            warn!("Could not send a payment again: {error}");
+        }
+    } else if now - sent.at < TRANSACTION_LIFE {
+        // The user may have paid in another way since, so the bot only looks.
+        let unknown = |detail: String| WalletError::OutcomeUnknown { signature: prepared.signature.clone(), detail };
+        return match wallet.outcome(&prepared.signature).await {
+            Ok(Outcome::Confirmed) => Ok(()),
+            Ok(Outcome::Failed { failure, .. }) => {
+                Err(WalletError::Failed { signature: prepared.signature.clone(), failure })
+            }
+            Ok(Outcome::Unknown) => Err(unknown("not confirmed yet".into())),
+            Err(error) => Err(unknown(error.to_string())),
+        };
+    }
+    wallet.confirm(prepared).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::{json, Value};
+    use timba_runtime::solana::rpc::RpcError;
+
+    use super::super::testing::{fund, SOL};
+    use super::*;
+    use crate::store::payments::Claim;
+    use crate::testing::{message, test_app, TestApp};
+    use crate::wallet::testing::{refusal, status};
+
+    const WAITING: &str = "⏳ Paying…";
+    const ACTION: &str = "command:7:5";
+    const FILE: &str = "transaction-history.sqlite";
+
+    fn order(test: &TestApp) -> Order {
+        Order {
+            action: ACTION.into(),
+            owner: 7,
+            transfer: Transfer::Sol { to: test.app.wallet.address(8).unwrap(), lamports: SOL },
+            waiting: Outgoing::text(WAITING),
+            in_menu: false,
+            receipt: Box::new(|moved, link| format!("✅ {moved}\n{link}")),
+            tip: None,
+        }
+    }
+
+    fn claim(test: &TestApp) -> Claim {
+        test.app.stores.payments.get(ACTION).unwrap().unwrap()
+    }
+
+    /// The new texts and the edits of messages, in order.
+    fn texts(test: &TestApp, method: &str) -> Vec<String> {
+        test.tg.calls(method).iter().map(|call| call["text"].as_str().unwrap().into()).collect()
+    }
+
+    async fn follow_all(test: &TestApp) {
+        follow_payments(test.app.clone()).await.unwrap();
+    }
+
+    /// Stores what is known of a payment, as a bot that stopped `minutes` ago.
+    fn stopped(test: &TestApp, minutes: i64, progress: &Progress) {
+        let at = time::now_ms() - minutes * MINUTE;
+        test.app.stores.payments.claim(ACTION, progress, at).unwrap();
+    }
+
+    /// A signed payment of `minutes` ago.
+    async fn sent(test: &TestApp, minutes: i64) -> Sent {
+        let wallet = &test.app.wallet;
+        let to = wallet.address(8).unwrap();
+        let payment = wallet.sol_transfer(&wallet.signer(7).unwrap(), &to, SOL).unwrap();
+        let transaction = wallet.prepare(&payment).await.unwrap();
+        Sent { transaction, at: time::now_ms() - minutes * MINUTE, receipt: "✅ Paid".into() }
+    }
+
+    fn shown() -> Progress {
+        Progress { message: Some(MessageRef { chat_id: 7, message_id: 50 }), ..Progress::default() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_result_replaces_the_message() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Paid));
+        let waiting = &test.tg.calls("sendMessage")[0];
+        assert_eq!((&waiting["text"], &waiting["reply_parameters"]["message_id"]), (&json!(WAITING), &json!(5)));
+        let done = &test.tg.calls("editMessageText")[0];
+        let signature = claim(&test).progress.sent.unwrap().transaction.signature;
+        let text = format!("✅ 1000000000\n{}", transaction_link(&test.app, &signature));
+        assert_eq!((&done["text"], &done["message_id"]), (&json!(text), &json!(1001)));
+        assert_eq!(done["reply_markup"], Value::Null);
+        assert!(claim(&test).finished);
+        assert_eq!(test.chain.payments().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_same_update_pays_once_and_another_one_again() {
+        let test = test_app();
+        fund(&test, 4 * SOL, &[]);
+        let ctx = test.message("/pay", false);
+        let (first, second) = tokio::join!(run(&ctx, order(&test)), run(&ctx, order(&test)));
+        assert!(matches!((first.unwrap(), second.unwrap()), (Answer::Paid, Answer::Elsewhere)));
+        assert!(matches!(run(&ctx, order(&test)).await.unwrap(), Answer::Elsewhere));
+        assert_eq!((test.chain.payments().len(), test.tg.calls("sendMessage").len()), (1, 1));
+        let next = Order { action: "command:7:6".into(), ..order(&test) };
+        assert!(matches!(run(&ctx, next).await.unwrap(), Answer::Paid));
+        assert_eq!(test.chain.payments().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_cannot_be_made_says_why() {
+        let test = test_app();
+        test.chain.rpc.on(|_, method, _| {
+            let failure = json!({ "InstructionError": [0, { "Custom": 1 }] });
+            (method == "sendTransaction").then(|| Err(refusal(failure, &[])))
+        });
+        let answer = run(&test.message("/pay", false), order(&test)).await.unwrap();
+        assert!(matches!(answer, Answer::Failed(WalletError::Refused { .. })), "{answer:?}");
+        assert_eq!(texts(&test, "editMessageText"), ["❌ Transaction failed\nThe network rejected it. Try again shortly, or ask an admin if it keeps happening."]);
+        let claim = claim(&test);
+        assert!(claim.finished && !claim.progress.ending.unwrap().paid);
+        assert!(test.chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_paid_when_nobody_would_see_the_result() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
+        let ctx = test.message("/pay", false);
+        assert!(run(&ctx, order(&test)).await.is_err());
+        assert!(test.chain.sent().is_empty());
+        assert_eq!(test.app.stores.payments.get(ACTION).unwrap(), None);
+        assert!(matches!(run(&ctx, order(&test)).await.unwrap(), Answer::Paid));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_paid_without_a_record() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        let app = test.app.clone();
+        test.chain.rpc.on(move |_, method, _| {
+            if method == "getLatestBlockhash" {
+                app.stores.payments.release(ACTION).unwrap();
+            }
+            None
+        });
+        let answer = run(&test.message("/pay", false), order(&test)).await.unwrap();
+        assert!(matches!(answer, Answer::Failed(WalletError::NotSaved { .. })), "{answer:?}");
+        assert!(test.chain.sent().is_empty());
+        assert!(texts(&test, "editMessageText")[0].starts_with("❌ Something went wrong\n"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_stops_halfway_is_followed() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        let broken = Order { receipt: Box::new(|_, _| panic!("a bug")), ..order(&test) };
+        assert!(matches!(run(&test.message("/pay", false), broken).await.unwrap(), Answer::Elsewhere));
+        assert!(!claim(&test).finished);
+        assert!(test.app.states.wallet.running.start(ACTION).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_that_nobody_knows_yet_is_shown_later() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.chain.lose();
+        let answer = run(&test.message("/pay", false), order(&test)).await.unwrap();
+        assert!(matches!(answer, Answer::Failed(WalletError::OutcomeUnknown { .. })), "{answer:?}");
+        let signature = claim(&test).progress.sent.unwrap().transaction.signature;
+        let link = transaction_link(&test.app, &signature);
+        let unclear = &texts(&test, "editMessageText")[0];
+        assert!(unclear.starts_with("⏳") && unclear.ends_with(&link), "{unclear}");
+        assert!(claim(&test).progress.unclear && !claim(&test).finished);
+
+        // Nothing is sent or said until the network knows more.
+        let sent = test.chain.sent().len();
+        follow_all(&test).await;
+        test.chain.rpc.push("getSignatureStatuses", Err(RpcError::json_rpc(-32000, "down")));
+        follow_all(&test).await;
+        test.chain.set_status(&signature, status("processed", Value::Null));
+        follow_all(&test).await;
+        assert_eq!((test.chain.sent().len(), texts(&test, "editMessageText").len()), (sent, 1));
+
+        test.chain.set_status(&signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText")[1], format!("✅ 1000000000\n{link}"));
+        assert!(claim(&test).finished);
+        assert_eq!(test.chain.payments().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_failure_is_shown_too() {
+        let test = test_app();
+        let progress = Progress { sent: Some(sent(&test, 0).await), unclear: true, ..shown() };
+        stopped(&test, 1, &progress);
+        let failure = json!({ "InstructionError": [2, { "Custom": 1 }] });
+        test.chain.set_status(&progress.sent.unwrap().transaction.signature, status("confirmed", failure));
+        follow_all(&test).await;
+        assert!(texts(&test, "editMessageText")[0].starts_with("❌ Transaction failed\n"));
+        assert!(claim(&test).finished && !claim(&test).progress.ending.unwrap().paid);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_update_that_comes_again_after_a_stop_pays_in_the_same_message() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        stopped(&test, 1, &shown());
+        // The update can still come again.
+        follow_all(&test).await;
+        assert!(test.tg.methods().is_empty());
+        assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Paid));
+        assert!(test.tg.calls("sendMessage").is_empty());
+        assert_eq!(test.tg.calls("editMessageText")[0]["message_id"], 50);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_was_never_sent_ends_as_not_sent() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        stopped(&test, 3, &shown());
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText"), [NOT_SENT]);
+        assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
+        assert!(test.chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_after_signing_sends_the_same_transaction() {
+        let test = test_app();
+        let progress = Progress { sent: Some(sent(&test, 0).await), ..shown() };
+        stopped(&test, 0, &progress);
+        assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
+        assert!(test.chain.sent().is_empty(), "only the search works on it now");
+        follow_all(&test).await;
+        assert_eq!(test.chain.payments(), [progress.sent.unwrap().transaction.wire]);
+        assert_eq!(texts(&test, "editMessageText"), ["✅ Paid"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_the_network_forgot_is_not_signed_again() {
+        let test = test_app();
+        test.chain.lose();
+        let progress = Progress { sent: Some(sent(&test, 3).await), unclear: true, ..shown() };
+        stopped(&test, 3, &progress);
+        tokio::time::advance(Duration::from_secs(120)).await;
+        follow_all(&test).await;
+        assert!(texts(&test, "editMessageText")[0].starts_with("⛔ Transaction dropped\n"));
+        assert!(claim(&test).finished);
+        assert!(test.chain.payments().len() <= 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_stays_unknown_after_a_day() {
+        let test = test_app();
+        let sent = sent(&test, 0).await;
+        test.chain.lose();
+        test.chain
+            .rpc
+            .on(|_, method, _| (method == "getSignatureStatuses").then(|| Err(RpcError::json_rpc(-32000, "down"))));
+        for (minutes, finished) in [(24 * 60 - 5, false), (24 * 60 + 1, true)] {
+            let sent = Sent { at: time::now_ms() - minutes * MINUTE, ..sent.clone() };
+            test.app.stores.payments.release(ACTION).unwrap();
+            stopped(&test, minutes, &Progress { sent: Some(sent), unclear: true, ..shown() });
+            follow_all(&test).await;
+            assert_eq!(claim(&test).finished, finished, "{minutes}");
+        }
+        let link = transaction_link(&test.app, &sent.transaction.signature);
+        let texts = texts(&test, "editMessageText");
+        assert!(texts.len() == 1 && texts[0].starts_with("⏳") && texts[0].ends_with(&link), "{texts:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_that_telegram_did_not_take_is_shown_again() {
+        let test = test_app();
+        let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+        stopped(&test, 0, &Progress { ending, ..shown() });
+        test.tg.limit("editMessageText", 120);
+        follow_all(&test).await;
+        assert!(!claim(&test).finished);
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+        assert_eq!(texts(&test, "editMessageText"), ["✅ Paid", "✅ Paid"]);
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText").len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_without_its_message_is_a_new_answer() {
+        let test = test_app();
+        for is_chat_gone in [false, true] {
+            let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+            test.app.stores.payments.release(ACTION).unwrap();
+            stopped(&test, 0, &Progress { ending, ..shown() });
+            test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+            if is_chat_gone {
+                test.tg.refuse("sendMessage", 403, "Forbidden: bot was kicked");
+            }
+            follow_all(&test).await;
+            assert!(claim(&test).finished);
+        }
+        let answer = &test.tg.calls("sendMessage")[0];
+        assert_eq!((&answer["text"], &answer["reply_parameters"]["message_id"]), (&json!("✅ Paid"), &json!(50)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_never_had_a_message_ends_without_one() {
+        let test = test_app();
+        stopped(&test, 3, &Progress::default());
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_that_nobody_can_read_is_still_followed() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.chain.lose();
+        test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+        // The first message says that the payment is on its way, the second one replaces it.
+        test.tg.answer("sendMessage", Ok(json!({ "ok": true, "result": message(50, WAITING, false) })));
+        test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
+        run(&test.message("/pay", false), order(&test)).await.unwrap();
+        let progress = claim(&test).progress;
+        assert!(progress.unclear && !claim(&test).finished);
+        test.chain.set_status(&progress.sent.unwrap().transaction.signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_node_that_takes_no_payments_can_still_know_the_result() {
+        let test = test_app();
+        let sent = sent(&test, 1).await;
+        stopped(&test, 1, &Progress { sent: Some(sent.clone()), ..shown() });
+        test.chain.rpc.on(|_, method, _| {
+            (method == "sendTransaction").then(|| Err(RpcError::json_rpc(-32000, "the node is behind")))
+        });
+        test.chain.set_status(&sent.transaction.signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText"), ["✅ Paid"]);
+        assert!(claim(&test).finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_cannot_be_read_does_not_stop_the_others() {
+        let test = test_app();
+        let paid = || Progress { ending: Some(Ending { paid: true, text: "✅ Paid".into() }), ..shown() };
+        test.app.stores.payments.claim("broken", &paid(), 1).unwrap();
+        test.sql(FILE, "UPDATE wallet_payments SET progress = '{'");
+        stopped(&test, 0, &paid());
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+        assert_eq!(test.app.stores.payments.open_actions().unwrap(), ["broken"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_database_that_takes_no_changes_does_not_hide_the_result() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.sql("games.sqlite", "DROP TABLE wrapped_tips");
+        test.sql(
+            FILE,
+            "CREATE TRIGGER stuck BEFORE UPDATE OF finished ON wallet_payments BEGIN SELECT RAISE(FAIL, 'stuck'); END",
+        );
+        let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
+        assert!(matches!(
+            run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap(),
+            Answer::Paid
+        ));
+        assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
+        assert!(!claim(&test).finished);
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "sendMessage"), [WAITING]);
+        test.sql(FILE, "DROP TRIGGER stuck");
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "sendMessage"), [WAITING, "💸"]);
+        assert!(claim(&test).finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_from_a_menu_stays_in_it_until_the_menu_is_used() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        let ctx = test.press("confirm", false);
+        let at = ctx.at().unwrap();
+        super::super::menu_used(&ctx, at);
+        test.chain.lose();
+        let answer = run(&ctx, Order { in_menu: true, ..order(&test) }).await.unwrap();
+        assert!(matches!(answer, Answer::Failed(WalletError::OutcomeUnknown { .. })));
+        assert!(test.tg.calls("sendMessage").is_empty());
+        let waiting = &test.tg.calls("editMessageText")[0];
+        assert_eq!((&waiting["text"], &waiting["message_id"]), (&json!(WAITING), &json!(5)));
+        // The menu can be the caption of a video.
+        let unclear = &test.tg.calls("editMessageCaption")[0];
+        assert_eq!(unclear["reply_markup"], json!(keyboards::back_to_wallet()));
+
+        super::super::menu_used(&ctx, at);
+        let signature = claim(&test).progress.sent.unwrap().transaction.signature;
+        test.chain.set_status(&signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert_eq!(test.tg.calls("editMessageCaption").len(), 1);
+        let result = &test.tg.calls("sendMessage")[0];
+        assert!(result["text"].as_str().unwrap().starts_with("✅ 1000000000"));
+        assert_eq!(result["reply_markup"], json!(keyboards::back_to_wallet()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paid_tip_is_announced_once() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        let tip = Tip { from: 7, to: 8, notice: "💸 a <b>tip</b>".into() };
+        let ctx = test.message("/tip", true);
+        run(&ctx, Order { tip: Some(tip.clone()), ..order(&test) }).await.unwrap();
+        let notice = &test.tg.calls("sendMessage")[1];
+        assert_eq!((&notice["chat_id"], &notice["text"]), (&json!(8), &json!(tip.notice)));
+        follow_all(&test).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), 2);
+
+        // A person who never wrote to the bot does not get the notice, and the tip is good.
+        test.tg.refuse("sendMessage", 403, "Forbidden: bot can't initiate conversation with a user");
+        let progress = Progress {
+            tip: Some(tip.clone()),
+            sent: claim(&test).progress.sent,
+            ending: Some(Ending { paid: true, text: "✅".into() }),
+            ..shown()
+        };
+        test.app.stores.payments.release(ACTION).unwrap();
+        stopped(&test, 0, &progress);
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+
+        // No tip arrived, so nobody gets a notice.
+        let failed = Progress { ending: Some(Ending { paid: false, text: "❌".into() }), ..progress };
+        test.app.stores.payments.release(ACTION).unwrap();
+        stopped(&test, 0, &failed);
+        follow_all(&test).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_search_leaves_a_running_payment_alone_and_forgets_old_ones() {
+        let test = test_app();
+        let payments = &test.app.stores.payments;
+        stopped(&test, 5, &shown());
+        let turn = test.app.states.wallet.running.start(ACTION);
+        follow_all(&test).await;
+        assert!(test.tg.methods().is_empty());
+        drop(turn);
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText"), [NOT_SENT]);
+
+        let week = REMEMBERED / MINUTE;
+        for (action, minutes) in [("old", week + 1), ("newer", week - 1)] {
+            payments.claim(action, &shown(), time::now_ms() - minutes * MINUTE).unwrap();
+            payments.finish(action).unwrap();
+        }
+        follow_all(&test).await;
+        assert!(payments.get("old").unwrap().is_none() && payments.get("newer").unwrap().is_some());
+    }
+}

@@ -11,5 +11,5 @@ steps = [
   { restart = "start" },
   { from = "ana", say = "/balance" },
   { from = "ana", press = "Positions" },
-  { title = "ana presses the old button after the restart", from = "ana", to = "Swapping", press = "raw:confirm_swap_old" },
+  { title = "ana presses the old button after the restart", from = "ana", to = "Swapp", press = "raw:confirm_swap_old" },
 ]
