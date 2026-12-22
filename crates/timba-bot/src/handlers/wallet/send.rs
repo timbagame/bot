@@ -161,10 +161,9 @@ struct Chosen {
 impl Chosen {
     async fn parse(app: &App, balances: &Balances, asset: &Asset<'_>, typed: &str) -> Result<Self, AmountError> {
         let (fees, symbol) = (app.wallet.fee_budget().await.single_transaction, asset.symbol());
-        let hint = fee_hint(fees);
-        let nothing_left = format!("Not enough SOL to send this amount and pay fees{hint}");
-        let too_much = format!("Insufficient SOL balance to send this amount and pay fees{hint}");
-        let keep = Keep { fees, reserve: 0, nothing_left: &nothing_left, too_much: &too_much };
+        let nothing_left = format!("Not enough SOL to send this amount and pay fees{}", fee_hint(fees));
+        let too_much = "Insufficient SOL balance to send this amount and pay fees";
+        let keep = Keep { fees, reserve: 0, nothing_left: &nothing_left, too_much };
         let source = match asset {
             Asset::Sol => Source::Sol { balance: balances.lamports, keep },
             Asset::Token(token) => Source::Token { balance: token.amount, decimals: token.decimals, ticker: &symbol },
@@ -455,11 +454,10 @@ mod tests {
         };
         let cancel = |name: &str| vec![row(&[("❌ Cancel", format!("send_select_{name}"))])];
         assert_eq!(card(&test), (ask("SOL", "• <code>0.5</code>\n• <code>1.25</code>"), cancel(NATIVE_SOL)));
-        let fees = "(keep ~0.00003 SOL for fees)";
         for (typed, reason) in [
-            ("a lot", "Invalid amount format".into()),
-            ("0", "Amount must be greater than zero".into()),
-            ("1.99998", format!("Insufficient SOL balance to send this amount and pay fees {fees}")),
+            ("a lot", "Invalid amount format"),
+            ("0", "Amount must be greater than zero"),
+            ("1.99998", "Insufficient SOL balance to send this amount and pay fees"),
         ] {
             reply(&test, typed).await;
             let hint = "Reply to the prompt with an amount such as 0.5, 25% or max.";
