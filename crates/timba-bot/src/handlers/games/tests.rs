@@ -624,8 +624,9 @@ async fn a_busy_chat_holds_up_a_game_for_a_minute_at_most() {
     let start = tokio::time::Instant::now();
     games::refresh(&table.test.app, &game).await.unwrap();
     assert_eq!((start.elapsed().as_secs(), winners()), (40, 1));
-    games::refresh(&table.test.app, &game).await.unwrap();
-    assert_eq!((start.elapsed().as_secs(), winners()), (40, 2), "the next look repeats it");
+    table.wait(Duration::from_secs(40)).await;
+    catch_up(table.test.app.clone(), Shutdown::new()).await.unwrap();
+    assert_eq!((start.elapsed().as_secs(), winners()), (80, 2), "a later round repeats it");
 }
 
 #[tokio::test(start_paused = true)]

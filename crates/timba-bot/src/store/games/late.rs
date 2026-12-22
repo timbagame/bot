@@ -68,6 +68,15 @@ impl Games {
         Ok(())
     }
 
+    /// All chats with a message of this game miss its end from now on.
+    pub fn save_late_end(&self, game_address: &str, now: i64) -> Result<()> {
+        let sql = "INSERT INTO late_game_messages (game_address, chat_id, created_at)
+            SELECT game_address, chat_id, ? FROM game_messages WHERE game_address = ?
+            ON CONFLICT DO UPDATE SET created_at = excluded.created_at";
+        self.0.run(sql, params![now, game_address])?;
+        Ok(())
+    }
+
     /// The chat has the last state of a game. Returns what it missed.
     pub fn forget_late_chat(&self, game_address: &str, chat_id: i64) -> Result<Option<LateChat>> {
         let sql = "DELETE FROM late_game_messages WHERE game_address = ? AND chat_id = ? RETURNING *";

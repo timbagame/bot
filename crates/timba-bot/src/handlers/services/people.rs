@@ -41,15 +41,16 @@ fn store_username(ctx: &Ctx, user_id: u64, username: Option<&str>) -> Result<()>
     Ok(())
 }
 
-/// Moves everything stored for a chat to the ID it got when it became a supergroup.
-pub fn migrate_chat(ctx: &Ctx, old: i64, new: i64) -> anyhow::Result<()> {
-    let stores = &ctx.app.stores;
+/// Moves everything stored for a chat to the ID it got when it became a supergroup. Repeating it
+/// changes nothing.
+pub fn migrate_chat(app: &App, old: i64, new: i64, now: i64) -> anyhow::Result<()> {
+    let stores = &app.stores;
     // Each store is a file of its own, so one that fails does not keep the others from moving.
     let moved = [
         stores.chats.migrate_chat(old, new),
-        stores.games.migrate_chat(old, new, ctx.received_at),
+        stores.games.migrate_chat(old, new, now),
         stores.faucets.migrate_chat(old, new),
-        evm::migrate_chat(&ctx.app, old, new),
+        evm::migrate_chat(app, old, new),
     ];
     Ok(moved.into_iter().collect::<Result<()>>()?)
 }
@@ -132,7 +133,6 @@ mod tests {
     #[tokio::test]
     async fn a_new_chat_id_moves_everything() {
         let test = test_app();
-        let ctx = test.message("", true);
         let stores = &test.app.stores;
         let token = |chat_id| ChatToken {
             chat_id,
@@ -142,11 +142,11 @@ mod tests {
             set_at: 1,
         };
         stores.chats.set_default_token(&token(-100)).unwrap();
-        migrate_chat(&ctx, -100, -200).unwrap();
+        migrate_chat(&test.app, -100, -200, 1).unwrap();
         assert_eq!(stores.chats.default_token(-200).unwrap(), Some(token(-200)));
 
         change(&test, "games.sqlite", "DROP TABLE game_messages");
-        assert!(migrate_chat(&ctx, -200, -300).is_err());
+        assert!(migrate_chat(&test.app, -200, -300, 1).is_err());
         assert_eq!(stores.chats.default_token(-300).unwrap(), Some(token(-300)), "the other stores still move");
     }
 

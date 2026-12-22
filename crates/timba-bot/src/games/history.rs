@@ -23,11 +23,10 @@ const TRANSACTION_WAITS: [Duration; 4] =
 
 /// How a game ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Ending {
-    /// `None` when the creator or the operator closed the game.
-    pub prize: Option<Prize>,
-    /// In seconds.
-    pub at: u64,
+pub(super) enum Ending {
+    Won(Prize),
+    /// The creator or the operator closed the game.
+    Closed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,22 +56,17 @@ pub(super) fn events(logs: &[String]) -> Vec<ProgramEvent> {
 
 /// The end of a game, when this event of the transaction `signature` is one.
 pub(super) fn ending(event: &ProgramEvent, signature: &str) -> Option<Ending> {
-    let (prize, at) = match event {
-        ProgramEvent::GameCompleted(end) => {
-            let prize = Prize {
-                winner: end.winner,
-                amount: end.winner_amount,
-                fee: end.fee_amount,
-                tickets: end.tickets_count,
-                signature: signature.into(),
-            };
-            (Some(prize), end.timestamp)
-        }
-        ProgramEvent::GameClosed(end) => (None, end.timestamp),
-        ProgramEvent::OperatorGameClosed(end) => (None, end.timestamp),
-        _ => return None,
-    };
-    Some(Ending { prize, at })
+    match event {
+        ProgramEvent::GameCompleted(end) => Some(Ending::Won(Prize {
+            winner: end.winner,
+            amount: end.winner_amount,
+            fee: end.fee_amount,
+            tickets: end.tickets_count,
+            signature: signature.into(),
+        })),
+        ProgramEvent::GameClosed(_) | ProgramEvent::OperatorGameClosed(_) => Some(Ending::Closed),
+        _ => None,
+    }
 }
 
 /// Brings an account up to date with a player who joined or left. An RPC can answer with the
@@ -192,7 +186,7 @@ mod tests {
         ];
         let found = events(&logs);
         assert_eq!(found.len(), 1);
-        assert_eq!(ending(&found[0], "s"), Some(Ending { prize: None, at: 9 }));
+        assert_eq!(ending(&found[0], "s"), Some(Ending::Closed));
         assert!(events(&logs[..3]).is_empty());
     }
 
@@ -202,7 +196,7 @@ mod tests {
         let (tickets_count, winner_amount, fee_amount, timestamp) = (3, 98, 2, 7);
         let end = GameCompleted { game_key: A, winner: B, tickets_count, winner_amount, fee_amount, timestamp };
         let prize = Prize { winner: B, amount: 98, fee: 2, tickets: 3, signature: "s".into() };
-        assert_eq!(ending(&ProgramEvent::GameCompleted(end), "s"), Some(Ending { prize: Some(prize), at: 7 }));
+        assert_eq!(ending(&ProgramEvent::GameCompleted(end), "s"), Some(Ending::Won(prize)));
         let end = OperatorGameClosed {
             game_key: A,
             creator: B,
@@ -211,7 +205,7 @@ mod tests {
             recovered_lamports: 1,
             timestamp,
         };
-        assert_eq!(ending(&ProgramEvent::OperatorGameClosed(end), "s"), Some(Ending { prize: None, at: 7 }));
+        assert_eq!(ending(&ProgramEvent::OperatorGameClosed(end), "s"), Some(Ending::Closed));
         let other = TokenFeeWithdrawn { operator: A, token_mint: B, amount: 1 };
         assert_eq!(ending(&ProgramEvent::TokenFeeWithdrawn(other), "s"), None);
     }
@@ -316,7 +310,7 @@ mod tests {
         let ending = find_ending(app, &third).await.unwrap().unwrap();
         let prize =
             Prize { winner, amount: 147 * ONE / 10, fee: 3 * ONE / 10, tickets: 3, signature: signature.clone() };
-        assert_eq!(ending.prize, Some(prize));
+        assert_eq!(ending, Ending::Won(prize));
         assert_eq!(ending_in(app, &third, &signature).await.unwrap(), Some(ending));
     }
 

@@ -303,6 +303,16 @@ impl Games {
         self.0.rows("pending_game_creations", sql, params![now, limit], read_creation)
     }
 
+    /// The failed creations whose chat needs a new message, because the one before the game is
+    /// gone. Leaves out the decisions of operators, and rows without a change since `oldest`: a chat
+    /// expects no news about them any more.
+    pub fn untold_failures(&self, oldest: i64, now: i64, limit: u32) -> Result<Rows<PendingCreation>> {
+        let sql = "SELECT * FROM pending_game_creations
+            WHERE recovery_paused_at IS NULL AND state = 'failed' AND creation_message_id IS NULL
+            AND resolved_at IS NULL AND updated_at >= ? AND next_attempt_at <= ? ORDER BY next_attempt_at LIMIT ?";
+        self.0.rows("pending_game_creations", sql, params![oldest, now, limit], read_creation)
+    }
+
     /// Every creation, also failed ones that recovery skips, the last changed first.
     pub fn all_creations(&self) -> Result<Vec<PendingCreation>> {
         let sql = "SELECT * FROM pending_game_creations ORDER BY updated_at DESC, created_at DESC";
@@ -408,13 +418,12 @@ impl Games {
         })
     }
 
-    /// Lets recovery report the refused creation of a request now.
-    pub fn report_refused_request(&self, creator: &str, chat_id: i64, message_id: i32, now: i64) -> Result<()> {
+    /// Lets recovery report the refused creation of a request now. Returns whether there is one.
+    pub fn report_refused_request(&self, creator: &str, chat_id: i64, message_id: i32, now: i64) -> Result<bool> {
         let sql = "UPDATE pending_game_creations SET next_attempt_at = ? WHERE state = 'failed'
             AND game_address = (SELECT game_address FROM game_creation_requests
                 WHERE creator = ? AND chat_id = ? AND message_id = ?)";
-        self.0.run(sql, params![now, creator, chat_id, message_id])?;
-        Ok(())
+        Ok(self.0.run(sql, params![now, creator, chat_id, message_id])? > 0)
     }
 
     /// Fails an expired creation that was never sent. Returns `false` when a sender was faster.

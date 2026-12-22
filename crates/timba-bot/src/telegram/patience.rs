@@ -26,14 +26,23 @@ tokio::task_local! {
     static CURRENT: Patience;
 }
 
+/// A limit whose waits together take this long.
+fn fresh(time: Duration) -> Patience {
+    Some(Arc::new(Mutex::new(Left { time, until: Instant::now() })))
+}
+
 fn current() -> Patience {
     CURRENT.try_with(Clone::clone).ok().flatten()
 }
 
 /// Limits the waits of this work. Inside work that has a limit already, that one goes on.
 pub fn limited<F: Future>(work: F) -> impl Future<Output = F::Output> {
-    let fresh = || Arc::new(Mutex::new(Left { time: LIMIT, until: Instant::now() }));
-    CURRENT.scope(Some(current().unwrap_or_else(fresh)), work)
+    CURRENT.scope(current().or_else(|| fresh(LIMIT)), work)
+}
+
+/// Lets a rate limit end this work at once. For work that comes again by itself.
+pub fn none<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    CURRENT.scope(fresh(Duration::ZERO), work)
 }
 
 /// Gives this work the limit of the caller, also when it runs in another task.
@@ -82,6 +91,8 @@ mod tests {
         .await;
         assert!(limited(wait(60)).await, "the next update has its own minute");
         assert!(!limited(wait(61)).await);
+        assert!(!none(wait(1)).await);
+        assert!(!limited(none(wait(1))).await, "also inside work that may wait");
     }
 
     #[tokio::test(start_paused = true)]

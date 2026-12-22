@@ -8,7 +8,7 @@ use timba_runtime::{error, warn};
 
 use super::card::is_over;
 use super::create::person;
-use super::messages::{introduce, message_in, redraw, update};
+use super::messages::{introduce, is_sending, message_in, redraw, update};
 use crate::app::App;
 use crate::games::{self, GameView, JoinError, JoinRequest, Stage};
 use crate::telegram::{Ctx, MessageRef};
@@ -58,7 +58,9 @@ pub async fn join(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
 /// A list can offer a game that has no message in this chat. The player needs one to see the
 /// result.
 async fn bring(app: &Arc<App>, game: &Address, at: MessageRef) -> anyhow::Result<()> {
-    if message_in(app, game, at.chat_id)?.is_some_and(|message| !message.is_lost()) {
+    let has_message = message_in(app, game, at.chat_id)?.is_some_and(|message| !message.is_lost());
+    // The join does not wait for a message that is on its way.
+    if has_message || is_sending(app, game, at.chat_id) {
         return Ok(());
     }
     let Some(game) = games::view(app, game).await? else { return Ok(()) };
