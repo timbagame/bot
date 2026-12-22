@@ -22,6 +22,8 @@ const WARNING_LIFE: Duration = Duration::from_secs(60);
 const KEY_LIFE: Duration = Duration::from_secs(60);
 /// The pause after Telegram had a problem with the removal of a key.
 const DELETE_AGAIN: Duration = Duration::from_secs(10);
+/// A key that Telegram does not remove is tried again at each start, for 30 days.
+const REMEMBERED: i64 = 30 * 24 * 60 * 60 * 1_000;
 const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
 const MAX_EXPORTS: usize = 3;
 const KEPT: usize = 5_000;
@@ -114,7 +116,10 @@ pub(super) async fn show(ctx: &Ctx) -> anyhow::Result<()> {
 
 /// Deletes the messages with a key that an earlier process left, each a minute after it was shown.
 pub fn delete_shown_keys(app: &Arc<App>) -> anyhow::Result<()> {
-    for KeyMessage { at, shown_at } in app.stores.key_messages.all()? {
+    let left = app.stores.key_messages.all()?;
+    // The oldest ones get a last try.
+    app.stores.key_messages.forget_old(time::now_ms() - REMEMBERED)?;
+    for KeyMessage { at, shown_at } in left {
         let age = Duration::from_millis(u64::try_from(time::now_ms() - shown_at).unwrap_or(0));
         delete_after(app, at, KEY_LIFE.saturating_sub(age));
     }
@@ -129,7 +134,8 @@ fn delete_after(app: &Arc<App>, at: MessageRef, wait: Duration) {
         while let Err(error) = remove(&work, at).await {
             warn!("Could not delete the message with a private key: {error}");
             if error.is_refused() {
-                break;
+                // For example, the user blocked the bot. The next start tries it again.
+                return;
             }
             tokio::time::sleep(DELETE_AGAIN).await;
         }
@@ -139,13 +145,16 @@ fn delete_after(app: &Arc<App>, at: MessageRef, wait: Duration) {
     }));
 }
 
+/// Removes a key from the chat. A message that is gone has no key.
 async fn remove(app: &App, at: MessageRef) -> Result<(), TgError> {
-    match after_rate_limits(|| app.tg.delete(at)).await {
+    let mut result = after_rate_limits(|| app.tg.delete(at)).await;
+    if result.as_ref().is_err_and(|error| error.is_refused() && !error.is_message_missing()) {
         // Telegram deletes no message that is older than two days, but it still changes it.
-        Err(error) if error.is_refused() && !error.is_message_missing() => {
-            let removed = Outgoing::text(REMOVED);
-            after_rate_limits(|| app.tg.edit_text(at, &removed)).await
-        }
+        let removed = Outgoing::text(REMOVED);
+        result = after_rate_limits(|| app.tg.edit_menu(at, false, &removed)).await;
+    }
+    match result {
+        Err(error) if error.is_message_missing() => Ok(()),
         result => result,
     }
 }
@@ -355,6 +364,40 @@ mod tests {
         assert_eq!(edits.iter().filter(|edit| edit["text"] == REMOVED).count(), 5);
         assert_eq!(edits.last().unwrap()["text"], REMOVED);
         assert!(test.app.stores.key_messages.all().unwrap().is_empty());
+    }
+
+    /// A start with a message that showed a key this many days ago. Returns the messages that the
+    /// next start tries again.
+    async fn left_after(test: &TestApp, days: i64) -> usize {
+        let at = MessageRef { chat_id: 7, message_id: 50 };
+        let shown_at = time::now_ms() - days * 24 * 60 * 60 * 1_000;
+        test.app.stores.key_messages.add(&KeyMessage { at, shown_at }).unwrap();
+        delete_shown_keys(&test.app).unwrap();
+        assert!(test.app.tasks.wait_idle(KEY_LIFE + SECOND).await);
+        test.app.stores.key_messages.all().unwrap().len()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_that_stays_is_tried_again_for_a_month() {
+        const BLOCKED: &str = "Forbidden: bot was blocked by the user";
+        let test = test_app();
+        for (days, left) in [(0, 1), (3, 1), (29, 1), (31, 0)] {
+            test.tg.refuse("deleteMessage", 403, BLOCKED);
+            test.tg.refuse("editMessageText", 403, BLOCKED);
+            assert_eq!(left_after(&test, days).await, left, "{days} days");
+        }
+        assert_eq!(test.tg.calls("deleteMessage").len(), 4, "the last start tries it too");
+        assert_eq!(left_after(&test, 3).await, 0, "the user no longer blocks the bot");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_without_a_key_is_not_tried_again() {
+        let test = test_app();
+        for answer in ["message is not modified", "message to edit not found"] {
+            test.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted for everyone");
+            test.tg.refuse("editMessageText", 400, &format!("Bad Request: {answer}"));
+            assert_eq!(left_after(&test, 3).await, 0, "{answer}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
