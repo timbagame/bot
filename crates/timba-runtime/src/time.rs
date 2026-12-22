@@ -1,19 +1,4 @@
-use std::sync::OnceLock;
-use std::time::Instant;
-
 use chrono::{SecondsFormat, TimeZone, Utc};
-
-static PROCESS_START: OnceLock<Instant> = OnceLock::new();
-
-/// Records the process start; call first thing in `main`.
-pub fn mark_process_start() {
-    PROCESS_START.get_or_init(Instant::now);
-}
-
-/// Seconds since [`mark_process_start`] (Node's `process.uptime()`).
-pub fn uptime_secs() -> f64 {
-    PROCESS_START.get_or_init(Instant::now).elapsed().as_secs_f64()
-}
 
 /// JavaScript `new Date().toISOString()`.
 pub fn now_iso() -> String {
@@ -46,14 +31,6 @@ mod tests {
 
     #[test]
     fn clocks_agree() {
-        super::mark_process_start();
-        super::mark_process_start();
-        let uptime = super::uptime_secs();
-        assert!(uptime >= 0.0);
-        // The uptime runs with the clock: after a 20 ms sleep it is at least 15 ms later.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let later = super::uptime_secs();
-        assert!(later - uptime >= 0.015, "{uptime} -> {later}");
         let ms = super::now_ms();
         let secs = super::now_secs();
         assert!((secs - ms / 1000).abs() <= 1);
