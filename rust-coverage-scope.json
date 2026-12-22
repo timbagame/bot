@@ -1,0 +1,6 @@
+{
+  "exclude": ["crates/parity/src/*"],
+  "exclusionReasons": {
+    "crates/parity/src/*": "The harness that compares both bots. It runs in its own tests and is not in the image."
+  }
+}
