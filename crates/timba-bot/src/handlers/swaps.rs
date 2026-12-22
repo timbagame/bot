@@ -18,14 +18,12 @@ pub mod testing;
 mod texts;
 mod top_up;
 
+pub use execute::recover;
 pub use side::Side;
 pub use stats::print_stats;
 pub use sweep::{sweep_everything, sweep_fees};
 pub use top_up::{top_up, TopUp};
 
-use std::sync::Arc;
-
-use crate::app::App;
 use crate::cache::Cache;
 use crate::prompts::{Filling, Prompt, PromptKind};
 use crate::telegram::timed::Timed;
@@ -79,11 +77,6 @@ pub async fn choose_amount(ctx: &Ctx, from: &str, to: &str, amount: &str) -> any
 
 pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
     execute::confirm(ctx, id).await
-}
-
-/// Finishes the swaps that a stop or an outage interrupted.
-pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
-    execute::recover(app).await
 }
 
 /// Asks for a price again after Jupiter did not answer.

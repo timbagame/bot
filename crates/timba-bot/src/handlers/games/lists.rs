@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(buttons(sent), expected.map(|(label, target)| (label.to_string(), target)));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn long_lists_have_pages() {
         let test = app();
         let games = games(11);
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!((sent["text"].as_str().unwrap(), buttons(&sent).len()), ("🎮 Games (5) • A&amp;B", 10));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_empty_list_says_so() {
         let test = app();
         list(&[]).send(&test.message("/active", true)).await.unwrap();

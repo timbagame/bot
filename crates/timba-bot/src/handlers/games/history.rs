@@ -307,7 +307,7 @@ mod tests {
         last(test, "editMessageText")
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_player_sees_the_last_games_in_tabs() {
         let test = app_with_prices();
         name(&test, 8, "@bob");
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(test.tg.calls("answerCallbackQuery")[0].get("text"), None);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn equal_games_share_a_line_and_the_rest_has_pages() {
         let test = app();
         name(&test, 7, "@alice");
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(body(&press(&test, "lost:0:7").await), "\n<i>No games in this category.</i>");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn only_the_owner_turns_the_pages() {
         let test = app();
         show_games_tab(&test.press("tab", true), "won:0:8").await.unwrap();

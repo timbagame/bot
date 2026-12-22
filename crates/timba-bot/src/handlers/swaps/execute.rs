@@ -310,7 +310,7 @@ mod tests {
     use crate::handlers::wallet::testing::SOL;
     use crate::router::route;
     use crate::store::history::Sponsor;
-    use crate::store::swaps::SwapPlan;
+    use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
     use crate::tokens::registry::USDC_MINT;
     use crate::wallet::testing::status;
 
@@ -541,8 +541,9 @@ mod tests {
         let app = &market.test.app;
         let (from, to) = (app.tokens.find("SOL").await.unwrap(), app.tokens.find("USDC").await.unwrap());
         let (amount, amount_out) = (995_000_000, 100_000_000);
-        let fee = Default::default();
-        let plan = SwapPlan { kind: SwapKind::Swap, from, to, amount, amount_out, fee, sponsor: None };
+        let fee = SwapFee { mint: Some(from.mint), ..SwapFee::default() };
+        let sponsor = Some(SwapSponsor { estimate: 6_000, repayment: 9_000 });
+        let plan = SwapPlan { kind: SwapKind::Swap, from, to, amount, amount_out, fee, sponsor };
         let at = Some(MessageRef { chat_id: 7, message_id: 31 });
         let owner = market.owner();
         let swap = OpenSwap { id: "old".into(), owner, at, plan, signed, told: false, created_at: 1 };
@@ -570,6 +571,22 @@ mod tests {
         assert_eq!(market.history()[0].signature, signed.signature);
         restart_with(&market, Some(signed)).await;
         assert_eq!(market.history().len(), 1);
+        let sponsor = Sponsor { cost: Some(5_000), reimbursement: Some(9_000), estimated: false };
+        assert_eq!(market.test.app.stores.history.sponsored(0, i64::MAX).unwrap(), [sponsor]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_caption_of_a_picture_shows_the_result() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        let before = market.test.tg.calls("editMessageText").len();
+        let mut menu = crate::testing::message(5, "menu", false);
+        menu["caption"] = menu.as_object_mut().unwrap().remove("text").unwrap();
+        let from = json!({ "id": 7, "is_bot": false, "first_name": "Alice" });
+        let press = json!({ "id": "cb1", "from": from, "chat_instance": "1", "data": button, "message": menu });
+        route(&market.test.ctx(json!({ "update_id": 1, "callback_query": press }))).await;
+        assert_eq!(market.shown()["caption"], done(&market.signature()));
+        assert_eq!(market.test.tg.calls("editMessageText").len(), before);
     }
 
     #[tokio::test(start_paused = true)]

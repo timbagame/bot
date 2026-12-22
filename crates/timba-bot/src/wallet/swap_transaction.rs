@@ -611,9 +611,11 @@ mod tests {
         world.leaves_sol(&sponsor, 2 * SOL);
         let sponsored = SwapTerms { sponsor: Some(&world.sponsor), sponsor_cost: 10_000, ..world.buys_usdc() };
         assert!(world.sign(&sponsored).await.is_ok());
-        // The new account of a stranger does not matter.
+        // Who controls the new account of a stranger does not matter.
         world.chain.simulate_account(&account, None);
-        world.leaves_tokens(&STRANGER, &token_data(&USDC_MINT, &STRANGER, 1, None));
+        let mut of_stranger = token_data(&USDC_MINT, &STRANGER, 1, None);
+        of_stranger[72] = 1;
+        world.leaves_tokens(&STRANGER, &of_stranger);
         assert!(world.refusal(&world.buys_usdc()).await.contains("it gives 0 and not at least 15000000"));
     }
 
@@ -625,6 +627,9 @@ mod tests {
         let terms =
             |cost| SwapTerms { sponsor: Some(&world.sponsor), taker_cost: 0, sponsor_cost: cost, ..world.sells_usdc() };
         world.leaves_sol(&sponsor, 2 * SOL - 12_000);
+        // This account of the sponsor stays as it is.
+        let of_sponsor = |amount| token_data(&OTHER_MINT, &sponsor, amount, None);
+        world.chain.set_account(&STRANGER, &TOKEN_PROGRAM_ID, RENT, &of_sponsor(5));
         let prepared = world.sign(&terms(12_000)).await.unwrap();
         let signed = Transaction::from_base64(&prepared.wire).unwrap();
         assert_eq!(signed.signatures.iter().map(|(address, _)| *address).collect::<Vec<_>>(), [sponsor, taker]);
@@ -633,8 +638,6 @@ mod tests {
         // The fee of two signatures.
         assert!(world.refusal(&terms(9_999)).await.ends_with("its network fee is 10000 lamports"));
 
-        let of_sponsor = |amount| token_data(&OTHER_MINT, &sponsor, amount, None);
-        world.chain.set_account(&STRANGER, &TOKEN_PROGRAM_ID, RENT, &of_sponsor(5));
         world.leaves_tokens(&STRANGER, &of_sponsor(4));
         assert!(world.refusal(&terms(12_000)).await.ends_with(&format!("it takes {OTHER_MINT} from the sponsor")));
         // The taker pays nothing for the network here.
