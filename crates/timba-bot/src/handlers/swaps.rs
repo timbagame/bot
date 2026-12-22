@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use timba_runtime::error;
 use timba_runtime::solana::Keypair;
 
 use super::not_ported;
@@ -27,7 +28,10 @@ pub struct TopUp<'a> {
 /// caller reads the balances again. An error is a text for the user in HTML.
 pub async fn top_up(app: &App, order: TopUp<'_>) -> Result<(), String> {
     let _ = (app, order.key, order.token, order.spare, order.lamports);
-    Err("Unable to top up SOL balance automatically. Add SOL manually and try again.".into())
+    not_ported("swaps::top_up").map_err(|error| {
+        error!("❌ No swap for the fees of a game: {error}");
+        "Unable to top up SOL balance automatically. Add SOL manually and try again.".into()
+    })
 }
 
 pub async fn show_menu(ctx: &Ctx) -> anyhow::Result<()> {
