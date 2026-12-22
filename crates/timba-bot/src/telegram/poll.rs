@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use timba_runtime::{error, warn, Shutdown};
+use tokio::sync::watch;
 
 use super::{parse, patience, Ctx, TgError};
 use crate::app::App;
@@ -30,6 +31,8 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
     // The ID after the last update. Asking for it confirms all updates before it.
     let mut offset: i64 = 0;
     let mut retry = FIRST_RETRY;
+    // Changes with each confirmation. Without another one, the end of this function closes it.
+    let confirmed = watch::Sender::new(());
     let notices = RateLimiter::new(DROP_NOTICE);
     while !shutdown.is_triggered() {
         let free = MAX_BUSY.saturating_sub(app.order.keys());
@@ -47,13 +50,14 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
         let error = match updates {
             Ok(updates) => {
                 retry = FIRST_RETRY;
+                confirmed.send_replace(());
                 for update in updates {
                     // The last one counts, not the highest: after a quiet week Telegram starts
                     // again with a lower ID.
                     if let Some(id) = update.get("update_id").and_then(Value::as_i64) {
                         offset = id + 1;
                     }
-                    handle(app, update, &notices);
+                    handle(app, update, &notices, confirmed.subscribe());
                     // Most updates need no work. Those end here, before the next one gets in line.
                     tokio::task::yield_now().await;
                 }
@@ -75,7 +79,9 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
         // be paid twice. A new update in the answer stays unconfirmed, so it is not lost.
         let confirm = app.tg.updates(json!({ "timeout": 0, "offset": offset, "limit": 1 }));
         match tokio::time::timeout(CONFIRM_LIMIT, confirm).await {
-            Ok(Ok(_)) => {}
+            Ok(Ok(_)) => {
+                confirmed.send_replace(());
+            }
             Ok(Err(error)) => warn!("Could not confirm the last updates: {error}"),
             Err(_) => warn!("Could not confirm the last updates in time"),
         }
@@ -91,7 +97,7 @@ async fn fetch(app: &App, params: Value) -> Result<Vec<Value>, TgError> {
     app.tg.updates(params).await
 }
 
-fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
+fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>, confirmed: watch::Receiver<()>) {
     let id = update.get("update_id").cloned().unwrap_or_default();
     let update = match parse::update(update) {
         Ok(update) => update,
@@ -100,7 +106,7 @@ fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
             return;
         }
     };
-    let ctx = Ctx::new(app.clone(), update);
+    let ctx = Ctx::new(app.clone(), update).confirmed_by(confirmed);
     let key = router::order_key(&ctx);
     if let Some(key) = key.as_ref().filter(|key| app.order.length(key) >= MAX_WAITING) {
         if notices.call(key.clone(), 1).is_ok() {
@@ -113,7 +119,7 @@ fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
         if let Some(turn) = &turn {
             tokio::select! {
                 () = turn.ready() => {}
-                // Its user reads at once that nothing happens any more.
+                // It does nothing any more, and does not wait for the work before it.
                 () = ctx.app.shutdown.wait() => {}
             }
         }
@@ -126,6 +132,7 @@ fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telegram::LINE_LIMIT;
     use crate::testing::{message, test_app, TestApp};
     use tokio::time::Instant;
 
@@ -322,20 +329,80 @@ mod tests {
         assert_eq!(test.tg.calls("sendMessage").len(), MAX_WAITING + 2, "the line is short again");
     }
 
+    /// How many people read that the bot skipped something.
+    fn skipped(test: &TestApp) -> usize {
+        let sent = test.tg.calls("sendMessage");
+        sent.iter().filter(|call| call["text"].as_str().unwrap().contains("so it skipped this")).count()
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_stop_does_not_wait_for_the_line() {
         let test = test_app();
         let earlier = test.app.order.enqueue("8");
         let help = || wrote(8, "/help");
-        take(&test, vec![help(), pressed(8, "main_wallet"), help(), wrote(9, "/help")], 1).await;
-        assert_eq!(test.tg.calls("sendMessage").len(), 1, "only the other person has a turn");
-        test.app.shutdown.trigger();
+        answer(&test, json!([help(), pressed(8, "main_wallet"), help(), wrote(9, "/help")]));
+        test.tg.hang("getUpdates");
+        let stop = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(test.tg.calls("sendMessage").len(), 1, "only the other person has a turn");
+            test.app.shutdown.trigger();
+        };
+        let (done, ()) = tokio::join!(run(&test.app, &test.app.shutdown), stop);
+        done.unwrap();
         assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await, "the work before them still runs");
-        let texts: Vec<_> = test.tg.calls("sendMessage")[1..].iter().map(|call| call["text"].clone()).collect();
-        assert_eq!(texts.len(), 3);
-        assert!(texts.iter().all(|text| text.as_str().unwrap().contains("so it skipped this")), "{texts:?}");
+        assert_eq!((test.tg.calls("sendMessage").len(), skipped(&test)), (4, 3));
         assert_eq!(test.app.order.length("8"), 1);
         drop(earlier);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_update_that_can_come_again_was_never_skipped() {
+        let (hangs, unavailable, elsewhere) = (None, Some(502), Some(409));
+        for confirmation in [hangs, unavailable, elsewhere] {
+            let test = test_app();
+            let earlier = test.app.order.enqueue("8");
+            answer(&test, json!([wrote(8, "/help"), pressed(8, "main_wallet")]));
+            // Another bot with the same token ends the polling at once, without a confirmation.
+            if confirmation != elsewhere {
+                test.tg.hang("getUpdates");
+            }
+            match confirmation {
+                Some(code) => test.tg.refuse("getUpdates", code, "Refused"),
+                None => test.tg.hang("getUpdates"),
+            }
+            let stop = async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                test.app.shutdown.trigger();
+            };
+            let (done, ()) = tokio::join!(run(&test.app, &test.app.shutdown), stop);
+            assert_eq!(done.is_err(), confirmation == elsewhere);
+            assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
+            assert!(!test.tg.methods().iter().any(|method| method != "getMe" && method != "getUpdates"));
+            drop(earlier);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_update_is_skipped_once_it_cannot_come_again() {
+        let test = test_app();
+        let earlier = test.app.order.enqueue("8");
+        answer(&test, json!([pressed(8, "main_wallet")]));
+        // With its pauses, the polling works again after 342 seconds.
+        (0..14).for_each(|_| test.tg.refuse("getUpdates", 502, "Bad Gateway"));
+        answer(&test, json!([]));
+        test.tg.hang("getUpdates");
+        let look = async {
+            tokio::time::sleep(LINE_LIMIT + Duration::from_secs(1)).await;
+            drop(earlier);
+            tokio::time::sleep(Duration::from_secs(40)).await;
+            assert_eq!((test.app.order.length("8"), skipped(&test)), (0, 0), "the line goes on without it");
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert_eq!(skipped(&test), 1);
+        };
+        tokio::select! {
+            _ = run(&test.app, &test.app.shutdown) => unreachable!("the last request hangs"),
+            () = look => {}
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -343,7 +410,7 @@ mod tests {
         let test = test_app();
         let turns: Vec<_> = (0..MAX_WAITING).map(|_| test.app.order.enqueue("8")).collect();
         let notices = RateLimiter::new(DROP_NOTICE);
-        (0..5).for_each(|_| handle(&test.app, wrote(8, "/help"), &notices));
+        (0..5).for_each(|_| handle(&test.app, wrote(8, "/help"), &notices, watch::channel(()).1));
         assert_eq!(test.app.order.length("8"), MAX_WAITING);
         assert!(notices.call("8".into(), 1).is_err(), "the first one said so");
         tokio::time::sleep(DROP_NOTICE).await;

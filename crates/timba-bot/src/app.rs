@@ -20,7 +20,7 @@ use crate::store::Stores;
 use crate::tasks::Tasks;
 use crate::telegram::api::HttpBotTransport;
 use crate::telegram::order::Sequencer;
-use crate::telegram::{BusyChats, Telegram};
+use crate::telegram::{BusyChats, Telegram, LINE_LIMIT};
 use crate::tokens::{Source, TokenSettings, Tokens};
 use crate::wallet::Wallet;
 use crate::wrapped::launch;
@@ -68,6 +68,12 @@ impl App {
     /// These items until a stop starts, so that a job begins nothing new after that.
     pub fn while_running<I: IntoIterator>(&self, items: I) -> impl Iterator<Item = I::Item> + use<'_, I> {
         items.into_iter().take_while(|_| !self.shutdown.is_triggered())
+    }
+
+    /// How long the work of a command can still start, in milliseconds: its update can come again
+    /// until it is too old, and then it waits in line.
+    pub fn command_life(&self) -> anyhow::Result<i64> {
+        Ok(i64::try_from(self.config.max_message_age.saturating_add(LINE_LIMIT).as_millis())?)
     }
 
     /// An app on other transports, for tests.

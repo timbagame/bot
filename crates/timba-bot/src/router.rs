@@ -106,6 +106,10 @@ fn skip(ctx: &Ctx) {
     let (skipped, is_paid) = (ctx.clone(), wallet::has_payment(ctx, button));
     // A task, because the next update must not wait for Telegram too.
     drop(ctx.app.tasks.spawn("skipped update", async move {
+        // One that comes again runs then, so nobody may read before that it was skipped.
+        if !skipped.is_confirmed().await {
+            return;
+        }
         let tell = async {
             match skipped.callback() {
                 _ if is_paid => Ok(()),

@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::format::escape_html;
 use crate::keyboards;
 use crate::store::payments::{Ending, Progress, Sent, Tip};
-use crate::telegram::{Ctx, MessageRef, Outgoing, TgError, LINE_LIMIT};
+use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
 use crate::wallet::{Outcome, Payment, Prepared, Unwrap, UnwrapPayment, Wallet, WalletError};
 
 const MINUTE: i64 = 60 * 1_000;
@@ -362,9 +362,7 @@ async fn follow(app: &Arc<App>, action: String, now: i64) -> anyhow::Result<()> 
         return Ok(());
     }
     let Some(sent) = &progress.sent else {
-        // Until then, the same update can come again, wait in line and make the payment.
-        let patience = i64::try_from(app.config.max_message_age.saturating_add(LINE_LIMIT).as_millis())?;
-        if now - claim.claimed_at > patience {
+        if now - claim.claimed_at > app.command_life()? {
             end(app, &action, progress, Ending { paid: false, text: NOT_SENT.into() }).await;
         }
         return Ok(());
@@ -425,7 +423,7 @@ mod tests {
     use super::super::testing::{fund, SOL};
     use super::*;
     use crate::store::payments::Claim;
-    use crate::telegram::patience;
+    use crate::telegram::{patience, LINE_LIMIT};
     use crate::testing::{message, test_app, TestApp};
     use crate::wallet::testing::{refusal, status};
 

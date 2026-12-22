@@ -195,10 +195,10 @@ async fn a_faucet_without_a_message_reserves_nothing() {
 
     // The bot stopped before it sent the message, and the command never came again.
     let id = open(&test, "/faucet 1 SOL 1").await;
-    edit(&test, "UPDATE faucets SET message_id = NULL, created_at = created_at - 240000");
+    edit(&test, "UPDATE faucets SET message_id = NULL, created_at = created_at - 340000");
     job(&test).await;
     assert_eq!(faucet_status(&test, id), FaucetStatus::Active);
-    edit(&test, "UPDATE faucets SET created_at = created_at - 61000");
+    edit(&test, "UPDATE faucets SET created_at = created_at - 21000");
     job(&test).await;
     assert_eq!(faucet_status(&test, id), FaucetStatus::Cancelled);
 }
@@ -693,10 +693,10 @@ async fn after_a_stop_a_faucet_moves_with_the_next_start() {
 async fn a_claim_that_stopped_before_its_payment_is_free_again() {
     let test = world();
     let id = open(&test, "/faucet 0.1 SOL 1").await;
-    test.app.stores.faucets.reserve_claim(id, 8, None, now_ms() - 240_000).unwrap().unwrap();
+    test.app.stores.faucets.reserve_claim(id, 8, None, now_ms() - 340_000).unwrap().unwrap();
     job(&test).await;
     assert_eq!(claim_state(&test, id, 8).0, ClaimStatus::Processing);
-    edit(&test, "UPDATE faucet_claims SET updated_at = updated_at - 61000");
+    edit(&test, "UPDATE faucet_claims SET updated_at = updated_at - 21000");
     job(&test).await;
     assert_eq!(claim_state(&test, id, 8).0, ClaimStatus::Failed);
     assert!(test.chain.sent().is_empty());
