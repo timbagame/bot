@@ -143,7 +143,8 @@ async fn tell_join(app: Arc<App>, game: GameView, player: Player) {
             Err(error) => warn!("Could not tell chat {} who joined: {error}", message.chat_id),
         }
     };
-    let interested = messages.into_iter().filter(|message| wants_joins(&app, &game, message.chat_id));
+    let interested =
+        messages.into_iter().filter(|message| !message.is_lost() && wants_joins(&app, &game, message.chat_id));
     stream::iter(interested).for_each_concurrent(CHATS_AT_ONCE, tell).await;
 }
 
@@ -435,5 +436,31 @@ mod tests {
         tell(&test, GameEvent::Joined { game, player: bob.clone() }).await.unwrap();
         assert!(tell(&test, GameEvent::Completed { game: won(std::slice::from_ref(&bob), &bob) }).await.is_err());
         assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_without_its_message_gets_a_new_one() {
+        let test = app();
+        let (alice, bob) = (player(7, "@alice"), player(8, "Bob"));
+        save(&test, &coinflip(&[]), &[GROUP]);
+        change(&test, FEED, |settings| settings.join_notifications_per_minute = Some(9));
+        test.app.stores.games.migrate_chat(GROUP, FEED, 1).unwrap();
+        let game = || GameView { chat_id: Some(FEED), ..coinflip(&[alice.clone(), bob.clone()]) };
+        // There is nothing yet that a notice could reply to.
+        tell(&test, GameEvent::Joined { game: game(), player: bob.clone() }).await.unwrap();
+        assert_eq!(test.tg.methods(), ["sendVideo"]);
+        tell(&test, GameEvent::Joined { game: game(), player: bob.clone() }).await.unwrap();
+        assert_eq!(test.tg.calls("sendMessage")[0]["reply_parameters"]["message_id"], 1001);
+        assert!(test.tg.calls("editMessageCaption").iter().all(|edit| edit["message_id"] == 1001));
+
+        // The result waits until there is a message.
+        test.app.stores.games.migrate_chat(FEED, -300, 1).unwrap();
+        let over = GameEvent::Completed { game: won(&[alice.clone(), bob.clone()], &bob) };
+        test.tg.limit("sendVideo", 100);
+        assert!(tell(&test, over.clone()).await.is_err());
+        assert_eq!(test.tg.calls("sendMessage").len(), 1);
+        tell(&test, over).await.unwrap();
+        let result = test.tg.calls("sendMessage").pop().unwrap();
+        assert_eq!((&result["chat_id"], result["text"].as_str().unwrap().contains("🏆")), (&json!(-300), true));
     }
 }

@@ -338,6 +338,20 @@ async fn a_player_joins_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_second_tap_after_a_join_changes_nothing() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
+    table.idle().await;
+    let game = game(&table);
+    press_join(&table, 8, GROUP, FIRST + 1, &game).await;
+    // The game ends in the meantime.
+    table.test.app.stores.games.complete_game(&game.to_base58(), "x", 1, None).unwrap();
+    let before = told(&table);
+    press_join(&table, 8, GROUP, FIRST + 1, &game).await;
+    assert_eq!((toasts(&table), told(&table)), (vec!["⏳ Joining…".into(), String::new()], before));
+}
+
+#[tokio::test(start_paused = true)]
 async fn unknown_games_are_gone() {
     let table = table();
     for address in ["x", &Address([9; 32]).to_base58()] {
@@ -503,4 +517,36 @@ async fn a_late_player_learns_that_nobody_knows_the_result_yet() {
     break_rpc(&table, "getSignaturesForAddress");
     join(&pressed(&table, FIRST + 1, 8, GROUP, "join"), &game.to_base58()).await.unwrap();
     assert_eq!(toasts(&table), ["This game has already been completed!"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_moves_to_the_supergroup() {
+    const HALL: i64 = -200;
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
+    table.idle().await;
+    let (game, stranger) = (game(&table), table.stranger("eve"));
+    let games = &table.test.app.stores.games;
+    games.migrate_chat(GROUP, HALL, 1).unwrap();
+    press_join(&table, 9, HALL, 6, &game).await;
+    let cards = table.test.tg.calls("sendVideo");
+    assert_eq!((cards.len(), &cards[1]["chat_id"]), (2, &json!(HALL)));
+    games.migrate_chat(HALL, -300, 1).unwrap();
+    table.join_outside(&game, &stranger);
+    table.chain().settle(&game);
+    press_join(&table, 8, -300, 6, &game).await;
+    let result = table.test.tg.calls("sendMessage").pop().unwrap();
+    assert!(result["text"].as_str().unwrap().contains("🏆"), "{result}");
+    let row = games.game(&game.to_base58()).unwrap().unwrap();
+    assert_eq!((&result["chat_id"], row.chat_id), (&json!(-300), Some(-300)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_with_sol_holds_wrapped_sol() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 0.1 SOL")).await.unwrap();
+    table.idle().await;
+    assert!(told(&table)[1].contains("• 0.1 WSOL</b>"), "{:?}", told(&table));
+    let row = table.test.app.stores.games.game(&game(&table).to_base58()).unwrap().unwrap();
+    assert_eq!((row.token_ticker.as_deref(), row.amount), (Some("WSOL"), 100_000_000));
 }
