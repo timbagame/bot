@@ -42,7 +42,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - Updates of one user run one after another, for every button.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
 - A stop confirms the last updates with Telegram. In TypeScript, a stop that cuts off this request makes Telegram send them again after the start, so a button can run twice.
-- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The TypeScript bot waits for neither: `stop()` of `@grammyjs/runner` ends with the polling, and then `src/bot.ts` exits, so a payment can stop halfway.
+- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for neither: `stop()` of `@grammyjs/runner` ends with the polling, and then `src/bot.ts` exits, so a payment can stop halfway.
 
 ### Updates and answers
 

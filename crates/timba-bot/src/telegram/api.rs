@@ -319,11 +319,12 @@ mod tests {
         let (tg, fake) = telegram();
         fake.refuse("sendMessage", 502, "Bad Gateway");
         fake.answer("sendMessage", Err(lost()));
+        fake.answer("sendMessage", Err(lost()));
         fake.answer("sendMessage", Ok(limited(1)));
         fake.refuse("sendMessage", 500, "Internal");
         let start = Instant::now();
         tg.send(5, "hi").await.unwrap();
-        assert_eq!(start.elapsed().as_secs(), 3 + 6 + 1 + 3, "a rate limit starts the backoff again");
+        assert_eq!(start.elapsed().as_secs(), 3 + 6 + 12 + 1 + 3, "a rate limit starts the backoff again");
     }
 
     #[tokio::test(start_paused = true)]

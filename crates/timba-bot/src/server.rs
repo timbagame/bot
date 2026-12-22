@@ -18,6 +18,7 @@ use crate::wrapped;
 
 /// The most bytes a request may hold. Room for the largest one, which checks its own limit.
 pub const MAX_BODY: usize = 32 * 1024;
+const _: () = assert!(MAX_BODY > wrapped::MAX_BODY);
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new()

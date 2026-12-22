@@ -51,8 +51,7 @@ pub async fn route(ctx: &Ctx) {
         return;
     }
     if let Some(user) = ctx.from() {
-        let handle = js_trim(user.username.as_deref().unwrap_or_default()).trim_start_matches('@');
-        services::remember_username(ctx, user.id, Some(handle).filter(|handle| !handle.is_empty()));
+        services::remember_username(ctx, user.id, user.username.as_deref().and_then(handle));
     }
     leave_deposit(ctx);
     if ctx.callback().is_some() {
@@ -62,6 +61,11 @@ pub async fn route(ctx: &Ctx) {
             explain_message_error(ctx, message, &error).await;
         }
     }
+}
+
+/// A username without the `@`, unless nothing is left.
+fn handle(username: &str) -> Option<&str> {
+    Some(js_trim(username).trim_start_matches('@')).filter(|handle| !handle.is_empty())
 }
 
 async fn explain_message_error(ctx: &Ctx, message: &Message, error: &anyhow::Error) {
@@ -465,6 +469,12 @@ mod tests {
         assert!(order_keys(&test.ctx(nobody)).is_empty());
     }
 
+    #[test]
+    fn a_handle_has_no_sign() {
+        assert_eq!((handle(" @ana "), handle("ana")), (Some("ana"), Some("ana")));
+        assert_eq!((handle(""), handle(" @ ")), (None, None));
+    }
+
     #[tokio::test]
     async fn an_amount_goes_to_the_deposit_before_anything_else() {
         let test = test_app();
@@ -473,6 +483,8 @@ mod tests {
         assert_eq!(step(&reply(&test, "10", false, 5)), Step::DepositAmount(deposit.clone()));
         assert_eq!(step(&reply(&test, "10", false, 4)), Step::Nothing, "a reply to something else");
         assert_eq!(step(&test.message("10", true)), Step::Nothing, "another chat");
+        open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
+        assert_eq!(step(&test.message("10", false)), Step::DepositAmount(deposit.clone()), "a prompt elsewhere");
         let late = with(&test, old(message(6, "10", false), 3600), json!({}));
         assert_eq!(step(&late), Step::DepositAmount(deposit), "however old it is");
         open(&test, at(PRIVATE, 4), 8, PromptKind::DepositUsd);

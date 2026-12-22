@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use timba_runtime::{http, info, warn, Shutdown};
+use timba_runtime::{http, info, Shutdown};
 use tokio::net::TcpListener;
 
 use crate::app::App;
@@ -19,7 +19,8 @@ const FINISH_LIMIT: Duration = Duration::from_secs(70);
 const CREATION_RECOVERY: Duration = Duration::from_secs(3);
 const FAUCET_EXPIRY: Duration = Duration::from_secs(60);
 const GAME_EXPIRY: Duration = Duration::from_secs(60);
-const CLEANUP: Duration = Duration::from_secs(24 * 60 * 60);
+/// A day.
+const CLEANUP: Duration = Duration::from_secs(86_400);
 
 /// Runs the bot until the shutdown. An error means that it must start again.
 pub async fn run(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
@@ -40,7 +41,11 @@ pub async fn run(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
 /// Waits for the work that is not done yet, and decides how the bot ends.
 async fn finish(app: &App, jobs: &Jobs, ran: anyhow::Result<()>) -> anyhow::Result<()> {
     if !app.tasks.wait_idle(FINISH_LIMIT).await {
-        warn!("{} task(s) did not finish in time", app.tasks.running());
+        let unfinished = format!("{} task(s) did not finish in time", app.tasks.running());
+        return Err(match ran {
+            Ok(()) => anyhow::anyhow!(unfinished),
+            Err(error) => error.context(unfinished),
+        });
     }
     ran?;
     if let Some(name) = jobs.dead() {
@@ -182,8 +187,16 @@ mod tests {
         finish(&test.app, &jobs, Ok(())).await.unwrap();
         assert_eq!(started.elapsed().as_secs(), 69);
         drop(test.app.tasks.spawn("payment", tokio::time::sleep(Duration::from_secs(200))));
-        finish(&test.app, &jobs, Ok(())).await.unwrap();
+        let error = finish(&test.app, &jobs, Ok(())).await.unwrap_err();
+        assert_eq!(error.to_string(), "1 task(s) did not finish in time");
         assert_eq!(started.elapsed().as_secs(), 69 + 70);
+        let offline = || Err(anyhow::anyhow!("no connection"));
+        drop(test.app.tasks.spawn("payment", tokio::time::sleep(Duration::from_secs(200))));
+        let error = finish(&test.app, &jobs, offline()).await.unwrap_err();
+        assert_eq!(format!("{error:#}"), "2 task(s) did not finish in time: no connection");
+        tokio::time::sleep(Duration::from_secs(200)).await;
+        let error = finish(&test.app, &jobs, offline()).await.unwrap_err();
+        assert_eq!(error.to_string(), "no connection");
 
         jobs.run("listener", async { Ok(()) });
         shutdown.wait().await;
