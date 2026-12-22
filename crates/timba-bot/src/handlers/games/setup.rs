@@ -291,6 +291,7 @@ async fn confirm(ctx: &Ctx, at: MessageRef, setup: Setup, order: Order) -> anyho
     };
     let menu = setup.confirm_menu(app, units, players, options, !ctx.is_private(), Some(&reason)).await;
     let now = replace(ctx, at, menu).await?;
+    games::refusal_told(app, setup.creator, at.chat_id, setup.request)?;
     remember(app, at, now, setup);
     Ok(())
 }
