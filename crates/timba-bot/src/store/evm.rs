@@ -5,8 +5,9 @@
 use std::path::Path;
 
 use rusqlite::{params, Connection};
+use serde::de::IgnoredAny;
 
-use super::{one, run, Db, Durability, Record, Result, Rows, StoreError};
+use super::{one, reader, run, Db, Durability, Layout, Record, Result, Rows, StoreError};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS command_networks (
@@ -132,6 +133,46 @@ fn read_action(row: &Record) -> Result<Action> {
     })
 }
 
+fn read_message(row: &Record) -> Result<GameMessage> {
+    Ok(GameMessage {
+        game: row.text("game")?,
+        chat: row.int("chat")?,
+        message: row.int("message")?,
+        body: row.text("body")?,
+        creator: row.parsed("creator")?,
+    })
+}
+
+fn read_token_choice(row: &Record) -> Result<TokenChoice> {
+    let selected = row.opt_text("selected")?.map(|_| row.name("selected", Network::parse));
+    Ok(TokenChoice { body: row.text("body")?, selected: selected.transpose()? })
+}
+
+fn read_network(row: &Record) -> Result<Network> {
+    row.name("chain", Network::parse)
+}
+
+pub(crate) fn layout() -> Layout {
+    let json = |row: &Record| {
+        let body = row.text("body")?;
+        serde_json::from_str::<IgnoredAny>(&body).map_err(|_| row.unreadable("body", "text that is not JSON"))
+    };
+    let readers = vec![
+        reader("command_networks", read_network),
+        reader("network_tokens", |row| row.text("token")),
+        reader("network_preferences", read_network),
+        reader("identity", |row| row.text("value")),
+        reader("actions", read_action),
+        reader("actions", json),
+        reader("invitations", json),
+        reader("game_messages", read_message),
+        reader("setups", json),
+        reader("token_choices", read_token_choice),
+        reader("token_choices", json),
+    ];
+    Layout { upgrade: |conn| Ok(conn.execute_batch(TABLES)?), readers }
+}
+
 fn update(conn: &Connection, action: &Action) -> Result<()> {
     let sql = "UPDATE actions SET body = ?, phase = ?, raw = ?, hash = ? WHERE id = ?";
     run(conn, sql, params![action.body, action.phase, action.raw, action.hash, action.id])?;
@@ -145,7 +186,7 @@ fn is_busy(conn: &Connection, user: u64) -> Result<bool> {
 
 fn network(conn: &Connection, chat: i64) -> Result<Network> {
     let sql = "SELECT chain FROM network_preferences WHERE chat = ?";
-    let chain = one(conn, "network_preferences", sql, [chat.to_string()], |row| row.name("chain", Network::parse))?;
+    let chain = one(conn, "network_preferences", sql, [chat.to_string()], read_network)?;
     Ok(chain.unwrap_or(Network::Solana))
 }
 
@@ -188,7 +229,7 @@ impl Evm {
             };
             run(tx, "INSERT OR IGNORE INTO command_networks VALUES (?, ?)", params![update_id, first])?;
             let sql = "SELECT chain FROM command_networks WHERE id = ?";
-            let chain = one(tx, "command_networks", sql, [update_id], |row| row.name("chain", Network::parse))?;
+            let chain = one(tx, "command_networks", sql, [update_id], read_network)?;
             Ok(chain.unwrap_or(first))
         })
     }
@@ -308,15 +349,7 @@ impl Evm {
     /// Up to 100 game messages to check, the longest wait first.
     pub fn messages(&self, now: i64) -> Result<Rows<GameMessage>> {
         let sql = "SELECT * FROM game_messages WHERE next_check <= ? ORDER BY next_check LIMIT 100";
-        self.0.rows("game_messages", sql, [now], |row| {
-            Ok(GameMessage {
-                game: row.text("game")?,
-                chat: row.int("chat")?,
-                message: row.int("message")?,
-                body: row.text("body")?,
-                creator: row.parsed("creator")?,
-            })
-        })
+        self.0.rows("game_messages", sql, [now], read_message)
     }
 
     /// Checks a message again at `next_check`.
@@ -343,10 +376,8 @@ impl Evm {
     }
 
     pub fn token_choice(&self, id: &str) -> Result<Option<TokenChoice>> {
-        self.0.one("token_choices", "SELECT body, selected FROM token_choices WHERE id = ?", [id], |row| {
-            let selected = row.opt_text("selected")?.map(|_| row.name("selected", Network::parse));
-            Ok(TokenChoice { body: row.text("body")?, selected: selected.transpose()? })
-        })
+        let sql = "SELECT body, selected FROM token_choices WHERE id = ?";
+        self.0.one("token_choices", sql, [id], read_token_choice)
     }
 
     pub fn ask_token_choice(&self, id: &str, body: &str) -> Result<()> {

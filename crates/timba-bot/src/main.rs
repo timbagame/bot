@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use timba_bot::{app::App, config::Config, server, telegram::poll};
+use timba_bot::{app::App, config::secret, config::Config, server, telegram::poll, verify_state};
 use timba_runtime::{error, http, http_client, info, signal::Termination, warn, Shutdown};
 
 /// Shorter than `StopTimeout` in the Quadlet, so the bot still ends by itself.
@@ -22,6 +22,8 @@ enum Command {
     Serve,
     /// Exit 0 when the local bot answers `GET /health` (container probe).
     Healthcheck,
+    /// Check that this version can use the files of the running bot. Changes nothing.
+    VerifyState(verify_state::Files),
 }
 
 fn main() -> ExitCode {
@@ -38,6 +40,10 @@ fn main() -> ExitCode {
         match cli.command.unwrap_or(Command::Serve) {
             Command::Serve => serve().await,
             Command::Healthcheck => healthcheck().await,
+            Command::VerifyState(files) => {
+                let secret = secret("FIXEDFLOAT_API_SECRET", "FixedFloat API secret")?;
+                verify_state::run(&files, secret.as_deref(), |_| anyhow::bail!("this build has no wallets yet"))
+            }
         }
     });
     runtime.shutdown_timeout(Duration::from_millis(100));

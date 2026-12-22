@@ -17,7 +17,7 @@ use rusqlite::{named_params, params, OptionalExtension};
 use timba_runtime::env::js_trim;
 use timba_runtime::info;
 
-use super::{count, one, readable, run, Amount, Db, Durability, Record, Result, Rows, StoreError};
+use super::{count, one, readable, reader, run, Amount, Db, Durability, Layout, Record, Result, Rows, StoreError};
 
 /// The `winner_address` of a game that ended without a winner.
 pub const CANCELLED: &str = "cancelled";
@@ -60,6 +60,10 @@ pub struct Game {
     pub completion_signature: Option<String>,
 }
 
+fn read_last_slot(row: &Record) -> Result<(Option<String>, Option<i64>)> {
+    Ok((row.opt_text("last_slot")?, row.opt_int("last_slot_timestamp")?))
+}
+
 fn read_game(row: &Record) -> Result<Game> {
     Ok(Game {
         game_address: row.text("game_address")?,
@@ -81,6 +85,27 @@ fn read_game(row: &Record) -> Result<Game> {
         total_amount: row.opt_amount("total_amount")?,
         completion_signature: row.opt_text("completion_signature")?,
     })
+}
+
+fn read_message(row: &Record) -> Result<GameMessage> {
+    Ok(GameMessage { chat_id: row.int("chat_id")?, message_id: row.int("message_id")? })
+}
+
+pub(crate) fn layout() -> Layout {
+    let readers = vec![
+        reader("games", |row| Ok((read_game(row)?, read_last_slot(row)?, row.opt_text("participant_addresses")?))),
+        reader("player_mappings", players::read_player),
+        reader("game_participants", players::read_participant),
+        reader("game_messages", read_message),
+        reader("pending_game_creations", creations::read_creation),
+        reader("game_challenges", |row| {
+            Ok((row.text("challenged_telegram_id")?, row.text("challenged_display_name")?))
+        }),
+        reader("game_challenge_extra_players", |row| Ok((row.text("telegram_id")?, row.text("display_name")?))),
+        reader("username_mappings", |row| row.text("telegram_id")),
+        reader("chat_membership_cache", players::read_membership),
+    ];
+    Layout { upgrade: |conn| schema::upgrade(conn, 0), readers }
 }
 
 /// A game to save. On a game that exists, `None` keeps the stored value.
@@ -314,10 +339,7 @@ impl Games {
     /// The stored slot and its timestamp.
     pub fn last_slot(&self, game_address: &str) -> Result<(Option<String>, Option<i64>)> {
         let sql = "SELECT last_slot, last_slot_timestamp FROM games WHERE game_address = ?";
-        let slot = self.0.one("games", sql, [game_address], |row| {
-            Ok((row.opt_text("last_slot")?, row.opt_int("last_slot_timestamp")?))
-        })?;
-        Ok(slot.unwrap_or_default())
+        Ok(self.0.one("games", sql, [game_address], read_last_slot)?.unwrap_or_default())
     }
 
     pub fn creator_telegram_id(&self, game_address: &str) -> Result<Option<String>> {
@@ -409,10 +431,7 @@ impl Games {
 
     pub fn messages(&self, game_address: &str) -> Result<Vec<GameMessage>> {
         let sql = "SELECT chat_id, message_id FROM game_messages WHERE game_address = ?";
-        let messages = self.0.rows("game_messages", sql, [game_address], |row| {
-            Ok(GameMessage { chat_id: row.int("chat_id")?, message_id: row.int("message_id")? })
-        })?;
-        Ok(readable(messages))
+        self.0.rows("game_messages", sql, [game_address], read_message).map(readable)
     }
 
     pub fn save_message(&self, game_address: &str, message: GameMessage, now: i64) -> Result<()> {

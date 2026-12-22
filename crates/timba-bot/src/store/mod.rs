@@ -173,6 +173,20 @@ impl Db {
     }
 }
 
+/// How the bot reads the rows of one table.
+pub(crate) type Reader = (&'static str, Box<dyn Fn(&Record) -> Result<()>>);
+
+pub(crate) fn reader<T>(table: &'static str, read: impl Fn(&Record) -> Result<T> + 'static) -> Reader {
+    (table, Box::new(move |row| read(row).map(drop)))
+}
+
+/// What `verify_state` needs to know about a file.
+pub(crate) struct Layout {
+    pub upgrade: fn(&Connection) -> Result<()>,
+    /// Tables that only SQL statements use have no reader.
+    pub readers: Vec<Reader>,
+}
+
 /// Runs a statement and returns the number of changed rows.
 pub(crate) fn run(conn: &Connection, sql: &str, params: impl Params) -> Result<usize> {
     Ok(conn.prepare_cached(sql)?.execute(params)?)

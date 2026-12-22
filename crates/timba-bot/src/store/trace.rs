@@ -21,7 +21,10 @@ use super::history::{
 use super::hold_marks::HoldMarks;
 use super::lightning::{Deposit, DepositState, Journal, NewDeposit, Order};
 use super::tokens::Tokens;
-use super::{readable, Result, Rows, StoreError};
+use super::{
+    chats, evm, faucets, games, history, hold_marks, lightning, readable, tokens, Layout, Result, Rows, StoreError,
+};
+use crate::verify_state;
 
 /// The arguments of a call.
 struct Args<'a>(&'a Value);
@@ -783,6 +786,19 @@ fn play(name: &str, directory: &Path, steps: &[Value]) -> PathBuf {
     path
 }
 
+fn layout(name: &str) -> Layout {
+    match name {
+        "games" | "creations" | "stats" => games::layout(),
+        "faucets" => faucets::layout(),
+        "chats" => chats::layout(),
+        "tokens" => tokens::layout(),
+        "history" => history::layout(),
+        "hold-marks" => hold_marks::layout(),
+        "lightning" => lightning::layout(Some("test-secret")),
+        _ => evm::layout(),
+    }
+}
+
 fn replay(name: &str, recorded: &str) {
     let recorded: Value = serde_json::from_str(recorded).unwrap();
     for trace in recorded["traces"].as_array().unwrap() {
@@ -793,6 +809,7 @@ fn replay(name: &str, recorded: &str) {
             path = play(name, directory.path(), steps);
         }
         assert_eq!(difference(&dump(&path), &trace["dump"]), None, "{name}");
+        assert_eq!(verify_state::problems(&path, &layout(name)), [""; 0], "{name}");
     }
     for upgrade in recorded["upgrades"].as_array().unwrap() {
         let directory = tempfile::tempdir().unwrap();

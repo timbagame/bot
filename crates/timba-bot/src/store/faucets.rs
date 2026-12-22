@@ -9,7 +9,10 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::{add_columns, clip, count, one, readable, rows, run, Db, Durability, Record, Result, Rows, StoreError};
+use super::{
+    add_columns, clip, count, one, readable, reader, rows, run, Db, Durability, Layout, Record, Result, Rows,
+    StoreError,
+};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS faucets (
@@ -201,6 +204,10 @@ pub struct Progress {
     pub faucet: Faucet,
     pub paid_claims: u32,
     pub collectors: Vec<Collector>,
+}
+
+pub(crate) fn layout() -> Layout {
+    Layout { upgrade, readers: vec![reader("faucets", read_faucet), reader("faucet_claims", read_claim)] }
 }
 
 pub struct Faucets(Db);

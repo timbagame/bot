@@ -854,7 +854,7 @@ const evmStore: Store = {
     },
     update: (random, state) => [action(random, state)],
     finish: (random, state) => [action(random, state)],
-    invite: (random) => [random.pick(GAMES), random.pick(USERS), random.pick(["{}", "{1}"])],
+    invite: (random) => [random.pick(GAMES), random.pick(USERS), random.pick(["{}", "[1]"])],
     invitation: (random) => [random.pick(GAMES), random.pick(USERS)],
     unnotified: () => [],
     notified: (random, state) => [`update${random.int(state.ids + 1)}`],

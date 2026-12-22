@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::{add_columns, clip, readable, Amount, Db, Durability, Record, Result};
+use super::{add_columns, clip, readable, reader, Amount, Db, Durability, Layout, Record, Result};
 
 /// Nothing reads `transaction_history`, but its table belongs to the file.
 const TABLES: &str = "
@@ -214,6 +214,37 @@ pub struct TokenUse {
     pub last_traded_at: i64,
 }
 
+fn read_swap(row: &Record) -> Result<Swap> {
+    Ok(Swap {
+        signature: row.text("signature")?,
+        input_mint: row.text("input_mint")?,
+        output_mint: row.text("output_mint")?,
+        input_ticker: row.text("input_ticker")?,
+        output_ticker: row.text("output_ticker")?,
+        amount_in: row.parsed("amount_in")?,
+        amount_out: row.opt_parsed("amount_out")?,
+        timestamp: row.int("timestamp")?,
+    })
+}
+
+fn read_sponsor(row: &Record) -> Result<Sponsor> {
+    Ok(Sponsor {
+        cost: row.opt_parsed("sponsor_cost_lamports")?,
+        reimbursement: row.opt_parsed("sponsor_reimbursement_lamports")?,
+        estimated: row.opt_flag("sponsor_cost_estimated")?.unwrap_or(false),
+    })
+}
+
+fn read_backfill(row: &Record) -> Result<BackfillSource> {
+    Ok(BackfillSource {
+        source_key: row.text("source_key")?,
+        source_type: row.name("source_type", BackfillType::parse)?,
+        address: row.text("address")?,
+        before_signature: row.opt_text("before_signature")?,
+        start_time_ms: row.int("start_time_ms")?,
+    })
+}
+
 fn read_event(row: &Record) -> Result<FinanceEvent> {
     Ok(FinanceEvent {
         event_id: row.text("event_id")?,
@@ -233,6 +264,15 @@ fn read_event(row: &Record) -> Result<FinanceEvent> {
 fn upgrade(conn: &Connection) -> Result<()> {
     conn.execute_batch(TABLES)?;
     add_columns(conn, "swap_stats", ADDED_COLUMNS)
+}
+
+pub(crate) fn layout() -> Layout {
+    let readers = vec![
+        reader("swap_stats", |row| Ok((read_swap(row)?, read_sponsor(row)?))),
+        reader("finance_events", read_event),
+        reader("finance_backfill_state", read_backfill),
+    ];
+    Layout { upgrade, readers }
 }
 
 pub struct History(Db);
@@ -277,19 +317,7 @@ impl History {
     /// From old to new.
     pub fn swaps(&self, wallet: &str) -> Result<Vec<Swap>> {
         let sql = "SELECT * FROM swap_stats WHERE wallet = ? ORDER BY timestamp ASC";
-        let swaps = self.0.rows("swap_stats", sql, [wallet], |row| {
-            Ok(Swap {
-                signature: row.text("signature")?,
-                input_mint: row.text("input_mint")?,
-                output_mint: row.text("output_mint")?,
-                input_ticker: row.text("input_ticker")?,
-                output_ticker: row.text("output_ticker")?,
-                amount_in: row.parsed("amount_in")?,
-                amount_out: row.opt_parsed("amount_out")?,
-                timestamp: row.int("timestamp")?,
-            })
-        });
-        swaps.map(readable)
+        self.0.rows("swap_stats", sql, [wallet], read_swap).map(readable)
     }
 
     /// What the bot paid for the swaps that earned a fee, from `start` until before `end`.
@@ -298,14 +326,7 @@ impl History {
             FROM swap_stats
             WHERE referral_applied = 1 AND fee_mint IS NOT NULL AND timestamp >= ? AND timestamp < ?
             ORDER BY timestamp DESC";
-        let swaps = self.0.rows("swap_stats", sql, [start, end], |row| {
-            Ok(Sponsor {
-                cost: row.opt_parsed("sponsor_cost_lamports")?,
-                reimbursement: row.opt_parsed("sponsor_reimbursement_lamports")?,
-                estimated: row.opt_flag("sponsor_cost_estimated")?.unwrap_or(false),
-            })
-        });
-        swaps.map(readable)
+        self.0.rows("swap_stats", sql, [start, end], read_sponsor).map(readable)
     }
 
     /// Records income once.
@@ -352,15 +373,7 @@ impl History {
     pub fn next_backfill(&self) -> Result<Option<BackfillSource>> {
         let sql = "SELECT * FROM finance_backfill_state WHERE completed = 0
             ORDER BY updated_at ASC, source_key ASC LIMIT 1";
-        self.0.one("finance_backfill_state", sql, [], |row| {
-            Ok(BackfillSource {
-                source_key: row.text("source_key")?,
-                source_type: row.name("source_type", BackfillType::parse)?,
-                address: row.text("address")?,
-                before_signature: row.opt_text("before_signature")?,
-                start_time_ms: row.int("start_time_ms")?,
-            })
-        })
+        self.0.one("finance_backfill_state", sql, [], read_backfill)
     }
 
     /// Stores how far the backfill of a source is, and `processed` more transactions.

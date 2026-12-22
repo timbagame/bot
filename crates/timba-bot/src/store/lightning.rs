@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use timba_runtime::env::js_trim;
 
-use super::{add_columns, one, run, Db, Durability, Record, Result, Rows, StoreError};
+use super::{add_columns, one, reader, run, Db, Durability, Layout, Record, Result, Rows, StoreError};
 
 /// The time a user has to accept a quote.
 pub const QUOTE_TTL_MS: i64 = 60_000;
@@ -190,6 +190,47 @@ fn new_id() -> String {
     [part(0..8), part(8..12), part(12..16), part(16..20), part(20..32)].join("-")
 }
 
+pub(crate) fn layout(secret: Option<&str>) -> Layout {
+    let cipher = secret.map(cipher);
+    let read = move |row: &Record| read_deposit(row, cipher.as_ref());
+    Layout { upgrade, readers: vec![reader("lightning_deposits", read)] }
+}
+
+/// Only the same secret opens the stored orders.
+fn cipher(secret: &str) -> Aes256Gcm {
+    let key = Sha256::new().chain_update("timba-fixedfloat-v1:").chain_update(secret).finalize();
+    Aes256Gcm::new(&key)
+}
+
+fn unseal(cipher: &Aes256Gcm, payload: &str) -> Option<Order> {
+    let bytes = BASE64_STANDARD.decode(payload).ok()?;
+    let (nonce, rest) = bytes.split_first_chunk::<NONCE_BYTES>()?;
+    let (tag, text) = rest.split_at_checked(TAG_BYTES)?;
+    let plain = cipher.decrypt(&Nonce::from(*nonce), [text, tag].concat().as_slice()).ok()?;
+    serde_json::from_slice(&plain).ok()
+}
+
+/// Without a cipher, a stored order stays closed.
+fn read_deposit(row: &Record, cipher: Option<&Aes256Gcm>) -> Result<Deposit> {
+    let payload = row.opt_text("payload")?.filter(|payload| !payload.is_empty());
+    let unreadable = || row.unreadable("payload", "an order that this secret does not open");
+    let order = cipher.zip(payload).map(|(cipher, payload)| unseal(cipher, &payload).ok_or_else(unreadable));
+    Ok(Deposit {
+        id: row.text("id")?,
+        owner: row.parsed("owner")?,
+        destination: row.text("destination")?,
+        sats: row.parsed("sats")?,
+        quoted_sol: row.text("quotedSol")?,
+        pay_usd: row.opt_text("payUsd")?,
+        receive_usd: row.opt_text("receiveUsd")?,
+        state: row.name("state", DepositState::parse)?,
+        created: row.int("created")?,
+        order: order.transpose()?,
+        attempts: row.int("attempts")?,
+        message_id: row.opt_int("messageId")?,
+    })
+}
+
 pub struct Journal {
     db: Db,
     cipher: Aes256Gcm,
@@ -198,8 +239,7 @@ pub struct Journal {
 impl Journal {
     /// `secret` is the API secret of FixedFloat. Only the same secret opens the stored orders.
     pub fn open(path: &Path, secret: &str) -> Result<Self> {
-        let key = Sha256::new().chain_update("timba-fixedfloat-v1:").chain_update(secret).finalize();
-        Ok(Self { db: Db::open(path, Durability::FullRollback, upgrade)?, cipher: Aes256Gcm::new(&key) })
+        Ok(Self { db: Db::open(path, Durability::FullRollback, upgrade)?, cipher: cipher(secret) })
     }
 
     /// Closes what the last run left open. Only the bot calls this, and once at the start: a
@@ -222,33 +262,8 @@ impl Journal {
         Ok(BASE64_STANDARD.encode([&nonce, tag, text].concat()))
     }
 
-    fn unseal(&self, payload: &str) -> Option<Order> {
-        let bytes = BASE64_STANDARD.decode(payload).ok()?;
-        let (nonce, rest) = bytes.split_first_chunk::<NONCE_BYTES>()?;
-        let (tag, text) = rest.split_at_checked(TAG_BYTES)?;
-        let plain = self.cipher.decrypt(&Nonce::from(*nonce), [text, tag].concat().as_slice()).ok()?;
-        serde_json::from_slice(&plain).ok()
-    }
-
     fn deposit_from(&self, row: &Record) -> Result<Deposit> {
-        let payload = row.opt_text("payload")?.filter(|payload| !payload.is_empty());
-        let unseal = |payload: String| {
-            self.unseal(&payload).ok_or_else(|| row.unreadable("payload", "an order that this secret does not open"))
-        };
-        Ok(Deposit {
-            id: row.text("id")?,
-            owner: row.parsed("owner")?,
-            destination: row.text("destination")?,
-            sats: row.parsed("sats")?,
-            quoted_sol: row.text("quotedSol")?,
-            pay_usd: row.opt_text("payUsd")?,
-            receive_usd: row.opt_text("receiveUsd")?,
-            state: row.name("state", DepositState::parse)?,
-            created: row.int("created")?,
-            order: payload.map(unseal).transpose()?,
-            attempts: row.int("attempts")?,
-            message_id: row.opt_int("messageId")?,
-        })
+        read_deposit(row, Some(&self.cipher))
     }
 
     fn one(&self, conn: &Connection, sql: &str, params: impl Params) -> Result<Option<Deposit>> {
@@ -459,11 +474,10 @@ mod tests {
 
     #[test]
     fn deposit_ids_fit_the_buttons() {
-        let id = new_id();
-        assert_ne!(id, new_id());
-        assert!(regex::Regex::new("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-            .unwrap()
-            .is_match(&id));
+        let uuid = regex::Regex::new("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").unwrap();
+        let ids: std::collections::HashSet<_> = (0..200).map(|_| new_id()).collect();
+        assert_eq!(ids.len(), 200);
+        assert!(ids.iter().all(|id| uuid.is_match(id)));
     }
 
     #[test]
@@ -494,8 +508,25 @@ mod tests {
         assert_eq!(journal.due(NOW).unwrap().len(), 0, "nothing to check without an order");
         expire(Some(&order(OrderStatus::Expired)));
         assert_eq!(journal.due(NOW - 1).unwrap().len(), 0);
-        assert_eq!(journal.due(NOW + EXPIRED_CHECK_MS - 1).unwrap().len(), 1);
-        assert_eq!(journal.due(NOW + EXPIRED_CHECK_MS).unwrap().len(), 0);
+        let week = 7 * 24 * 60 * 60 * 1000;
+        assert_eq!(journal.due(NOW + week - 1).unwrap().len(), 1);
+        assert_eq!(journal.due(NOW + week).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_message_that_another_page_took_over_gets_no_news() {
+        let directory = tempfile::tempdir().unwrap();
+        let (journal, _) = open("secret", &directory);
+        let deposits = [(7, 4), (7, 5), (8, 4)].map(|(owner, message)| {
+            let id = journal.quote(&new_deposit(owner), NOW).unwrap().id;
+            journal.update(&id, DepositState::Active, Some(&order(OrderStatus::New)), NOW, 0).unwrap();
+            journal.remember_message(&id, message).unwrap();
+            id
+        });
+        journal.detach_message(7, 4).unwrap();
+        let messages = deposits.map(|id| journal.deposit(&id).unwrap().unwrap().message_id);
+        assert_eq!(messages, [None, Some(5), Some(4)]);
+        assert_eq!(journal.notifications().unwrap().len(), 2);
     }
 
     #[test]

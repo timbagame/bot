@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
-use super::{readable, Db, Durability, Result};
+use super::{readable, reader, Db, Durability, Layout, Result};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS hold_marks (
@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS hold_marks (
 );
 ";
 
+fn upgrade(conn: &Connection) -> Result<()> {
+    Ok(conn.execute_batch(TABLES)?)
+}
+
+pub(crate) fn layout() -> Layout {
+    Layout { upgrade, readers: vec![reader("hold_marks", |row| Ok((row.text("mint")?, row.real("price_usd")?)))] }
+}
+
 pub struct HoldMarks(Db);
 
 fn is_price(price: f64) -> bool {
@@ -24,7 +32,7 @@ fn is_price(price: f64) -> bool {
 
 impl HoldMarks {
     pub fn open(path: &Path) -> Result<Self> {
-        Db::open(path, Durability::Normal, |conn| Ok(conn.execute_batch(TABLES)?)).map(Self)
+        Db::open(path, Durability::Normal, upgrade).map(Self)
     }
 
     pub fn price(&self, wallet: &str, mint: &str) -> Result<Option<f64>> {

@@ -6,7 +6,7 @@ use rusqlite::params;
 use timba_runtime::env::js_trim;
 
 use super::{json_list, Games};
-use crate::store::{count, readable, run, Result};
+use crate::store::{count, readable, run, Record, Result};
 
 /// Which wallet belongs to which Telegram account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,29 @@ pub struct WrappedContext {
     pub wallet: String,
     pub tips_sent: u32,
     pub tips_received: u32,
+}
+
+pub(super) fn read_player(row: &Record) -> Result<PlayerMapping> {
+    Ok(PlayerMapping {
+        public_key: row.text("public_key")?,
+        telegram_id: row.text("telegram_id")?,
+        display_name: row.opt_text("display_name")?,
+    })
+}
+
+pub(super) fn read_participant(row: &Record) -> Result<PendingParticipant> {
+    Ok(PendingParticipant {
+        telegram_id: row.text("telegram_id")?,
+        public_key: row.text("public_key")?,
+        join_signature: row.opt_text("join_signature")?,
+        joined_at: row.int("joined_at")?,
+        last_verified_at: row.opt_int("last_verified_at")?,
+    })
+}
+
+/// A Telegram ID, and whether this account is in the chat.
+pub(super) fn read_membership(row: &Record) -> Result<(String, bool)> {
+    Ok((row.text("telegram_id")?, row.int::<i64>("is_member")? == 1))
 }
 
 fn filled(text: &str) -> Option<&str> {
@@ -99,16 +122,7 @@ impl Games {
 
     pub fn pending_participants(&self, game_address: &str) -> Result<Vec<PendingParticipant>> {
         let sql = "SELECT * FROM game_participants WHERE game_address = ? AND status = 'pending' ORDER BY joined_at";
-        let participants = self.0.rows("game_participants", sql, [game_address], |row| {
-            Ok(PendingParticipant {
-                telegram_id: row.text("telegram_id")?,
-                public_key: row.text("public_key")?,
-                join_signature: row.opt_text("join_signature")?,
-                joined_at: row.int("joined_at")?,
-                last_verified_at: row.opt_int("last_verified_at")?,
-            })
-        })?;
-        Ok(readable(participants))
+        self.0.rows("game_participants", sql, [game_address], read_participant).map(readable)
     }
 
     pub fn remove_participant(&self, game_address: &str, telegram_id: &str) -> Result<()> {
@@ -132,14 +146,7 @@ impl Games {
     }
 
     pub fn players(&self) -> Result<Vec<PlayerMapping>> {
-        let players = self.0.rows("player_mappings", "SELECT * FROM player_mappings", [], |row| {
-            Ok(PlayerMapping {
-                public_key: row.text("public_key")?,
-                telegram_id: row.text("telegram_id")?,
-                display_name: row.opt_text("display_name")?,
-            })
-        })?;
-        Ok(readable(players))
+        self.0.rows("player_mappings", "SELECT * FROM player_mappings", [], read_player).map(readable)
     }
 
     /// The Telegram account of a wallet, also when only a join shows it.
@@ -234,9 +241,7 @@ impl Games {
         let sql = "SELECT telegram_id, is_member FROM chat_membership_cache
             WHERE chat_id = ? AND telegram_id IN (SELECT value FROM json_each(?)) AND checked_at >= ?";
         let params = params![chat_id, json_list(telegram_ids), checked_after];
-        let members = self.0.rows("chat_membership_cache", sql, params, |row| {
-            Ok((row.text("telegram_id")?, row.int::<i64>("is_member")? == 1))
-        })?;
+        let members = self.0.rows("chat_membership_cache", sql, params, read_membership)?;
         Ok(readable(members).into_iter().collect())
     }
 

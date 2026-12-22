@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::{add_columns, count, readable, Db, Durability, Record, Result};
+use super::{add_columns, count, readable, reader, Db, Durability, Layout, Record, Result};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS known_tokens (
@@ -38,6 +38,10 @@ fn read_token(row: &Record) -> Result<KnownToken> {
 fn upgrade(conn: &Connection) -> Result<()> {
     conn.execute_batch(TABLES)?;
     add_columns(conn, "known_tokens", &["token_program_id TEXT"])
+}
+
+pub(crate) fn layout() -> Layout {
+    Layout { upgrade, readers: vec![reader("known_tokens", read_token)] }
 }
 
 pub struct Tokens(Db);

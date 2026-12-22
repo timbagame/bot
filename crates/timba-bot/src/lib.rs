@@ -22,6 +22,7 @@ pub mod telegram;
 #[cfg(test)]
 pub mod testing;
 pub mod tokens;
+pub mod verify_state;
 
 pub use app::App;
 pub use error::UserError;

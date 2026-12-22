@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::{named_params, params, Connection};
 
-use super::{add_columns, one, readable, run, Amount, Db, Durability, Record, Result};
+use super::{add_columns, one, readable, reader, run, Amount, Db, Durability, Layout, Record, Result};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS chat_token_configs (
@@ -126,6 +126,16 @@ pub struct BuyAlerts {
     pub set_by_telegram_id: Option<String>,
 }
 
+fn read_token(row: &Record) -> Result<ChatToken> {
+    Ok(ChatToken {
+        chat_id: row.int("chat_id")?,
+        token_mint: row.text("token_mint")?,
+        token_ticker: row.text("token_ticker")?,
+        set_by_telegram_id: row.text("set_by_telegram_id")?,
+        set_at: row.int("set_at")?,
+    })
+}
+
 /// Everything but "public" is private, so an unknown value never shows a private game.
 fn read_privacy(row: &Record, column: &'static str) -> Result<Option<Privacy>> {
     let name = row.opt_text(column)?.filter(|name| !name.is_empty());
@@ -166,6 +176,10 @@ fn read_buy_alerts(row: &Record) -> Result<BuyAlerts> {
     })
 }
 
+fn read_chat_buy_alerts(row: &Record) -> Result<(i64, BuyAlerts)> {
+    Ok((row.int("chat_id")?, read_buy_alerts(row)?))
+}
+
 fn upgrade(conn: &Connection) -> Result<()> {
     conn.execute_batch(TABLES)?;
     ADDED_COLUMNS.iter().try_for_each(|(table, columns)| add_columns(conn, table, columns))
@@ -178,6 +192,15 @@ fn game_settings(conn: &Connection, chat_id: i64) -> Result<Option<GameSettings>
 
 fn buy_alerts(conn: &Connection, chat_id: i64) -> Result<Option<BuyAlerts>> {
     one(conn, "chat_buy_alerts", "SELECT * FROM chat_buy_alerts WHERE chat_id = ?", [chat_id], read_buy_alerts)
+}
+
+pub(crate) fn layout() -> Layout {
+    let readers = vec![
+        reader("chat_token_configs", read_token),
+        reader("chat_game_settings", |row| Ok((row.int::<i64>("chat_id")?, read_game_settings(row)?))),
+        reader("chat_buy_alerts", read_chat_buy_alerts),
+    ];
+    Layout { upgrade, readers }
 }
 
 pub struct Chats(Db);
@@ -198,15 +221,7 @@ impl Chats {
 
     pub fn default_token(&self, chat_id: i64) -> Result<Option<ChatToken>> {
         let sql = "SELECT * FROM chat_token_configs WHERE chat_id = ?";
-        self.0.one("chat_token_configs", sql, [chat_id], |row| {
-            Ok(ChatToken {
-                chat_id: row.int("chat_id")?,
-                token_mint: row.text("token_mint")?,
-                token_ticker: row.text("token_ticker")?,
-                set_by_telegram_id: row.text("set_by_telegram_id")?,
-                set_at: row.int("set_at")?,
-            })
-        })
+        self.0.one("chat_token_configs", sql, [chat_id], read_token)
     }
 
     pub fn remove_default_token(&self, chat_id: i64) -> Result<()> {
@@ -299,7 +314,7 @@ impl Chats {
     /// The chats with buy alerts, by chat ID.
     pub fn enabled_buy_alerts(&self) -> Result<Vec<(i64, BuyAlerts)>> {
         let sql = "SELECT * FROM chat_buy_alerts WHERE enabled = 1 ORDER BY chat_id";
-        let alerts = self.0.rows("chat_buy_alerts", sql, [], |row| Ok((row.int("chat_id")?, read_buy_alerts(row)?)));
+        let alerts = self.0.rows("chat_buy_alerts", sql, [], read_chat_buy_alerts);
         alerts.map(readable)
     }
 
