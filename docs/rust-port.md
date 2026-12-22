@@ -109,6 +109,8 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `/finance`: a list shows the 10 most valuable tokens and says how many more there are. A token without known decimals shows its base units and has no value.
 - `/finance`: the capital in the contract is the rent of its accounts, without the stakes of players in wrapped SOL.
 - `/finance`: one request gets all prices of a report.
+- `/status`: an RPC that does not answer shows a reason in the words of the bot, such as `answered 503`, and never the text of the node.
+- `/status`: the callback answer queue and the heap are gone, because the Rust bot has neither.
 
 ### Wallets and payments
 

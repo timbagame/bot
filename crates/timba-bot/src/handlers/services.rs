@@ -6,6 +6,7 @@ mod faucets;
 mod finance;
 mod people;
 mod settings;
+mod status;
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ pub use faucets::{cancel_faucet, claim_faucet, expire_faucets, faucet};
 pub use finance::{fill_finance_history, finance, show_finance};
 pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
 pub use settings::{change_setting, settings, settings_press};
+pub use status::{oracle, status};
 
 use super::not_ported;
 use crate::app::App;
@@ -32,24 +34,13 @@ pub struct State {
     faucets: faucets::State,
     finance: finance::State,
     people: people::State,
+    status: status::State,
 }
 
 /// Turns the fee tokens of the operator into SOL when it has little.
 pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
     let _ = app;
     Ok(())
-}
-
-/// `/status`
-pub async fn status(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::status")
-}
-
-/// `/oracle`
-pub async fn oracle(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::oracle")
 }
 
 /// Stops updating the deposit shown in this message, because another menu replaces it.
