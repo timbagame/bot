@@ -1071,3 +1071,13 @@ reason = "A command that arrives twice makes one proposal"
 scenario = "evm-withdraw"
 place = "step 27. * > chat ana > * > message_id"
 reason = "The proposal is the only one"
+
+[[difference]]
+scenario = "trouble-hang"
+place = "step 10. beto says \"/balance\" > chat ana > *"
+reason = "One request waits 20 seconds for Telegram and then comes again, so the messages arrive earlier"
+
+[[difference]]
+scenario = "trouble-hang"
+place = "step 11. 10m pass > chat ana > *"
+reason = "One request waits 20 seconds for Telegram and then comes again, so the messages arrive earlier"
