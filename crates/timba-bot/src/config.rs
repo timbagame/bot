@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use timba_protocol::contracts::ContractVersion;
 use timba_protocol::schema::js_to_number;
+use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::warn;
@@ -17,6 +18,8 @@ use crate::wrapped::TELEGRAM_KEY;
 
 /// Who runs the bot. `BOT_ADMIN_TELEGRAM_IDS` adds more admins, but only these see the finances.
 pub const FINANCE_ADMINS: &[u64] = &[5_162_530];
+/// The account at Jupiter that owns the token accounts with the fees of swaps.
+pub const REFERRAL_ACCOUNT: Address = Address::from_static("GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U");
 
 const TIMBA_MINT: &str = "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump";
 
