@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use timba_runtime::{error, Shutdown};
+use tokio::task::JoinError;
 use tokio::time::{interval_at, Instant, MissedTickBehavior};
 
 use crate::tasks::Tasks;
@@ -28,12 +29,7 @@ impl Jobs {
         let job = self.tasks.spawn(name, job);
         let (shutdown, dead) = (self.shutdown.clone(), self.dead.clone());
         tokio::spawn(async move {
-            let reason = match job.await {
-                Ok(Some(Ok(()))) if shutdown.is_triggered() => return,
-                Ok(Some(Err(error))) => format!("{error:#}"),
-                Ok(Some(Ok(()))) => "it ended".into(),
-                Ok(None) | Err(_) => "it panicked".into(),
-            };
+            let Some(reason) = death(job.await, shutdown.is_triggered()) else { return };
             error!("The job '{name}' died: {reason}");
             if !shutdown.is_triggered() {
                 let _ = dead.set(name);
@@ -100,11 +96,20 @@ impl Jobs {
     }
 }
 
+/// Why a job ended, unless it ended as it should: without an error and because the bot stops.
+fn death(outcome: Result<Option<anyhow::Result<()>>, JoinError>, stopping: bool) -> Option<String> {
+    match outcome {
+        Ok(Some(Ok(()))) => (!stopping).then(|| "it ended".into()),
+        Ok(Some(Err(error))) => Some(format!("{error:#}")),
+        Ok(None) | Err(_) => Some("it panicked".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
-    use tokio::time::sleep;
+    use tokio::time::{sleep, timeout};
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -193,7 +198,7 @@ mod tests {
         for death in deaths {
             let jobs = jobs();
             jobs.run("listener", death);
-            jobs.shutdown.wait().await;
+            timeout(SECOND, jobs.shutdown.wait()).await.unwrap();
             assert_eq!(jobs.dead(), Some("listener"));
         }
     }
@@ -209,5 +214,16 @@ mod tests {
         jobs.shutdown.trigger();
         sleep(SECOND).await;
         assert_eq!(jobs.dead(), None);
+    }
+
+    #[test]
+    fn only_a_job_that_the_bot_stops_ends_well() {
+        assert_eq!(death(Ok(Some(Ok(()))), true), None);
+        assert_eq!(death(Ok(Some(Ok(()))), false).as_deref(), Some("it ended"));
+        for stopping in [true, false] {
+            let failed = Ok(Some(Err(anyhow::anyhow!("closed").context("listener"))));
+            assert_eq!(death(failed, stopping).as_deref(), Some("listener: closed"));
+            assert_eq!(death(Ok(None), stopping).as_deref(), Some("it panicked"));
+        }
     }
 }
