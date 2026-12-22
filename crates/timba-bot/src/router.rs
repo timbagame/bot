@@ -593,7 +593,7 @@ mod tests {
     async fn a_failed_reply_closes_its_prompt() {
         let test = test_app();
         for kind in [
-            PromptKind::SendAmount { token: "SOL".into(), decimals: None },
+            PromptKind::SendAmount { token: "native-sol".into(), decimals: 9 },
             PromptKind::SwapToken { from: "SOL".into() },
             PromptKind::ChatSetting(ChatSetting::Timeout),
         ] {

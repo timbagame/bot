@@ -16,6 +16,8 @@ use super::{Payment, Wallet, WalletError};
 
 /// The fee of a transaction with one signature.
 const BASE_FEE: u64 = 5_000;
+/// The size of a token account of the first token program.
+const TOKEN_ACCOUNT_BYTES: usize = 165;
 
 /// How much wrapped SOL to convert back.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,6 +153,17 @@ impl Wallet {
             .into_iter()
             .chain([transfer_sol(&address, &seat.address, lamports), sync_native(&seat.address)]);
         Ok(Payment::new("Wrap SOL", owner, instructions.collect()))
+    }
+
+    /// The lamports that a wallet cannot wrap, on top of the fees: the least that the network lets
+    /// it keep, and the rent of the wrapped SOL account when that does not exist yet.
+    pub async fn wrap_reserve(&self, owner: &Address) -> Result<u64, WalletError> {
+        let least = self.rpc.get_minimum_balance_for_rent_exemption(0).await?;
+        let rent = match self.read_wrapped_sol(owner).await? {
+            Some(_) => 0,
+            None => self.rpc.get_minimum_balance_for_rent_exemption(TOKEN_ACCOUNT_BYTES).await?,
+        };
+        Ok(least.saturating_add(rent))
     }
 
     /// The wrapped SOL that a wallet can convert, in lamports. It counts SOL that somebody
@@ -296,6 +309,13 @@ mod tests {
     fn lamports_of(instruction: &Instruction) -> u64 {
         assert_eq!(instruction.program_id, SYSTEM_PROGRAM_ID);
         u64::from_le_bytes(instruction.data[4..].try_into().unwrap())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wrapping_leaves_the_rent_of_the_accounts() {
+        let (_chain, wallet, owner, _) = chain_with_wrapped(5);
+        assert_eq!(wallet.wrap_reserve(&owner.address()).await.unwrap(), 890_880);
+        assert_eq!(wallet.wrap_reserve(&FRIEND).await.unwrap(), 890_880 + RENT);
     }
 
     /// The payments in `fixtures/wallet/payments.json` are what the TypeScript wallet sent.

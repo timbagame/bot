@@ -3,7 +3,7 @@
 use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 
-use super::command::{amount, check_funds, refuse, transfer};
+use super::command::{self, amount, check_funds, refuse, transfer};
 use super::pay::{self, Order, Receipt, Transfer};
 use crate::format;
 use crate::telegram::{Ctx, Outgoing};
@@ -42,7 +42,7 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
     };
     let waiting = Outgoing::text(format!("⏳ {description}…"));
     let action = pay::command_action(ctx)?;
-    pay::run(ctx, Order { action, owner, transfer, waiting, in_menu: false, receipt, tip: None }).await.map(drop)
+    command::pay(ctx, Order { action, owner, transfer, waiting, in_menu: false, receipt, tip: None }).await
 }
 
 #[cfg(test)]

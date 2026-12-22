@@ -18,7 +18,7 @@ use crate::format::escape_html;
 use crate::keyboards;
 use crate::store::payments::{Ending, Progress, Sent, Tip};
 use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
-use crate::wallet::{Outcome, Payment, Prepared, Wallet, WalletError};
+use crate::wallet::{Outcome, Payment, Prepared, Unwrap, UnwrapPayment, Wallet, WalletError};
 
 const MINUTE: i64 = 60 * 1_000;
 /// The network forgets a transaction after about a minute. After this time it cannot land.
@@ -31,6 +31,8 @@ const REMEMBERED: i64 = 7 * 24 * 60 * MINUTE;
 const SEARCHES: usize = 4;
 
 const NOT_SENT: &str = "⛔ Not sent\nThe bot restarted before it sent this payment, so nothing was paid. Try again.";
+
+const NOTHING_WRAPPED: &str = "❌ <b>Unwrap Failed</b>\n\nYour WSOL account is already empty.";
 
 /// The payments that this process works on now.
 #[derive(Clone, Default)]
@@ -59,9 +61,24 @@ impl Drop for Turn {
 /// What leaves a wallet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Transfer {
-    Sol { to: Address, lamports: u64 },
-    AllSol { to: Address },
-    Token { to: Address, mint: Address, amount: u64, decimals: u8 },
+    Sol {
+        to: Address,
+        lamports: u64,
+    },
+    AllSol {
+        to: Address,
+    },
+    Token {
+        to: Address,
+        mint: Address,
+        amount: u64,
+        decimals: u8,
+    },
+    /// SOL that becomes wrapped SOL.
+    Wrap {
+        lamports: u64,
+    },
+    Unwrap(Unwrap),
 }
 
 impl Transfer {
@@ -72,6 +89,11 @@ impl Transfer {
             Self::AllSol { to } => wallet.all_sol_transfer(from, to).await,
             Self::Token { to, mint, amount, decimals } => {
                 Ok((wallet.token_transfer(from, to, mint, *amount, *decimals).await?, *amount))
+            }
+            Self::Wrap { lamports } => Ok((wallet.wrap_payment(from, *lamports).await?, *lamports)),
+            Self::Unwrap(unwrap) => {
+                let UnwrapPayment { payment, lamports, .. } = wallet.user_unwrap_payment(from, *unwrap).await?;
+                Ok((payment, lamports))
             }
         }
     }
@@ -114,7 +136,12 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
     let app = &ctx.app;
     let payments = &app.stores.payments;
     let Some(turn) = app.states.wallet.running.start(&order.action) else { return Ok(Answer::Elsewhere) };
-    let mut progress = Progress { menu: order.in_menu, tip: order.tip.clone(), ..Progress::default() };
+    let mut progress = Progress {
+        message: ctx.at().filter(|_| order.in_menu),
+        menu: order.in_menu,
+        tip: order.tip.clone(),
+        ..Progress::default()
+    };
     if let Some(earlier) = payments.claim(&order.action, &progress, time::now_ms())? {
         // Without a transaction, nothing was paid before the bot stopped.
         if earlier.finished || earlier.progress.sent.is_some() || earlier.progress.ending.is_some() {
@@ -123,7 +150,7 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
         }
         progress.message = earlier.progress.message;
     }
-    if progress.message.is_none() {
+    if order.in_menu || progress.message.is_none() {
         let waiting = order.waiting.clone();
         let shown = if order.in_menu {
             ctx.show(waiting).await.map(|shown| shown.at)
@@ -197,6 +224,7 @@ pub(super) async fn explain(app: &App, error: &WalletError) -> String {
     let text = escape_html(&error.problem().text(&app.wallet.fee_budget().await));
     match error {
         WalletError::OutcomeUnknown { signature, .. } => format!("{text}\n\n{}", transaction_link(app, signature)),
+        WalletError::WrappedSolEmpty | WalletError::NoWrappedSolAccount => NOTHING_WRAPPED.into(),
         _ => text,
     }
 }

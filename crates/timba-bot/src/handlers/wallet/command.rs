@@ -1,13 +1,14 @@
 //! What the commands that pay from a wallet share: the amount, its token, and the money for it.
 
 use timba_protocol::Address;
+use timba_runtime::error;
 
-use super::pay::{self, Transfer};
+use super::pay::{self, Order, Transfer};
 use crate::app::App;
 use crate::format::escape_html;
 use crate::telegram::{Ctx, Outgoing};
 use crate::tokens::{Amount, Purpose};
-use crate::wallet::WalletError;
+use crate::wallet::{PaymentProblem, WalletError};
 
 const BAD_AMOUNT: &str = "Please provide a valid amount greater than 0.";
 
@@ -69,14 +70,26 @@ pub(super) async fn check_funds(ctx: &Ctx, owner: u64, amount: &Amount) -> anyho
     let problem = match read_funds(&ctx.app, owner, amount).await {
         Ok(Funds::Enough(warnings)) => return Ok(Some(warnings)),
         Ok(Funds::TooLow) => {
-            let ticker = escape_html(&amount.token.ticker);
-            format!("❌ Not enough {ticker}. Deposit more with /deposit or lower the amount.")
+            let ticker = &amount.token.ticker;
+            let text = format!("❌ Not enough {ticker}. Deposit more with /deposit or lower the amount.");
+            ctx.reply_to_sender(Outgoing::text(text)).await?;
+            return Ok(None);
         }
         Ok(Funds::Blocked(reason)) => format!("❌ {reason}"),
         Err(error) => {
-            timba_runtime::error!("Could not check a wallet before a payment: {error}");
+            error!("Could not check a wallet before a payment: {error}");
             pay::explain(&ctx.app, &error).await
         }
     };
     refuse(ctx, problem).await.map(|()| None)
+}
+
+/// Makes the payment of a command. When it cannot start, the user reads that nothing was paid.
+pub(super) async fn pay(ctx: &Ctx, order: Order) -> anyhow::Result<()> {
+    if let Err(error) = pay::run(ctx, order).await {
+        error!("Could not start a payment: {error:#}");
+        let fees = ctx.app.wallet.fee_budget().await;
+        return refuse(ctx, PaymentProblem::Unknown.text(&fees)).await;
+    }
+    Ok(())
 }

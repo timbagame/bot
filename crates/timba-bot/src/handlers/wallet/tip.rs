@@ -2,7 +2,7 @@
 
 use frankenstein::types::{Message, User};
 
-use super::command::{amount, check_funds, refuse, transfer};
+use super::command::{self, amount, check_funds, refuse, transfer};
 use super::pay::{self, Order};
 use crate::format::{amount_number, escape_html, usd};
 use crate::handlers::services;
@@ -60,7 +60,7 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
         receipt: Box::new(move |_, _| done.clone()),
         tip: Some(Tip { from: sender, to: recipient.id, notice }),
     };
-    pay::run(ctx, order).await.map(drop)
+    command::pay(ctx, order).await
 }
 
 /// The author of the message that the command answers. The error is HTML for the sender.

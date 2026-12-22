@@ -109,6 +109,7 @@ impl Chain {
                 with_slot(json!(self.holdings.get(&(key(), program)).cloned().unwrap_or_default()))
             }
             "getFeeForMessage" => with_slot(json!(self.settings.fee)),
+            "getMinimumBalanceForRentExemption" => json!((128 + params[0].as_u64().unwrap_or_default()) * 6_960),
             "simulateTransaction" => match self.settings.units {
                 Some(units) => with_slot(json!({ "err": null, "logs": [], "unitsConsumed": units })),
                 None => with_slot(json!({ "err": "AccountNotFound", "logs": [], "unitsConsumed": 5 })),
