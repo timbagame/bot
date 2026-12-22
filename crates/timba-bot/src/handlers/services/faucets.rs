@@ -29,8 +29,6 @@ const DEFAULT_CLAIMS: u32 = 4;
 const MAX_CLAIMS: u32 = 100;
 const MINUTE_MS: i64 = 60_000;
 const LIFE_MS: i64 = 24 * 60 * MINUTE_MS;
-/// Work that a stop interrupted before it sent anything is given up after this time.
-const ABANDONED_AFTER_MS: i64 = 5 * MINUTE_MS;
 /// By then every transaction has long run out of blocks in which it can land.
 const LANDED_WITHIN_MS: i64 = 60 * MINUTE_MS;
 /// The minutes before each new try to tell someone about their payment.
@@ -422,7 +420,8 @@ async fn render(app: &App, id: i64) {
 /// Runs every minute.
 pub async fn expire_faucets(app: Arc<App>) -> anyhow::Result<()> {
     let (store, now) = (&app.stores.faucets, now_ms());
-    let abandoned = now - ABANDONED_AFTER_MS;
+    // By then, no command goes on with what a stop interrupted before it sent anything.
+    let abandoned = now - app.command_life()?;
     let running = app.states.services.faucets.running().clone();
     store.release_interrupted(abandoned, &running, now)?;
     store.cancel_unposted(abandoned)?;

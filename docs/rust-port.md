@@ -102,7 +102,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `/settings`: a default token that several tokens could mean is refused with that reason.
 - `/settings`: the smallest buy for alerts is a decimal number with up to 9 places. TypeScript also reads other notations of `Number`.
 - `faucets.sqlite` has two more tables: `faucet_commands` for the command that created a faucet, and `faucet_transactions` for the signed payments of claims. A commit there survives a power cut.
-- `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
+- `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 6 minutes, because its command can come again for one minute and then wait in line for 5.
 - `/faucet`: when a group becomes a supergroup, its open faucets get a new message there within a minute.
 - `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
 - `/faucet`: after a day the bot only looks for such a payment and never sends it again. While the faucet is open, a missing transaction proves nothing, because nodes delete their history, so the claim stays reserved.
