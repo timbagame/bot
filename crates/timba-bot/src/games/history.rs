@@ -342,4 +342,18 @@ mod tests {
         }
         assert_eq!(read(app, &game, &joined).await.unwrap().len(), 1);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_history_can_miss_the_join_of_a_player() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        let bob = table.stranger("bob");
+        table.join_outside(&game, &bob);
+        table.wait(Duration::from_secs(600 + BUFFER)).await;
+        let left = table.leave_outside(&game, &bob);
+        let short = serde_json::json!([{ "signature": left, "slot": 1, "err": null, "blockTime": 1 }]);
+        table.test.chain.rpc.push("getSignaturesForAddress", Ok(short));
+        assert!(players(&table.test.app, &game).await.unwrap().is_empty());
+    }
 }

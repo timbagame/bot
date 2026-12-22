@@ -245,10 +245,9 @@ impl Oracle {
         let request = Request::post_json(self.url("/generate-hash"), &json!({}), LIMIT);
         let answer = self.ask(self.signed(request), &GENERATE_HASH_RESPONSE).await?;
         let mut random_hash = [0; 32];
-        hex::decode_to_slice(text(&answer, "randomHash")?, &mut random_hash)
-            .map_err(|error| OracleError::Answer(error.to_string()))?;
+        let is_hash = hex::decode_to_slice(text(&answer, "randomHash")?, &mut random_hash).is_ok();
         let game = find_game_pda(&random_hash, &PROGRAM_ID);
-        if address(&answer, "gameAddress")? != game {
+        if !is_hash || address(&answer, "gameAddress")? != game {
             return Err(OracleError::Answer("the hash belongs to another game".into()));
         }
         Ok(Commitment { random_hash, game, operator: address(&answer, "oracleOperator")? })

@@ -271,8 +271,11 @@ mod tests {
         let wallet = chain.wallet_on(&[&own, OTHER_RPC]);
         let tg = Telegram::new(Arc::new(FakeTelegram::default()));
         let app = Arc::new(App::with_transports(config, tg, chain.http.clone(), wallet).unwrap());
+        // The look at the open games fails, and the listener goes on.
+        rusqlite::Connection::open(dir.path().join("games.sqlite")).unwrap().execute("DROP TABLE games", []).unwrap();
         let change = async {
             requests.recv().await.unwrap();
+            assert!(app.tasks.wait_idle(Duration::from_secs(60)).await);
             chain.rpc.on(move |endpoint, _, _| (endpoint == own).then(|| Err(RpcError::http(503, "", None))));
             app.wallet.rpc().get_slot().await.unwrap();
         };

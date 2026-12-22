@@ -258,6 +258,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_event_names_its_game() {
+        let (address, place) = (Address([1; 32]), Place { chat_id: 1, request: None, placeholder: None });
+        let player = Player { address, telegram_id: None, name: None };
+        let game = GameView {
+            address,
+            kind: GameType::Coinflip,
+            token: Token { mint: address, ticker: "T".into(), decimals: 0, native: false },
+            amount: 1,
+            pot: 1,
+            min_players: 1,
+            max_players: 1,
+            is_private: false,
+            creator: None,
+            players: Vec::new(),
+            challenge: Vec::new(),
+            created_at: 0,
+            expires_at: 0,
+            chat_id: None,
+            stage: Stage::Open,
+        };
+        for event in [
+            GameEvent::Created { game: game.clone(), place },
+            GameEvent::CreationFailed { game: address, place },
+            GameEvent::CreationDelayed { game: address, place },
+            GameEvent::Announced { game: game.clone() },
+            GameEvent::Joined { game: game.clone(), player: player.clone() },
+            GameEvent::Refunded { game: game.clone(), player },
+            GameEvent::Completed { game: game.clone() },
+            GameEvent::Cancelled { game },
+        ] {
+            assert_eq!(*event.address(), address);
+        }
+    }
+
+    #[test]
     fn every_reason_not_to_join_fits_in_a_toast() {
         let error = |error: JoinError| {
             let text = error.text();
