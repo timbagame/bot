@@ -246,6 +246,16 @@ mod tests {
     }
 
     #[test]
+    fn a_number_has_digits_on_both_sides_of_its_point() {
+        for text in ["3", "0", "3.5", "007.250"] {
+            assert!(is_number(text), "{text}");
+        }
+        for text in ["", ".", "3.", ".5", "3x", "3.x", "x.5", "1.2.3", "-1", "1e3", "٣"] {
+            assert!(!is_number(text), "{text}");
+        }
+    }
+
+    #[test]
     fn dollars_buy_whole_units_at_every_price() {
         let units = |micros, price, decimals| units_for(micros, price, decimals);
         assert_eq!(units(1_000_000, 1e21, 18), Err(AmountProblem::TooFewDollars));
