@@ -635,4 +635,18 @@ mod tests {
         note(app, &game, &other, "s").await.unwrap();
         assert!(table.shown().is_empty() && open_row(app, &game.to_base58()).unwrap().is_some());
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_winner_is_one_of_the_players() {
+        let (table, game) = open().await;
+        for name in ["bob", "eve"] {
+            table.join_outside(&game, &table.stranger(name));
+        }
+        // As many players as the game had, but others.
+        save_players(&table.test.app, &game.to_base58(), &[1, 2, 3].map(|byte| Address([byte; 32]))).unwrap();
+        let (_, signature) = table.chain().settle(&game).unwrap();
+        note_transaction(&table.test.app, &game, &signature).await.unwrap();
+        let shown = table.shown();
+        assert!(shown[0].ends_with(" won 14.7 of [7 stranger stranger]/3 for 15"), "{shown:?}");
+    }
 }
