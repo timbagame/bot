@@ -646,6 +646,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_old_refusal_waits_for_its_chat() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let app = &table.test.app;
+        let wish = super::super::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
+        assert!(create(app, wish).await.is_err());
+        table.answers(|answers| answers.refusals = 1);
+        let day = 24 * 60 * 60;
+        assert!(round(&table, day).await.is_empty(), "the message of the creation stays for the next try");
+        assert_eq!(round(&table, day + 15).await, ["failed in -100 Some(10) Some(11)"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_creation_without_a_usable_address_changes_nothing() {
+        let table = table_for(ContractVersion::V0_2_0);
+        prepare(&table.test.app, &table.wish(GameType::Coinflip)).await.unwrap();
+        table.sql("PRAGMA foreign_keys = OFF; UPDATE pending_game_creations SET game_address = 'x'");
+        assert!(round(&table, 1).await.is_empty());
+        assert!(table.payments().is_empty());
+        assert_eq!(table.test.app.stores.games.creation("x").unwrap().unwrap().attempts, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_start_does_not_wait_for_the_pause_of_a_creation() {
         let table = table_for(ContractVersion::V0_2_0);
         let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
