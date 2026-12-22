@@ -178,7 +178,7 @@ async fn send_or_replace(app: &Arc<App>, game: &Address, row: &PendingCreation, 
             return Err(Continue(retry_after).into());
         }
     }
-    if row.replacement_count > 0 || now > row.expires_at {
+    if row.replacement_count > 0 || now >= row.expires_at {
         return fail(app, game, row, "the transaction expired without landing", now).await;
     }
     let fresh = replace(app, row, &saved, now).await?;
@@ -360,6 +360,8 @@ fn mark(app: &App, row: &PendingCreation, from: &[CreationState], to: CreationSt
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use serde_json::json;
     use timba_protocol::contracts::ContractVersion;
     use timba_runtime::solana::rpc::RpcError;
@@ -436,10 +438,31 @@ mod tests {
                 let (games, address) = (&table.test.app.stores.games, game.to_base58());
                 let saved = games.game(&address).unwrap().unwrap();
                 assert_eq!((saved.chat_id, saved.creator_telegram_id.as_str()), (Some(-100), "7"));
-                assert_eq!(games.is_participant(&address, "7").unwrap(), kind == GameType::Coinflip);
-                assert_eq!(table.payments().len(), 1, "{signature} is the only transaction");
+                let expected = (kind == GameType::Coinflip).then_some(signature);
+                assert_eq!(join_of_the_creator(&table), expected.into_iter().collect::<Vec<_>>());
+                assert_eq!(table.payments().len(), 1);
             }
         }
+    }
+
+    /// The transaction with which user 7 joined the only game.
+    fn join_of_the_creator(table: &Table) -> Vec<String> {
+        let games = rusqlite::Connection::open(table.test.dir.path().join("games.sqlite")).unwrap();
+        let sql = "SELECT join_signature FROM game_participants WHERE telegram_id = '7' AND status = 'confirmed'";
+        let mut joins = games.prepare(sql).unwrap();
+        joins.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_creator_who_left_the_game_is_no_player() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Late(Duration::from_secs(55))).await;
+        table.wait(MINUTE).await;
+        table.test.app.games.program.game(&game).await.unwrap();
+        let left = GameAccount { participants: vec![Address([9; 32])], ..table.chain().game(&game).unwrap() };
+        table.chain().ledger.accounts.get_mut(&game).unwrap().data = left.encode();
+        assert_eq!(round(&table, 1).await.len(), 2);
+        assert!(join_of_the_creator(&table).is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -544,8 +567,42 @@ mod tests {
         table.wait(MINUTE).await;
         put_blocks(&table, &known(&table, &game), 0);
         // The recovery was off until the game would have ended.
-        assert_eq!(round(&table, 601).await, ["failed in -100 Some(20) Some(21)"]);
+        let end = known(&table, &game).expires_at;
+        recover_at(&table.test.app, end).await.unwrap();
+        assert_eq!(table.shown(), ["failed in -100 Some(20) Some(21)"]);
         assert_eq!((row(&table, &game), table.payments().len()), (None, 3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_broadcast_holds_the_lease_for_its_time() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
+        let path = table.test.dir.path().join("games.sqlite");
+        let (ends, now) = (Arc::new(Mutex::new(Vec::new())), now_ms() + 1_000);
+        let seen = ends.clone();
+        table.test.chain.rpc.on(move |_, method, _| {
+            if method == "sendTransaction" {
+                let games = rusqlite::Connection::open(&path).unwrap();
+                let lease = "SELECT submission_lease_expires_at FROM pending_game_creations";
+                seen.lock().unwrap().push(games.query_row(lease, [], |row| row.get::<_, i64>(0)).unwrap());
+            }
+            None
+        });
+        recover_at(&table.test.app, now).await.unwrap();
+        assert_eq!(*ends.lock().unwrap(), [now + 120_000]);
+        assert_eq!(known(&table, &game).submission_lease_id, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_service_that_asks_for_a_pause_gets_all_of_it() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
+        let time = now_ms() + 5_000;
+        table.sql(&format!("UPDATE pending_game_creations SET recovery_retry_not_before = {time}"));
+        let app = &table.test.app;
+        assert!(attempt(app, &game, time - 1).await.is_ok());
+        assert_eq!(table.payments().len(), 1);
+        assert_eq!(attempt(app, &game, time).await.unwrap_err().to_string(), "the transaction is sent again");
     }
 
     #[tokio::test(start_paused = true)]
@@ -562,6 +619,43 @@ mod tests {
         let error = replace(&table.test.app, &old, &saved, now_ms()).await.unwrap_err();
         assert_eq!(error.to_string(), "the RPC has no newer blockhash");
         assert_eq!(known(&table, &game).transaction_signature, saved.signature);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recovery_tells_a_refusal_that_nobody_told() {
+        for has_restart in [false, true] {
+            let table = table_for(ContractVersion::V0_2_0);
+            let app = &table.test.app;
+            let wish = super::super::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
+            assert!(create(app, wish).await.is_err());
+            assert!(round(&table, 299).await.is_empty(), "the menu has time to tell it");
+            let wait = if has_restart {
+                resume_recovery(app).unwrap();
+                0
+            } else {
+                300
+            };
+            assert_eq!(round(&table, wait).await, ["failed in -100 Some(10) Some(11)"]);
+            assert_eq!(app.stores.games.all_creations().unwrap(), []);
+            // The message that asked for the game got its answer.
+            assert!(app.stores.games.has_creation_request("7", -100, 10).unwrap());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_does_not_wait_for_the_pause_of_a_creation() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
+        assert!(round(&table, 1).await.is_empty());
+        let app = &table.test.app;
+        let waiting = known(&table, &game);
+        assert!(waiting.next_attempt_at > now_ms());
+        recover(app.clone()).await.unwrap();
+        assert_eq!(known(&table, &game), waiting);
+        resume_recovery(app).unwrap();
+        assert!(known(&table, &game).next_attempt_at <= now_ms());
+        recover(app.clone()).await.unwrap();
+        assert_eq!(known(&table, &game).attempts, waiting.attempts + 1);
     }
 
     #[tokio::test(start_paused = true)]
