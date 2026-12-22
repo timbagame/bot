@@ -381,7 +381,8 @@ pub mod testing {
     pub fn tokens_with(chain: Chain, settings: TokenSettings, dir: tempfile::TempDir) -> World {
         let (chain, http) = (Arc::new(chain), Arc::new(FakeHttp::default()));
         let store = Store::open(&dir.path().join("tokens.sqlite")).unwrap();
-        http.json("https://jupiter.example/tokens/v2/tag?query=verified", 200, json!([{ "id": Address([99; 32]) }]));
+        let list = json!([{ "id": registry::USDC_MINT, "symbol": "USDC" }]);
+        http.json("https://jupiter.example/tokens/v2/tag?query=verified", 200, list);
         let source = Source { http: http.clone(), jupiter: "https://jupiter.example".into(), key: None };
         World { tokens: Tokens::new(store, chain.clone(), source, dir.path(), settings), chain, http, dir }
     }

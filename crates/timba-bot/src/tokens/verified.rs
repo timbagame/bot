@@ -8,12 +8,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::{time, warn};
 use tokio::time::Instant;
 
+use super::registry::USDC_MINT;
 use crate::http::{Http, Request};
 
 /// The file next to the databases that keeps the list over a restart.
@@ -39,9 +40,8 @@ struct List {
 #[derive(Deserialize)]
 struct Entry {
     id: Address,
-    /// Some tokens have none.
-    #[serde(default)]
-    symbol: Value,
+    /// Can be empty: then no ticker finds the token.
+    symbol: String,
 }
 
 /// Where the list comes from.
@@ -132,7 +132,8 @@ impl Verified {
         *next.insert(Instant::now() + pause)
     }
 
-    /// After an error the old list stays.
+    /// Takes only a complete list, because only that one says which token has a ticker. After an
+    /// error the old list stays.
     async fn read(&self) -> Result<(), String> {
         let mut request = Request::get(format!("{}/tokens/v2/tag?query=verified", self.source.jupiter), LIMIT);
         if let Some(key) = &self.source.key {
@@ -143,14 +144,14 @@ impl Verified {
             return Err(format!("status {}", response.status));
         }
         let entries: Vec<Entry> = response.json().map_err(|error| error.to_string())?;
-        if entries.is_empty() {
-            return Err("the list is empty".into());
+        if !entries.iter().any(|entry| entry.id == USDC_MINT && key(&entry.symbol) == "USDC") {
+            return Err("the list has no USDC".into());
         }
-        let symbols: HashMap<Address, Value> = entries.into_iter().map(|entry| (entry.id, entry.symbol)).collect();
+        let symbols: HashMap<Address, String> = entries.into_iter().map(|entry| (entry.id, entry.symbol)).collect();
         let mints = symbols.keys().copied().collect();
         let mut by_ticker = ByTicker::new();
         for (mint, symbol) in symbols {
-            by_ticker.entry(key(symbol.as_str().unwrap_or_default())).or_default().push(mint);
+            by_ticker.entry(key(&symbol)).or_default().push(mint);
         }
         by_ticker.remove("");
         if let Err(error) = save(&self.path, &mints, &by_ticker) {

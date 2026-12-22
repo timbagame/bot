@@ -10,6 +10,7 @@ use crate::testing::FakeHttp;
 
 const TIMBA: Address = LISTED[0].mint;
 const BONK: Address = LISTED[7].mint;
+const USDC: Address = registry::USDC_MINT;
 const WIF: Address = Address([1; 32]);
 const TWIN: Address = Address([2; 32]);
 const OTHER: Address = Address([3; 32]);
@@ -25,10 +26,10 @@ fn token(mint: Address, ticker: &str, decimals: u8) -> Token {
     Token { mint, ticker: ticker.into(), decimals, native: false }
 }
 
-/// Jupiter's list from now on.
+/// Jupiter's list from now on. USDC is in every complete list.
 fn verify(http: &FakeHttp, tokens: &[(Address, &str)]) {
     let entry = |(mint, symbol): &(Address, &str)| json!({ "id": mint, "symbol": symbol, "isVerified": true });
-    let list: Vec<Value> = tokens.iter().map(entry).collect();
+    let list: Vec<Value> = tokens.iter().chain(&[(USDC, " $usdc ")]).map(entry).collect();
     http.json("https://jupiter.example/tokens/v2/tag?query=verified", 200, json!(list));
 }
 
@@ -228,6 +229,7 @@ async fn too_many_decimals_are_not_supported() {
     assert_eq!(world.tokens.find(&wide).await, Err(TokenProblem::Unsupported(wide.to_uppercase())));
     assert_eq!(world.stored(), []);
     assert_eq!(world.tokens.find(&OTHER.to_base58()).await, Ok(token(OTHER, "FITS", 18)));
+    assert_eq!(world.stored(), [(OTHER.to_base58(), "FITS".into(), 18)]);
 }
 
 #[tokio::test]
@@ -363,33 +365,45 @@ async fn the_verified_list_stays_after_a_restart_and_an_error() {
     let world = tokens(Chain::default());
     let verified = &world.tokens.verified;
     assert!(!verified.contains(&WIF));
-    let list = json!([{ "id": WIF, "symbol": "Wif" }, { "id": BONK, "symbol": null }, { "id": OTHER, "symbol": 7 }]);
-    world.http.json("verified", 200, list);
+    verify(&world.http, &[(WIF, "Wif"), (BONK, "")]);
     verified.refresh().await;
     assert!(verified.contains(&WIF) && verified.contains(&BONK));
     assert_eq!((verified.with_ticker("WIF").await, verified.with_ticker("").await), (Some(vec![WIF]), Some(vec![])));
 
     let path = world.dir.path().join(SNAPSHOT);
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let mints = [WIF, OTHER, BONK].map(|mint| mint.to_base58());
+    let mints = [WIF, BONK, USDC].map(|mint| mint.to_base58());
     assert_eq!(saved["mints"], json!(mints), "in the order of the text");
-    assert_eq!(saved["mintsByTicker"], json!({ "WIF": [WIF] }));
+    assert_eq!(saved["mintsByTicker"], json!({ "USDC": [USDC], "WIF": [WIF] }));
     assert!(saved["savedAt"].as_i64().unwrap() > 1_700_000_000_000);
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
-    let failures: [fn(&FakeHttp); 4] = [
-        |http| http.json("verified", 500, json!([])),
-        |http| http.json("verified", 200, json!([])),
-        |http| http.json("verified", 200, json!([{ "id": "broken" }])),
-        |http| http.on(|_| Some(Err(HttpError::Timeout { host: "jupiter.example".into() }))),
+    let usdc = json!({ "id": USDC, "symbol": "USDC" });
+    let failures = [
+        (500, json!([usdc])),
+        (200, json!([])),
+        (200, json!([usdc, { "id": "broken", "symbol": "WIF" }])),
+        (200, json!([usdc, { "id": TWIN }])),
+        (200, json!([usdc, { "id": TWIN, "symbol": null }])),
+        (200, json!([{ "id": TWIN, "symbol": "WIF" }])),
+        (200, json!([{ "id": TWIN, "symbol": "USDC" }])),
+        (200, json!([{ "id": USDC, "symbol": "WIF" }])),
     ];
-    for (count, fail) in failures.into_iter().enumerate() {
+    let before = std::fs::read(&path).unwrap();
+    let check = async |requests: usize| {
         tokio::time::sleep(SIX_HOURS).await;
-        fail(&world.http);
         verified.refresh().await;
-        assert_eq!(world.http.requests.lock().unwrap().len(), count + 2);
+        assert_eq!(world.http.requests.lock().unwrap().len(), requests);
         assert_eq!(verified.with_ticker("WIF").await, Some(vec![WIF]));
+        assert!(!verified.contains(&TWIN));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    };
+    for (count, (status, list)) in failures.iter().enumerate() {
+        world.http.json("verified", *status, list.clone());
+        check(count + 2).await;
     }
+    world.http.on(|_| Some(Err(HttpError::Timeout { host: "jupiter.example".into() })));
+    check(failures.len() + 2).await;
     let world = tokens_with(Chain::default(), settings(), world.dir);
     assert_eq!(world.tokens.verified.with_ticker("WIF").await, Some(vec![WIF]));
     assert!(world.tokens.verified.contains(&BONK));
@@ -410,14 +424,15 @@ async fn an_old_file_has_no_tickers() {
 async fn jupiter_gets_the_key_only_when_there_is_one() {
     for (key, headers) in [(None, vec![]), (Some("key"), vec![("x-api-key".to_string(), "key".to_string())])] {
         let http = Arc::new(FakeHttp::default());
-        http.json("verified", 200, json!([{ "id": WIF }]));
-        let source = Source { http: http.clone(), jupiter: "https://j.example".into(), key: key.map(str::to_string) };
+        verify(&http, &[(WIF, "WIF")]);
+        let source =
+            Source { http: http.clone(), jupiter: "https://jupiter.example".into(), key: key.map(str::to_string) };
         // The list also works when it cannot be saved.
         let verified = Verified::new(source, "/missing/directory/verified-tokens.json".into());
         verified.refresh().await;
         assert!(verified.contains(&WIF));
         let request = http.requests.lock().unwrap()[0].clone();
-        assert_eq!(request.url, "https://j.example/tokens/v2/tag?query=verified");
+        assert_eq!(request.url, "https://jupiter.example/tokens/v2/tag?query=verified");
         assert_eq!((request.headers, request.timeout), (headers, Duration::from_secs(3)));
     }
 }
