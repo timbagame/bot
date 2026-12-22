@@ -43,9 +43,9 @@ impl Sequencer {
         Turn { sequencer: self.clone(), id, keys, waits_for, _finish: finish }
     }
 
-    #[cfg(test)]
-    fn keys(&self) -> usize {
-        self.last.lock().unwrap().len()
+    /// How many keys have work in progress or waiting.
+    pub fn keys(&self) -> usize {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 }
 

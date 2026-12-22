@@ -13,7 +13,7 @@ use timba_protocol::http::bot::COMPLETED_GAME_NOTIFICATION;
 use timba_runtime::error;
 
 use crate::app::App;
-use crate::handlers::games::{self, CompletedGame};
+use crate::games::{self, CompletedGame};
 use crate::wrapped;
 
 /// The most bytes a request may hold. Room for the largest one, which checks its own limit.
@@ -40,7 +40,7 @@ async fn completed(State(app): State<Arc<App>>, body: Bytes) -> Response {
     // The oracle may hang up before the game is stored and shown.
     let work = app.tasks.spawn("completed game", {
         let app = app.clone();
-        async move { games::game_completed(&app, completed).await }
+        async move { games::completed(&app, completed).await }
     });
     // The task itself logs that it panicked.
     let result = work.await.ok().flatten().unwrap_or_else(|| Err(anyhow::anyhow!("no result")));

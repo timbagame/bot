@@ -6,7 +6,6 @@ use super::JOIN_RATES;
 use crate::app::App;
 use crate::format::{duration, escape_html};
 use crate::handlers::evm::{self, ChatNetwork};
-use crate::handlers::games;
 use crate::handlers::services::buy_alerts::{minimum_label, watched_token};
 use crate::keyboards::Keyboard;
 use crate::prompts::ChatSetting;
@@ -155,7 +154,7 @@ impl Screen {
             Self::Joins => joins_menu(&chosen),
             Self::PublicFeed => feed_menu(&chosen),
             Self::BuyAlerts => alerts_menu(app, &chosen),
-            Self::Prompt(setting) => prompt(setting, games::player_limit(app)),
+            Self::Prompt(setting) => prompt(setting, app.games.program.max_players()),
         })
     }
 }
@@ -214,7 +213,7 @@ fn token_line(app: &App, chosen: &Chosen, network: Option<&ChatNetwork>) -> Resu
 fn summary(app: &App, chosen: &Chosen, network: Option<&ChatNetwork>) -> Result<String> {
     let token = token_line(app, chosen, network)?;
     let game = |game: GameType| {
-        let players = default_players(game, chosen.games.as_ref(), games::player_limit(app));
+        let players = default_players(game, chosen.games.as_ref(), app.games.program.max_players());
         format!("{players} players, {}, {}", chosen.privacy(game), chosen.media(game))
     };
     let alerts = if chosen.has_alerts() {
@@ -249,7 +248,7 @@ fn summary(app: &App, chosen: &Chosen, network: Option<&ChatNetwork>) -> Result<
 }
 
 fn game_menu(app: &App, chosen: &Chosen, game: GameType) -> Outgoing {
-    let players = default_players(game, chosen.games.as_ref(), games::player_limit(app));
+    let players = default_players(game, chosen.games.as_ref(), app.games.program.max_players());
     let text = format!(
         "<b>{} defaults</b>\n\n👥 Players: {players}\n👁️ Privacy: {}\n🎬 Media: {}",
         label(game),

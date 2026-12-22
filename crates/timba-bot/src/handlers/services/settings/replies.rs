@@ -14,7 +14,6 @@ use crate::amounts::{self, AmountError};
 use crate::args::whole_number;
 use crate::error::PromptRefused;
 use crate::format::{duration, escape_html};
-use crate::handlers::games::player_limit;
 use crate::handlers::services::buy_alerts::minimum_label;
 use crate::prompts::{ChatSetting, Filling, Prompt};
 use crate::setup::{clamp_players, clamp_timeout, min_players};
@@ -98,7 +97,7 @@ fn change_number(chat: &Chat, setting: ChatSetting, text: &str) -> anyhow::Resul
             chat.set_players(game, None)?;
             return Ok("✅ Reset to bot default.".into());
         }
-        let limit = player_limit(&chat.ctx.app);
+        let limit = chat.ctx.app.games.program.max_players();
         let players = whole_number(text).ok_or_else(|| {
             let lowest = min_players(game);
             refuse(format!("❌ Invalid number. Please enter a value between {lowest}-{limit}."))
