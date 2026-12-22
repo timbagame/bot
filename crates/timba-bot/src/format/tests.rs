@@ -8,10 +8,10 @@ use serde_json::Value;
 use super::text::is_invisible;
 use super::time::{date_in, short_date_in};
 use super::*;
+use crate::testing::section;
 
-fn rows(section: &str) -> Vec<Value> {
-    let fixture: Value = serde_json::from_str(include_str!("../../fixtures/format/format.json")).unwrap();
-    fixture[section].as_array().unwrap().clone()
+fn rows(name: &str) -> Vec<Value> {
+    section(include_str!("../../fixtures/format/format.json"), name)
 }
 
 fn float(bits: &Value) -> f64 {

@@ -55,3 +55,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `store/evm`: an unreadable pending action blocks its wallet, not the other wallets.
 - `amounts`: percentages are exact. TypeScript multiplies with `Number`, so 29% of 100 units gives 28.
 - `amounts`: a payment can be larger than 2^53 base units. TypeScript refuses such an amount, and "max" can be off by the rounding of `Number`.
+- `keyboards`: a keyboard has no empty rows. grammY sends an empty last row, which Telegram ignores.
+- `setup`: suggested stakes have no more decimals than the token. In TypeScript the button of such a stake leads to an amount that the game refuses.
+- `setup`: the button of a minimum below 0.000001 works. TypeScript writes that amount with an exponent, which no handler reads.
+- `game_text`: token names of a running swap cannot add HTML.
