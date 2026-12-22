@@ -4,7 +4,9 @@
 use crate::{error, info, warn};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use timba_protocol::Address;
+use zeroize::Zeroizing;
 
+/// The secret is erased from memory on drop, and `Debug` shows only the address.
 #[derive(Clone)]
 pub struct Keypair {
     signing: SigningKey,
@@ -23,9 +25,9 @@ impl Keypair {
         Self::from_signing(signing)
     }
 
-    #[cfg(test)]
-    pub fn from_seed(seed: [u8; 32]) -> Self {
-        Self::from_signing(SigningKey::from_bytes(&seed))
+    /// The key of a 32-byte seed. The caller erases its own copy of the seed.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        Self::from_signing(SigningKey::from_bytes(seed))
     }
 
     fn from_signing(signing: SigningKey) -> Self {
@@ -38,16 +40,18 @@ impl Keypair {
         if bytes.len() != 64 {
             return Err(format!("Key pair bytes must be of length 64, got {}.", bytes.len()));
         }
-        let seed: [u8; 32] = bytes[..32].try_into().expect("32 bytes");
-        let keypair = Self::from_signing(SigningKey::from_bytes(&seed));
+        let mut seed = Zeroizing::new([0; 32]);
+        seed.copy_from_slice(&bytes[..32]);
+        let keypair = Self::from_seed(&seed);
         if keypair.address.0 != bytes[32..] {
             return Err("The provided private key does not match the provided public key.".into());
         }
         Ok(keypair)
     }
 
-    pub fn to_bytes(&self) -> [u8; 64] {
-        self.signing.to_keypair_bytes()
+    /// The secret seed followed by the public key, as wallets export a key.
+    pub fn to_bytes(&self) -> Zeroizing<[u8; 64]> {
+        Zeroizing::new(self.signing.to_keypair_bytes())
     }
 
     pub fn address(&self) -> Address {
@@ -148,14 +152,14 @@ mod tests {
     #[test]
     fn round_trips_and_verifies() {
         let keypair = Keypair::generate();
-        let restored = Keypair::from_bytes(&keypair.to_bytes()).unwrap();
+        let restored = Keypair::from_bytes(&keypair.to_bytes()[..]).unwrap();
         assert_eq!(restored.address(), keypair.address());
         let signature = keypair.sign(b"hello");
         assert!(verify_signature(&keypair.address(), b"hello", &signature));
         assert!(!verify_signature(&keypair.address(), b"hellO", &signature));
         let mut mismatched = keypair.to_bytes();
         mismatched[63] ^= 1;
-        assert!(Keypair::from_bytes(&mismatched).is_err());
+        assert!(Keypair::from_bytes(&mismatched[..]).is_err());
         assert!(Keypair::from_bytes(&[0; 10]).is_err());
     }
 

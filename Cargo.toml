@@ -14,11 +14,13 @@ publish = false
 timba-protocol = { git = "https://github.com/timbagame/protocol", tag = "v0.18.5" }
 timba-runtime = { path = "crates/timba-runtime" }
 aes-gcm = "0.11"
+alloy-primitives = "1"
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
 base64 = "0.23"
-bip39 = "3"
+bip32 = { version = "0.6", default-features = false, features = ["alloc", "secp256k1"] }
+bip39 = { version = "3", features = ["zeroize"] }
 bs58 = "0.5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive", "env"] }
@@ -29,6 +31,8 @@ hex = "0.4"
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["http1", "server", "server-graceful", "service", "tokio"] }
 indexmap = "2"
+k256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+proptest = "1"
 rand = "0.10"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2"] }
@@ -50,3 +54,8 @@ lto = "thin"
 codegen-units = 1
 strip = true
 overflow-checks = true
+
+# The tests derive hundreds of wallets, with 4,096 hashes each.
+[profile.dev.package]
+bitcoin_hashes.opt-level = 3
+bip39.opt-level = 3
