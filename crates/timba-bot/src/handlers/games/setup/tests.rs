@@ -134,7 +134,7 @@ async fn every_choice_stays_while_the_others_change() {
     let hide = Step::SetPrivate { amount: amount(), players, is_private: true };
     assert_eq!(next(&test, game, hide).await, card("1h", "Private", 4));
     assert_eq!(next(&test, game, fewest(9)).await, card("1h", "Private", 5));
-    assert_eq!(next(&test, game, timeout(100_000)).await, card("24h", "Private", 5));
+    assert_eq!(next(&test, game, timeout(100_000)).await, card("1d", "Private", 5));
 
     let again = next(&test, game, Step::BackToAmounts).await;
     assert_eq!(again, "💰 <b>Select Amount - Coinflip</b>\n\nChoose how much you want to play with:");
