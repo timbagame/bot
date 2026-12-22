@@ -116,6 +116,11 @@ impl Body {
     pub fn is_older(&self, limit: i64, now: i64) -> bool {
         now.saturating_sub(self.created_at.unwrap_or_default()) > limit
     }
+
+    /// Whether another transaction has had the nonce for more than `limit` milliseconds before `now`.
+    pub fn is_replaced_for(&self, limit: i64, now: i64) -> bool {
+        self.replaced_at.is_some_and(|since| now.saturating_sub(since) > limit)
+    }
 }
 
 #[cfg(test)]
@@ -127,5 +132,8 @@ mod tests {
         let body = Body { created_at: Some(1_000), ..Body::default() };
         assert_eq!([1_000, 1_500, 1_501].map(|now| body.is_older(500, now)), [false, false, true]);
         assert!(Body::default().is_older(500, now_ms()), "nobody knows when it began");
+        let body = Body { replaced_at: Some(1_000), ..Body::default() };
+        assert_eq!([1_000, 1_500, 1_501].map(|now| body.is_replaced_for(500, now)), [false, false, true]);
+        assert!(!Body::default().is_replaced_for(500, now_ms()), "nobody says it");
     }
 }

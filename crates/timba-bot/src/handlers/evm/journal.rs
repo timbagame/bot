@@ -147,12 +147,11 @@ impl Evm {
         }
         let nonce = transaction::nonce(&signed.raw).context(UNREADABLE)?;
         let is_replaced = self.chain.is_replaced(owner, nonce, &signed.hash).await?;
-        let since = is_replaced.then(|| body.replaced_at.unwrap_or(now));
-        if since.is_some_and(|since| now.saturating_sub(since) > REPLACED_FOR) {
+        body.replaced_at = is_replaced.then(|| body.replaced_at.unwrap_or(now));
+        if body.is_replaced_for(REPLACED_FOR, now) {
             warn!("EVM action {} ends: another transaction has its nonce", action.id);
             action.phase = ActionPhase::Failed;
         }
-        body.replaced_at = since;
         self.save(action, &body)
     }
 
