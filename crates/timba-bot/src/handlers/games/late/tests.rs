@@ -238,6 +238,16 @@ async fn a_game_that_nobody_can_read_stays_late() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_chat_gets_a_game_also_when_nobody_can_remember_it() {
+    let table = table();
+    table.sql("DROP TABLE late_game_messages");
+    let game = open_game(&table).await;
+    recover(&table);
+    press_join(&table, 8, GROUP, FIRST + 1, &game).await;
+    assert!(calls(&table).iter().any(|(method, _, text)| method == "editMessageCaption" && text.contains("2/3")));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_round_ends_when_the_bot_stops() {
     let table = table();
     let first = open_game(&table).await;
