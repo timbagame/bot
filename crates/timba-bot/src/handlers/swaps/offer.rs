@@ -262,7 +262,7 @@ mod tests {
     use crate::handlers::swaps::testing::{account_of, Market, RENT};
     use crate::handlers::wallet::testing::SOL;
     use crate::store::swaps::SwapKind;
-    use crate::tokens::registry::USDC_MINT;
+    use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
     use crate::tokens::Token;
     use crate::wallet::testing::{message, status, token_data};
 
@@ -396,7 +396,7 @@ mod tests {
                 instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &price.data),
                 instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &set_compute_unit_limit(77).data),
             ],
-            "setupInstructions": [], "swapInstruction": instruction(Address([8; 32]), accounts, &[1]),
+            "setupInstructions": [], "swapInstruction": instruction(JUPITER_PROGRAM, accounts, &[1]),
             "cleanupInstruction": null, "otherInstructions": [instruction(Address([9; 32]), json!([]), &[2])],
         });
         market.test.http.json("/swap/v2/build?", 200, build);

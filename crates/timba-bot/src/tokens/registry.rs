@@ -36,9 +36,13 @@ pub const LISTED: &[Listed] = &[
     listed("BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", 5, false),
 ];
 
+/// The program that runs the swaps of Jupiter.
+pub const JUPITER_PROGRAM: Address = Address::from_static("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+/// The program that keeps the fees of the swaps until the bot claims them.
+pub const REFERRAL_PROGRAM: Address = Address::from_static("REFER4ZgmyYx9c6He5XfaTMiGfdLwRnkV4RPp9t9iF3");
 /// The account that Jupiter credits with the bot's part of the swap fees.
 pub const REFERRAL_ACCOUNT: Address = Address::from_static("GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U");
-/// The wrapped SOL account of [`REFERRAL_ACCOUNT`], for swaps that the bot builds itself.
+/// The wrapped SOL account of [`REFERRAL_ACCOUNT`].
 pub const REFERRAL_WSOL_ACCOUNT: Address = Address::from_static("3Zakc3mEdWa6v4Sd5ywDJgUrcz5VK7FrdnHnV4DT1hbQ");
 
 #[cfg(test)]

@@ -264,9 +264,9 @@ impl MessageV0 {
         Ok(Self { header, static_keys, recent_blockhash, instructions, lookups })
     }
 
-    /// The instructions with their full accounts, for a new message with other instructions
-    /// around them. Needs every lookup table that the message uses.
-    pub fn instructions(&self, tables: &[LookupTable]) -> Result<Vec<Instruction>, MessageError> {
+    /// All accounts, also the ones that no instruction names. Needs every lookup table that the
+    /// message uses.
+    pub fn accounts(&self, tables: &[LookupTable]) -> Result<Vec<AccountMeta>, MessageError> {
         let signers = usize::from(self.header.num_required_signatures);
         let writable_signers = signers.saturating_sub(usize::from(self.header.num_readonly_signed_accounts));
         let writable_keys =
@@ -288,6 +288,13 @@ impl MessageV0 {
                 }
             }
         }
+        Ok(accounts)
+    }
+
+    /// The instructions with their full accounts, for a new message with other instructions
+    /// around them. Needs every lookup table that the message uses.
+    pub fn instructions(&self, tables: &[LookupTable]) -> Result<Vec<Instruction>, MessageError> {
+        let accounts = self.accounts(tables)?;
         let account = |index: u8| {
             accounts.get(usize::from(index)).copied().ok_or_else(|| {
                 MessageError::from(DecodeError::new("an instruction names an account that is not there"))

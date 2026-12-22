@@ -20,13 +20,12 @@ use crate::router::route;
 use crate::store::history::Swap;
 use crate::store::swaps::OpenSwap;
 use crate::testing::{message, test_app_with, TestApp};
-use crate::tokens::registry::USDC_MINT;
+use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
 use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
 
 pub const RENT: u64 = 2_039_280;
 /// What the fake Jupiter names as the network fee: one signature and the priority.
 pub const NETWORK_FEE: u64 = 5_100;
-const EXCHANGE: Address = Address([8; 32]);
 
 /// How Jupiter answers.
 pub struct Jupiter {
@@ -84,7 +83,7 @@ impl Jupiter {
 
         let mut accounts = vec![AccountMeta::writable_signer(taker)];
         accounts.extend([input, output].map(|mint| AccountMeta::writable(account_of(&taker, &mint))));
-        let swap = Instruction { program_id: EXCHANGE, accounts, data: vec![self.orders] };
+        let swap = Instruction { program_id: JUPITER_PROGRAM, accounts, data: vec![self.orders] };
         let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &[swap], &[]).unwrap();
         self.simulate(chain, (input, output), amount, taker, payer);
 
