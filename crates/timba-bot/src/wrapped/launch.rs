@@ -68,7 +68,7 @@ impl State {
 pub async fn start(ctx: &Ctx) -> anyhow::Result<()> {
     let Some(admin) = admin(ctx) else { return Ok(()) };
     let step = Step::new(None);
-    ctx.app.wrapped.steps().insert(admin, step.clone());
+    ctx.app.states.wrapped.steps().insert(admin, step.clone());
     let request =
         KeyboardButtonRequestChat::builder().request_id(step.key).chat_is_channel(false).bot_is_member(true).build();
     let choose = KeyboardButton::builder().text("Choose group").request_chat(request).build();
@@ -83,7 +83,7 @@ pub async fn start(ctx: &Ctx) -> anyhow::Result<()> {
 pub async fn group_chosen(ctx: &Ctx) -> anyhow::Result<()> {
     let shared = ctx.message().and_then(|message| message.chat_shared.as_deref());
     let (Some(admin), Some(shared)) = (admin(ctx), shared) else { return Ok(()) };
-    let state = &ctx.app.wrapped;
+    let state = &ctx.app.states.wrapped;
     let step = state.steps().get(&admin).filter(|step| step.group.is_none() && step.key == shared.request_id).cloned();
     let Some(step) = step.filter(Step::is_current) else {
         ctx.reply("Selection expired. Send /wrappedlaunch again.").await?;
@@ -168,7 +168,7 @@ pub async fn cancel(ctx: &Ctx, key: &str) -> anyhow::Result<()> {
 /// Ends the step that these buttons belong to, so that only one press counts, and answers it.
 async fn confirmed(ctx: &Ctx, key: &str) -> Option<(Step, Group)> {
     let step = admin(ctx).and_then(|admin| {
-        let mut steps = ctx.app.wrapped.steps();
+        let mut steps = ctx.app.states.wrapped.steps();
         let is_this = steps.get(&admin).is_some_and(|step| step.is_current() && step.key.to_string() == key);
         if is_this {
             steps.remove(&admin)
@@ -379,7 +379,7 @@ mod tests {
         chat(&test, "group", "Test");
         test.tg.refuse("sendMessage", 400, "Bad Request");
         assert!(group_chosen(&shared(&test, &request, -555)).await.is_err());
-        assert!(test.app.wrapped.steps().is_empty());
+        assert!(test.app.states.wrapped.steps().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

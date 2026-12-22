@@ -14,8 +14,8 @@ use k256::ecdsa::SigningKey;
 use timba_runtime::solana::Keypair;
 use zeroize::Zeroizing;
 
-use super::cache::Cache;
 use super::error::WalletError;
+use crate::cache::Cache;
 use crate::config::secret;
 
 const EVM_PATH: &str = "m/44'/60'/0'/0/0";

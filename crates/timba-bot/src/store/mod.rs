@@ -67,9 +67,12 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use anyhow::Context;
 use rusqlite::types::{Assign, ValueRef};
 use rusqlite::{Connection, Params, Row, ToSql, Transaction, TransactionBehavior};
-use timba_runtime::error;
+use timba_runtime::{error, time};
+
+use crate::config::Config;
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -93,6 +96,38 @@ pub enum StoreError {
 pub fn readable<T>(rows: Rows<T>) -> Vec<T> {
     let log = |error: StoreError| error!("Skipped a database row: {error}");
     rows.into_iter().filter_map(|row| row.map_err(log).ok()).collect()
+}
+
+/// The files that the parts of the bot share. The tokens are in [`crate::tokens::Tokens`].
+pub struct Stores {
+    pub games: games::Games,
+    pub faucets: faucets::Faucets,
+    pub chats: chats::Chats,
+    pub history: history::History,
+    pub hold_marks: hold_marks::HoldMarks,
+    /// `None` without Lightning deposits.
+    pub lightning: Option<lightning::Journal>,
+}
+
+impl Stores {
+    pub fn open(config: &Config) -> anyhow::Result<(Self, tokens::Tokens)> {
+        /// Opens one file and names it in the error.
+        fn open<T>(config: &Config, name: &str, store: impl FnOnce(&Path) -> Result<T>) -> anyhow::Result<T> {
+            store(&config.database(name)).with_context(|| format!("Could not open the database {name}"))
+        }
+        let lightning = config.lightning.as_ref().map(|lightning| {
+            open(config, &config.lightning_database, |path| lightning::Journal::open(path, &lightning.secret))
+        });
+        let stores = Self {
+            games: open(config, "games.sqlite", |path| games::Games::open(path, time::now_ms()))?,
+            faucets: open(config, "faucets.sqlite", faucets::Faucets::open)?,
+            chats: open(config, "chat-settings.sqlite", chats::Chats::open)?,
+            history: open(config, "transaction-history.sqlite", history::History::open)?,
+            hold_marks: open(config, "hold-marks.sqlite", hold_marks::HoldMarks::open)?,
+            lightning: lightning.transpose()?,
+        };
+        Ok((stores, open(config, "tokens.sqlite", tokens::Tokens::open)?))
+    }
 }
 
 /// How a file keeps its commits.

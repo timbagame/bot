@@ -29,7 +29,6 @@
 
 mod absence;
 mod balances;
-mod cache;
 mod confirm;
 mod error;
 mod fees;
@@ -67,9 +66,9 @@ pub use submit::{Outcome, Probe};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
 pub use transfers::{Unwrap, Unwrapped, Withdrawal};
 
+use crate::cache::Cache;
 use crate::config::Config;
 use crate::http::Http;
-use cache::Cache;
 use keys::Keys;
 use operator::OperatorKeys;
 use pace::Pace;

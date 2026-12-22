@@ -60,6 +60,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     app.tg.identify().await.context("Could not ask Telegram who the bot is")?;
     wallet::start(app).await.context("Failed to set up the program client")?;
     info!("Starting bot...");
+    jobs.run("verified tokens", follow_verified_tokens(app.clone(), shutdown.clone()));
     evm::start(app, jobs, shutdown).await?;
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
     publish_menu(&app.tg).await;
@@ -95,6 +96,15 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
         Ok(http::serve(listener, router, server::MAX_BODY, async move { stop.wait().await }).await?)
     });
     info!("Starting bot with concurrent processing...");
+    Ok(())
+}
+
+/// A stop can cut this off: it only reads.
+async fn follow_verified_tokens(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+    tokio::select! {
+        () = shutdown.wait() => {}
+        () = app.tokens.keep_current() => {}
+    }
     Ok(())
 }
 

@@ -12,6 +12,8 @@ use crate::config::Config;
 use crate::http::{HttpError, HttpTransport, Request, Response};
 use crate::telegram::api::{Body, BotTransport};
 use crate::telegram::{parse_update, Ctx, Telegram, TgError, Upload};
+use crate::tokens::registry::USDC_MINT;
+use crate::wallet::testing::FakeChain;
 
 /// Stands for no answer at all, see [`FakeTelegram::hang`].
 const HANG: &str = "hang";
@@ -143,6 +145,8 @@ pub struct TestApp {
     pub app: Arc<App>,
     pub tg: Arc<FakeTelegram>,
     pub http: Arc<FakeHttp>,
+    /// Solana, behind the wallet.
+    pub chain: FakeChain,
     pub dir: tempfile::TempDir,
 }
 
@@ -157,11 +161,13 @@ pub fn test_app() -> TestApp {
 /// An app with other settings.
 pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
-    let (tg, http) = (Arc::new(FakeTelegram::default()), Arc::new(FakeHttp::default()));
+    let (tg, chain) = (Arc::new(FakeTelegram::default()), FakeChain::default());
+    let http = chain.http.clone();
+    http.json("/tokens/v2/tag?query=verified", 200, json!([{ "id": USDC_MINT, "symbol": "USDC" }]));
     let mut config = test_config(dir.path().into());
     change(&mut config);
-    let app = App::with_transports(config, Telegram::new(tg.clone()), http.clone());
-    TestApp { app: Arc::new(app), tg, http, dir }
+    let app = App::with_transports(config, Telegram::new(tg.clone()), http.clone(), chain.wallet()).unwrap();
+    TestApp { app: Arc::new(app), tg, http, chain, dir }
 }
 
 impl TestApp {

@@ -89,5 +89,8 @@ mod tests {
         tokio::time::advance(Duration::from_secs(1)).await;
         cache.put(3, 3, LIFE);
         assert_eq!((cache.stale(&1), cache.stale(&2), cache.stale(&3)), (Some(10), None, Some(3)));
+        let smallest = Cache::new(0);
+        smallest.put(1, 1, LIFE);
+        assert_eq!(smallest.get(&1), Some(1), "the newest value always has room");
     }
 }

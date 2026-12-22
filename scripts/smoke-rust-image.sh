@@ -72,10 +72,13 @@ PYTHON
 python3 "$work/telegram.py" "$work/port" &
 telegram=$!
 for _ in $(seq 50); do [[ -s $work/port ]] && break; sleep 0.1; done
+# A public test phrase, which holds nothing.
+phrase="$(printf 'abandon %.0s' {1..11})about"
 # The host network, because the server listens on the loopback address only.
 podman run --detach --name "$bot" --network host --stop-timeout 80 \
   --env TELEGRAM_TOKEN=1:smoke --env TELEGRAM_API_ROOT="http://127.0.0.1:$(<"$work/port")" \
-  --env BOT_INTERNAL_PORT="${SMOKE_PORT:-3902}" --env SOLANA_NETWORK=http://127.0.0.1:9 "$image" >/dev/null
+  --env BOT_INTERNAL_PORT="${SMOKE_PORT:-3902}" --env SOLANA_NETWORK=http://127.0.0.1:9 \
+  --env HTTPS_PROXY=http://127.0.0.1:9 --env MNEMONIC="$phrase" "$image" >/dev/null
 healthy=false
 for _ in $(seq 100); do
   if podman exec "$bot" timba-bot healthcheck >/dev/null 2>&1; then healthy=true; break; fi

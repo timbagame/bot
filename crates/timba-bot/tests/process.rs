@@ -1,10 +1,11 @@
 //! The program as systemd and Podman run it, against a small Telegram server.
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
-use axum::extract::Path;
+use axum::extract;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -12,7 +13,7 @@ use tokio::process::{Child, Command};
 
 /// Answers every bot like Telegram. The bot `2:x` has no valid token.
 async fn telegram() -> SocketAddr {
-    let answer = |Path((bot, method)): Path<(String, String)>, body: String| async move {
+    let answer = |extract::Path((bot, method)): extract::Path<(String, String)>, body: String| async move {
         if bot == "bot2:x" {
             return Json(json!({ "ok": false, "error_code": 401, "description": "Unauthorized" }));
         }
@@ -42,11 +43,26 @@ async fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port()
 }
 
-fn bot(arguments: &[&str], settings: &[(&str, String)]) -> Child {
+/// A public test phrase, which holds nothing.
+const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+/// Settings of a bot that can start: its Telegram and its wallets.
+fn settings(telegram: SocketAddr, token: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("TELEGRAM_API_ROOT", format!("http://{telegram}")),
+        ("TELEGRAM_TOKEN", token.into()),
+        ("MNEMONIC", PHRASE.into()),
+        // Nothing listens there.
+        ("SOLANA_NETWORK", "http://127.0.0.1:9".into()),
+        ("HTTPS_PROXY", "http://127.0.0.1:9".into()),
+    ]
+}
+
+/// Runs the program with its databases in `directory`.
+fn bot(directory: &Path, arguments: &[&str], settings: &[(&str, String)]) -> Child {
     let mut command = Command::new(env!("CARGO_BIN_EXE_timba-bot"));
     // Only what the coverage tool needs, so that no setting of the developer gets in.
     let kept = std::env::vars().filter(|(key, _)| key.starts_with("LLVM_"));
-    let directory = std::env::temp_dir().display().to_string();
     command.env_clear().envs(kept).env("BOT_DB_DIR", directory).envs(settings.iter().cloned()).args(arguments);
     command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().unwrap()
 }
@@ -61,12 +77,13 @@ async fn output(child: Child) -> (Option<i32>, String) {
 #[tokio::test]
 async fn runs_answers_the_probe_and_stops() {
     let port = ("BOT_INTERNAL_PORT", free_port().await.to_string());
-    let telegram = ("TELEGRAM_API_ROOT", format!("http://{}", telegram().await));
-    let probe = || output(bot(&["healthcheck"], std::slice::from_ref(&port)));
+    let directory = tempfile::tempdir().unwrap();
+    let probe = || output(bot(directory.path(), &["healthcheck"], std::slice::from_ref(&port)));
     assert_eq!(probe().await.0, Some(1), "nothing runs yet");
 
-    let settings = [port.clone(), telegram, ("TELEGRAM_TOKEN", "1:x".to_string())];
-    let running = bot(&[], &settings);
+    let mut settings = settings(telegram().await, "1:x");
+    settings.push(port.clone());
+    let running = bot(directory.path(), &[], &settings);
     let id = running.id().unwrap().to_string();
     let mut healthy = false;
     for _ in 0..100 {
@@ -84,25 +101,29 @@ async fn runs_answers_the_probe_and_stops() {
     let (code, log) = output(running).await;
     assert_eq!(code, Some(0), "a second signal cuts nothing off: {log}");
     assert!(log.contains("🛑 Received SIGTERM") && log.contains("✅ Bot stopped successfully"), "{log}");
-    assert!(!log.contains("1:x"), "the token is in the log");
+    assert!(!log.contains("1:x") && !log.contains("abandon"), "a secret is in the log");
 }
 
 #[tokio::test]
 async fn a_bot_that_cannot_work_ends_with_an_error() {
-    let (code, log) = output(bot(&["serve"], &[])).await;
+    let directory = tempfile::tempdir().unwrap();
+    let (code, log) = output(bot(directory.path(), &["serve"], &[])).await;
     assert!(code == Some(1) && log.contains("TELEGRAM_TOKEN is required"), "{code:?} {log}");
 
-    let telegram = ("TELEGRAM_API_ROOT", format!("http://{}", telegram().await));
-    let (code, log) = output(bot(&[], &[telegram, ("TELEGRAM_TOKEN", "2:x".to_string())])).await;
+    let (code, log) = output(bot(directory.path(), &[], &settings(telegram().await, "2:x"))).await;
     assert!(code == Some(1) && log.contains("Unauthorized"), "{code:?} {log}");
     assert!(!log.contains("2:x"), "the token is in the log");
 }
 
 #[tokio::test]
 async fn operators_have_their_commands() {
-    let token = ("TELEGRAM_TOKEN", "1:x".to_string());
-    let (code, log) = output(bot(&["show-swap-stats"], &[token])).await;
+    let directory = tempfile::tempdir().unwrap();
+    let settings = settings(telegram().await, "1:x");
+    let (code, log) = output(bot(directory.path(), &["show-swap-stats"], &settings)).await;
     assert!(code == Some(1) && log.contains("not ported yet"), "{code:?} {log}");
-    let (code, log) = output(bot(&["resolve-pending-game-creation"], &[])).await;
+    let databases = directory.path().to_str().unwrap();
+    let (code, log) = output(bot(directory.path(), &["verify-state", "--databases", databases], &settings)).await;
+    assert!(code == Some(0) && log.contains("games.sqlite"), "{code:?} {log}");
+    let (code, log) = output(bot(directory.path(), &["resolve-pending-game-creation"], &[])).await;
     assert!(code == Some(2) && log.contains("--confirm"), "{code:?} {log}");
 }
