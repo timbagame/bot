@@ -7,7 +7,7 @@ use timba_runtime::warn;
 use super::create::{create, name, obstacle, Order, CREATING};
 use super::{challenge, player_limit, setup};
 use crate::args;
-use crate::games::{ChallengedPlayer, Place};
+use crate::games::{self, ChallengedPlayer, Place};
 use crate::setup::{default_players, min_players, Choices, Options};
 use crate::telegram::Ctx;
 use crate::telegram::{MessageRef, Outgoing};
@@ -109,7 +109,8 @@ async fn open(
     if let Err(error) = ctx.app.tg.delete(placeholder).await {
         warn!("Could not delete the message before a game: {error}");
     }
-    told
+    told?;
+    games::refusal_told(&ctx.app, creator, at.chat_id, at.message_id)
 }
 
 /// Reads the amount, the token and the number of players, with the defaults of the chat.
