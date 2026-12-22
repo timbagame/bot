@@ -301,7 +301,7 @@ pub(super) async fn deliver(
     let view = open_view(app, game, account, saved.as_ref()).await?;
     hand_over(app, row, view.clone()).await?;
     if !account.is_private {
-        app.games.public.remove(&());
+        app.games.public.changed();
         if let Err(error) = progress::show(app, GameEvent::Announced { game: view.clone() }).await {
             warn!("Game {address} is not announced: {error:#}");
         }

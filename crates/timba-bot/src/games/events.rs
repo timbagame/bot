@@ -81,7 +81,7 @@ fn note(app: &Arc<App>, notification: LogsNotification) {
 /// Shows a new public game of another app in the chats that follow all public games.
 async fn announce(app: &Arc<App>, game: &Address) -> anyhow::Result<()> {
     let (address, games) = (game.to_base58(), &app.stores.games);
-    app.games.public.remove(&());
+    app.games.public.changed();
     // The creation of an own game announces it.
     let is_known = games.game_exists(&address)? || games.creation(&address)?.is_some();
     if is_known || app.stores.chats.public_feed_chats()?.is_empty() {
@@ -111,7 +111,7 @@ mod tests {
     use tokio_tungstenite::tungstenite::Message;
 
     use super::super::testing::{table, table_with, Table, ONE, SOL};
-    use super::super::NewGame;
+    use super::super::{public_games, NewGame};
     use super::*;
     use crate::config::Config;
     use crate::telegram::Telegram;
@@ -178,10 +178,14 @@ mod tests {
 
         // The RPC knows the account only at the second look.
         table.test.chain.rpc.push("getAccountInfo", Ok(json!({ "context": { "slot": 1 }, "value": null })));
-        table.test.app.games.public.put((), Arc::default(), Duration::from_secs(60));
         assert_eq!(hears(&table, creation(&table, &open)).await, ["announced []/3 for 0"]);
-        assert!(table.test.app.games.public.get(&()).is_none(), "the list of public games has a new one");
         assert!(hears(&table, creation(&table, &open)).await.is_empty());
+
+        let listed = async || public_games(&table.test.app).await.unwrap().len();
+        let before = listed().await;
+        let new = table.create_outside(&bob, &table.wish(GameType::Coinflip));
+        assert_eq!(hears(&table, creation(&table, &new)).await.len(), 1);
+        assert_eq!(listed().await, before + 1, "the list of public games has it at once");
 
         let gone = table.create_outside(&bob, &table.wish(GameType::Coinflip));
         table.chain().ledger.accounts.remove(&gone);

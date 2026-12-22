@@ -221,7 +221,7 @@ pub(super) async fn members(app: &Arc<App>, game: &Address, row: &Game, account:
             }
         }
         save_players(app, address, &account.participants)?;
-        app.games.public.remove(&());
+        app.games.public.changed();
     }
     Ok(save_slot(app, address, account).await?)
 }

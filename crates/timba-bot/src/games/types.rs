@@ -252,3 +252,31 @@ impl GameEvent {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_reason_not_to_join_fits_in_a_toast() {
+        let error = |error: JoinError| {
+            let text = error.text();
+            assert!(!text.is_empty() && text.chars().count() <= 200, "{text}");
+            text
+        };
+        for (reason, start) in [
+            (JoinError::NotFound, "Game not found"),
+            (JoinError::Completed, "This game has already been completed!"),
+            (JoinError::Ended, "This game is no longer active!"),
+            (JoinError::Full, "This game is already full!"),
+            (JoinError::AlreadyJoined, "You already joined this game."),
+            (JoinError::NotForYou("For Bob.".into()), "For Bob."),
+            (JoinError::Pending { signature: "s".into() }, "Your join is still confirming"),
+            (JoinError::NotEnoughSol, "❌ Not enough SOL for network fees"),
+            (JoinError::NotEnoughTokens("TIMBA".into()), "❌ Not enough TIMBA to join this game."),
+            (JoinError::Failed, "Failed to join game."),
+        ] {
+            assert!(error(reason).starts_with(start), "{start}");
+        }
+    }
+}
