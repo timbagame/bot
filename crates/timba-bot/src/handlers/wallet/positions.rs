@@ -373,6 +373,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tokens_from_elsewhere_are_named_above_one_percent() {
+        let test = test_app();
+        fund(&test, SOL, &[(TIMBA, 10_000_000)]);
+        swap(&test, 1, (&USDC_MINT.to_base58(), 5), (&TIMBA.to_base58(), Some(9_900_000)), "TIMBA");
+        press(&test, "wallet_positions").await;
+        assert!(card(&test).0.contains("\nBalance: <code>10</code>\n\nUnrealized: "));
+        fund(&test, SOL, &[(TIMBA, 1)]);
+        press(&test, "wallet_pos_r_0").await;
+        assert!(card(&test).0.contains("\nBalance: <code>10.000001</code>\non 9.9\n\nUnrealized: "));
+    }
+
+    #[tokio::test]
     async fn the_name_of_an_unknown_token_comes_from_its_swap() {
         let test = test_app();
         let (named, unnamed) = (unnamed(8), unnamed(9));

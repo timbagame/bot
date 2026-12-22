@@ -596,12 +596,17 @@ mod tests {
     async fn a_payment_that_the_network_forgot_is_not_signed_again() {
         let test = test_app();
         test.chain.lose();
-        let progress = Progress { sent: Some(sent(&test, 3).await), unclear: true, ..shown() };
-        stopped(&test, 3, &progress);
+        let sent = sent(&test, 0).await;
         tokio::time::advance(Duration::from_secs(120)).await;
-        follow_all(&test).await;
-        assert!(texts(&test, "editMessageText")[0].starts_with("⛔ Transaction dropped\n"));
-        assert!(claim(&test).finished);
+        for (seconds, finished) in [(110, false), (121, true)] {
+            let sent = Sent { at: time::now_ms() - seconds * 1_000, ..sent.clone() };
+            test.app.stores.payments.release(ACTION).unwrap();
+            stopped(&test, 3, &Progress { sent: Some(sent), unclear: true, ..shown() });
+            follow_all(&test).await;
+            assert_eq!(claim(&test).finished, finished, "{seconds}");
+        }
+        let texts = texts(&test, "editMessageText");
+        assert!(texts.len() == 1 && texts[0].starts_with("⛔ Transaction dropped\n"), "{texts:?}");
         assert!(test.chain.payments().len() <= 1);
     }
 
@@ -762,6 +767,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_menu_is_known_before_it_shows_the_payment() {
+        let test = test_app();
+        test.tg.hang("editMessageText");
+        let ctx = test.press("confirm", false);
+        let run = run(&ctx, Order { in_menu: true, ..order(&test) });
+        assert!(tokio::time::timeout(Duration::from_millis(1), run).await.is_err(), "Telegram did not answer");
+        assert_eq!(claim(&test).progress.message, ctx.at());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_paid_tip_is_announced_once() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);
@@ -770,6 +785,9 @@ mod tests {
         run(&ctx, Order { tip: Some(tip.clone()), ..order(&test) }).await.unwrap();
         let notice = &test.tg.calls("sendMessage")[1];
         assert_eq!((&notice["chat_id"], &notice["text"]), (&json!(8), &json!(tip.notice)));
+        test.app.stores.games.save_player("a wallet", "8", None).unwrap();
+        let wrapped = test.app.stores.games.wrapped_context("8", 0, time::now_ms() + 1).unwrap().unwrap();
+        assert_eq!((wrapped.tips_sent, wrapped.tips_received), (0, 1));
         follow_all(&test).await;
         assert_eq!(test.tg.calls("sendMessage").len(), 2);
 
@@ -806,7 +824,7 @@ mod tests {
         follow_all(&test).await;
         assert_eq!(texts(&test, "editMessageText"), [NOT_SENT]);
 
-        let week = REMEMBERED / MINUTE;
+        let week = 7 * 24 * 60;
         for (action, minutes) in [("old", week + 1), ("newer", week - 1)] {
             payments.claim(action, &shown(), time::now_ms() - minutes * MINUTE).unwrap();
             payments.finish(action).unwrap();
