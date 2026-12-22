@@ -3,8 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use frankenstein::updates::Update;
 use futures::future::BoxFuture;
 use serde_json::{json, Value};
 
@@ -12,7 +12,10 @@ use crate::app::App;
 use crate::config::{Config, Hosts};
 use crate::http::{HttpError, HttpTransport, Request, Response};
 use crate::telegram::api::{Body, BotTransport};
-use crate::telegram::{Ctx, Telegram, TgError};
+use crate::telegram::{parse_update, Ctx, Telegram, TgError, Upload};
+
+/// Stands for no answer at all, see [`FakeTelegram::hang`].
+const HANG: &str = "hang";
 
 /// A Telegram server that records every call. Answers come from [`FakeTelegram::answer`], or
 /// are what Telegram sends for a request that worked.
@@ -21,6 +24,8 @@ pub struct FakeTelegram {
     calls: Mutex<Vec<(String, Value)>>,
     answers: Mutex<HashMap<String, VecDeque<Result<Value, TgError>>>>,
     last_message_id: Mutex<i64>,
+    /// The files of every call, with the names of their fields.
+    pub uploads: Mutex<Vec<(String, Upload)>>,
 }
 
 impl FakeTelegram {
@@ -31,6 +36,11 @@ impl FakeTelegram {
 
     pub fn refuse(&self, method: &str, code: u64, description: &str) {
         self.answer(method, Ok(json!({ "ok": false, "error_code": code, "description": description })));
+    }
+
+    /// The next call to a method never gets an answer.
+    pub fn hang(&self, method: &str) {
+        self.answer(method, Err(TgError::Unwanted { method: HANG.into() }));
     }
 
     /// The parameters of every call to a method.
@@ -47,6 +57,7 @@ impl FakeTelegram {
     fn default_answer(&self, method: &str, params: &Value) -> Value {
         let result = match method {
             "getUpdates" => json!([]),
+            "getMe" => json!({ "id": 99, "is_bot": true, "first_name": "Timba", "username": "timba_bot" }),
             _ if method.starts_with("send") || method.starts_with("editMessage") => {
                 let id = params.get("message_id").cloned().unwrap_or_else(|| {
                     let mut last = self.last_message_id.lock().unwrap();
@@ -70,12 +81,20 @@ impl BotTransport for FakeTelegram {
     fn send<'a>(&'a self, method: &'a str, body: &'a Body) -> BoxFuture<'a, Result<Value, TgError>> {
         let params = match body {
             Body::Json(params) => params.clone(),
-            Body::Form { fields, .. } => Value::Object(fields.clone()),
+            Body::Form { fields, files } => {
+                self.uploads.lock().unwrap().extend(files.iter().cloned());
+                Value::Object(fields.clone())
+            }
         };
         self.calls.lock().unwrap().push((method.to_string(), params.clone()));
         let queued = self.answers.lock().unwrap().get_mut(method).and_then(VecDeque::pop_front);
         let answer = queued.unwrap_or_else(|| Ok(self.default_answer(method, &params)));
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            match answer {
+                Err(TgError::Unwanted { method }) if method == HANG => std::future::pending().await,
+                answer => answer,
+            }
+        })
     }
 }
 
@@ -127,6 +146,8 @@ pub fn test_config(database_dir: PathBuf) -> Config {
         solana_endpoints: Some("http://rpc.invalid".into()),
         database_dir,
         internal_port: 0,
+        max_message_age: Duration::from_secs(60),
+        max_callback_age: Duration::from_secs(86_400),
         hosts: Hosts::default(),
     }
 }
@@ -141,7 +162,7 @@ pub fn test_app() -> TestApp {
 impl TestApp {
     /// An update as Telegram sends it.
     pub fn ctx(&self, update: Value) -> Ctx {
-        Ctx::new(self.app.clone(), serde_json::from_value::<Update>(update).unwrap())
+        Ctx::new(self.app.clone(), parse_update(update).unwrap())
     }
 
     /// A message from user 7 (`@alice`) in a private chat, or in group -100 when `group`.

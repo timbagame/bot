@@ -1,0 +1,155 @@
+//! Everything around the games: deposits, faucets, reports and chat settings.
+
+use super::not_ported;
+use crate::prompts::{ChatSetting, Filling, Prompt};
+use crate::router::buttons::OrderAction;
+use crate::telegram::{Ctx, MessageRef};
+
+#[derive(Default)]
+pub struct State {}
+
+/// `/deposit`
+pub async fn deposit(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::deposit")
+}
+
+/// `/faucet`
+pub async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::faucet")
+}
+
+/// `/settings`
+pub async fn settings(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::settings")
+}
+
+/// `/finance`
+pub async fn finance(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::finance")
+}
+
+/// `/status`
+pub async fn status(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::status")
+}
+
+/// `/oracle`
+pub async fn oracle(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::oracle")
+}
+
+pub async fn show_deposit_menu(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::show_deposit_menu")
+}
+
+pub async fn show_solana_deposit(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::show_solana_deposit")
+}
+
+pub async fn show_lightning_deposit(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::show_lightning_deposit")
+}
+
+pub async fn ask_lightning_amount(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::ask_lightning_amount")
+}
+
+pub async fn choose_lightning_amount(ctx: &Ctx, usd: &str) -> anyhow::Result<()> {
+    let _ = (ctx, usd);
+    not_ported("services::choose_lightning_amount")
+}
+
+/// A button from when amounts were in sats, which are never read as dollars.
+pub async fn refuse_lightning_sats(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::refuse_lightning_sats")
+}
+
+pub async fn lightning_order(ctx: &Ctx, action: OrderAction, id: &str) -> anyhow::Result<()> {
+    let _ = (ctx, action, id);
+    not_ported("services::lightning_order")
+}
+
+pub async fn claim_faucet(ctx: &Ctx, id: u64) -> anyhow::Result<()> {
+    let _ = (ctx, id);
+    not_ported("services::claim_faucet")
+}
+
+pub async fn cancel_faucet(ctx: &Ctx, id: u64) -> anyhow::Result<()> {
+    let _ = (ctx, id);
+    not_ported("services::cancel_faucet")
+}
+
+pub async fn show_finance(ctx: &Ctx, period: &str) -> anyhow::Result<()> {
+    let _ = (ctx, period);
+    not_ported("services::show_finance")
+}
+
+/// A press on a chat settings button, with the data after `chat_defaults_`.
+pub async fn settings_press(ctx: &Ctx, choice: &str) -> anyhow::Result<()> {
+    let _ = (ctx, choice);
+    not_ported("services::settings_press")
+}
+
+/// A new value for a chat setting: a text, or media in the message of the update. The prompt
+/// closes after `Ok`.
+pub async fn change_setting(ctx: &Ctx, setting: ChatSetting, prompt: &Prompt, filling: &Filling) -> anyhow::Result<()> {
+    let _ = (ctx, setting, prompt, filling);
+    not_ported("services::change_setting")
+}
+
+/// `/wrappedlaunch`
+pub async fn wrapped_launch(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::wrapped_launch")
+}
+
+/// The admin picked the group for the Wrapped post.
+pub async fn wrapped_group_chosen(ctx: &Ctx) -> anyhow::Result<()> {
+    let _ = ctx;
+    not_ported("services::wrapped_group_chosen")
+}
+
+pub async fn post_wrapped(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
+    let _ = (ctx, id);
+    not_ported("services::post_wrapped")
+}
+
+pub async fn cancel_wrapped(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
+    let _ = (ctx, id);
+    not_ported("services::cancel_wrapped")
+}
+
+/// Dollars for a Lightning deposit, as a reply to its prompt. Returns whether they were accepted;
+/// otherwise the prompt stays open.
+pub async fn deposit_amount(ctx: &Ctx, prompt: &Prompt, text: &str) -> anyhow::Result<bool> {
+    let _ = (ctx, prompt, text);
+    not_ported("services::deposit_amount").map(|()| false)
+}
+
+/// Stops updating the deposit shown in this message, because another menu replaces it.
+pub fn detach_deposit(ctx: &Ctx, owner: u64, at: MessageRef) {
+    let _ = (ctx, owner, at);
+}
+
+/// Remembers the `@username` of a sender for commands that name them, or forgets the old ones
+/// when they have none now.
+pub fn remember_username(ctx: &Ctx, user_id: u64, username: Option<&str>) {
+    let _ = (ctx, user_id, username);
+}
+
+/// Moves everything stored for a chat to the ID it got when it became a supergroup.
+pub fn migrate_chat(ctx: &Ctx, old: i64, new: i64) -> anyhow::Result<()> {
+    let _ = (ctx, old, new);
+    not_ported("services::migrate_chat")
+}

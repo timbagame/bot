@@ -1,6 +1,7 @@
 //! Settings from the environment, read once at startup.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use timba_runtime::env::{js_trim, read_env};
 use timba_runtime::secrets::read_protected_secret;
@@ -36,6 +37,9 @@ pub struct Config {
     /// Directory of the SQLite files.
     pub database_dir: PathBuf,
     pub internal_port: u16,
+    /// Older messages and presses are ignored.
+    pub max_message_age: Duration,
+    pub max_callback_age: Duration,
     pub hosts: Hosts,
 }
 
@@ -48,6 +52,8 @@ impl Config {
             solana_endpoints: read_env("SOLANA_NETWORK"),
             database_dir: read_env("BOT_DB_DIR").map_or_else(|| PathBuf::from("."), PathBuf::from),
             internal_port: parse_port(read_env("BOT_INTERNAL_PORT").as_deref())?,
+            max_message_age: Duration::from_secs(60),
+            max_callback_age: Duration::from_secs(86_400),
             hosts: Hosts::default(),
         })
     }

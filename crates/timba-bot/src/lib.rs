@@ -3,7 +3,9 @@
 pub mod app;
 pub mod config;
 pub mod error;
+pub mod handlers;
 pub mod http;
+pub mod prompts;
 pub mod router;
 pub mod server;
 pub mod tasks;

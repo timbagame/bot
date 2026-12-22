@@ -1,19 +1,696 @@
-//! Decides which handler takes an update. The order matches the registration order of the
-//! TypeScript bot, because the first match wins.
+//! Decides which handler takes an update. The order is the one in which the TypeScript bot
+//! registers its handlers, because the first match wins.
 
-use crate::telegram::Ctx;
+pub mod buttons;
+pub mod commands;
+
+use std::time::Duration;
+
+use frankenstein::types::Message;
+use timba_runtime::env::js_trim;
+use timba_runtime::{error, info, warn};
+
+use self::buttons::Button;
+use self::commands::{command, Command};
+use crate::error::{written_text, PromptRefused, Reported, GENERIC_ERROR};
+use crate::handlers::{evm, games, help, services, swaps, wallet};
+use crate::prompts::{Filling, Prompt, PromptKind};
+use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
+
+const EXPIRED: &str = "⏱️ This action expired. Please open a new menu.";
+const RETIRED_SETUP: &str = "This setup uses retired buttons. Start a new game with /coinflip or /giveaway.";
+const SEND_DIRECTLY: &str = "❌ <b>Please send media directly</b>
+
+Only <b>photos</b>, <b>videos</b>, or <b>GIFs</b> sent directly are accepted.
+
+Files sent as documents are not supported.
+
+Reply to the prompt to try again.";
+/// How long a refused reply waits for Telegram, so that an outage does not hold up the prompt.
+const REFUSAL_LIMIT: Duration = Duration::from_secs(2);
 
 /// Keys that must not run at the same time: one user's updates, and actions on one game.
 pub fn order_keys(ctx: &Ctx) -> Vec<String> {
     let Some(user) = ctx.user_id() else { return Vec::new() };
-    let game = ctx
-        .callback_data()
-        .filter(|data| data.starts_with("join_") || data.starts_with("refresh_"))
-        .and_then(|data| data.split('_').nth(1));
-    std::iter::once(user.to_string()).chain(game.map(|address| format!("game_{address}"))).collect()
+    let game = match ctx.callback_data().and_then(Button::parse) {
+        Some(Button::JoinGame(address) | Button::RefreshGame(address)) => Some(format!("game_{address}")),
+        _ => None,
+    };
+    std::iter::once(user.to_string()).chain(game).collect()
 }
 
-pub async fn route(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
+/// Handles one update to its end, including what the user reads when it fails.
+pub async fn route(ctx: &Ctx) {
+    if let Some((old, new)) = ctx.message().and_then(|message| Some((message.chat.id, message.migrate_to_chat_id?))) {
+        // One update moves everything, so the chat never appears twice in between.
+        match services::migrate_chat(ctx, old, new) {
+            Ok(()) => info!("🔁 Migrated Telegram chat state {old} → {new}"),
+            Err(error) => error!("Failed to migrate Telegram chat state {old} → {new}: {error:#}"),
+        }
+        return;
+    }
+    if let Some(user) = ctx.from() {
+        let handle = js_trim(user.username.as_deref().unwrap_or_default()).trim_start_matches('@');
+        services::remember_username(ctx, user.id, Some(handle).filter(|handle| !handle.is_empty()));
+    }
+    leave_deposit(ctx);
+    if ctx.callback().is_some() {
+        press(ctx).await;
+    } else if let Some(message) = ctx.message() {
+        if let Err(error) = take_message(ctx, message).await {
+            error!("Error handling message {} in chat {}: {error:#}", message.message_id, message.chat.id);
+            if error.downcast_ref::<Reported>().is_none() {
+                let text = written_text(&error).unwrap_or_else(|| GENERIC_ERROR.to_string());
+                if let Err(error) = ctx.reply_to_sender(text).await {
+                    warn!("Could not tell the user about an error: {error}");
+                }
+            }
+        }
+    }
+}
+
+/// In a private chat, any press or command leaves an open deposit: its prompt for an amount
+/// closes, and its status no longer replaces the message where another menu may be now.
+fn leave_deposit(ctx: &Ctx) {
+    let is_command =
+        ctx.message().and_then(|message| message.text.as_deref()).is_some_and(|text| text.starts_with('/'));
+    let Some(owner) = ctx.user_id().filter(|_| ctx.is_private() && (is_command || ctx.callback().is_some())) else {
+        return;
+    };
+    ctx.app.prompts.close_where(|prompt| prompt.owner == owner && prompt.kind == PromptKind::DepositUsd);
+    if let Some(at) = ctx.at().filter(|_| ctx.callback().is_some()) {
+        services::detach_deposit(ctx, owner, at);
+    }
+}
+
+/// Whether an update waited too long, for example while the bot was down. A message without a
+/// date passes, because Telegram hides the date of old ones.
+fn is_too_old(ctx: &Ctx) -> bool {
+    let (date, limit) = match (ctx.message(), ctx.callback()) {
+        (Some(message), _) => (message.date, ctx.app.config.max_message_age),
+        // An inline message has no date, so nobody knows how old its button is.
+        (_, Some(callback)) if callback.message.is_none() => return callback.inline_message_id.is_some(),
+        _ => (ctx.menu_message().map_or(0, |message| message.date), ctx.app.config.max_callback_age),
+    };
+    let sent_at = Duration::from_secs(date);
+    let now = Duration::from_millis(u64::try_from(ctx.received_at).unwrap_or_default());
+    date != 0 && now.saturating_sub(sent_at) > limit
+}
+
+/// Who takes a message.
+#[derive(Debug, Clone, PartialEq)]
+enum Step {
+    /// The user no longer waits for an answer.
+    TooOld,
+    DepositAmount(Prompt),
+    GameSetup,
+    Command(Command),
+    WrappedGroup,
+    Fill(Prompt),
+    /// The prompt waits for someone else.
+    NotYours(Prompt),
+    Nothing,
+}
+
+async fn take_message(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
+    let step = match first_step(ctx, message) {
+        Some(step) => step,
+        None if evm::message(ctx).await? => return Ok(()),
+        None => later_step(ctx, message),
+    };
+    match step {
+        Step::TooOld | Step::Nothing => Ok(()),
+        Step::DepositAmount(prompt) => {
+            let Some(filling) = ctx.app.prompts.fill(prompt.at) else { return Ok(()) };
+            let text = message.text.as_deref().unwrap_or_default();
+            if services::deposit_amount(ctx, &prompt, text).await? {
+                filling.finish();
+            }
+            Ok(())
+        }
+        Step::GameSetup => games::setup_reply(ctx).await,
+        Step::Command(command) => run_command(ctx, command).await,
+        Step::WrappedGroup => services::wrapped_group_chosen(ctx).await,
+        Step::Fill(prompt) => fill(ctx, message, prompt).await,
+        Step::NotYours(prompt) => {
+            let text = |menu: &str| {
+                let hint = format!("Open the {menu} menu again to continue.");
+                Outgoing::html(format!("❌ <b>This prompt is no longer active for you.</b>\n\n{hint}"))
+            };
+            if message.text.is_some() {
+                ctx.reply(text("wallet").keyboard(back_to_wallet())).await?;
+            } else {
+                debug_assert!(matches!(prompt.kind, PromptKind::ChatSetting(_)));
+                ctx.reply_to_sender(text("defaults")).await?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The steps before the EVM bot looks at a message.
+fn first_step(ctx: &Ctx, message: &Message) -> Option<Step> {
+    if let Some(prompt) = deposit_prompt(ctx, message) {
+        return Some(Step::DepositAmount(prompt));
+    }
+    if is_too_old(ctx) {
+        return Some(Step::TooOld);
+    }
+    games::expects_reply(ctx).then_some(Step::GameSetup)
+}
+
+/// The steps after it.
+fn later_step(ctx: &Ctx, message: &Message) -> Step {
+    let me = ctx.app.tg.me().map(|me| me.username.as_str()).unwrap_or_default();
+    if let Some(command) = command(message, me) {
+        return Step::Command(command);
+    }
+    if message.chat_shared.is_some() {
+        return Step::WrappedGroup;
+    }
+    let Some(user) = ctx.user_id() else { return Step::Nothing };
+    let prompt = if message.text.is_some() { replied_prompt(ctx, message) } else { media_prompt(ctx, message, user) };
+    match prompt {
+        Some(prompt) if prompt.owner == user => Step::Fill(prompt),
+        Some(prompt) => Step::NotYours(prompt),
+        None => Step::Nothing,
+    }
+}
+
+/// The prompt that this message replies to.
+fn replied_prompt(ctx: &Ctx, message: &Message) -> Option<Prompt> {
+    let message_id = message.reply_to_message.as_ref()?.message_id;
+    ctx.app.prompts.at(MessageRef { chat_id: message.chat.id, message_id })
+}
+
+/// The deposit that this message gives an amount for: the one it replies to, or the newest one.
+fn deposit_prompt(ctx: &Ctx, message: &Message) -> Option<Prompt> {
+    let user = ctx.user_id().filter(|_| ctx.is_private() && message.text.is_some())?;
+    let prompt = match message.reply_to_message {
+        Some(_) => replied_prompt(ctx, message),
+        None => ctx.app.prompts.latest(|prompt| prompt.at.chat_id == message.chat.id && prompt.owner == user),
+    };
+    prompt.filter(|prompt| prompt.kind == PromptKind::DepositUsd && prompt.owner == user)
+}
+
+/// The chat setting that this photo, video or GIF is for. It does not have to be a reply.
+fn media_prompt(ctx: &Ctx, message: &Message, user: u64) -> Option<Prompt> {
+    let has_media = message.video.is_some() || message.photo.is_some() || message.animation.is_some();
+    if !has_media && message.document.is_none() {
+        return None;
+    }
+    let wants_media = |prompt: &Prompt| matches!(prompt.kind, PromptKind::ChatSetting(setting) if setting.is_media());
+    match replied_prompt(ctx, message) {
+        Some(prompt) if matches!(prompt.kind, PromptKind::ChatSetting(_)) => Some(prompt).filter(wants_media),
+        _ => ctx
+            .app
+            .prompts
+            .latest(|prompt| prompt.at.chat_id == message.chat.id && prompt.owner == user && wants_media(prompt)),
+    }
+}
+
+async fn run_command(ctx: &Ctx, command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::Balance | Command::Wallet => wallet::open(ctx).await,
+        Command::Deposit => services::deposit(ctx).await,
+        Command::Withdraw => wallet::withdraw(ctx).await,
+        Command::Tip => wallet::tip(ctx).await,
+        Command::Coinflip => games::coinflip(ctx).await,
+        Command::Giveaway => games::giveaway(ctx).await,
+        Command::Faucet => services::faucet(ctx).await,
+        Command::Active => games::active(ctx).await,
+        Command::Public => games::public(ctx).await,
+        Command::Games => games::my_games(ctx).await,
+        Command::Leaderboard => games::leaderboard(ctx).await,
+        Command::Globalboard => games::globalboard(ctx).await,
+        Command::Settings => services::settings(ctx).await,
+        Command::Help => help::help(ctx).await,
+        Command::WrappedLaunch => services::wrapped_launch(ctx).await,
+        Command::Finance => services::finance(ctx).await,
+        Command::Status => services::status(ctx).await,
+        Command::Oracle => services::oracle(ctx).await,
+    }
+}
+
+/// Uses a message as the reply that a prompt waits for.
+async fn fill(ctx: &Ctx, message: &Message, prompt: Prompt) -> anyhow::Result<()> {
+    let Some(filling) = ctx.app.prompts.fill(prompt.at) else { return Ok(()) };
+    let text = message.text.as_deref().map(js_trim);
+    // A GIF is also a document, but only a file sent as such has no other kind.
+    let is_file = message.document.is_some() && message.animation.is_none();
+    if text.is_none() && is_file {
+        filling.accept_only_replies();
+        ctx.reply_to_sender(Outgoing::html(SEND_DIRECTLY)).await?;
+        return Ok(());
+    }
+    let Err(error) = use_reply(ctx, &prompt, &filling, text.unwrap_or_default()).await else {
+        filling.finish();
+        return Ok(());
+    };
+    if !filling.is_current() {
+        info!("A newer action replaced a reply to a prompt: {error:#}");
+        return Ok(());
+    }
+    if let Some(PromptRefused(html)) = error.downcast_ref() {
+        filling.accept_only_replies();
+        match tokio::time::timeout(REFUSAL_LIMIT, ctx.reply_to_sender(Outgoing::html(html))).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => warn!("Could not send a prompt refusal to Telegram: {error}"),
+            Err(_) => warn!("Could not send a prompt refusal to Telegram in time"),
+        }
+        return Ok(());
+    }
+    filling.finish();
+    error!("Error handling a reply to a prompt: {error:#}");
+    if text.is_some() {
+        ctx.reply(Outgoing::text(GENERIC_ERROR).keyboard(back_to_wallet())).await?;
+    } else {
+        ctx.reply_to_sender(GENERIC_ERROR).await?;
+    }
     Ok(())
+}
+
+async fn use_reply(ctx: &Ctx, prompt: &Prompt, filling: &Filling, text: &str) -> anyhow::Result<()> {
+    match prompt.kind {
+        PromptKind::SendAmount { .. } | PromptKind::SendAddress { .. } | PromptKind::WrapAmount => {
+            wallet::fill_prompt(ctx, prompt, filling, text).await
+        }
+        PromptKind::SwapToken { .. } | PromptKind::SwapAmount { .. } => {
+            swaps::fill_prompt(ctx, prompt, filling, text).await
+        }
+        PromptKind::ChatSetting(setting) => services::change_setting(ctx, setting, prompt, filling).await,
+        // Taken before, because it accepts messages that are not replies. In a group nobody can
+        // open one.
+        PromptKind::DepositUsd => Ok(()),
+    }
+}
+
+fn back_to_wallet() -> frankenstein::types::InlineKeyboardMarkup {
+    one_button("← Back to Wallet", "main_wallet")
+}
+
+async fn press(ctx: &Ctx) {
+    if let Some(at) = ctx.at() {
+        wallet::menu_used(ctx, at);
+    }
+    let Some(button) = ctx.callback_data().and_then(Button::parse) else {
+        // A button of an old version. The answer stops its spinner.
+        return ctx.answer("").await;
+    };
+    if !button.ignores_age() && is_too_old(ctx) {
+        return ctx.answer(EXPIRED).await;
+    }
+    let Err(error) = run_button(ctx, button).await else { return };
+    error!("Error handling button {button:?}: {error:#}");
+    if error.downcast_ref::<Reported>().is_some() {
+        return ctx.answer("").await;
+    }
+    let text = written_text(&error).unwrap_or_else(|| button.failure().to_string());
+    ctx.refuse(&text).await;
+}
+
+async fn run_button(ctx: &Ctx, button: Button<'_>) -> anyhow::Result<()> {
+    match button {
+        Button::DepositMenu => services::show_deposit_menu(ctx).await,
+        Button::LightningDeposit => services::show_lightning_deposit(ctx).await,
+        Button::SolanaDeposit => services::show_solana_deposit(ctx).await,
+        Button::CustomLightningAmount => services::ask_lightning_amount(ctx).await,
+        Button::LightningUsd(usd) => services::choose_lightning_amount(ctx, usd).await,
+        Button::LightningSats => services::refuse_lightning_sats(ctx).await,
+        Button::LightningOrder(action, id) => services::lightning_order(ctx, action, id).await,
+        Button::Wallet => wallet::show(ctx, 0).await,
+        Button::WalletRefresh => wallet::refresh(ctx).await,
+        Button::WalletPage(page) => wallet::show(ctx, page).await,
+        Button::WalletSettings => wallet::show_settings(ctx).await,
+        Button::Positions => wallet::show_positions(ctx, 0, false).await,
+        Button::PositionPage { page, refresh } => wallet::show_positions(ctx, page, refresh).await,
+        Button::SendMenu => wallet::show_send_menu(ctx).await,
+        Button::WrapMenu => wallet::show_wrap_menu(ctx).await,
+        Button::UnwrapMenu => wallet::show_unwrap_menu(ctx).await,
+        Button::CustomWrapAmount => wallet::ask_wrap_amount(ctx).await,
+        Button::WrapAmount(amount) => wallet::choose_wrap_amount(ctx, amount).await,
+        Button::ConfirmUnwrap(id) => wallet::confirm_unwrap(ctx, id).await,
+        Button::ConfirmWrap(id) => wallet::confirm_wrap(ctx, id).await,
+        Button::SendToken(token) => wallet::choose_send_token(ctx, token).await,
+        Button::CancelSend(id) => wallet::cancel_send(ctx, id).await,
+        Button::SendAmount(choice) => wallet::choose_send_amount(ctx, choice).await,
+        Button::ConfirmSend(id) => wallet::confirm_send(ctx, id).await,
+        Button::ExportKey => wallet::warn_about_key(ctx).await,
+        Button::ConfirmExportKey => wallet::show_key(ctx).await,
+        Button::ChatSettings(choice) => services::settings_press(ctx, choice).await,
+        Button::JoinGame(address) => games::join(ctx, address).await,
+        Button::RefreshGame(address) => games::refresh(ctx, address).await,
+        Button::GameSetup(data) => games::setup_press(ctx, data).await,
+        Button::RetiredGameSetup => say(ctx, RETIRED_SETUP).await,
+        Button::ActiveListHeader => say(ctx, "Select a join button below to enter a game.").await,
+        Button::ActivePage(page) => games::show_active_page(ctx, page).await,
+        Button::PublicPage(page) => games::show_public_page(ctx, page).await,
+        Button::GamesTab(tab) => games::show_games_tab(ctx, tab).await,
+        Button::GamesRefresh(owner) => games::refresh_games(ctx, owner).await,
+        Button::SwapMenu => swaps::show_menu(ctx).await,
+        Button::SwapFrom(from) => swaps::choose_from(ctx, from).await,
+        Button::SwapTo { from, to } => swaps::choose_to(ctx, from, to).await,
+        Button::SwapAmount { from, to, amount } => swaps::choose_amount(ctx, from, to, amount).await,
+        Button::ConfirmSwap(id) => swaps::confirm(ctx, id).await,
+        Button::RetrySwap(id) => swaps::retry(ctx, id).await,
+        Button::BuyAlertSwap(mint) => swaps::open_from_alert(ctx, mint).await,
+        Button::FaucetClaim(id) => services::claim_faucet(ctx, id).await,
+        Button::FaucetCancel(id) => services::cancel_faucet(ctx, id).await,
+        Button::Finance(period) => services::show_finance(ctx, period).await,
+        Button::WrappedPost(id) => services::post_wrapped(ctx, id).await,
+        Button::WrappedCancel(id) => services::cancel_wrapped(ctx, id).await,
+        Button::Evm(data) => evm::press(ctx, data).await,
+        Button::Noop => say(ctx, "").await,
+        Button::Unknown => say(ctx, "Game not found or has expired.").await,
+    }
+}
+
+async fn say(ctx: &Ctx, text: &str) -> anyhow::Result<()> {
+    ctx.answer(text).await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompts::ChatSetting;
+    use crate::testing::{alice, message, test_app, TestApp};
+    use serde_json::{json, Value};
+
+    const PRIVATE: i64 = 7;
+    const GROUP: i64 = -100;
+
+    fn at(chat_id: i64, message_id: i32) -> MessageRef {
+        MessageRef { chat_id, message_id }
+    }
+
+    fn open(test: &TestApp, at: MessageRef, owner: u64, kind: PromptKind) -> Prompt {
+        let prompt = Prompt { at, owner, kind };
+        test.app.prompts.open(prompt.clone());
+        prompt
+    }
+
+    /// A message with some fields changed.
+    fn with(test: &TestApp, mut message: Value, fields: Value) -> Ctx {
+        for (key, field) in fields.as_object().unwrap() {
+            message[key] = field.clone();
+        }
+        test.ctx(json!({ "update_id": 1, "message": message }))
+    }
+
+    fn reply(test: &TestApp, text: &str, group: bool, to: i64) -> Ctx {
+        with(test, message(6, text, group), json!({ "reply_to_message": message(to, "prompt", group) }))
+    }
+
+    fn media(test: &TestApp, fields: Value) -> Ctx {
+        let mut message = message(6, "", true);
+        message.as_object_mut().unwrap().remove("text");
+        with(test, message, fields)
+    }
+
+    fn photo() -> Value {
+        json!([{ "file_id": "f", "file_unique_id": "u", "width": 1, "height": 1 }])
+    }
+
+    fn document() -> Value {
+        json!({ "file_id": "f", "file_unique_id": "u" })
+    }
+
+    fn animation() -> Value {
+        json!({ "file_id": "f", "file_unique_id": "u", "width": 1, "height": 1, "duration": 1 })
+    }
+
+    fn step(ctx: &Ctx) -> Step {
+        let message = ctx.message().unwrap();
+        first_step(ctx, message).unwrap_or_else(|| later_step(ctx, message))
+    }
+
+    fn old(message: Value, seconds: i64) -> Value {
+        let mut message = message;
+        message["date"] = json!(timba_runtime::time::now_secs() as i64 - seconds);
+        message
+    }
+
+    fn texts(test: &TestApp, method: &str) -> Vec<String> {
+        test.tg.calls(method).iter().map(|call| call["text"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn updates_of_one_user_and_one_game_share_a_key() {
+        let test = test_app();
+        assert_eq!(order_keys(&test.message("hi", true)), ["7"]);
+        assert_eq!(order_keys(&test.press("join_abc_x", true)), ["7", "game_abc"]);
+        assert_eq!(order_keys(&test.press("refresh_abc", true)), ["7", "game_abc"]);
+        assert_eq!(order_keys(&test.press("cg|abc", true)), ["7"]);
+        let nobody = json!({ "update_id": 1, "message": {
+            "message_id": 5, "date": 1, "chat": { "id": -5, "type": "channel" }, "text": "hi",
+        }});
+        assert!(order_keys(&test.ctx(nobody)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_amount_goes_to_the_deposit_before_anything_else() {
+        let test = test_app();
+        let deposit = open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
+        assert_eq!(step(&test.message("10", false)), Step::DepositAmount(deposit.clone()));
+        assert_eq!(step(&reply(&test, "10", false, 5)), Step::DepositAmount(deposit.clone()));
+        assert_eq!(step(&reply(&test, "10", false, 4)), Step::Nothing, "a reply to something else");
+        assert_eq!(step(&test.message("10", true)), Step::Nothing, "another chat");
+        let late = with(&test, old(message(6, "10", false), 3600), json!({}));
+        assert_eq!(step(&late), Step::DepositAmount(deposit), "however old it is");
+        open(&test, at(PRIVATE, 4), 8, PromptKind::DepositUsd);
+        assert_eq!(step(&reply(&test, "10", false, 4)), Step::NotYours(test.app.prompts.at(at(PRIVATE, 4)).unwrap()));
+        open(&test, at(PRIVATE, 9), 7, PromptKind::WrapAmount);
+        assert_eq!(step(&test.message("10", false)), Step::Nothing, "a newer prompt wants a direct reply");
+    }
+
+    #[tokio::test]
+    async fn old_messages_are_dropped() {
+        let test = test_app();
+        let age = |seconds| step(&with(&test, old(message(6, "/help", true), seconds), json!({})));
+        assert_eq!(age(58), Step::Command(Command::Help));
+        assert_eq!(age(62), Step::TooOld);
+        let mut edge = with(&test, old(message(6, "/help", true), 0), json!({}));
+        let sent_at = edge.message().unwrap().date as i64 * 1000;
+        edge.received_at = sent_at + 60_000;
+        assert_eq!(step(&edge), Step::Command(Command::Help));
+        edge.received_at += 1;
+        assert_eq!(step(&edge), Step::TooOld);
+        edge.received_at = sent_at - 5_000;
+        assert_eq!(step(&edge), Step::Command(Command::Help), "the clocks differ");
+        route(&with(&test, old(message(6, "/help", true), 62), json!({}))).await;
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_command_wins_over_a_prompt() {
+        let test = test_app();
+        let prompt = open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
+        assert_eq!(step(&reply(&test, "/help", true, 5)), Step::Command(Command::Help));
+        assert_eq!(step(&reply(&test, "/unknown", true, 5)), Step::Fill(prompt.clone()));
+        assert_eq!(step(&reply(&test, "5", true, 5)), Step::Fill(prompt));
+        assert_eq!(step(&test.message("5", true)), Step::Nothing);
+        assert_eq!(step(&test.message("/help@other_bot", true)), Step::Nothing);
+        test.app.tg.identify().await.unwrap();
+        assert_eq!(step(&test.message("/help@timba_bot", true)), Step::Command(Command::Help));
+        let shared = json!({ "chat_shared": { "request_id": 1, "chat_id": -5 } });
+        assert_eq!(step(&media(&test, shared)), Step::WrappedGroup);
+    }
+
+    #[tokio::test]
+    async fn media_finds_the_setting_it_is_for() {
+        let test = test_app();
+        let photo = || json!({ "photo": photo() });
+        assert_eq!(step(&media(&test, photo())), Step::Nothing);
+        let setting = PromptKind::ChatSetting(ChatSetting::CoinflipMedia);
+        let prompt = open(&test, at(GROUP, 5), 7, setting.clone());
+        assert_eq!(step(&media(&test, photo())), Step::Fill(prompt.clone()));
+        assert_eq!(step(&media(&test, json!({ "animation": animation() }))), Step::Fill(prompt.clone()));
+        assert_eq!(step(&media(&test, json!({ "document": document() }))), Step::Fill(prompt.clone()));
+        assert_eq!(step(&media(&test, json!({ "dice": { "emoji": "🎲", "value": 1 } }))), Step::Nothing);
+        let replying =
+            |id| media(&test, json!({ "photo": photo()["photo"], "reply_to_message": message(id, "", true) }));
+        open(&test, at(GROUP, 4), 7, PromptKind::ChatSetting(ChatSetting::Timeout));
+        assert_eq!(step(&replying(4)), Step::Nothing, "a timeout is no photo");
+        open(&test, at(GROUP, 3), 7, PromptKind::WrapAmount);
+        assert_eq!(step(&replying(3)), Step::Fill(prompt.clone()));
+        let other = open(&test, at(GROUP, 2), 8, setting);
+        assert_eq!(step(&replying(2)), Step::NotYours(other));
+        assert_eq!(step(&media(&test, photo())), Step::Fill(prompt), "the one of someone else is newer");
+    }
+
+    #[tokio::test]
+    async fn a_prompt_answers_only_its_owner() {
+        let test = test_app();
+        open(&test, at(GROUP, 5), 8, PromptKind::WrapAmount);
+        route(&reply(&test, "5", true, 5)).await;
+        let sent = test.tg.calls("sendMessage").remove(0);
+        assert_eq!(
+            sent["text"],
+            "❌ <b>This prompt is no longer active for you.</b>\n\nOpen the wallet menu again to continue."
+        );
+        assert_eq!(
+            sent["reply_markup"]["inline_keyboard"][0][0],
+            json!({ "text": "← Back to Wallet", "callback_data": "main_wallet" })
+        );
+        open(&test, at(GROUP, 5), 8, PromptKind::ChatSetting(ChatSetting::CoinflipMedia));
+        route(&media(&test, json!({ "photo": photo(), "reply_to_message": message(5, "", true) }))).await;
+        let sent = test.tg.calls("sendMessage").remove(1);
+        assert!(sent["text"].as_str().unwrap().ends_with("Open the defaults menu again to continue."));
+        assert_eq!(sent["ephemeral_message_parameters"]["receiver_user_id"], 7);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_not_media_but_the_prompt_stays() {
+        let test = test_app();
+        open(&test, at(GROUP, 5), 7, PromptKind::ChatSetting(ChatSetting::CoinflipMedia));
+        route(&media(&test, json!({ "document": document() }))).await;
+        assert_eq!(texts(&test, "sendMessage"), [SEND_DIRECTLY]);
+        assert!(test.app.prompts.at(at(GROUP, 5)).is_some());
+        assert_eq!(step(&media(&test, json!({ "photo": photo() }))), Step::Nothing, "only a direct reply now");
+        route(&media(
+            &test,
+            json!({
+                "animation": animation(), "document": document(), "reply_to_message": message(5, "", true),
+            }),
+        ))
+        .await;
+        assert_eq!(texts(&test, "sendMessage")[1], GENERIC_ERROR);
+        assert_eq!(test.app.prompts.at(at(GROUP, 5)), None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_reply_closes_its_prompt() {
+        let test = test_app();
+        for kind in [
+            PromptKind::SendAmount { token: "SOL".into(), decimals: None },
+            PromptKind::SwapToken { from: "SOL".into() },
+            PromptKind::ChatSetting(ChatSetting::Timeout),
+        ] {
+            open(&test, at(GROUP, 5), 7, kind);
+            route(&reply(&test, "5", true, 5)).await;
+            assert_eq!(test.app.prompts.at(at(GROUP, 5)), None);
+        }
+        assert_eq!(texts(&test, "sendMessage"), [GENERIC_ERROR; 3]);
+        open(&test, at(GROUP, 5), 7, PromptKind::DepositUsd);
+        route(&reply(&test, "5", true, 5)).await;
+        assert_eq!(texts(&test, "sendMessage").len(), 3);
+        open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
+        let busy = test.app.prompts.fill(at(GROUP, 5)).unwrap();
+        route(&reply(&test, "5", true, 5)).await;
+        assert!(busy.is_current() && texts(&test, "sendMessage").len() == 3, "another reply is in work");
+    }
+
+    #[tokio::test]
+    async fn leaving_a_deposit_closes_its_prompt() {
+        let test = test_app();
+        let is_open = || test.app.prompts.at(at(PRIVATE, 5)).is_some();
+        let deposit = || open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
+        deposit();
+        leave_deposit(&test.message("hi", false));
+        leave_deposit(&test.message("/wallet", true));
+        leave_deposit(&test.press("noop", true));
+        assert!(is_open());
+        leave_deposit(&test.message("/anything", false));
+        assert!(!is_open());
+        deposit();
+        leave_deposit(&test.press("noop", false));
+        assert!(!is_open());
+        open(&test, at(PRIVATE, 5), 8, PromptKind::DepositUsd);
+        open(&test, at(PRIVATE, 6), 7, PromptKind::WrapAmount);
+        leave_deposit(&test.press("noop", false));
+        assert!(is_open() && test.app.prompts.at(at(PRIVATE, 6)).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_command_that_fails_says_so_to_its_sender() {
+        let test = test_app();
+        route(&test.message("/tip 5", true)).await;
+        let sent = test.tg.calls("sendMessage").remove(0);
+        assert_eq!(sent["text"], GENERIC_ERROR);
+        assert_eq!(sent["ephemeral_message_parameters"]["receiver_user_id"], 7);
+        (0..2).for_each(|_| test.tg.refuse("sendMessage", 403, "Forbidden"));
+        route(&test.message("/tip 5", true)).await;
+        route(&test.message("/help", true)).await;
+        route(&test.message("just talking", true)).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_group_that_became_a_supergroup_gets_no_answer() {
+        let test = test_app();
+        route(&media(&test, json!({ "migrate_to_chat_id": -200 }))).await;
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test]
+    async fn every_press_gets_an_answer() {
+        let test = test_app();
+        for (data, answer) in [
+            ("noop", ""),
+            ("from an old version", ""),
+            ("other_abc", "Game not found or has expired."),
+            ("confirm_game_x", RETIRED_SETUP),
+            ("active_list:noop", "Select a join button below to enter a game."),
+            ("cmd_swap", GENERIC_ERROR),
+            ("finance:7d", "Unable to load finance report"),
+            ("buy_alert_x", "Couldn't open Swap"),
+        ] {
+            route(&test.press(data, true)).await;
+            assert_eq!(texts(&test, "answerCallbackQuery").pop().as_deref(), Some(answer), "{data}");
+        }
+        assert_eq!(test.tg.methods().len(), 8);
+    }
+
+    #[tokio::test]
+    async fn an_old_button_has_expired() {
+        let test = test_app();
+        let press = |data: &str, date: i64| {
+            let mut message = message(5, "menu", true);
+            message["date"] = json!(date);
+            json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": data, "message": message })
+        };
+        let now = timba_runtime::time::now_secs() as i64;
+        for (press, answer) in [
+            (press("noop", now - 86_390), ""),
+            (press("noop", now - 86_410), EXPIRED),
+            (press("noop", 0), ""),
+            (press("cmd_wrap", now - 86_410), GENERIC_ERROR),
+            (
+                json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "inline_message_id": "i" }),
+                EXPIRED,
+            ),
+            (json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop" }), ""),
+        ] {
+            route(&test.ctx(json!({ "update_id": 1, "callback_query": press }))).await;
+            assert_eq!(texts(&test, "answerCallbackQuery").pop().as_deref(), Some(answer), "{press}");
+        }
+    }
+
+    #[tokio::test]
+    async fn every_command_and_button_has_a_handler() {
+        let test = test_app();
+        for name in [
+            "balance",
+            "deposit",
+            "withdraw",
+            "tip",
+            "coinflip",
+            "giveaway",
+            "faucet",
+            "active",
+            "public",
+            "games",
+            "leaderboard",
+            "globalboard",
+            "settings",
+            "wrappedlaunch",
+            "finance",
+            "status",
+            "oracle",
+        ] {
+            route(&test.message(&format!("/{name}"), true)).await;
+        }
+        assert_eq!(test.tg.calls("sendMessage").len(), 17);
+    }
 }

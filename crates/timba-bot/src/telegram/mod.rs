@@ -1,10 +1,27 @@
-//! Telegram Bot API access: transport, update context and polling.
+//! Telegram: the Bot API client, one update as a handler sees it, and polling.
 
 pub mod api;
-pub mod ctx;
-pub mod guard;
+pub mod display;
+pub mod mention;
 pub mod order;
 pub mod poll;
+pub mod timed;
 
-pub use api::{Telegram, TgError};
-pub use ctx::{Ctx, Outgoing};
+mod answer;
+mod ctx;
+mod error;
+mod guard;
+mod media;
+mod menu;
+mod outgoing;
+mod parse;
+
+pub use answer::BusyChats;
+pub use api::{Telegram, Upload};
+pub use ctx::Ctx;
+pub use error::TgError;
+pub use media::EditQueue;
+pub use menu::{after_rate_limits, Place, Shown};
+pub use outgoing::{one_button, Media, MessageRef, Outgoing};
+#[cfg(test)]
+pub(crate) use parse::update as parse_update;
