@@ -673,7 +673,11 @@ mod tests {
         stopped(&test, 0, &progress);
         assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
         assert!(test.chain.sent().is_empty(), "only the search works on it now");
+        test.chain.rpc.calls.lock().unwrap().clear();
         follow_all(&test).await;
+        let calls = test.chain.rpc.calls.lock().unwrap().clone();
+        let first = calls.iter().find(|(_, method, _)| method != "getGenesisHash").unwrap();
+        assert_eq!(first.1, "sendTransaction", "the user still waits for it");
         assert_eq!(test.chain.payments(), [progress.sent.unwrap().transaction.wire]);
         assert_eq!(texts(&test, "editMessageText"), ["✅ Paid"]);
     }
@@ -1017,6 +1021,17 @@ mod tests {
             assert!(claim(&test).finished);
             assert_eq!(texts(&test, "editMessageText").len(), 1, "the sender knew the result already");
         }
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_payment_runs_is_already_made() {
+        let test = test_app();
+        let ctx = test.message("/tip", false);
+        let action = command_action(&ctx).unwrap().unwrap();
+        let turn = test.app.states.wallet.running.start(&action);
+        assert_eq!(command_action(&ctx).unwrap(), None);
+        drop(turn);
+        assert_eq!(command_action(&ctx).unwrap(), Some(action));
     }
 
     #[tokio::test(start_paused = true)]

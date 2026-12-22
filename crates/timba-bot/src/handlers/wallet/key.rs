@@ -240,9 +240,11 @@ mod tests {
         }
         assert_eq!(toasts[2..], ["🔐 Private key shown", "❌ Too many exports. Try again later."]);
         assert_eq!(messages(&test), 3);
-        advance(EXPORT_WINDOW).await;
-        press(&test, "cmd_privatekey").await;
-        assert_eq!(reveal(&test).await, "🔐 Private key shown");
+        for (seconds, toast) in [(3_599, "❌ Too many exports. Try again later."), (1, "🔐 Private key shown")] {
+            advance(SECOND * seconds).await;
+            press(&test, "cmd_privatekey").await;
+            assert_eq!(reveal(&test).await, toast);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -291,7 +293,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_unclear_answer_is_told_and_the_key_is_still_deleted() {
         let test = test_app();
-        let trouble = Ok(json!({ "ok": false, "error_code": 502, "description": "Bad Gateway" }));
+        let trouble = Ok(json!({ "ok": false, "error_code": 500, "description": "Internal Server Error" }));
         for (answer, deleted) in [(Err(lost("editMessageText")), 1), (trouble, 2)] {
             press(&test, "cmd_privatekey").await;
             test.tg.answer("editMessageText", answer);
