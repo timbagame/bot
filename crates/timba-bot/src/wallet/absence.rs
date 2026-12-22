@@ -216,10 +216,8 @@ async fn walk(
 
     let (mut slot, mut checked) = (anchor_slot, 0);
     if let Some(saved) = saved {
-        if saved.cursor.slot != slot {
-            slot = saved.cursor.slot;
-            block = primary.block(slot).await?;
-        }
+        slot = saved.cursor.slot;
+        block = primary.block(slot).await?;
         ensure(block.is_at(&saved.cursor))?;
         checked = saved.checked_blocks;
         *checkpoint = Some(saved);

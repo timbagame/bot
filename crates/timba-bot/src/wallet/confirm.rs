@@ -282,19 +282,19 @@ impl Watch<'_> {
             }
             // `getTransaction` answers only for confirmed transactions.
             let outcome = match wallet.rpc.get_transaction(signature).await {
-                Ok(Some(transaction)) => match transaction.err {
+                Ok(Some(transaction)) => Ok(match transaction.err {
                     Some(failure) => Outcome::Failed { failure, finalized: false },
                     None => Outcome::Confirmed,
-                },
-                Ok(None) => match wallet.outcome(signature).await {
-                    Ok(Outcome::Unknown) => break,
-                    Ok(outcome) => outcome,
-                    Err(_) => continue,
-                },
-                Err(_) => continue,
+                }),
+                Ok(None) => wallet.outcome(signature).await,
+                Err(error) => Err(error.into()),
             };
-            if let Some(result) = outcome.settled(signature) {
-                return result;
+            // A failed read is worth another try, but a missing transaction is an answer.
+            if let Ok(outcome) = outcome {
+                match outcome.settled(signature) {
+                    Some(result) => return result,
+                    None => break,
+                }
             }
         }
         error!("⏰ {signature} is not confirmed after {}s", self.started.elapsed().as_secs());
@@ -539,6 +539,43 @@ mod tests {
             }
             assert!(started.elapsed() < Duration::from_secs(12));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_own_rpc_can_change_its_answer_during_the_proof() {
+        // The proof reads at 9.6, 11.6 and 13.6 seconds.
+        for (level, failure, end) in [
+            ("confirmed", Value::Null, 11),
+            ("finalized", json!("AccountInUse"), 11),
+            // Now it is in a block, so its deadline does not count any more.
+            ("processed", Value::Null, 47),
+        ] {
+            let chain = FakeChain::default();
+            let wallet = chain.wallet();
+            let prepared = lost(&chain, &wallet).await;
+            let started = Instant::now();
+            let found = status(level, failure.clone());
+            chain.set_status_after(Duration::from_secs(11), &prepared.signature, found);
+            let result = wallet.confirm(&prepared).await;
+            assert_eq!(started.elapsed().as_secs(), end, "{level} {result:?}");
+            match level {
+                "confirmed" => assert_eq!(result, Ok(())),
+                "finalized" => assert!(matches!(result, Err(WalletError::Failed { .. }))),
+                _ => assert!(is_unknown(&result)),
+            }
+        }
+
+        // One failed read is no proof, and the next proof starts from the beginning.
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let prepared = lost(&chain, &wallet).await;
+        let started = Instant::now();
+        chain.rpc.on(move |endpoint, method, _| {
+            let second_read = (11..12).contains(&started.elapsed().as_secs());
+            (second_read && endpoint == OWN_RPC && method == "getSignatureStatuses").then(|| Err(RpcError::timed_out()))
+        });
+        assert!(is_expired(&wallet.confirm(&prepared).await));
+        assert!(started.elapsed() > Duration::from_secs(16), "{:?}", started.elapsed());
     }
 
     #[tokio::test(start_paused = true)]

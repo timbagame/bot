@@ -446,5 +446,7 @@ mod tests {
         assert_eq!(callback_text(&format!("Info. {rest}")), format!("Info. {}...", "b".repeat(171)));
         let long_sentence = format!("❌ {}. {rest}", "c".repeat(180));
         assert_eq!(callback_text(&long_sentence), format!("❌ {}...", "c".repeat(175)));
+        let no_sentence = format!("❌ {}", "c".repeat(200));
+        assert_eq!(callback_text(&no_sentence), callback_text(&long_sentence));
     }
 }

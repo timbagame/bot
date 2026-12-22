@@ -962,13 +962,14 @@ mod tests {
     async fn a_read_ends_after_five_seconds() {
         let transport = FakeTransport::new();
         transport.on(|_, _, _| Some(Ok(json!(9))));
-        for endpoint in [A, B, "https://c.example", "https://d.example"] {
+        let endpoints = [A, B, "https://c.example", "https://d.example", "https://e.example"];
+        for endpoint in endpoints {
             transport.delay(endpoint, Duration::from_secs(60));
         }
-        let pool = pool(&[A, B, "https://c.example", "https://d.example"], &transport);
         let start = Instant::now();
-        let error = pool.get_slot().await.unwrap_err();
+        let error = pool(&endpoints, &transport).get_slot().await.unwrap_err();
         assert_eq!((error.to_string().as_str(), start.elapsed()), ("RPC request timed out", READ_LIMIT));
+        assert_eq!(endpoints_of(&transport, "getSlot"), endpoints[..4]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -996,6 +997,23 @@ mod tests {
         assert_eq!(pool.get_slot().await.unwrap(), 5);
         assert_eq!(endpoints_of(&transport, "getGenesisHash"), [A], "a cluster never changes");
         assert_eq!(pool.active_endpoint(), A, "the fallback is never promoted");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_public_fallback_ends_with_the_read() {
+        let transport = FakeTransport::new();
+        transport.on(|endpoint, method, _| {
+            Some(match (endpoint, method) {
+                (_, "getGenesisHash") => Ok(json!(MAINNET_GENESIS_HASH)),
+                (PUBLIC, _) => Ok(json!(5)),
+                _ => Err(down()),
+            })
+        });
+        transport.delay(PUBLIC, Duration::from_secs(60));
+        let start = Instant::now();
+        let error = pool(&[A], &transport).with_mainnet_fallback(PUBLIC).get_slot().await.unwrap_err();
+        assert_eq!((error, start.elapsed()), (RpcError::timed_out(), READ_LIMIT));
+        assert_eq!(endpoints_of(&transport, "getSlot"), [A, PUBLIC]);
     }
 
     #[tokio::test(start_paused = true)]

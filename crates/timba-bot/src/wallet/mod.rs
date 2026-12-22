@@ -192,6 +192,8 @@ impl Wallet {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::testing::{in_child, write_secret, FakeChain, PHRASE};
     use super::*;
     use crate::testing::test_config;
@@ -201,6 +203,17 @@ mod tests {
         let network = |endpoints: &[&str]| FakeChain::default().wallet_on(endpoints).network();
         assert_eq!(network(&["https://rpc.example"]), Network::Mainnet);
         assert_eq!(network(&["https://api.devnet.solana.com", "https://rpc.example"]), Network::Devnet);
+    }
+
+    #[test]
+    fn every_user_has_a_key_on_both_chains() {
+        // User 1 in `fixtures/wallet/addresses.json`.
+        let wallet = FakeChain::default().wallet();
+        assert_eq!(wallet.address(1).unwrap().to_base58(), "5KBcj279Jy7VqjeMm25FN6j3hSJhjB4P49od2WcYY59H");
+        let evm = wallet.evm_signer(1).unwrap().address();
+        assert_eq!(evm.to_string(), "0x885E9714160298B40C60E8a22e429ecf73a35C6A");
+        assert_eq!(wallet.address(0), Err(WalletError::MissingTelegramId));
+        assert!(matches!(wallet.evm_signer(0), Err(WalletError::InvalidIdentity)));
     }
 
     #[test]
@@ -214,6 +227,8 @@ mod tests {
             ("JUPITER_API_KEY", " key "),
             ("WALLET_RPC_CACHE_TTL_MS", "1500"),
             ("SOLANA_NETWORK", "ignored"),
+            ("OPERATOR_KEYPAIR_PATH", "operator.json"),
+            ("ORACLE_OPERATOR_KEYPAIR_PATH", "oracle.json"),
         ];
         if in_child(test, dir.path(), &variables) {
             let mut config = test_config(".".into());
@@ -230,6 +245,14 @@ mod tests {
                 FakeChain::default().wallet().address(7).unwrap(),
                 "the key of the phrase in the file"
             );
+            let write_key = |path: &str| {
+                let keypair = Keypair::generate();
+                write_secret(Path::new(path), &serde_json::to_string(&keypair.to_bytes().to_vec()).unwrap());
+                keypair.address()
+            };
+            let (operator, oracle) = (write_key("operator.json"), write_key("oracle.json"));
+            assert_eq!(wallet.operator().unwrap().address(), operator);
+            assert_eq!(wallet.oracle_operator().unwrap().address(), oracle);
             config.solana_endpoints = None;
             assert_eq!(load(&config).unwrap().rpc().endpoints(), ["https://api.mainnet-beta.solana.com"]);
             config.solana_endpoints = Some("[]".into());

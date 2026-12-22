@@ -184,16 +184,15 @@ impl Wallet {
                 return Ok(());
             }
         }
-        match (unclear, refusal) {
-            (None, Some(reason)) => {
+        match refusal {
+            // Only when no try had an unclear answer.
+            Some(reason) if unclear.is_none() => {
                 for line in reason.logs() {
                     warn!("🔍 {line}");
                 }
                 Err(WalletError::Refused { signature: prepared.signature.clone(), reason: Box::new(reason) })
             }
-            (Some(error), _) => Err(unknown(prepared, error.to_string())),
-            // The loop runs at least once, so one of the two is set.
-            (None, None) => Err(unknown(prepared, "not sent")),
+            _ => Err(unknown(prepared, unclear.map(|error| error.to_string()).unwrap_or_default())),
         }
     }
 
