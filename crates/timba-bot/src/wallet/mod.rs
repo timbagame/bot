@@ -64,7 +64,7 @@ pub use game_transaction::GameTransaction;
 pub use keys::{evm_signer_of, EvmSigner, Mnemonic};
 pub use payment::{Payment, Prepared};
 pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
-pub use submit::{Outcome, Probe};
+pub use submit::{Outcome, Probe, HISTORY_MS};
 pub use swap_transaction::{network_fee, SwapProbe, SwapRefusal, SwapTerms, MAX_SWAP_UNITS};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
 pub use transfers::{Unwrap, UnwrapPayment, Unwrapped};

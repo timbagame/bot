@@ -271,6 +271,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn expired_transactions_are_resent_when_they_failed() {
+        let transport = FakeTransport::new();
+        let pool = expired_pool(&transport);
+        transport.push("getSignatureStatuses", Ok(json!({"value": [null]})));
+        let failed = json!({"slot": 1, "confirmationStatus": "confirmed", "err": {"InstructionError": [0, "Custom"]}});
+        transport.push("getSignatureStatuses", Ok(json!({"value": [failed]})));
+        transport.on(|_, m, _| (m == "getSignatureStatuses").then(|| Ok(confirmed())));
+        assert_eq!(submit_transaction(&pool, |_| Ok("wire".into()), None).await.unwrap(), "sig");
+        assert_eq!(sends(&transport), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn expired_transactions_are_resent_when_the_node_has_never_seen_them() {
         let transport = FakeTransport::new();
         let pool = expired_pool(&transport);

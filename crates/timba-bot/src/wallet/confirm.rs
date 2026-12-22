@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use futures::future::join_all;
-use timba_runtime::solana::pool::{rpc_provider, StatusRead};
+use timba_runtime::solana::pool::{rpc_provider, SearchEndpoints, StatusRead};
 use timba_runtime::solana::rpc::{RpcError, SignatureStatus};
 use timba_runtime::{error, info, warn};
 use tokio::time::Instant;
@@ -86,17 +86,18 @@ impl Wallet {
         };
         let result = match status {
             Some(status) => watch.note(status),
-            None if watch.is_expired(true).await => watch.prove().await,
-            None => None,
+            None => match watch.expiry(true).await {
+                Some(deadline) => watch.prove(deadline).await,
+                None => None,
+            },
         };
         result.unwrap_or_else(|| Err(unknown(&prepared, "not confirmed yet")))
     }
 
     /// The status from another provider, once the transaction is confirmed there.
     async fn outside_status(&self, signature: &str) -> Option<SignatureStatus> {
-        let search = self.rpc.search_endpoints().await;
-        let provider = rpc_provider(self.rpc.active_endpoint());
-        let others = search.endpoints.iter().filter(|endpoint| rpc_provider(endpoint) != provider);
+        let SearchEndpoints { own, others, .. } = self.rpc.search_endpoints().await;
+        let others = others.iter().filter(|endpoint| rpc_provider(endpoint) != rpc_provider(&own));
         let answers = self.ask_witnesses(signature, others).await;
         answers.into_iter().filter_map(|answer| answer.status).find(SignatureStatus::is_confirmed)
     }
@@ -136,9 +137,11 @@ impl<'a> Watch<'a> {
                     }
                 }
                 Ok(None) => {
-                    if self.is_expired(false).await && Instant::now() >= self.next_proof {
-                        if let Some(result) = self.prove().await {
-                            return result;
+                    if let Some(deadline) = self.expiry(false).await {
+                        if Instant::now() >= self.next_proof {
+                            if let Some(result) = self.prove(deadline).await {
+                                return result;
+                            }
                         }
                     }
                 }
@@ -183,11 +186,11 @@ impl<'a> Watch<'a> {
         }
     }
 
-    /// True once the chain is past the last block that could hold the transaction. A
+    /// The slot in which the chain was past the last block that could hold the transaction. A
     /// transaction that was seen in a block has no deadline any more.
-    async fn is_expired(&mut self, now: bool) -> bool {
+    async fn expiry(&mut self, now: bool) -> Option<u64> {
         if self.seen {
-            return false;
+            return None;
         }
         if self.expired_at.is_none() && (now || Instant::now() >= self.next_height_check) {
             self.next_height_check = Instant::now() + HEIGHT_CHECK_EVERY;
@@ -200,12 +203,12 @@ impl<'a> Watch<'a> {
                 Err(error) => warn!("⚠️ Failed to check block height for {}: {error}", self.prepared.signature),
             }
         }
-        self.expired_at.is_some()
+        self.expired_at
     }
 
     /// Looks for a transaction past its deadline. `Some` when it is lost or final.
-    async fn prove(&mut self) -> Option<Result<(), WalletError>> {
-        match self.search_until_proven().await {
+    async fn prove(&mut self, deadline: u64) -> Option<Result<(), WalletError>> {
+        match self.search_until_proven(deadline).await {
             Proof::Dropped => {
                 let Prepared { signature, last_valid_block_height, .. } = self.prepared;
                 error!(
@@ -221,8 +224,7 @@ impl<'a> Watch<'a> {
         }
     }
 
-    async fn search_until_proven(&mut self) -> Proof {
-        let Some(deadline) = self.expired_at else { return Proof::Unproven };
+    async fn search_until_proven(&mut self, deadline: u64) -> Proof {
         for read in 0..PROOF_READS {
             if read > 0 {
                 tokio::time::sleep(PROOF_EVERY).await;
@@ -240,13 +242,12 @@ impl<'a> Watch<'a> {
     /// blocks up to `deadline`: one that is behind has not seen where the transaction landed.
     async fn search(&self, deadline: u64) -> Search {
         let (rpc, signature) = (&self.wallet.rpc, &self.prepared.signature);
-        let known = rpc.search_endpoints().await;
         // Pinned to one endpoint. After a failover, a witness could answer for itself twice.
-        let Some((own, others)) = known.endpoints.split_first() else { return Search::Inconclusive };
+        let SearchEndpoints { own, others, complete } = rpc.search_endpoints().await;
         let witnesses: Vec<&String> =
-            others.iter().filter(|endpoint| rpc_provider(endpoint) != rpc_provider(own)).collect();
+            others.iter().filter(|endpoint| rpc_provider(endpoint) != rpc_provider(&own)).collect();
         let (answer, answers) = tokio::join!(
-            rpc.signature_status_on(own, signature, OWN_LIMIT),
+            rpc.signature_status_on(&own, signature, OWN_LIMIT),
             self.wallet.ask_witnesses(signature, witnesses.iter().copied())
         );
         let answer = match answer {
@@ -267,7 +268,7 @@ impl<'a> Watch<'a> {
             "another RPC has it, but it is not confirmed yet"
         } else if !reached(&answer) {
             "the RPC in use is behind the deadline"
-        } else if !known.complete {
+        } else if !complete {
             "the mainnet fallback check failed"
         } else if !witnesses.is_empty() && !answers.iter().any(reached) {
             "no other RPC past the deadline answered"
@@ -289,8 +290,8 @@ impl<'a> Watch<'a> {
                 }
             }
             Ok(None) => {
-                if self.is_expired(true).await {
-                    if let Some(result) = self.prove().await {
+                if let Some(deadline) = self.expiry(true).await {
+                    if let Some(result) = self.prove(deadline).await {
                         return result;
                     }
                 }

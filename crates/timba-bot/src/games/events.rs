@@ -104,19 +104,20 @@ async fn announce(app: &Arc<App>, game: &Address) -> anyhow::Result<()> {
 mod tests {
     use futures::{SinkExt, StreamExt};
     use serde_json::{json, Value};
-    use timba_protocol::contracts::{ContractVersion, GameType};
+    use timba_protocol::contracts::{ata, ContractVersion, GameType};
     use timba_runtime::solana::rpc::RpcError;
     use tokio::net::TcpListener;
     use tokio::sync::mpsc;
     use tokio_tungstenite::tungstenite::Message;
 
-    use super::super::testing::{table, table_with, Table, ONE, SOL};
+    use super::super::testing::{table, table_with, Table, ONE, SOL, TIMBA};
     use super::super::{public_games, NewGame};
     use super::*;
     use crate::config::Config;
     use crate::telegram::Telegram;
     use crate::testing::{test_config, FakeTelegram};
     use crate::wallet::testing::{FakeChain, OTHER_RPC};
+    use crate::wallet::Payment;
 
     /// Lets chat -200 follow all public games.
     fn feed(table: &Table) {
@@ -195,6 +196,26 @@ mod tests {
         let late = table.create_outside(&bob, &table.wish(GameType::Coinflip));
         table.wait(Duration::from_secs(600)).await;
         assert!(hears(&table, creation(&table, &late)).await.is_empty(), "nobody can join any more");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_event_without_a_game_changes_no_chat() {
+        let table = table_with(ContractVersion::V0_2_0, |_| ());
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        for name in ["bob", "eve"] {
+            table.join_outside(&game, &table.stranger(name));
+        }
+        table.chain().settle(&game).unwrap();
+        let operator = app.wallet.oracle_operator().unwrap();
+        let seat = ata(&operator.address(), &TIMBA);
+        let withdrawal = app.games.program.withdraw_fee(&TIMBA, &operator.address(), &seat);
+        let signature = app.wallet.pay(&Payment::new("fee", &operator, vec![withdrawal])).await.unwrap();
+        let notification = table.logs(&signature);
+        assert_eq!(history::events(&notification.logs).len(), 1);
+        table.shown();
+        assert!(hears(&table, notification).await.is_empty());
     }
 
     /// A node that takes one listener after the other. It sends them what comes through the

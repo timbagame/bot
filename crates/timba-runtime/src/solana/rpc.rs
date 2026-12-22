@@ -553,6 +553,7 @@ mod tests {
         assert!(RpcError::http(429, "Too Many Requests", None).is_rate_limit());
         // Some providers report a rate limit only in the message.
         assert!(RpcError::json_rpc(-32005, "upstream answered 429").is_rate_limit());
+        assert!(RpcError::json_rpc(-32005, "Too many requests").is_rate_limit());
         assert!(!RpcError::json_rpc(-32005, "request 4290 failed").is_rate_limit());
         assert!(RpcError::http(503, "Service Unavailable", None).is_retryable());
         assert!(!RpcError::http(400, "Bad Request", None).is_retryable());
@@ -590,6 +591,7 @@ mod tests {
         );
         assert_eq!(submission_url("https://mainnet.helius-rpc.com", None), "https://mainnet.helius-rpc.com");
         assert_eq!(submission_url("https://evilhelius-rpc.com", Some("R")), "https://evilhelius-rpc.com");
+        assert_eq!(submission_url("no url", Some("R")), "no url");
     }
 
     #[test]

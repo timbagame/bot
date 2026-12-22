@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use futures::future::{BoxFuture, Shared};
 use futures::FutureExt;
+use hex::FromHex;
 use serde_json::{json, Value};
 use timba_protocol::contracts::{find_game_pda, PROGRAM_ID};
 use timba_protocol::http::oracle::{
@@ -244,10 +245,10 @@ impl Oracle {
     pub async fn commit(&self) -> Result<Commitment, OracleError> {
         let request = Request::post_json(self.url("/generate-hash"), &json!({}), LIMIT);
         let answer = self.ask(self.signed(request), &GENERATE_HASH_RESPONSE).await?;
-        let mut random_hash = [0; 32];
-        let is_hash = hex::decode_to_slice(text(&answer, "randomHash")?, &mut random_hash).is_ok();
+        // The expected shape has 64 hex digits here.
+        let random_hash = <[u8; 32]>::from_hex(text(&answer, "randomHash")?).unwrap_or_default();
         let game = find_game_pda(&random_hash, &PROGRAM_ID);
-        if !is_hash || address(&answer, "gameAddress")? != game {
+        if address(&answer, "gameAddress")? != game {
             return Err(OracleError::Answer("the hash belongs to another game".into()));
         }
         Ok(Commitment { random_hash, game, operator: address(&answer, "oracleOperator")? })

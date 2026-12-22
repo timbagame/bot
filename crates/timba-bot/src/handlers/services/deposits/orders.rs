@@ -106,8 +106,8 @@ impl Lightning<'_> {
                 }
             }
         }
-        for deposit in readable(self.journal.notifications()?) {
-            if let Err(error) = self.notify(&deposit).await {
+        for (deposit, message_id) in readable(self.journal.notifications()?) {
+            if let Err(error) = self.notify(&deposit, message_id).await {
                 warn!("Could not show the Lightning deposit {}: {error:#}", deposit.id);
             }
         }
@@ -150,8 +150,7 @@ impl Lightning<'_> {
             .is_some_and(|transaction| received(&transaction, &deposit.destination) >= lamports.into()))
     }
 
-    async fn notify(&self, deposit: &Deposit) -> anyhow::Result<()> {
-        let Some(message_id) = deposit.message_id else { return Ok(()) };
+    async fn notify(&self, deposit: &Deposit, message_id: i32) -> anyhow::Result<()> {
         // Another menu can take over the message while Telegram is slow.
         let is_wanted = {
             let (app, id) = (self.app.clone(), deposit.id.clone());

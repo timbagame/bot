@@ -131,9 +131,7 @@ async fn render(app: &App, owner: &Address, page: &Page) -> Outgoing {
     let mut lines = vec![format!("SOL: {} SOL{sol}", copyable(&amount(page.lamports, 9)))];
     let mut tokens: Vec<(&HeldToken, String)> =
         page.tokens.iter().map(|token| (token, token.mint.to_base58())).collect();
-    tokens.sort_by_key(|(token, mint)| {
-        (token.mint != WRAPPED_SOL_MINT, token.mint != WRAPPED_SOL_MINT && *mint != app.config.default_token.mint)
-    });
+    tokens.sort_by_key(|(token, mint)| (token.mint != WRAPPED_SOL_MINT, *mint != app.config.default_token.mint));
     let names: Vec<(&str, &str)> = tokens.iter().map(|(token, mint)| (token.ticker.as_str(), mint.as_str())).collect();
     for ((token, _), name) in tokens.iter().zip(symbols(&names)) {
         let value = value(&token.mint, token.amount, token.decimals).unwrap_or_default();
@@ -273,6 +271,7 @@ mod tests {
     use crate::handlers::wallet::testing::{fund, owner, price, unnamed, usual, SOL, TIMBA};
     use crate::handlers::wallet::{menu_used, open, refresh, show};
     use crate::testing::{alice, message, test_app, test_app_with, TestApp};
+    use crate::tokens::registry::{LISTED, USDC_MINT};
     use crate::wallet::testing::OWN_RPC;
 
     /// A press under the wallet video, by update number `id`.
@@ -381,14 +380,81 @@ mod tests {
         let edit = &test.tg.calls("editMessageText")[0];
         assert!(edit["text"].as_str().unwrap().contains("TIMBA: <code>10001</code>"));
         assert_eq!(edit["link_preview_options"], json!({ "is_disabled": true }));
+        pass(9).await;
+        fund(&test, SOL, &[]);
+        show(&press(&test, 5, "main_wallet"), 0).await.unwrap();
+        pass(1).await;
+        let edit = &test.tg.calls("editMessageCaption")[2];
+        assert!(edit["caption"].as_str().unwrap().contains("SOL: <code>1</code>"));
 
         // Another menu took the place of the wallet.
         pass(40).await;
         show(&press(&test, 6, "main_wallet"), 0).await.unwrap();
         press(&test, 7, "wallet_settings");
         pass(1).await;
-        assert_eq!((reads(), test.tg.calls("editMessageCaption").len()), (10, 2));
+        assert_eq!((reads(), test.tg.calls("editMessageCaption").len()), (12, 3));
         assert_eq!(test.app.tasks.running(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_is_known_for_ten_minutes() {
+        let test = test_app();
+        usual(&test);
+        show(&press(&test, 1, "main_wallet"), 0).await.unwrap();
+        for (seconds, label) in [(5, "Updated 5s ago"), (590, "Updated 9m")] {
+            let reads = || test.chain.rpc.calls_for("getTokenAccountsByOwner").len();
+            let before = reads();
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+            show(&press(&test, 2, "main_wallet"), 0).await.unwrap();
+            assert!(captions(&test).pop().unwrap().contains(label), "{:?}", captions(&test));
+            assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
+            assert_eq!(reads(), before + 2, "it is read again");
+        }
+        pass(600).await;
+        show(&press(&test, 3, "main_wallet"), 0).await.unwrap();
+        assert!(!captions(&test).pop().unwrap().contains("Updated"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wrapped_sol_and_the_default_token_come_first() {
+        let test = test_app();
+        let bonk = LISTED.iter().find(|listed| listed.ticker == "BONK").unwrap();
+        fund(&test, SOL, &[(bonk.mint, 1), (USDC_MINT, 1), (TIMBA, 1), (WRAPPED_SOL_MINT, 1)]);
+        show(&press(&test, 1, "main_wallet"), 0).await.unwrap();
+        let caption = &captions(&test)[0];
+        let names: Vec<&str> =
+            caption.lines().filter_map(|line| line.split_once(": <code>")).map(|(name, _)| name).collect();
+        assert_eq!(names, ["SOL", "WSOL", "TIMBA", "BONK", "USDC"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_menu_uses_every_character_of_a_caption() {
+        let test = test_app();
+        for age in [0, 60] {
+            let read_at = Instant::now();
+            pass(age).await;
+            // Each menu has one digit more than the one before.
+            let mut longest = 0;
+            for digits in 0..95 {
+                let token = |number: u8| {
+                    let zeros = usize::saturating_sub(digits, 19 * usize::from(number)).min(19);
+                    let amount = 10_u64.pow(zeros.try_into().unwrap());
+                    HeldToken {
+                        mint: unnamed(number + 1),
+                        ticker: "&".repeat(10),
+                        amount,
+                        spendable: amount,
+                        decimals: 0,
+                    }
+                };
+                let tokens = (0..20).map(token).collect();
+                let page = Page { lamports: SOL, tokens, number: 0, count: 1, version: 0, read_at };
+                let length = render(&test.app, &owner(&test), &page).await.text.encode_utf16().count();
+                assert!(length <= MAX_CAPTION, "{length}");
+                longest = longest.max(length);
+            }
+            assert_eq!(longest, MAX_CAPTION);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -402,7 +468,11 @@ mod tests {
             show(&press(&test, 2, "main_wallet"), 0).await.unwrap();
         }
         pass(60).await;
-        assert_eq!(test.tg.calls("editMessageCaption").len(), 2);
+        test.tg.limit("editMessageCaption", 120);
+        show(&press(&test, 2, "main_wallet"), 0).await.unwrap();
+        pass(60).await;
+        assert_eq!(test.tg.calls("editMessageCaption").len(), 3);
+        assert!(test.tg.calls("editMessageText").is_empty(), "the menu has a caption");
         test.chain.rpc.push("getTokenAccountsByOwner", Err(RpcError::json_rpc(-32000, "down")));
         show(&press(&test, 3, "main_wallet"), 0).await.unwrap();
         pass(60).await;

@@ -61,6 +61,9 @@ impl Outcome {
     }
 }
 
+/// In milliseconds. Nodes delete old transactions, so a missing one proves nothing after this time.
+pub const HISTORY_MS: i64 = 24 * 60 * 60 * 1_000;
+
 /// Looks for the effect of a payment on the chain, for example the player in the game. Returns
 /// true only when it sees the effect: a failed read is not one.
 pub type Probe<'a> = &'a (dyn Fn() -> BoxFuture<'a, bool> + Send + Sync);

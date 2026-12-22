@@ -143,6 +143,10 @@ async fn a_prompt_lasts_until_its_message_shows_something_else() {
     assert_eq!(kind(), None);
 }
 
+async fn settings(ctx: &Ctx) -> anyhow::Result<()> {
+    super::settings(ctx, ctx.message().unwrap()).await
+}
+
 #[tokio::test]
 async fn the_command_shows_the_settings_or_chooses_the_token() {
     let test = test_app();
@@ -420,6 +424,32 @@ async fn news_about_media_do_not_wait_for_long() {
     (0..2).for_each(|_| test.tg.refuse("sendMessage", 403, "Forbidden"));
     change(&test, ChatSetting::BuyAlertMedia, json!({ "video": file("video") })).await.unwrap();
     assert_eq!(alerts(&test).media_file_id.as_deref(), Some("video"));
+}
+
+#[tokio::test]
+async fn the_joins_of_other_groups_can_be_heard_and_hidden() {
+    let test = test_app();
+    for (choice, label, offered) in [
+        ("set_join_external_on", "🔕 Hide other groups", "set_join_external_off"),
+        ("set_join_external_off", "🔔 Show other groups", "set_join_external_on"),
+    ] {
+        press(&test, choice).await;
+        press(&test, "join_notifications").await;
+        let menu = test.tg.calls("editMessageText").pop().unwrap();
+        let button = json!({ "text": label, "callback_data": format!("chat_defaults_{offered}") });
+        assert_eq!(menu["reply_markup"]["inline_keyboard"][0][0], button);
+    }
+}
+
+#[tokio::test]
+async fn a_press_without_a_message_changes_no_chat() {
+    let test = test_app();
+    let press = json!({
+        "id": "cb1", "from": crate::testing::alice(), "chat_instance": "1", "inline_message_id": "5", "data": "x",
+    });
+    let ctx = test.ctx(json!({ "update_id": 1, "callback_query": press }));
+    settings_press(&ctx, "set_join_external_on").await.unwrap();
+    assert!(test.tg.methods().is_empty());
 }
 
 #[tokio::test]
