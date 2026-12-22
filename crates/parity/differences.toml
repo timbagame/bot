@@ -250,6 +250,12 @@ place = "database > swaps.sqlite*"
 reason = "The swaps that are not finished, so that a restart can finish them"
 
 [[difference]]
+scenario = "fee-sweep*"
+place = "step * > jupiter: GET /swap/v2/order > query > excludeRouters"
+candidate = "jupiterz,dflow,okx"
+reason = "The operator swaps only through the program of Jupiter itself"
+
+[[difference]]
 scenario = "*"
 place = "step * > jupiter: GET /swap/v2/order > query > excludeRouters"
 candidate = "jupiterz"
