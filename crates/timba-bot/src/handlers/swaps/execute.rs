@@ -177,8 +177,8 @@ async fn sign_new(app: &App, confirmed: &Offer, key: &Arc<Keypair>) -> Result<(O
 }
 
 /// Whether a missing transaction proves nothing any more.
-fn is_old(swap: &OpenSwap) -> bool {
-    time::now_ms() - swap.created_at > FOLLOWED
+fn is_old(swap: &OpenSwap, now: i64) -> bool {
+    now - swap.created_at > FOLLOWED
 }
 
 /// Records the result and explains it. The row stays until the user can read a final answer. An
@@ -186,7 +186,7 @@ fn is_old(swap: &OpenSwap) -> bool {
 pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), SwapError>, caption_first: bool) {
     app.wallet.forget(&swap.owner);
     let is_unknown = result.as_ref().is_err_and(SwapError::is_unknown);
-    let is_final = !is_unknown || is_old(&swap);
+    let is_final = !is_unknown || is_old(&swap, time::now_ms());
     if !is_final && swap.told {
         return;
     }
@@ -296,7 +296,7 @@ pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
 pub(super) async fn finish(app: &App, swap: OpenSwap) -> Result<(), SwapError> {
     info!("Looking for the result of the swap {}", swap.id);
     let result = match &swap.signed {
-        Some(signed) if is_old(&swap) => {
+        Some(signed) if is_old(&swap, time::now_ms()) => {
             let unknown = |detail: String| WalletError::OutcomeUnknown { signature: signed.signature.clone(), detail };
             match app.wallet.outcome(&signed.signature).await {
                 Ok(outcome) => {
@@ -646,6 +646,19 @@ mod tests {
         assert_told(&market, &done(&signed.signature));
         assert_eq!(market.history().len(), 1);
         assert!(market.test.chain.sent().is_empty(), "the bot only looks");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_is_old_after_a_whole_day() {
+        let market = Market::open();
+        market.test.chain.rpc.on(|_, method, _| {
+            (method == "getSignatureStatuses").then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
+        let signed = signed(&market).await;
+        restart_with(&market, Some(signed), 25 * 60).await;
+        let swap = &market.open_swaps()[0];
+        let day = 24 * 60 * 60 * 1_000;
+        assert_eq!([day, day + 1].map(|age| is_old(swap, swap.created_at + age)), [false, true]);
     }
 
     #[tokio::test(start_paused = true)]
