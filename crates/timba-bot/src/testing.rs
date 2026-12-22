@@ -65,6 +65,11 @@ impl FakeTelegram {
         calls.iter().filter(|(name, _)| name == method).map(|(_, params)| params.clone()).collect()
     }
 
+    /// All calls with their parameters, in order.
+    pub fn log(&self) -> Vec<(String, Value)> {
+        self.calls.lock().unwrap().clone()
+    }
+
     /// The names of all calls, in order.
     pub fn methods(&self) -> Vec<String> {
         self.calls.lock().unwrap().iter().map(|(name, _)| name.clone()).collect()

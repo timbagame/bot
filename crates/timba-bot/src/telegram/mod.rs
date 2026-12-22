@@ -24,5 +24,4 @@ pub use guard::contains_raw_error_details;
 pub use media::EditQueue;
 pub use menu::{after_rate_limits, Place, Shown};
 pub use outgoing::{one_button, Media, MessageRef, Outgoing};
-#[cfg(test)]
-pub(crate) use parse::update as parse_update;
+pub use parse::update as parse_update;
