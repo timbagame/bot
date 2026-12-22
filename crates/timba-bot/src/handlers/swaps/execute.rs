@@ -341,12 +341,13 @@ pub(super) async fn finish(app: &App, swap: OpenSwap) -> Result<(), SwapError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use serde_json::{json, Value};
     use timba_protocol::address::WRAPPED_SOL_MINT;
     use timba_runtime::solana::rpc::RpcError;
-    use tokio::time::advance;
+    use tokio::time::{advance, Instant};
 
     use super::*;
     use crate::error::GENERIC_ERROR;
@@ -355,9 +356,9 @@ mod tests {
     use crate::router::route;
     use crate::store::history::Sponsor;
     use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
-    use crate::telegram::{patience, MessageRef};
+    use crate::telegram::{patience, MessageRef, LINE_LIMIT};
     use crate::tokens::registry::{DFLOW_PROGRAM, USDC_MINT};
-    use crate::wallet::testing::status;
+    use crate::wallet::testing::{status, OTHER_RPC, OWN_RPC};
 
     const EXPIRED: &str = "❌ Transaction expired or not found";
     const SWAPPING: &str = "⏳ <b>Swapping…</b>\n\n0.995 SOL → USDC\n\n<i>This usually takes a few seconds.</i>";
@@ -429,6 +430,25 @@ mod tests {
         for part in ["Spent: <code>0.4975</code> SOL", "Got: <code>100</code> USDC", &market.signature()] {
             assert!(alert["text"].as_str().unwrap().contains(part), "{part} in {alert}");
         }
+    }
+
+    /// Jupiter answers in the last moment, the nodes nearly do, and the network never confirms.
+    #[tokio::test(start_paused = true)]
+    async fn an_update_waits_in_line_for_longer_than_the_slowest_swap() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        market.test.chain.land(Duration::ZERO, status("processed", Value::Null));
+        market.jupiter().execution = (503, None);
+        market.test.http.is_slow.store(true, Ordering::SeqCst);
+        for rpc in [OWN_RPC, OTHER_RPC] {
+            market.test.chain.rpc.delay(rpc, Duration::from_millis(1_400));
+        }
+        let start = Instant::now();
+        market.press(&button).await;
+        let swap = start.elapsed();
+        assert!(swap > Duration::from_secs(180), "{swap:?}");
+        // Telegram can hold up the messages of the swap too.
+        assert!(swap + patience::LIMIT < LINE_LIMIT, "{swap:?}");
     }
 
     #[tokio::test(start_paused = true)]

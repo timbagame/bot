@@ -36,7 +36,7 @@ pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
     let last_price = app.prices.last(&WRAPPED_SOL_MINT);
     let mints = swept_mints(app).await;
     if app.config.contract_version.capabilities().game_token_account {
-        for mint in &mints {
+        for mint in app.while_running(&mints) {
             if let Err(error) = game_fees::collect(app, mint).await {
                 error!("❌ The fees of the games with {mint} are not collected: {error:#}");
             }
@@ -108,10 +108,13 @@ async fn sol_price(app: &App, last: Option<Quote>) -> Result<Quote, String> {
 /// Swaps these tokens to SOL and unwraps wrapped SOL, as far as they are worth it.
 async fn swap_all(app: &App, mints: &IndexSet<Address>, sol: &Quote) -> anyhow::Result<()> {
     let operator = app.wallet.operator()?;
-    for mint in mints.iter().filter(|mint| **mint != WRAPPED_SOL_MINT) {
+    for mint in app.while_running(mints).filter(|mint| **mint != WRAPPED_SOL_MINT) {
         if let Err(error) = swap(app, &operator, mint, sol).await {
             error!("❌ The {mint} of the operator is not swapped: {error}");
         }
+    }
+    if app.shutdown.is_triggered() {
+        return Ok(());
     }
     unwrap(app, &operator).await.context("The wrapped SOL of the operator is not unwrapped")
 }
@@ -408,6 +411,33 @@ mod tests {
             let calls = table.test.chain.rpc.calls_for("getAccountInfo");
             assert_eq!(calls.iter().any(|(_, params)| params[0] == account), asked);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_stop_no_fees_are_collected() {
+        let table = table_with(ContractVersion::V0_2_0, |_| ());
+        table.test.app.shutdown.trigger();
+        sweep_fees(table.test.app.clone()).await.unwrap();
+        let account = json!(find_game_token_pda(&TIMBA, &PROGRAM_ID).to_base58());
+        let calls = table.test.chain.rpc.calls_for("getAccountInfo");
+        assert!(!calls.iter().any(|(_, params)| params[0] == account));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_ends_the_swaps_after_the_current_one() {
+        let market = Market::open();
+        market.stock_operator(LIMIT / 10, &[FIVE_DOLLARS, (TIMBA, 100_000_000_000)]);
+        market.wrap_for(&market.operator, SOL);
+        let shutdown = market.test.app.shutdown.clone();
+        market.test.http.on(move |request| {
+            if request.url.contains("/order?") {
+                shutdown.trigger();
+            }
+            None
+        });
+        sweep_fees(market.test.app.clone()).await.unwrap();
+        assert_eq!(swapped(&market).len(), 1);
+        assert!(market.test.chain.payments().is_empty(), "the wrapped SOL waits for the next run");
     }
 
     #[tokio::test(start_paused = true)]

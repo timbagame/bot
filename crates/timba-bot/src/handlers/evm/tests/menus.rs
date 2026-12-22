@@ -158,7 +158,7 @@ async fn a_message_that_waited_too_long_changes_no_setup() {
         assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
         let told = &test.texts("sendMessage")[sent..];
         assert_eq!(told.len(), usize::from(*is_told), "{told:?}");
-        assert!(told.iter().all(|text| text.ends_with("Please try again.")), "{told:?}");
+        assert!(told.iter().all(|text| text.contains("so it skipped this")), "{told:?}");
     }
     assert_eq!((setup(&test), test.tg.methods().len()), (before, shown + 3));
     // Nobody knows what this answers. The text about it changes nothing either.

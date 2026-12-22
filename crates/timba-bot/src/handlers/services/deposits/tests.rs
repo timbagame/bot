@@ -1012,6 +1012,27 @@ async fn a_card_waits_for_no_message_that_is_gone() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stop_ends_a_round_after_the_current_deposit() {
+    let world = world();
+    world.invoice().await;
+    world.provider(|provider| provider.status = "PENDING");
+    let (edits, shutdown) = (world.tg.calls("editMessageText").len(), world.app.shutdown.clone());
+    world.http.on(move |request| {
+        if request.url.ends_with("order") {
+            shutdown.trigger();
+        }
+        None
+    });
+    let before = now_ms();
+    world.follow().await;
+    assert_eq!(world.asked("order"), 1);
+    world.assert_next(before, 30_000);
+    assert_eq!(world.tg.calls("editMessageText").len(), edits, "the next start shows it");
+    world.follow().await;
+    assert_eq!(world.asked("order"), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_job_follows_deposits_until_the_shutdown() {
     let world = world();
     world.quote().await;

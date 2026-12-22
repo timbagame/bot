@@ -444,7 +444,8 @@ pub async fn expire_faucets(app: Arc<App>) -> anyhow::Result<()> {
             warn!("Could not send faucet {} to its new chat: {error:#}", faucet.id);
         }
     };
-    stream::iter(store.to_post_again()?).for_each_concurrent(MESSAGES_AT_ONCE, move_to_new_chat).await;
+    let moved = app.while_running(store.to_post_again()?);
+    stream::iter(moved).for_each_concurrent(MESSAGES_AT_ONCE, move_to_new_chat).await;
     Ok(())
 }
 

@@ -84,6 +84,11 @@ impl Approvals {
     }
 }
 
+/// Whether the payment of an approval exists.
+pub(super) fn has_payment(app: &App, id: &str) -> anyhow::Result<bool> {
+    Ok(app.stores.payments.get(&action(id))?.is_some())
+}
+
 /// Takes the request that a press approves or cancels. `None` after the user read why there is
 /// none.
 pub(super) async fn take(ctx: &Ctx, id: &str) -> anyhow::Result<Option<Request>> {
@@ -91,7 +96,7 @@ pub(super) async fn take(ctx: &Ctx, id: &str) -> anyhow::Result<Option<Request>>
         Ok(request) => return Ok(Some(request)),
         // This press came before. It opens no other menu, so its message still belongs to the
         // payment and says what became of it.
-        Err(_) if ctx.app.stores.payments.get(&action(id))?.is_some() => {
+        Err(_) if has_payment(&ctx.app, id)? => {
             if let Some(at) = ctx.at() {
                 ctx.app.states.wallet.presses.remove(&at);
             }

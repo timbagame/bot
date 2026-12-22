@@ -20,7 +20,9 @@ use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
 use crate::wrapped::launch;
 
 const EXPIRED: &str = "⏱️ This action expired. Please open a new menu.";
-const TOO_LATE: &str = "⏱️ The bot was busy for too long, so it did not do this. Please try again.";
+/// Says nothing about the action, because an earlier press on the same button can have done it.
+const SKIPPED: &str =
+    "⏱️ The bot was busy, so it skipped this. Check your last messages and your balance before you try again.";
 const RETIRED_SETUP: &str = "This setup uses retired buttons. Start a new game with /coinflip or /giveaway.";
 const SEND_DIRECTLY: &str = "❌ <b>Please send media directly</b>
 
@@ -58,8 +60,9 @@ pub async fn route(ctx: &Ctx) {
     if let Some(user) = ctx.from() {
         services::remember_username(ctx, user.id, user.username.as_deref().and_then(handle));
     }
-    if ctx.is_late() {
-        return refuse_late(ctx);
+    // A stop does not wait for new work.
+    if ctx.is_late() || ctx.app.shutdown.is_triggered() {
+        return skip(ctx);
     }
     leave_deposit(ctx);
     if ctx.callback().is_some() {
@@ -86,28 +89,33 @@ async fn explain_message_error(ctx: &Ctx, message: &Message, error: &anyhow::Err
     }
 }
 
-/// Drops an update that waited too long in line: whoever sent a payment again and again meanwhile
-/// wants it once. The user reads it, unless the bot had nothing to do.
-fn refuse_late(ctx: &Ctx) {
+/// Drops an update whose turn comes too late: whoever sent a payment again and again meanwhile wants
+/// it once. The user reads it, unless the bot had nothing to do or the payment is already there.
+fn skip(ctx: &Ctx) {
+    let button = ctx.callback_data().and_then(Button::parse);
     let is_wanted = match ctx.message() {
         Some(message) => match first_step(ctx, message) {
             Some(step) => step != Step::TooOld,
             None => evm::expects(ctx, message) || later_step(ctx, message) != Step::Nothing,
         },
-        None => ctx.callback_data().and_then(Button::parse).is_some_and(|button| button != Button::Noop),
+        None => button.is_some_and(|button| button != Button::Noop),
     };
     if !is_wanted {
         return;
     }
-    let late = ctx.clone();
+    let (skipped, is_paid) = (ctx.clone(), wallet::has_payment(ctx, button));
     // A task, because the next update must not wait for Telegram too.
-    drop(ctx.app.tasks.spawn("late update", async move {
-        let told = match late.callback() {
-            Some(_) => late.reply_to_press(TOO_LATE).await,
-            None => late.reply_to_sender(TOO_LATE).await.map(drop),
+    drop(ctx.app.tasks.spawn("skipped update", async move {
+        let tell = async {
+            match skipped.callback() {
+                _ if is_paid => Ok(()),
+                Some(_) => skipped.reply_to_press(SKIPPED).await,
+                None => skipped.reply_to_sender(SKIPPED).await.map(drop),
+            }
         };
+        let ((), told) = tokio::join!(skipped.answer(""), tell);
         if let Err(error) = told {
-            warn!("Could not say that an update came too late: {error}");
+            warn!("Could not say that an update was skipped: {error}");
         }
     }));
 }
@@ -431,6 +439,7 @@ mod tests {
     use crate::error::UserError;
     use crate::games::testing::{table_with, Table};
     use crate::prompts::ChatSetting;
+    use crate::store::payments::Progress;
     use crate::telegram::LINE_LIMIT;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
@@ -749,17 +758,19 @@ mod tests {
         assert!(test.app.prompts.at(prompt.at).is_some(), "the new prompt stays open");
     }
 
-    /// Handles an update again that waited in line for too long, and returns what the user reads.
+    /// Handles an update again whose turn comes too late, and returns what the user reads.
     async fn come_late(test: &TestApp, ctx: &Ctx) -> Vec<String> {
-        let before = test.tg.methods().len();
+        test.tg.take_calls();
         route(ctx).await;
         assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
-        assert!(test.tg.methods()[before..].iter().all(|method| method == "sendMessage"));
-        texts(test, "sendMessage")[before..].to_vec()
+        let toasts = texts(test, "answerCallbackQuery");
+        assert!(toasts.iter().all(String::is_empty), "{toasts:?}");
+        assert_eq!(test.tg.methods().len(), toasts.len() + texts(test, "sendMessage").len());
+        texts(test, "sendMessage")
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_update_waits_in_line_for_two_minutes_at_most() {
+    async fn an_update_waits_in_line_for_a_limited_time() {
         let test = test_app();
         let ctx = test.message("/unknown", true);
         let prompt = open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
@@ -789,13 +800,13 @@ mod tests {
         assert!(come_late(&test, &help).await[0].contains("/coinflip"), "it is still in time");
         advance(Duration::from_millis(1)).await;
         for ctx in done.iter().chain([&help]) {
-            assert_eq!(come_late(&test, ctx).await, [TOO_LATE], "{:?}", ctx.update);
-        }
-        for ctx in &ignored {
-            assert_eq!(come_late(&test, ctx).await, Vec::<String>::new(), "{:?}", ctx.update);
+            assert_eq!(come_late(&test, ctx).await, [SKIPPED], "{:?}", ctx.update);
         }
         let last = test.tg.calls("sendMessage").pop().unwrap();
         assert_eq!(last["ephemeral_message_parameters"]["receiver_user_id"], 7, "a group does not see it");
+        for ctx in &ignored {
+            assert_eq!(come_late(&test, ctx).await, Vec::<String>::new(), "{:?}", ctx.update);
+        }
         assert_eq!((test.app.prompts.at(prompt.at), test.app.prompts.at(deposit.at)), (Some(prompt), Some(deposit)));
 
         test.app.stores.chats.update_game_settings(GROUP, 1, |_| ()).unwrap();
@@ -814,7 +825,52 @@ mod tests {
             assert!(timeout(Duration::from_secs(1), route(ctx)).await.is_ok());
         }
         assert!(test.app.tasks.wait_idle(Duration::from_secs(10)).await);
-        assert_eq!(texts(&test, "sendMessage"), [TOO_LATE, TOO_LATE]);
+        assert_eq!(texts(&test, "sendMessage"), [SKIPPED, SKIPPED]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_stop_an_update_does_nothing_and_its_user_reads_it() {
+        let test = test_app();
+        let (help, press) = (test.message("/help", true), test.press("main_wallet", false));
+        let moved = media(&test, json!({ "migrate_to_chat_id": -200 }));
+        test.app.stores.chats.update_game_settings(GROUP, 1, |_| ()).unwrap();
+        test.app.shutdown.trigger();
+        assert_eq!(come_late(&test, &help).await, [SKIPPED]);
+        assert_eq!(come_late(&test, &press).await, [SKIPPED]);
+        assert_eq!(texts(&test, "answerCallbackQuery"), [""], "the spinner of the button ends");
+        route(&moved).await;
+        assert!(test.app.stores.chats.game_settings(-200).unwrap().is_some(), "a group moves only once");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_exists_speaks_for_itself() {
+        let test = test_app();
+        let payments = &test.app.stores.payments;
+        for action in ["approval:paid", "command:7:5", "command:-100:5"] {
+            payments.claim(action, &Progress::default(), timba_runtime::time::now_ms()).unwrap();
+        }
+        payments.finish("command:7:5").unwrap();
+        let made = [
+            test.press("confirm_send_paid", false),
+            test.press("confirm_wrap_paid", false),
+            test.press("confirm_unwrap_paid", false),
+            test.message("/tip 5", false),
+        ];
+        let others = [
+            test.press("confirm_send_other", false),
+            test.press("cancel_send_paid", false),
+            test.press("confirm_swap_paid", false),
+            // It has a name, but nobody signed it before a stop.
+            test.message("/tip 5", true),
+        ];
+        advance(LINE_LIMIT + Duration::from_millis(1)).await;
+        for ctx in &made {
+            assert_eq!(come_late(&test, ctx).await, Vec::<String>::new(), "{:?}", ctx.update);
+            assert_eq!(test.tg.methods().len(), usize::from(ctx.callback().is_some()), "only the spinner ends");
+        }
+        for ctx in &others {
+            assert_eq!(come_late(&test, ctx).await, [SKIPPED], "{:?}", ctx.update);
+        }
     }
 
     #[tokio::test]

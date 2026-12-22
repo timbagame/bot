@@ -116,7 +116,7 @@ pub(super) async fn claim(app: &App) -> anyhow::Result<()> {
     }
     info!("Collecting the fees of the swaps, worth ${total:.2}");
     let referral = Referral::read(app).await?;
-    for claims in claims.chunks(CLAIMS_PER_TRANSACTION) {
+    for claims in app.while_running(claims.chunks(CLAIMS_PER_TRANSACTION)) {
         if let Err(error) = pay_out(app, &referral, claims).await {
             error!("❌ Some fees of swaps are not collected: {error:#}");
         }
@@ -319,9 +319,8 @@ mod tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn many_claims_need_several_transactions_that_fit() {
-        let market = market(1.0);
+    /// The first account of the fixture and six others.
+    fn hold_seven(market: &Market) {
         let first = accounts(&fixture()).remove(0);
         let other = |index: u8| OwnedTokenAccount {
             address: Address([index; 32]),
@@ -329,8 +328,29 @@ mod tests {
             ..first.clone()
         };
         let accounts: Vec<_> = std::iter::once(first.clone()).chain((1..=6).map(other)).collect();
-        hold(&market, accounts.clone());
-        empty(&market, accounts.clone());
+        hold(market, accounts.clone());
+        empty(market, accounts);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_ends_the_claims_after_the_current_transaction() {
+        let market = market(1.0);
+        hold_seven(&market);
+        let shutdown = market.test.app.shutdown.clone();
+        market.test.chain.rpc.on(move |_, method, _| {
+            if method == "sendTransaction" {
+                shutdown.trigger();
+            }
+            None
+        });
+        claim(&market.test.app).await.unwrap();
+        assert_eq!((market.test.chain.payments().len(), events(&market).len()), (1, 3), "the history has it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn many_claims_need_several_transactions_that_fit() {
+        let (market, first) = (market(1.0), accounts(&fixture()).remove(0));
+        hold_seven(&market);
         // The first transaction fails, and the others still pay.
         market.test.chain.rpc.on(move |_, method, params| {
             let fails = method == "sendTransaction"

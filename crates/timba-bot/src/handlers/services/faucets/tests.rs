@@ -676,6 +676,20 @@ async fn faucets_do_not_wait_for_a_slow_chat() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn after_a_stop_a_faucet_moves_with_the_next_start() {
+    let mut test = world();
+    open(&test, "/faucet 0.1 SOL 2").await;
+    test.app.stores.faucets.migrate_chat(GROUP, -200).unwrap();
+    let sent = test.tg.calls("sendMessage").len();
+    test.app.shutdown.trigger();
+    job(&test).await;
+    assert_eq!(test.tg.calls("sendMessage").len(), sent);
+    test.restart();
+    job(&test).await;
+    assert_eq!(test.tg.calls("sendMessage").len(), sent + 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_claim_that_stopped_before_its_payment_is_free_again() {
     let test = world();
     let id = open(&test, "/faucet 0.1 SOL 1").await;

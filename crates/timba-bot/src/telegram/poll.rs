@@ -111,7 +111,11 @@ fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
     let turn = key.map(|key| app.order.enqueue(key));
     drop(app.tasks.spawn(format!("update {id}"), async move {
         if let Some(turn) = &turn {
-            turn.ready().await;
+            tokio::select! {
+                () = turn.ready() => {}
+                // Its user reads at once that nothing happens any more.
+                () = ctx.app.shutdown.wait() => {}
+            }
         }
         // On the heap, so that an update needs little memory while it waits.
         Box::pin(patience::limited(router::route(&ctx))).await;
@@ -316,6 +320,22 @@ mod tests {
         assert_eq!(test.tg.calls("sendMessage").len(), MAX_WAITING + 1);
         take(&test, vec![wrote(8, "/help")], 1).await;
         assert_eq!(test.tg.calls("sendMessage").len(), MAX_WAITING + 2, "the line is short again");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_does_not_wait_for_the_line() {
+        let test = test_app();
+        let earlier = test.app.order.enqueue("8");
+        let help = || wrote(8, "/help");
+        take(&test, vec![help(), pressed(8, "main_wallet"), help(), wrote(9, "/help")], 1).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), 1, "only the other person has a turn");
+        test.app.shutdown.trigger();
+        assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await, "the work before them still runs");
+        let texts: Vec<_> = test.tg.calls("sendMessage")[1..].iter().map(|call| call["text"].clone()).collect();
+        assert_eq!(texts.len(), 3);
+        assert!(texts.iter().all(|text| text.as_str().unwrap().contains("so it skipped this")), "{texts:?}");
+        assert_eq!(test.app.order.length("8"), 1);
+        drop(earlier);
     }
 
     #[tokio::test(start_paused = true)]
