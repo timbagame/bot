@@ -762,7 +762,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn every_command_reaches_its_handler() {
         let test = test_app();
         for (command, handler) in [
@@ -790,7 +790,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn every_button_reaches_its_handler() {
         let test = test_app();
         for (button, handler) in [

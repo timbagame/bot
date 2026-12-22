@@ -46,6 +46,7 @@ pub mod testing;
 mod tokens;
 mod transfers;
 
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -116,6 +117,9 @@ pub struct Wallet {
     signatures: Cache<String, ()>,
     sol: Cache<Address, u64>,
     holdings: Cache<Address, Vec<Holding>>,
+    /// The number of the last [`Wallet::forget`] of each wallet, counted over all wallets.
+    versions: Cache<Address, u64>,
+    forgotten: AtomicU64,
     tokens: Cache<Address, Option<TokenFacts>>,
     names: Cache<Address, Option<tokens::TokenName>>,
     fees: Cache<(), FeeBudget>,
@@ -145,6 +149,8 @@ impl Wallet {
             signatures: Cache::new(CACHED_SIGNATURES),
             sol: Cache::new(CACHED_WALLETS),
             holdings: Cache::new(CACHED_WALLETS),
+            versions: Cache::new(CACHED_WALLETS),
+            forgotten: AtomicU64::new(0),
             tokens: Cache::new(CACHED_MINTS),
             names: Cache::new(CACHED_MINTS),
             fees: Cache::new(1),

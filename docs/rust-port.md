@@ -110,6 +110,7 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - An unwrap that a sponsor pays can be signed again once its transaction provably expired.
 - The fee reserves for wrapping, small payments and games come from one estimate, which is kept for a short time.
 - The tokens of a wallet come from one scan for each token program. TypeScript joins a list of known tokens, a discovery and a census.
+- A token without a name shows as its short mint (`cGfH…izuN`) in the wallet and in the token menus. TypeScript shows the first characters of the mint.
 - A name that could not be looked up is looked up again the next time. TypeScript keeps the failure.
 - The key file of the oracle operator must be readable only by its owner, like the other keys. TypeScript accepts any permissions.
 - A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
