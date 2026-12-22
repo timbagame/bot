@@ -2,13 +2,14 @@
 
 use timba_protocol::games::GameType;
 
-use super::create::{name, ticker};
+use super::create::ticker;
 use super::setup::Setup;
 use crate::app::App;
-use crate::format::{amount, amount_number, duration, grouped, symbol, token_amount, usd};
+use crate::format::{amount, amount_number, grouped, symbol, token_amount, usd};
 use crate::keyboards;
 use crate::setup::{
-    amount_choice, amount_keyboard, confirm_keyboard, min_players, players_keyboard, Action, Options, Press,
+    amount_choice, amount_keyboard, confirm_keyboard, confirm_text, headline, min_players, name, players_keyboard,
+    players_text, Action, Options, Press,
 };
 use crate::telegram::Outgoing;
 
@@ -42,9 +43,10 @@ impl Setup {
 
     /// The first menu. `balance` is what the creator has, in base units.
     pub async fn first_menu(&self, app: &App, balance: u64) -> Outgoing {
-        let (heading, what, question) = match self.game {
-            GameType::Coinflip => ("🪙 <b>Create Coinflip</b>", "stake per player", "Select stake per player:"),
-            GameType::Giveaway => ("🎁 <b>Create Giveaway</b>", "prize amount", "Select prize amount:"),
+        let (heading, question) = headline(self.game);
+        let what = match self.game {
+            GameType::Coinflip => "stake per player",
+            GameType::Giveaway => "prize amount",
         };
         let (ticker, decimals) = (ticker(&self.token), self.token.decimals);
         let mut text = format!("{heading}\n\nToken: <b>{ticker}</b>\n\n");
@@ -62,11 +64,9 @@ impl Setup {
     }
 
     pub async fn players_menu(&self, app: &App, units: u64) -> Outgoing {
-        let (game, stake) = (name(self.game), self.worth(app, units).await);
+        let stake = self.worth(app, units).await;
         let keyboard = players_keyboard(self.game, self.creator, &amount(units, self.token.decimals));
-        let text =
-            format!("<b>{game} - Choose Maximum Players</b>\n\nAmount: {stake}\n\nSelect the number of players:");
-        Outgoing::html(text).keyboard(keyboard)
+        Outgoing::html(players_text(self.game, &stake)).keyboard(keyboard)
     }
 
     /// The last menu. `notice` tells why there is no game yet, in HTML.
@@ -79,14 +79,9 @@ impl Setup {
         can_hide: bool,
         notice: Option<&str>,
     ) -> Outgoing {
-        let (game, stake) = (name(self.game), self.worth(app, units).await);
+        let stake = self.worth(app, units).await;
         let notice = notice.map(|notice| format!("<b>{notice}</b>\n\n")).unwrap_or_default();
-        let (timeout, fewest) = (duration(options.timeout_seconds), options.min_players);
-        let visibility = if options.is_private { "Private" } else { "Public" };
-        let text = format!(
-            "{notice}<b>Confirm {game}</b>\n\nAmount: {stake}\nPlayers: <b>{players}</b>\n\n\
-             Timeout: <b>{timeout}</b>\nVisibility: <b>{visibility}</b>\nMin players to start: <b>{fewest}/{players}</b>"
-        );
+        let text = notice + &confirm_text(self.game, &stake, players, options);
         let amount = amount(units, self.token.decimals);
         Outgoing::html(text).keyboard(confirm_keyboard(self.game, self.creator, &amount, players, options, can_hide))
     }
