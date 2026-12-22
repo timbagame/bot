@@ -60,12 +60,12 @@ impl Turn {
 impl Drop for Turn {
     fn drop(&mut self) {
         let mut lines = self.sequencer.lines();
-        let Some(line) = lines.get_mut(&self.key) else { return };
+        let mut line = lines.remove(&self.key).unwrap_or_default();
         // Not always the first place: some work leaves when it sees that it has to wait.
         line.retain(|place| !Arc::ptr_eq(place, &self.start));
-        match line.front() {
-            Some(first) => first.notify_one(),
-            None => drop(lines.remove(&self.key)),
+        if let Some(first) = line.front() {
+            first.notify_one();
+            lines.insert(std::mem::take(&mut self.key), line);
         }
     }
 }
