@@ -469,7 +469,7 @@ async fn the_menu_offers_what_is_on() {
         assert_eq!(page["text"], "Lightning deposits are temporarily unavailable.");
         assert_eq!(labels(&page), [["◎ Solana"], ["← Wallet"]]);
     }
-    assert!(print_open_deposits(&test.app).is_err() && abandon_deposit(&test.app, "x", "said").is_err());
+    assert!(open_deposits(&test.app).is_err() && abandon_deposit(&test.app, "x", "said").is_err());
 }
 
 #[tokio::test]
@@ -560,6 +560,8 @@ async fn a_chosen_amount_becomes_a_quote() {
     assert!(world.card().contains("You pay: 20,000 sats"));
     world.order(OrderAction::Cancel).await;
     assert_eq!((world.state().as_str(), world.last("editMessageText")), ("expired", page));
+    world.tap("ln_custom").await;
+    assert!(world.card().contains(text::AMOUNT_HINT), "{}", world.card());
     world.quote().await;
     world.tap("wallet_deposit").await;
     assert_eq!(world.state(), "expired");
@@ -1044,7 +1046,6 @@ async fn the_job_follows_deposits_until_the_shutdown() {
 #[tokio::test]
 async fn an_operator_sees_and_closes_unclear_deposits() {
     let world = world();
-    print_open_deposits(&world.app).unwrap();
     assert_eq!(open_deposits(&world.app).unwrap(), "[]");
     world.quote().await;
     world.provider(|provider| provider.order = json!({ "type": "fixed" }));

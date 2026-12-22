@@ -828,6 +828,7 @@ mod tests {
         for (data, expected) in [
             (format!("join_{game}").as_str(), "You already joined this game."),
             (&format!("refresh_{game}"), "Game status refreshed!"),
+            ("wallet_settings", "⚙️ Settings\\n\\nChoose an option:"),
             ("cancel_game_setup_7", "Game creation cancelled."),
             ("active_page:0", "<b>Active games (1)</b>"),
             ("public_page:0", "<b>Active Public Games (1)</b>"),
