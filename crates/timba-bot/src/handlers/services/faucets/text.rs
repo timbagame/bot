@@ -6,6 +6,7 @@ use crate::format::{self, escape_html};
 use crate::store::faucets::{Collector, Faucet, FaucetStatus, Progress};
 use crate::telegram::Outgoing;
 use crate::tokens::Amount;
+use crate::wallet::sol_text;
 
 const VISIBLE_COLLECTORS: usize = 20;
 pub const USAGE: &str = "Usage: <code>/faucet &lt;amount&gt; [USD|TOKEN] [users]</code>";
@@ -94,6 +95,12 @@ pub fn message(progress: &Progress) -> Outgoing {
 pub fn empty(faucet: &Faucet) -> Outgoing {
     let ticker = escape_html(&faucet.token_ticker);
     Outgoing::html(format!("🚰 This faucet is empty. The creator no longer has enough {ticker}."))
+}
+
+/// For a person whose wallet would have less SOL than the network allows. `missing` is in lamports.
+pub fn wallet_needs_sol(missing: u64) -> String {
+    let missing = sol_text(missing);
+    format!("💰 This share is too small for your wallet. Add {missing} SOL to it with /deposit, then collect again.")
 }
 
 /// For the person who collected.
