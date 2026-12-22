@@ -5,6 +5,7 @@ use crate::{error, info, warn};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use timba_protocol::Address;
 
+/// The secret is erased from memory on drop, and `Debug` shows only the address.
 #[derive(Clone)]
 pub struct Keypair {
     signing: SigningKey,
@@ -23,9 +24,9 @@ impl Keypair {
         Self::from_signing(signing)
     }
 
-    #[cfg(test)]
-    pub fn from_seed(seed: [u8; 32]) -> Self {
-        Self::from_signing(SigningKey::from_bytes(&seed))
+    /// The key of a 32-byte seed. The caller erases its own copy of the seed.
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        Self::from_signing(SigningKey::from_bytes(seed))
     }
 
     fn from_signing(signing: SigningKey) -> Self {

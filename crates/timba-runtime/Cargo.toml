@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# An in-memory RPC, for the tests of crates that use this one.
+testing = []
+
 [dependencies]
 timba-protocol.workspace = true
 anyhow.workspace = true
@@ -30,6 +34,7 @@ tokio-tungstenite.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }

@@ -8,7 +8,7 @@ use crate::warn;
 use regex::Regex;
 use tokio::time::Instant;
 
-use super::pool::RpcPool;
+use super::pool::{Commitment, RpcPool, Submission};
 use super::rpc::LatestBlockhash;
 
 pub const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -29,11 +29,10 @@ async fn confirm(rpc: &RpcPool, signature: &str, latest: &LatestBlockhash, wire:
     let deadline = Instant::now() + CONFIRMATION_TIMEOUT;
     // The first round also fans the transaction out to every endpoint right away.
     let mut next_check = Instant::now();
-    let signatures = [signature.to_string()];
     while Instant::now() < deadline {
-        if let Some(Some(status)) = rpc.get_signature_statuses(&signatures).await?.first() {
+        if let Some(status) = rpc.get_signature_status(signature, true).await?.status {
             if let Some(err) = &status.err {
-                anyhow::bail!("Transaction {signature} failed: {}", serde_json::to_string(err).unwrap_or_default());
+                anyhow::bail!("Transaction {signature} failed: {err}");
             }
             if status.is_confirmed() {
                 return Ok(());
@@ -41,7 +40,7 @@ async fn confirm(rpc: &RpcPool, signature: &str, latest: &LatestBlockhash, wire:
         }
         if Instant::now() >= next_check {
             next_check = Instant::now() + REBROADCAST_INTERVAL;
-            if rpc.get_block_height().await? > latest.last_valid_block_height {
+            if rpc.get_block_height(Commitment::Confirmed).await? > latest.last_valid_block_height {
                 anyhow::bail!("Transaction {signature} expired before confirmation");
             }
             if let Some(wire) = wire {
@@ -104,12 +103,10 @@ where
         callback(&error);
     }
     if let Some(signature) = &last_signature {
-        match rpc.get_signature_statuses(std::slice::from_ref(signature)).await {
-            Ok(statuses) => {
-                if let Some(Some(status)) = statuses.first() {
-                    if status.err.is_none() && status.is_confirmed() {
-                        return Ok(signature.clone());
-                    }
+        match rpc.get_signature_status(signature, true).await {
+            Ok(read) => {
+                if read.status.is_some_and(|status| status.err.is_none() && status.is_confirmed()) {
+                    return Ok(signature.clone());
                 }
             }
             Err(status_error) => warn!("⚠️ Failed to check status of expired tx {signature}: {status_error}"),
@@ -129,7 +126,7 @@ where
     S: FnMut(&LatestBlockhash) -> anyhow::Result<String>,
 {
     let wire = sign(latest)?;
-    let signature = rpc.send_transaction(&wire).await?;
+    let signature = rpc.send_transaction(&wire, Submission::Checked).await?;
     *last_signature = Some(signature.clone());
     confirm(rpc, &signature, latest, Some(&wire)).await?;
     Ok(signature)

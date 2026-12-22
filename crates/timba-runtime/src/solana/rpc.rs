@@ -3,11 +3,9 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine;
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use timba_protocol::Address;
@@ -26,6 +24,7 @@ pub enum RpcErrorKind {
     Decode,
 }
 
+/// Why an RPC request failed. The text never holds an endpoint, because its URL can carry a key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct RpcError {
@@ -33,22 +32,55 @@ pub struct RpcError {
     pub message: String,
     pub status: Option<u16>,
     pub code: Option<i64>,
+    /// The `data` of a JSON-RPC error. For a refused transaction it holds the simulation.
+    pub data: Option<Box<Value>>,
     pub retry_after_ms: Option<u64>,
 }
 
+/// The node simulated the transaction, it failed, and the node did not forward it.
+const PREFLIGHT_FAILURE: i64 = -32002;
+
 impl RpcError {
+    fn new(kind: RpcErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into(), status: None, code: None, data: None, retry_after_ms: None }
+    }
+
     pub fn transport(message: impl Into<String>) -> Self {
-        Self { kind: RpcErrorKind::Transport, message: message.into(), status: None, code: None, retry_after_ms: None }
+        Self::new(RpcErrorKind::Transport, message)
+    }
+
+    pub fn timed_out() -> Self {
+        Self::transport("RPC request timed out")
     }
 
     pub fn http(status: u16, reason: &str, retry_after_ms: Option<u64>) -> Self {
         Self {
-            kind: RpcErrorKind::Http,
-            message: format!("HTTP error ({status}): {reason}"),
             status: Some(status),
-            code: None,
             retry_after_ms,
+            ..Self::new(RpcErrorKind::Http, format!("HTTP error ({status}): {reason}"))
         }
+    }
+
+    /// A request that was not sent, because its host asked callers to wait.
+    pub fn cooling_down(left: Duration) -> Self {
+        let retry_after_ms = u64::try_from(left.as_millis()).ok();
+        Self { message: "The RPC is cooling down".into(), ..Self::http(429, "", retry_after_ms) }
+    }
+
+    /// True when the node refused to forward a transaction because its simulation failed.
+    pub fn is_preflight_failure(&self) -> bool {
+        self.code == Some(PREFLIGHT_FAILURE)
+    }
+
+    /// Why the simulation of a refused transaction failed.
+    pub fn transaction_failure(&self) -> Option<TransactionFailure> {
+        TransactionFailure::from_value(self.data.as_deref()?.get("err"))
+    }
+
+    /// The program logs of a refused transaction.
+    pub fn logs(&self) -> Vec<&str> {
+        let logs = self.data.as_deref().and_then(|data| data.get("logs")).and_then(Value::as_array);
+        logs.map(|logs| logs.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
     }
 
     /// Formats node errors the way `@solana/errors` does: protocol-level codes
@@ -62,20 +94,28 @@ impl RpcError {
         } else {
             format!("{message} (code {code})")
         };
-        Self { kind: RpcErrorKind::JsonRpc, message, status: None, code: Some(code), retry_after_ms: None }
+        Self { code: Some(code), ..Self::new(RpcErrorKind::JsonRpc, message) }
+    }
+
+    pub fn with_data(mut self, data: Value) -> Self {
+        self.data = Some(Box::new(data));
+        self
     }
 
     pub fn decode(message: impl Into<String>) -> Self {
-        Self { kind: RpcErrorKind::Decode, message: message.into(), status: None, code: None, retry_after_ms: None }
+        Self::new(RpcErrorKind::Decode, message)
     }
 
     pub fn is_rate_limit(&self) -> bool {
-        static RE: OnceLock<Regex> = OnceLock::new();
-        self.status == Some(429) || RE.get_or_init(|| Regex::new(r"\b429\b").unwrap()).is_match(&self.message)
+        // Some providers report a rate limit only in the text of a JSON-RPC error.
+        let text = self.message.to_lowercase();
+        let named = ["rate limit", "rate-limit", "too many requests"].iter().any(|token| text.contains(token));
+        self.status == Some(429) || named || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "429")
     }
 
-    /// Port of `isRetryableRpcError`: rate limits, transport failures, 5xx and
-    /// messages containing transient tokens.
+    /// True when another try or another node may answer: rate limits, transport failures,
+    /// 5xx and messages with transient tokens. A failed simulation is an answer, and its text
+    /// can hold any number.
     pub fn is_retryable(&self) -> bool {
         const TOKENS: &[&str] = &[
             "429",
@@ -97,6 +137,9 @@ impl RpcError {
             "temporarily unavailable",
             "tls",
         ];
+        if self.is_preflight_failure() {
+            return false;
+        }
         if self.is_rate_limit() || self.kind == RpcErrorKind::Transport {
             return true;
         }
@@ -131,9 +174,8 @@ fn parse_retry_after(value: Option<&str>) -> Option<u64> {
 pub fn submission_url(endpoint: &str, rebate: Option<&str>) -> String {
     let Some(rebate) = rebate.map(str::trim).filter(|r| !r.is_empty()) else { return endpoint.to_string() };
     let Ok(mut url) = url::Url::parse(endpoint) else { return endpoint.to_string() };
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let host = url.host_str().unwrap_or_default().to_string();
-    if !RE.get_or_init(|| Regex::new(r"(?i)(^|\.)helius-rpc\.com$").unwrap()).is_match(&host) {
+    let host = format!(".{}", url.host_str().unwrap_or_default());
+    if !host.ends_with(".helius-rpc.com") {
         return endpoint.to_string();
     }
     let pairs: Vec<(String, String)> = url
@@ -217,7 +259,11 @@ pub fn unwrap_response(payload: Value) -> Result<Value, RpcError> {
     if let Some(error) = payload.get("error").filter(|e| !e.is_null()) {
         let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
         let message = error.get("message").and_then(Value::as_str).unwrap_or("Unknown JSON-RPC error");
-        return Err(RpcError::json_rpc(code, message));
+        let refused = RpcError::json_rpc(code, message);
+        return Err(match error.get("data").filter(|data| !data.is_null()) {
+            Some(data) => refused.with_data(data.clone()),
+            None => refused,
+        });
     }
     payload.get("result").cloned().ok_or_else(|| RpcError::decode("JSON-RPC response has no result"))
 }
@@ -225,6 +271,34 @@ pub fn unwrap_response(payload: Value) -> Result<Value, RpcError> {
 // ---------------------------------------------------------------------------
 // Response types
 // ---------------------------------------------------------------------------
+
+/// Why the network refused a transaction, as nodes report it: a name such as
+/// `"BlockhashNotFound"`, or an object such as `{"InstructionError": [0, {"Custom": 1}]}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct TransactionFailure(pub Value);
+
+impl TransactionFailure {
+    fn from_value(value: Option<&Value>) -> Option<Self> {
+        value.filter(|value| !value.is_null()).map(|value| Self(value.clone()))
+    }
+
+    /// The error number of the program that failed.
+    pub fn custom_program_error(&self) -> Option<u32> {
+        self.0.get("InstructionError")?.get(1)?.get("Custom")?.as_u64()?.try_into().ok()
+    }
+
+    /// True for a failure of this name, with or without details.
+    pub fn is(&self, name: &str) -> bool {
+        self.0.as_str() == Some(name) || self.0.get(name).is_some()
+    }
+}
+
+impl std::fmt::Display for TransactionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountInfo {
@@ -273,7 +347,7 @@ pub struct SignatureStatus {
     #[serde(default)]
     pub slot: u64,
     #[serde(default)]
-    pub err: Option<Value>,
+    pub err: Option<TransactionFailure>,
     #[serde(default)]
     pub confirmation_status: Option<String>,
 }
@@ -290,7 +364,7 @@ pub struct SignatureInfo {
     pub signature: String,
     pub slot: u64,
     #[serde(default)]
-    pub err: Option<Value>,
+    pub err: Option<TransactionFailure>,
     #[serde(default)]
     pub block_time: Option<i64>,
 }
@@ -302,13 +376,15 @@ pub struct SignaturesForAddressOptions {
     pub limit: Option<u32>,
 }
 
-/// `getTransaction` (json encoding) result. `raw` keeps the full payload for
-/// callers that inspect the message.
+/// `getTransaction` result. `raw` keeps the full payload for callers that inspect the
+/// message or the balances.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransactionInfo {
     pub slot: u64,
     pub block_time: Option<i64>,
-    pub err: Option<Value>,
+    pub err: Option<TransactionFailure>,
+    /// Lamports that the fee payer paid.
+    pub fee: Option<u64>,
     pub log_messages: Vec<String>,
     pub raw: Value,
 }
@@ -322,7 +398,8 @@ impl TransactionInfo {
         Some(Self {
             slot: value.get("slot").and_then(Value::as_u64).unwrap_or(0),
             block_time: value.get("blockTime").and_then(Value::as_i64),
-            err: meta.get("err").filter(|e| !e.is_null()).cloned(),
+            err: TransactionFailure::from_value(meta.get("err")),
+            fee: meta.get("fee").and_then(Value::as_u64),
             log_messages: meta
                 .get("logMessages")
                 .and_then(Value::as_array)
@@ -346,6 +423,61 @@ impl TransactionInfo {
         }
         keys
     }
+}
+
+/// `simulateTransaction` result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Simulation {
+    pub err: Option<TransactionFailure>,
+    pub logs: Vec<String>,
+    pub units_consumed: Option<u64>,
+}
+
+impl Simulation {
+    pub fn from_value(value: &Value) -> Result<Self, RpcError> {
+        if !value.is_object() {
+            return Err(RpcError::decode("simulateTransaction returned no value"));
+        }
+        let logs = value.get("logs").and_then(Value::as_array);
+        Ok(Self {
+            err: TransactionFailure::from_value(value.get("err")),
+            logs: logs
+                .map(|logs| logs.iter().filter_map(|log| log.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
+            units_consumed: value.get("unitsConsumed").and_then(Value::as_u64),
+        })
+    }
+}
+
+/// One token account of a wallet, as the node parsed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedTokenAccount {
+    pub address: Address,
+    pub mint: Address,
+    pub amount: u64,
+    pub decimals: u8,
+}
+
+impl OwnedTokenAccount {
+    /// `None` for an account that the node could not parse.
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let address = |value: &Value| Address::parse(value.as_str()?).ok();
+        let info = &value["account"]["data"]["parsed"]["info"];
+        let amount = &info["tokenAmount"];
+        Some(Self {
+            address: address(&value["pubkey"])?,
+            mint: address(&info["mint"])?,
+            amount: amount["amount"].as_str()?.parse().ok()?,
+            decimals: amount["decimals"].as_u64()?.try_into().ok()?,
+        })
+    }
+}
+
+/// The chain position of the node that answered, both numbers from one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainPosition {
+    pub slot: u64,
+    pub block_height: u64,
 }
 
 #[cfg(test)]
