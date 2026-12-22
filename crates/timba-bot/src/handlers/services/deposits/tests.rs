@@ -476,7 +476,10 @@ async fn the_address_is_also_a_picture() {
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     reader.next_frame(&mut pixels).unwrap();
     let side = reader.info().width as usize;
-    assert!(pixels[..side * 48].iter().all(|pixel| *pixel == 255), "no margin");
+    let dark = (0..pixels.len()).filter(|at| pixels[*at] == 0);
+    let (rows, columns) = (dark.clone().map(|at| at / side), dark.map(|at| at % side));
+    let margin = (Some(48), Some(side - 49));
+    assert_eq!([(rows.clone().min(), rows.max()), (columns.clone().min(), columns.max())], [margin; 2]);
     let mut picture = rqrr::PreparedImage::prepare_from_greyscale(side, side, |x, y| pixels[y * side + x]);
     assert_eq!(picture.detect_grids()[0].decode().unwrap().1, wallet);
 }

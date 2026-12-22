@@ -914,3 +914,14 @@ reason = "The buttons of a Wrapped post have shorter IDs"
 scenario = "admin"
 place = "step * root picks the group* > chat root > 1 > sendPhoto > reply_parameters"
 reason = "The picture answers the choice of the group"
+
+[[difference]]
+scenario = "*"
+place = "database > hold-marks.sqlite"
+candidate = "\"hold_marks\": []"
+reason = "The bot makes every database when it starts"
+
+[[difference]]
+scenario = "prices-and-rules"
+place = "database > games.sqlite > player_mappings > *"
+reason = "The first wallet in the list belongs to the person who used the bot first"
