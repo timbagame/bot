@@ -40,13 +40,13 @@ impl Board {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Stores a new state. A game that is over stays over.
-    fn store(&self, game: GameView, change: impl FnOnce(&mut Entry)) {
+    /// Stores a new state, and returns the newest one. A game that is over stays over.
+    fn store(&self, game: GameView, change: impl FnOnce(&mut Entry)) -> Version {
         let mut board = self.lock();
         let (last, games) = &mut *board;
         games.retain(|_, entry| entry.updating || entry.rest_until.elapsed() <= MEMORY);
-        if games.get(&game.address).is_some_and(|entry| is_over(&entry.newest.game)) && !is_over(&game) {
-            return;
+        if let Some(entry) = games.get(&game.address).filter(|entry| is_over(&entry.newest.game) && !is_over(&game)) {
+            return entry.newest.clone();
         }
         *last += 1;
         let (address, newest) = (game.address, Version { number: *last, game: Arc::new(game) });
@@ -58,6 +58,7 @@ impl Board {
         });
         entry.newest = newest;
         change(entry);
+        entry.newest.clone()
     }
 
     /// Stores the state of an open game. Returns whether the caller must start a task that brings
@@ -68,10 +69,14 @@ impl Board {
         starts
     }
 
-    /// Stores the state of a game that is over, whose messages the caller edits. No task edits
-    /// them after that.
-    pub fn finish(&self, game: GameView) {
-        self.store(game, |entry| entry.drawn = entry.newest.number);
+    /// Stores a state whose messages the caller edits. No task edits them after that.
+    pub fn draw(&self, game: GameView) -> Version {
+        self.store(game, |entry| entry.drawn = entry.newest.number)
+    }
+
+    /// The state that a chat has to see: the newest one, or this one for a game without news.
+    pub fn newest_or(&self, game: GameView) -> Version {
+        self.newest(&game.address).unwrap_or_else(|| self.draw(game))
     }
 
     /// Waits for the next state to draw. `None` ends the task.
@@ -143,13 +148,24 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_chat_gets_the_newest_state_of_a_game() {
+        let board = Board::default();
+        let first = board.newest_or(with_players(1));
+        assert!(board.is_drawn(&GAME, first.number), "there was no news");
+        board.change(with_players(2));
+        let newest = board.newest_or(with_players(3));
+        assert_eq!(newest.game.players.len(), 2);
+        assert!(!board.is_drawn(&GAME, newest.number), "a task is about to draw it");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_game_that_is_over_stays_over() {
         let board = Board::default();
         board.change(with_players(1));
         let open = board.next(&GAME).await.unwrap();
         board.change(with_players(2));
         let end = won(&[player(8, "Bob")], &player(8, "Bob"));
-        let (after, ()) = tokio::join!(board.next(&GAME), async { board.finish(end.clone()) });
+        let (after, ()) = tokio::join!(board.next(&GAME), async { drop(board.draw(end.clone())) });
         assert!(after.is_none(), "the end came during the pause");
         assert!(!board.is_drawn(&GAME, open.number));
         assert!(!board.change(with_players(3)));
@@ -162,13 +178,13 @@ mod tests {
     async fn old_games_are_forgotten() {
         let board = Board::default();
         let other = |id| GameView { address: Address([id; 32]), ..with_players(1) };
-        board.finish(other(1));
+        board.draw(other(1));
         board.change(other(2));
         advance(Duration::from_secs(900)).await;
-        board.finish(other(3));
+        board.draw(other(3));
         assert!(board.newest(&Address([1; 32])).is_some());
         advance(Duration::from_millis(1)).await;
-        board.finish(other(3));
+        board.draw(other(3));
         assert!(board.newest(&Address([1; 32])).is_none());
         assert!(board.newest(&Address([2; 32])).is_some(), "its task still runs");
     }

@@ -102,13 +102,20 @@ async fn open(
         return refuse(ctx, Refusal::Html(reason)).await;
     }
     let placeholder = MessageRef::from(&ctx.reply(CREATING).await?);
+    // When the bot stops before the creation is saved, the next start ends the message.
+    ctx.app.stores.games.save_creating_message(placeholder)?;
     let place = Place { chat_id: at.chat_id, request: Some(at.message_id), placeholder: Some(placeholder.message_id) };
     let asked_at = i64::try_from(message.date)?.saturating_mul(1000);
     let Some(reason) = create(ctx, creator, order, place, asked_at).await else { return Ok(()) };
     let told = refuse(ctx, Refusal::Html(reason)).await;
     delete_placeholder(&ctx.app, &place);
-    told?;
-    games::refusal_told(&ctx.app, creator, at.chat_id, at.message_id)
+    ctx.app.stores.games.forget_creating_message(placeholder)?;
+    if told.is_ok() {
+        games::refusal_told(&ctx.app, creator, at.chat_id, at.message_id)?;
+    } else {
+        games::refusal_untold(&ctx.app, creator, at.chat_id, at.message_id)?;
+    }
+    told
 }
 
 /// Reads the amount, the token and the number of players, with the defaults of the chat.

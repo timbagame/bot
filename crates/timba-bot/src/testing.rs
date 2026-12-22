@@ -49,6 +49,12 @@ impl FakeTelegram {
         self.answer(method, Ok(json!({ "ok": false, "error_code": code, "description": description })));
     }
 
+    /// Telegram works again: it forgets the queued answers and delays.
+    pub fn recover(&self) {
+        self.answers.lock().unwrap().clear();
+        self.delays.lock().unwrap().clear();
+    }
+
     /// The next call to a method never gets an answer.
     pub fn hang(&self, method: &str) {
         self.answer(method, Err(TgError::Unwanted { method: HANG.into() }));
@@ -195,6 +201,12 @@ pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
 }
 
 impl TestApp {
+    /// Starts a new app on the same files, as after a crash.
+    pub fn restart(&mut self) {
+        let (config, tg) = (self.app.config.clone(), Telegram::new(self.tg.clone()));
+        self.app = Arc::new(App::with_transports(config, tg, self.http.clone(), self.chain.wallet()).unwrap());
+    }
+
     /// Runs SQL on a database file of the bot, as another program would.
     pub fn sql(&self, file: &str, sql: &str) {
         rusqlite::Connection::open(self.dir.path().join(file)).unwrap().execute_batch(sql).unwrap();
