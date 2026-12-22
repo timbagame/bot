@@ -221,7 +221,7 @@ fn media_prompt(ctx: &Ctx, message: &Message, user: u64) -> Option<Prompt> {
 async fn run_command(ctx: &Ctx, command: Command) -> anyhow::Result<()> {
     match command {
         Command::Balance | Command::Wallet => wallet::open(ctx).await,
-        Command::Deposit => services::deposit(ctx).await,
+        Command::Deposit => services::show_deposit_menu(ctx).await,
         Command::Withdraw => wallet::withdraw(ctx).await,
         Command::Tip => wallet::tip(ctx).await,
         Command::Coinflip => games::coinflip(ctx).await,
@@ -777,7 +777,7 @@ mod tests {
         for (command, handler) in [
             (Command::Balance, "wallet::open"),
             (Command::Wallet, "wallet::open"),
-            (Command::Deposit, "services::deposit"),
+            (Command::Deposit, "services::show_deposit_menu"),
             (Command::Withdraw, "wallet::withdraw"),
             (Command::Tip, "wallet::tip"),
             (Command::Coinflip, "games::coinflip"),
@@ -865,9 +865,11 @@ mod tests {
         let take = |ctx: Ctx| async move { take_message(&ctx, ctx.message().unwrap()).await };
         open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
         assert_reached("services::deposit_amount", take(test.message("10", false)).await);
-        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_some(), "the amount was not accepted");
+        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_none(), "the prompt has done its work");
+        open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
         let busy = test.app.prompts.fill(at(PRIVATE, 5));
         take(test.message("10", false)).await.unwrap();
+        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_some(), "another reply is in work");
         drop(busy);
         let shared = json!({ "chat_shared": { "request_id": 1, "chat_id": -5 } });
         take(media(&test, shared)).await.unwrap();

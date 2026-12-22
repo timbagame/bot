@@ -107,12 +107,14 @@ mod tests {
             ),
             ("bot show-swap-stats", "swaps::print_stats"),
             ("bot sweep-to-sol", "services::sweep_everything"),
-            ("bot lightning list", "services::print_open_deposits"),
-            ("bot lightning abandon id --confirm --reason said", "services::abandon_deposit"),
         ] {
             let command = parse(line).expect(line);
             let error = run(&test_app().app, command).await.unwrap_err();
             assert_eq!(error.to_string(), format!("{part} is not ported yet"));
+        }
+        for line in ["bot lightning list", "bot lightning abandon id --confirm --reason said"] {
+            let error = run(&test_app().app, parse(line).expect(line)).await.unwrap_err();
+            assert_eq!(error.to_string(), "FixedFloat must be configured to read its journal");
         }
     }
 

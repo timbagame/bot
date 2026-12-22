@@ -36,6 +36,7 @@ indexmap = "2"
 k256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 proptest = "1"
 png = "0.18"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rand = "0.10"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = "1"

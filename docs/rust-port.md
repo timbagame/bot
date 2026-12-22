@@ -98,6 +98,9 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
 - `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
 - `/faucet`: a payment without a result stays reserved after the end of its faucet.
+- Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
+- Lightning deposits: dollars become sats with whole numbers, always rounded up.
+- Lightning deposits: an update that Telegram refuses to show in the card is not tried again.
 
 ### Wallets and payments
 
