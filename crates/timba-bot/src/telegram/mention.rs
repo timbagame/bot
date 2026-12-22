@@ -12,6 +12,7 @@ use timba_runtime::error;
 
 use super::display::escape_html;
 use super::Ctx;
+use crate::store::games::Games;
 
 /// Someone a command names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +212,16 @@ pub trait UsernameDirectory: Sync {
     fn find(&self, username: &str) -> anyhow::Result<Option<u64>>;
     /// Forgets that this account has this username.
     fn forget(&self, username: &str, user_id: u64) -> anyhow::Result<()>;
+}
+
+impl UsernameDirectory for Games {
+    fn find(&self, username: &str) -> anyhow::Result<Option<u64>> {
+        Ok(self.telegram_id_by_username(username)?.and_then(|id| id.parse().ok()))
+    }
+
+    fn forget(&self, username: &str, user_id: u64) -> anyhow::Result<()> {
+        Ok(self.delete_username(&normalize_username(username), &user_id.to_string())?)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -501,5 +512,18 @@ mod tests {
         assert_eq!(resolve("@broken").await, Resolved::LookupFailed { username: "@broken".into() });
         assert_eq!(resolve("@me").await, Resolved::Sender);
         assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_database_is_a_directory() {
+        let test = test_app();
+        let games = &test.app.stores.games;
+        games.save_username("Bob", "8", Some("@Bob"), 1).unwrap();
+        let directory: &dyn UsernameDirectory = games;
+        assert_eq!(directory.find("@bob").unwrap(), Some(8));
+        directory.forget("@Bob", 9).unwrap();
+        assert_eq!(directory.find("bob").unwrap(), Some(8), "it belongs to someone else");
+        directory.forget("@Bob", 8).unwrap();
+        assert_eq!(directory.find("bob").unwrap(), None);
     }
 }

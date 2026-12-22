@@ -18,7 +18,7 @@ mod parse;
 
 pub use answer::BusyChats;
 pub use api::{Telegram, Upload};
-pub use ctx::{author, Ctx};
+pub use ctx::{answered, author, Ctx};
 pub use error::TgError;
 pub use guard::contains_raw_error_details;
 pub use media::EditQueue;
