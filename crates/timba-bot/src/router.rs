@@ -592,6 +592,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_reply_closes_its_prompt() {
         let test = test_app();
+        test.chain.rpc.on(|_, method, _| (method == "getBalance").then(|| Err(RpcError::json_rpc(-32000, "down"))));
         for kind in [
             PromptKind::SendAmount { token: "native-sol".into(), decimals: 9 },
             PromptKind::SwapToken { from: "SOL".into() },
@@ -744,7 +745,7 @@ mod tests {
             (press("noop", now - 86_390), ""),
             (press("noop", now - 86_410), EXPIRED),
             (press("noop", 0), ""),
-            (press("cmd_wrap", now - 86_410), GENERIC_ERROR),
+            (press("cmd_wrap", now - 86_410), "🔧 Select wrap amount"),
             (
                 json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "inline_message_id": "i" }),
                 EXPIRED,

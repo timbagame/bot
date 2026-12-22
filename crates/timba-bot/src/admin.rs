@@ -97,7 +97,6 @@ mod tests {
     async fn every_command_runs_its_part() {
         for (line, part) in [
             ("bot close-orphaned-games", "games::close_orphans"),
-            ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
             ("bot list-pending-game-creations", "games::print_creations"),
             ("bot list-pending-game-creations game", "games::print_creations"),
             (
@@ -113,6 +112,14 @@ mod tests {
             let error = run(&test_app().app, command).await.unwrap_err();
             assert_eq!(error.to_string(), format!("{part} is not ported yet"));
         }
+    }
+
+    #[tokio::test]
+    async fn the_accounts_for_swap_fees_need_real_mints() {
+        let command = parse("bot initialize-referral-token-accounts a b").unwrap();
+        let error = run(&test_app().app, command).await.unwrap_err();
+        assert_eq!(error.to_string(), "a is not the address of a mint");
+        assert_eq!(parse("bot initialize-referral-token-accounts"), None);
     }
 
     #[test]

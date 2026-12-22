@@ -9,23 +9,28 @@ pub mod receipt;
 pub use pay::follow_payments;
 
 mod command;
+mod key;
 mod marks;
 mod menu;
 mod pay;
+mod positions;
+mod referral;
 mod send;
 mod tip;
 mod withdraw;
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use timba_protocol::Address;
 
-use super::{not_ported, not_running, swaps};
+use super::{not_running, swaps};
 use crate::app::App;
 use crate::cache::Cache;
 use crate::keyboards;
 use crate::limits::RateLimiter;
+use crate::prices::Quote;
 use crate::prompts::{Filling, Prompt, PromptKind};
 use crate::telegram::{Ctx, MessageRef, Outgoing};
 
@@ -41,6 +46,9 @@ pub struct State {
     presses: Cache<MessageRef, u32>,
     running: pay::Running,
     approvals: approvals::Approvals,
+    /// The prices behind the last positions menu of each user.
+    position_prices: Cache<u64, HashMap<Address, Quote>>,
+    exports: key::Exports,
 }
 
 impl Default for State {
@@ -51,6 +59,8 @@ impl Default for State {
             presses: Cache::new(KEPT),
             running: pay::Running::default(),
             approvals: approvals::Approvals::default(),
+            position_prices: Cache::new(KEPT),
+            exports: key::Exports::default(),
         }
     }
 }
@@ -122,8 +132,7 @@ pub async fn show_settings(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub async fn show_positions(ctx: &Ctx, page: u32, refresh: bool) -> anyhow::Result<()> {
-    let _ = (ctx, page, refresh);
-    not_ported("wallet::show_positions")
+    ctx.with_grace("", positions::show(ctx, page, refresh)).await
 }
 
 pub async fn show_send_menu(ctx: &Ctx) -> anyhow::Result<()> {
@@ -174,13 +183,12 @@ pub async fn cancel_send(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
 
 /// Asks before the private key is shown.
 pub async fn warn_about_key(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::warn_about_key")
+    key::warn(ctx).await
 }
 
+/// Shows the private key for a minute, after [`warn_about_key`].
 pub async fn show_key(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::show_key")
+    key::show(ctx).await
 }
 
 /// A reply to a prompt for an amount or an address. The prompt closes after `Ok`.
@@ -198,10 +206,9 @@ pub fn menu_used(ctx: &Ctx, at: MessageRef) {
     ctx.app.states.wallet.presses.put(at, ctx.update.update_id, Duration::MAX);
 }
 
-/// `initialize-referral-token-accounts`
+/// `initialize-referral-token-accounts`: creates the accounts that receive the fees of swaps.
 pub async fn open_referral_accounts(app: &Arc<App>, mints: &[String]) -> anyhow::Result<()> {
-    let _ = (app, mints);
-    not_ported("wallet::open_referral_accounts")
+    referral::open(app, mints).await
 }
 
 #[cfg(test)]
