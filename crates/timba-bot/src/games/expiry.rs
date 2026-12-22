@@ -110,3 +110,156 @@ pub async fn clean_up(app: Arc<App>) -> anyhow::Result<()> {
     app.stores.games.clean_up(now_ms())?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+    use timba_protocol::contracts::GameType;
+    use timba_runtime::solana::rpc::RpcError;
+
+    use super::super::testing::{table, Table, BUFFER, ONE, SOL};
+    use super::*;
+
+    async fn sweep(table: &Table) -> Vec<String> {
+        expire(table.test.app.clone()).await.unwrap();
+        table.idle().await;
+        table.shown()
+    }
+
+    fn reads(table: &Table, game: &Address) -> usize {
+        let calls = table.test.chain.rpc.calls_for("getAccountInfo");
+        calls.iter().filter(|(_, params)| params[0] == json!(game.to_base58())).count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sweep_works_only_on_games_with_news() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        let quiet = table.play(table.wish(GameType::Coinflip)).await;
+        let busy = table.play(table.wish(GameType::Coinflip)).await;
+        let over = table.play(table.wish(GameType::Coinflip)).await;
+        table.join_outside(&busy, &table.stranger("bob"));
+        for name in ["bob", "eve"] {
+            table.join_outside(&over, &table.stranger(name));
+        }
+        table.chain().settle(&over).unwrap();
+        table.shown();
+        let before = reads(&table, &quiet);
+        let mut shown = sweep(&table).await;
+        shown.sort();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].contains(" won 14.7 of ") || shown[1].contains(" won 14.7 of "), "{shown:?}");
+        assert!(shown.contains(&"stranger joined [7 stranger]/3 for 10".into()), "{shown:?}");
+        assert_eq!(reads(&table, &quiet), before);
+        assert!(sweep(&table).await.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_one_sweep_runs_at_a_time() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        table.join_outside(&game, &table.stranger("bob"));
+        table.shown();
+        let running = app.games.order.enqueue(vec![SWEEP.into()]);
+        assert!(sweep(&table).await.is_empty());
+        drop(running);
+        assert_eq!(sweep(&table).await.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refunds_wait_for_payments_from_before_the_start() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        table.play(table.wish(GameType::Coinflip)).await;
+        table.shown();
+        let before = table.payments().len();
+        table.wait(Duration::from_secs(600)).await;
+        // This is the first look after a start.
+        assert!(sweep(&table).await.is_empty());
+        table.wait(Duration::from_secs(60)).await;
+        assert!(sweep(&table).await.is_empty());
+        assert_eq!(table.payments().len(), before);
+        table.wait(Duration::from_secs(1)).await;
+        assert_eq!(sweep(&table).await, ["7 left []/3 for 0", "cancelled []/3 for 0"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_that_nobody_can_read_waits() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        table.shown();
+        // An account of another program, and then no answer at all.
+        let account = table.chain().ledger.accounts.get(&game).cloned().unwrap();
+        table.chain().ledger.accounts.get_mut(&game).unwrap().data = vec![1; 9];
+        assert!(sweep(&table).await.is_empty());
+        table.chain().ledger.accounts.insert(game, account);
+        table.wait(Duration::from_secs(600 + BUFFER)).await;
+        let key = game.to_base58();
+        table.test.chain.rpc.on(move |_, method, params| {
+            let is_game = method == "getAccountInfo" && params[0] == json!(key);
+            is_game.then(|| Err(RpcError::http(500, "", None)))
+        });
+        assert!(sweep(&table).await.is_empty());
+        table.test.chain.rpc.on(|_, _, _| Some(Err(RpcError::http(500, "", None))));
+        assert!(expire(app.clone()).await.is_err());
+        assert_eq!(buffer_seconds(app).await, BUFFER, "the last known rules");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forgotten_games_are_settled_before_the_clean_up() {
+        let table = table();
+        let app = &table.test.app;
+        let creator = table.user(7, SOL, 90 * ONE);
+        let [taken, unknown, open] = {
+            let mut games = [Address([0; 32]); 3];
+            for game in &mut games {
+                *game = table.play(table.wish(GameType::Coinflip)).await;
+            }
+            games
+        };
+        let strange = table.create_outside(&table.stranger("bob"), &table.wish(GameType::Coinflip));
+        table.shown();
+        let games = &app.stores.games;
+        games.complete_game(&taken.to_base58(), "x", now_ms(), None).unwrap();
+        games.set_game_chain_timing(&unknown.to_base58(), 1, 2).unwrap();
+        games.complete_game(&unknown.to_base58(), "x", now_ms(), None).unwrap();
+        clean_up(app.clone()).await.unwrap();
+        assert_eq!(games.game(&unknown.to_base58()).unwrap(), None, "the row is old");
+        assert!(table.chain().game(&unknown).is_some(), "its time is not over");
+
+        unclear::is_past_start(app).await.unwrap();
+        table.wait(Duration::from_secs(600 + BUFFER)).await;
+        // The third game has an open row, so the sweep settles it. The fourth is not ours.
+        assert_eq!(settle_forgotten(app).await.unwrap(), (2, 2));
+        let left = [taken, unknown, open, strange].map(|game| table.chain().game(&game).is_some());
+        assert_eq!(left, [false, false, true, true]);
+        assert_eq!(table.sol(&creator) / (SOL / 100), 99);
+        assert!(table.shown().is_empty(), "nobody waits for news of these games");
+        assert_eq!(settle_forgotten(app).await.unwrap(), (0, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_clean_up_works_without_the_chain() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        app.stores.games.set_game_chain_timing(&game.to_base58(), 1, 2).unwrap();
+        app.stores.games.complete_game(&game.to_base58(), "x", now_ms(), None).unwrap();
+        table.wait(Duration::from_secs(600 + BUFFER)).await;
+        // Without SOL and without a swap, the game stays on the chain.
+        app.wallet.forget(&app.wallet.address(7).unwrap());
+        table.user(7, 0, 85 * ONE);
+        table.swaps(Err("no route"));
+        assert_eq!(settle_forgotten(app).await.unwrap(), (0, 1));
+        table.test.chain.rpc.on(|_, _, _| Some(Err(RpcError::http(500, "", None))));
+        clean_up(app.clone()).await.unwrap();
+        assert_eq!(app.stores.games.game(&game.to_base58()).unwrap(), None);
+    }
+}

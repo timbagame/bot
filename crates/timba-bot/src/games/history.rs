@@ -160,3 +160,186 @@ pub(super) async fn players(app: &App, game: &Address) -> Result<Vec<Address>, R
     }
     Ok(players)
 }
+
+#[cfg(test)]
+mod tests {
+    use base64::prelude::{Engine, BASE64_STANDARD};
+    use parity::cast::address_of;
+    use timba_protocol::contracts::GameType;
+    use timba_protocol::events::discriminators::GAME_CLOSED;
+
+    use super::super::testing::{table, Fate, BUFFER, ONE, SOL};
+    use super::*;
+
+    const A: Address = Address([1; 32]);
+    const B: Address = Address([2; 32]);
+    const C: Address = Address([3; 32]);
+
+    #[test]
+    fn only_the_program_itself_logs_events() {
+        let event = |data: &[u8]| format!("Program data: {}", BASE64_STANDARD.encode(data));
+        let closed = [&GAME_CLOSED[..], &A.0, &9u64.to_le_bytes()].concat();
+        let (id, other) = (PROGRAM_ID.to_base58(), B.to_base58());
+        let logs = [
+            format!("Program {other} invoke [1]"),
+            event(&closed),
+            format!("Program {other} success"),
+            format!("Program {id} invoke [1]"),
+            event(&closed[..20]),
+            event(&[7; 50]),
+            event(&closed),
+            format!("Program {id} success"),
+        ];
+        let found = events(&logs);
+        assert_eq!(found.len(), 1);
+        assert_eq!(ending(&found[0], "s"), Some(Ending { prize: None, at: 9 }));
+        assert!(events(&logs[..3]).is_empty());
+    }
+
+    #[test]
+    fn every_end_is_an_ending() {
+        use timba_protocol::events::{GameCompleted, OperatorGameClosed, TokenFeeWithdrawn};
+        let (tickets_count, winner_amount, fee_amount, timestamp) = (3, 98, 2, 7);
+        let end = GameCompleted { game_key: A, winner: B, tickets_count, winner_amount, fee_amount, timestamp };
+        let prize = Prize { winner: B, amount: 98, fee: 2, tickets: 3, signature: "s".into() };
+        assert_eq!(ending(&ProgramEvent::GameCompleted(end), "s"), Some(Ending { prize: Some(prize), at: 7 }));
+        let end = OperatorGameClosed {
+            game_key: A,
+            creator: B,
+            operator: C,
+            refunded_amount: 1,
+            recovered_lamports: 1,
+            timestamp,
+        };
+        assert_eq!(ending(&ProgramEvent::OperatorGameClosed(end), "s"), Some(Ending { prize: None, at: 7 }));
+        let other = TokenFeeWithdrawn { operator: A, token_mint: B, amount: 1 };
+        assert_eq!(ending(&ProgramEvent::TokenFeeWithdrawn(other), "s"), None);
+    }
+
+    fn account(participants: &[Address], last_slot: u64) -> GameAccount {
+        let tickets_count = u32::try_from(participants.len()).unwrap();
+        GameAccount {
+            creator: A,
+            created_at: 0,
+            game_type: GameType::Coinflip,
+            is_private: false,
+            last_slot,
+            max_tickets: 5,
+            min_tickets: 2,
+            participants: participants.to_vec(),
+            ticket_amount: 5,
+            tickets_count,
+            timeout: 600,
+            token_mint: C,
+            total_amount: 5 * u64::from(tickets_count),
+        }
+    }
+
+    /// The change after which the game has `tickets_count` players.
+    fn change(player: Address, ticket_index: u32, tickets_count: u32, last_slot: u64) -> PlayerMembership {
+        PlayerMembership {
+            game_key: A,
+            player,
+            total_amount: 5 * u64::from(tickets_count),
+            tickets_count,
+            ticket_index,
+            moved_participant: None,
+            last_slot,
+            timestamp: 0,
+        }
+    }
+
+    #[test]
+    fn an_old_account_gets_the_change() {
+        let mut game = account(&[A], 10);
+        assert!(apply(&mut game, &change(B, 1, 2, 11), true));
+        assert_eq!(game, account(&[A, B], 11));
+        assert!(apply(&mut game, &change(C, 2, 3, 11), true), "the same slot has another change");
+        assert_eq!(game, account(&[A, B, C], 11));
+        assert!(apply(&mut game, &change(A, 0, 2, 12), false));
+        assert_eq!(game, account(&[C, B], 12), "the last player takes the free ticket");
+    }
+
+    #[test]
+    fn a_newer_account_stays_as_it_is() {
+        for (change, joined) in [
+            (change(B, 1, 2, 10), true),
+            (change(C, 2, 3, 9), true),
+            (change(C, 1, 1, 10), false),
+            (change(B, 1, 1, 9), false),
+        ] {
+            let mut game = account(&[A, B], 10);
+            assert!(apply(&mut game, &change, joined), "{change:?}");
+            assert_eq!(game, account(&[A, B], 10));
+        }
+    }
+
+    #[test]
+    fn an_account_that_misses_more_is_no_use() {
+        for (change, joined) in [
+            (change(C, 3, 4, 12), true),
+            (change(C, 1, 2, 12), true),
+            (change(C, 1, 1, 12), false),
+            (change(A, 1, 1, 12), false),
+        ] {
+            let mut game = account(&[A, B], 10);
+            assert!(!apply(&mut game, &change, joined), "{change:?}");
+            assert_eq!(game, account(&[A, B], 10));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_history_of_a_game_has_its_players_and_its_end() {
+        let table = table();
+        let app = &table.test.app;
+        let creator = table.user(7, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        let other = table.play(table.wish(GameType::Coinflip)).await;
+        let [bob, eve] = ["bob", "eve"].map(|name| table.stranger(name));
+        let joined = table.join_outside(&game, &bob);
+        table.join_outside(&other, &bob);
+        assert_eq!(players(app, &game).await.unwrap(), [creator, address_of(&bob)]);
+        assert_eq!(find_ending(app, &game).await.unwrap(), None);
+        assert_eq!(ending_in(app, &game, &joined).await.unwrap(), None);
+        assert!(read(app, &Address([9; 32]), &joined).await.unwrap().is_empty(), "it is about another game");
+
+        table.wait(Duration::from_secs(600 + BUFFER)).await;
+        table.leave_outside(&game, &bob);
+        assert_eq!(players(app, &game).await.unwrap(), [creator]);
+
+        let third = table.play(table.wish(GameType::Coinflip)).await;
+        for player in [&bob, &eve] {
+            table.join_outside(&third, player);
+        }
+        let (winner, signature) = table.chain().settle(&third).unwrap();
+        let ending = find_ending(app, &third).await.unwrap().unwrap();
+        let prize =
+            Prize { winner, amount: 147 * ONE / 10, fee: 3 * ONE / 10, tickets: 3, signature: signature.clone() };
+        assert_eq!(ending.prize, Some(prize));
+        assert_eq!(ending_in(app, &third, &signature).await.unwrap(), Some(ending));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transaction_can_come_late_or_fail() {
+        let table = table();
+        let app = &table.test.app;
+        table.user(7, SOL, 90 * ONE);
+        table.user(8, SOL, 90 * ONE);
+        let game = table.play(table.wish(GameType::Coinflip)).await;
+        table.chain().fates.push_back(Fate::Fails(1));
+        table.join(game, 8).await.unwrap_err();
+        let failed = table.payments().last().unwrap().id();
+        assert!(read(app, &game, &failed).await.unwrap().is_empty());
+        assert_eq!(players(app, &game).await.unwrap().len(), 1);
+
+        let started = tokio::time::Instant::now();
+        let error = read(app, &game, "unknown").await.unwrap_err();
+        assert!(error.to_string().contains("the RPC does not have unknown"), "{error}");
+        assert_eq!(started.elapsed(), Duration::from_millis(3_500));
+        let joined = table.join_outside(&game, &table.stranger("bob"));
+        for _ in 0..3 {
+            table.test.chain.rpc.push("getTransaction", Ok(serde_json::Value::Null));
+        }
+        assert_eq!(read(app, &game, &joined).await.unwrap().len(), 1);
+    }
+}
