@@ -244,6 +244,13 @@ bot.api.config.use(outboundErrorGuard);
 
 bot.api.config.use(telegramRetry);
 
+/** The update after the last one that started. A stop tells Telegram to continue there. */
+let nextUpdateId = 0;
+bot.use((ctx, next) => {
+  nextUpdateId = ctx.update.update_id + 1;
+  return next();
+});
+
 // Global error boundary for unhandled middleware errors
 bot.catch((err) => {
   const ctx = err.ctx as Context | undefined;
@@ -6373,7 +6380,7 @@ export type BotStartupRuntime = {
   serve: (options: { port: number; fetch: (request: Request) => Promise<Response> }) => {
     stop: () => unknown;
   };
-  runBot: () => Pick<RunnerHandle, "stop" | "task">;
+  runBot: () => Pick<RunnerHandle, "stop" | "task" | "size">;
   onSignal: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void;
   exit: (code: number) => void;
   feeSweeperEnabled: boolean;
@@ -6393,9 +6400,47 @@ const defaultStartupRuntime: BotStartupRuntime = {
   serve: Bun.serve.bind(Bun) as BotStartupRuntime["serve"],
   // run() infers its update type from the adapter; bind() cannot, so widen the bot.
   runBot: run.bind(undefined, bot as never, BOT_RUNNER_OPTIONS),
-  onSignal: process.once.bind(process) as BotStartupRuntime["onSignal"],
+  onSignal: process.on.bind(process) as BotStartupRuntime["onSignal"],
   exit: process.exit.bind(process),
   feeSweeperEnabled: ENABLE_FEE_SWEEPER,
+};
+export const __test_onSignal = defaultStartupRuntime.onSignal;
+
+/** How long a stop waits for updates in progress. Keep it below StopTimeout in the Quadlet. */
+const UPDATE_DRAIN_LIMIT_MS = 70_000;
+const UPDATE_DRAIN_CHECK_MS = 100;
+
+/**
+ * Telegram sends an update again until a later request asks for the next one, and the runner
+ * makes no such request when it stops. Without it, a restart could pay the same tip twice.
+ */
+const confirmUpdates = async (): Promise<void> => {
+  console.log("Telling Telegram which updates arrived...");
+  try {
+    await bot.api.getUpdates({ offset: nextUpdateId, limit: 1, timeout: 0 });
+  } catch (error) {
+    console.error("Could not confirm the last updates with Telegram:", error);
+  }
+};
+
+/**
+ * Stops polling and waits for updates in progress: the runner's own stop does not. One limit
+ * covers both, because after an error the runner can sleep for minutes before it stops.
+ */
+const stopUpdates = async (handle: ReturnType<BotStartupRuntime["runBot"]>): Promise<void> => {
+  let late = false;
+  // Polling ends early when another bot uses the token. A request would then end its polling.
+  const polling = handle.task() !== undefined;
+  const finishUpdates = async () => {
+    await handle.stop();
+    if (polling) await confirmUpdates();
+    while (!late && handle.size() > 0) await sleep(UPDATE_DRAIN_CHECK_MS);
+  };
+  const limit = sleep(UPDATE_DRAIN_LIMIT_MS).then(() => {
+    late = true;
+  });
+  await Promise.race([finishUpdates(), limit]);
+  if (late) console.error(`⚠️ Stopping with ${handle.size()} update(s) in progress`);
 };
 
 /** Set up the program client, background jobs, internal API and update polling. */
@@ -6526,9 +6571,14 @@ export const startBot = async (
     const handle = runtime.runBot();
 
     // Set up graceful shutdown
+    let stopping = false;
     const shutdown = async (signal: string) => {
+      // A second signal must not cut off the payments that the first one waits for.
+      if (stopping) return;
+      stopping = true;
       console.log(`\n🛑 Received ${signal}, shutting down gracefully...`);
       try {
+        await stopUpdates(handle);
         rpcEndpointListenerCleanup?.();
         rpcEndpointListenerCleanup = null;
         evmRuntime?.stop();
@@ -6536,7 +6586,6 @@ export const startBot = async (
         financeBackfillWorker.stop();
         buyAlertService.stop();
         await unregisterProgramEventListeners();
-        await handle.stop();
         internalServer.stop();
         console.log("✅ Bot stopped successfully");
         runtime.exit(0);
