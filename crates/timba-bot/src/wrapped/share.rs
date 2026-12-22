@@ -270,9 +270,10 @@ mod tests {
         }
         assert_eq!(request(310, json!(CUTOFF)), None);
 
-        let old = body(310, json!(CUTOFF));
-        let answer = identity(test.app.clone(), headers(old.as_bytes()), old.into()).await;
-        assert_eq!(read(answer).await, (400, String::new()));
+        let ask = |body: String| identity(test.app.clone(), headers(body.as_bytes()), body.into());
+        assert_eq!(read(ask(body(310, json!(CUTOFF))).await).await, (400, String::new()));
+        let known = identity_answer(services::wrapped_identity(&test.app, 42, CUTOFF));
+        assert_eq!(read(ask(body(0, json!(CUTOFF))).await).await, read(known).await);
         assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
     }
 
