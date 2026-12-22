@@ -186,7 +186,11 @@ pub struct Games(Db);
 impl Games {
     /// Opens the file. `now` dates the rows that an upgrade adds.
     pub fn open(path: &Path, now: i64) -> Result<Self> {
-        Db::open(path, Durability::Normal, |conn| schema::upgrade(conn, now)).map(Self)
+        let db = Db::open(path, Durability::Normal, |conn| schema::upgrade(conn, now))?;
+        // Creations and joins are saved before they are sent, so a power cut must not undo them.
+        // The file keeps its permissions, so this is not `Durability::Full`.
+        db.conn().execute_batch("PRAGMA synchronous = FULL;")?;
+        Ok(Self(db))
     }
 
     pub fn save_game(&self, game: &NewGame) -> Result<()> {
@@ -798,6 +802,19 @@ mod tests {
         }
         assert!(!games.has_creation_request("7", -100, 2).unwrap(), "a refused creation leaves no trace");
         assert_eq!(games.all_creations().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_commit_survives_a_power_cut_and_the_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("games.sqlite");
+        std::fs::write(&path, "").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let games = Games::open(&path, NOW).unwrap();
+        let level: i64 = games.0.conn().query_row("PRAGMA synchronous", [], |row| row.get(0)).unwrap();
+        assert_eq!(level, 2, "FULL");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
     }
 
     #[test]
