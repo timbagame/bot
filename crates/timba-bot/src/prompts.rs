@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crate::handlers::swaps::Side;
 use crate::telegram::timed::Timed;
 use crate::telegram::MessageRef;
 
@@ -13,28 +14,25 @@ pub enum PromptKind {
     /// Dollars to deposit over Lightning.
     DepositUsd,
     SendAmount {
+        /// `native-sol` or a mint.
         token: String,
-        decimals: Option<u8>,
+        decimals: u8,
     },
     SendAddress {
         token: String,
-        decimals: Option<u8>,
-        /// The amount as the user gave it, such as `25%`.
-        amount: String,
-        /// The amount in base units, when it was already known.
-        raw_amount: Option<u64>,
+        decimals: u8,
+        /// In base units. `None` sends everything.
+        amount: Option<u64>,
+        /// The amount for the user, such as `25% (~1.5 SOL)`.
         amount_text: String,
     },
     WrapAmount,
     SwapToken {
-        from: String,
+        from: Side,
     },
     SwapAmount {
-        from: String,
-        to: String,
-        to_name: String,
-        to_mint: Option<String>,
-        to_decimals: Option<u8>,
+        from: Side,
+        to: Side,
     },
     ChatSetting(ChatSetting),
 }

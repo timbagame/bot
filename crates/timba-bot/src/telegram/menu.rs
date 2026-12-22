@@ -73,11 +73,13 @@ impl Ctx {
                 Err(error) => warn!("Could not edit a menu, trying another way: {error}"),
             }
         }
-        let sent = after_rate_limits(|| self.reply(menu.clone())).await?;
+        // On the heap, because every handler above this one holds its state too.
+        let sent = Box::pin(after_rate_limits(|| self.reply(menu.clone()))).await?;
         Ok(Shown { at: (&sent).into(), is_new: true })
     }
 
-    fn pressed_has_caption(&self) -> bool {
+    /// Whether the pressed menu is the caption of a picture or a video.
+    pub fn pressed_has_caption(&self) -> bool {
         self.menu_message().is_some_and(|message| {
             message.photo.is_some()
                 || message.video.is_some()
@@ -90,7 +92,8 @@ impl Ctx {
 }
 
 impl Telegram {
-    /// Replaces the text or the caption of a message, when nobody knows which one it has.
+    /// Replaces what a menu shows. A caption is tried first when `caption_first` says so, and a
+    /// menu that shows the same already is fine.
     pub async fn edit_menu(&self, at: MessageRef, caption_first: bool, menu: &Outgoing) -> Result<(), TgError> {
         let unchanged_is_fine = |result: Result<(), TgError>| match result {
             Err(error) if error.is_not_modified() => Ok(()),

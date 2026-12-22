@@ -124,6 +124,21 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - `/leaderboard` remembers for 30 minutes who is a member, but only after a clear answer of Telegram.
 - A person without a known name is `Player` with the Telegram ID, and a wallet of another app is `Wallet` with its short address.
 
+### Services
+
+- `/settings`: a default token that several tokens could mean is refused with that reason.
+- `/settings`: the smallest buy for alerts is a decimal number with up to 9 places. TypeScript also reads other notations of `Number`.
+- `faucets.sqlite` has two more tables: `faucet_commands` for the command that created a faucet, and `faucet_transactions` for the signed payments of claims. A commit there survives a power cut.
+- `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
+- `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
+- `/faucet`: a payment without a result stays reserved after the end of its faucet.
+- Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
+- Lightning deposits: dollars become sats with whole numbers, always rounded up.
+- Lightning deposits: an update that Telegram refuses to show in the card is not tried again.
+- Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
+- Buy alerts: a pool that DexScreener lists without its address is ignored.
+- Buy alerts: a buyer is new only when none of their token accounts had the token.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.
@@ -144,10 +159,29 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - An unwrap that a sponsor pays can be signed again once its transaction provably expired.
 - The fee reserves for wrapping, small payments and games come from one estimate, which is kept for a short time.
 - The tokens of a wallet come from one scan for each token program. TypeScript joins a list of known tokens, a discovery and a census.
+- A token without a name shows as its short mint (`cGfH…izuN`) in the wallet and in the token menus. TypeScript shows the first characters of the mint.
 - A name that could not be looked up is looked up again the next time. TypeScript keeps the failure.
 - The key file of the oracle operator must be readable only by its owner, like the other keys. TypeScript accepts any permissions.
 - A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
 - Transactions of version 1 are read. Nodes refuse them to a client that asks for version 0, as all of `src` does, and most swaps on mainnet use version 1 now.
+
+### Wallet menus, tips and withdrawals
+
+The code is in `crates/timba-bot/src/handlers/wallet`.
+
+- A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
+- After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day.
+- Two equal commands are two payments, each with its own transaction.
+- A second press on a confirm button changes nothing. The message already shows the payment.
+- `/tip` and `/withdraw` review the token before they pay. A token that the wallet cannot send is refused with the reason, and a warning (transfer fee, permanent delegate) is part of the result. The send menu gives the same reasons.
+- `/withdraw max` reads the balance at that moment.
+- An amount that does not fit is refused with its reason in the answer to the button.
+- "MAX" for a wrap keeps the network fees, the rent of a new token account and the minimum balance that the network requires.
+- Only the user who opened a wrap or an unwrap can confirm it.
+- The message that starts a forum topic is not a message that `/tip` or a prompt answers.
+- Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
+- The private key is only sent to the private chat of its owner. A stop of the bot waits until the messages with a key are deleted.
 
 ## Operation
 

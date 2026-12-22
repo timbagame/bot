@@ -175,12 +175,14 @@ pub fn test_app() -> TestApp {
     test_app_with(|_| ())
 }
 
-/// An app with other settings.
+/// An app with other settings. Jupiter answers, but knows no prices and no names of tokens.
 pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let (tg, chain) = (Arc::new(FakeTelegram::default()), FakeChain::default());
     let http = chain.http.clone();
     http.json("/tokens/v2/tag?query=verified", 200, json!([{ "id": USDC_MINT, "symbol": "USDC" }]));
+    http.json("/price/v3", 200, json!({}));
+    http.json("/tokens/v2/search", 200, json!([]));
     let mut config = test_config(dir.path().into());
     change(&mut config);
     let app = App::with_transports(config, Telegram::new(tg.clone()), http.clone(), chain.wallet()).unwrap();

@@ -9,7 +9,7 @@ use frankenstein::types::Message;
 use timba_runtime::warn;
 use tokio::sync::oneshot;
 
-use super::outgoing::Outgoing;
+use super::outgoing::{MessageRef, Outgoing};
 use super::{Telegram, TgError};
 
 impl Telegram {
@@ -27,7 +27,7 @@ impl Telegram {
 
 /// Edits of the same message, one at a time. While one runs, only the newest of the others waits:
 /// what the ones before it would show is already outdated. The key names the message.
-pub struct EditQueue<K: Eq + Hash>(Mutex<HashMap<K, Option<oneshot::Sender<()>>>>);
+pub struct EditQueue<K: Eq + Hash = MessageRef>(Mutex<HashMap<K, Option<oneshot::Sender<()>>>>);
 
 impl<K: Eq + Hash> Default for EditQueue<K> {
     fn default() -> Self {

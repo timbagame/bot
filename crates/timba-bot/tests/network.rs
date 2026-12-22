@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
+use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::Router;
 use serde_json::{json, Value};
@@ -106,4 +107,30 @@ async fn talks_to_other_services() {
     assert!(matches!(&closed, HttpError::Unreachable { host, .. } if host == "127.0.0.1"), "{closed:?}");
     assert!(!format!("{closed} {closed:?}").contains("secret"), "{closed:?}");
     assert!(network.send(Request::get("no url", limit)).await.is_err());
+}
+
+#[tokio::test]
+async fn only_the_same_server_gets_a_request_again() {
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let other = serve(Router::new().fallback(move || async move { *count.lock().unwrap() += 1 })).await;
+    let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap| async move {
+        let to = match uri.path() {
+            "/moved" => "/new".to_string(),
+            "/away" => format!("http://{other}/"),
+            "/circle" => "/circle".to_string(),
+            _ => return (StatusCode::OK, HeaderMap::new(), headers["x-api-key"].to_str().unwrap().to_string()),
+        };
+        (StatusCode::TEMPORARY_REDIRECT, HeaderMap::from_iter([(LOCATION, to.parse().unwrap())]), String::new())
+    });
+    let address = serve(router).await;
+    let network = Network::new().unwrap();
+    let get = |path: &str| {
+        let url = format!("http://{address}{path}");
+        network.send(Request::get(url, Duration::from_secs(10)).header("X-Api-Key", "k"))
+    };
+    assert_eq!(get("/moved").await.unwrap().body, b"k");
+    assert_eq!(get("/away").await.unwrap().status, 307);
+    assert_eq!(*asked.lock().unwrap(), 0);
+    assert!(matches!(get("/circle").await, Err(HttpError::Unreachable { .. })));
 }

@@ -3,6 +3,7 @@
 use frankenstein::types::{
     EphemeralMessageParameters, InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyMarkup,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use timba_runtime::warn;
 
@@ -10,7 +11,7 @@ use super::api::Upload;
 use super::{Telegram, TgError};
 
 /// Where a message is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MessageRef {
     pub chat_id: i64,
     pub message_id: i32,
@@ -212,19 +213,23 @@ impl Telegram {
 
     /// Replaces the text and the buttons of a message.
     pub async fn edit_text(&self, at: MessageRef, message: &Outgoing) -> Result<(), TgError> {
-        self.edit("editMessageText", at, message.content("text")).await
+        self.edit("editMessageText", at, message.content("text"), None).await
     }
 
     /// Replaces the caption and the buttons of a message with media.
     pub async fn edit_caption(&self, at: MessageRef, message: &Outgoing) -> Result<(), TgError> {
-        self.edit("editMessageCaption", at, message.content("caption")).await
+        self.edit("editMessageCaption", at, message.content("caption"), None).await
     }
 
-    /// Replaces everything in a message with media. Uploads are not possible here.
+    /// Replaces everything in a message, also one with only text, with media.
     pub async fn edit_media(&self, at: MessageRef, message: &Outgoing) -> Result<(), TgError> {
         let method = "editMessageMedia";
-        let Some(media @ (Media::Video(id) | Media::Photo(id) | Media::Animation(id))) = &message.media else {
+        let Some(media) = &message.media else {
             return Err(TgError::decode(method, "the message has no media to edit in"));
+        };
+        let (id, file) = match media {
+            Media::Video(id) | Media::Photo(id) | Media::Animation(id) => (id.as_str(), None),
+            Media::PhotoFile(upload) => ("attach://file", Some(("file", upload.clone()))),
         };
         let mut content = message.content("caption");
         let markup = content.remove("reply_markup");
@@ -232,13 +237,19 @@ impl Telegram {
         content.insert("media".into(), json!(id));
         let mut fields = Map::from_iter([("media".to_string(), Value::Object(content))]);
         fields.extend(markup.map(|markup| ("reply_markup".to_string(), markup)));
-        self.edit(method, at, fields).await
+        self.edit(method, at, fields, file).await
     }
 
-    async fn edit(&self, method: &str, at: MessageRef, mut fields: Map<String, Value>) -> Result<(), TgError> {
+    async fn edit(
+        &self,
+        method: &str,
+        at: MessageRef,
+        mut fields: Map<String, Value>,
+        file: Option<(&str, Upload)>,
+    ) -> Result<(), TgError> {
         fields.insert("chat_id".into(), json!(at.chat_id));
         fields.insert("message_id".into(), json!(at.message_id));
-        self.call_raw(method, fields, None).await.map(drop)
+        self.call_raw(method, fields, file).await.map(drop)
     }
 
     pub async fn delete(&self, at: MessageRef) -> Result<(), TgError> {
@@ -336,5 +347,15 @@ mod tests {
         assert_eq!(test.tg.calls("deleteMessage"), [json!({ "chat_id": -100, "message_id": 5 })]);
         assert!(test.app.tg.edit_media(AT, &message).await.is_err(), "no media");
         assert_eq!(Outgoing::from("a"), Outgoing::from("a".to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_edit_can_upload_a_photo() {
+        let test = test_app();
+        let upload = Upload { name: "code.png".into(), bytes: vec![1, 2] };
+        test.app.tg.edit_media(AT, &Outgoing::text("scan").photo_file(upload.clone())).await.unwrap();
+        let media = json!({ "caption": "scan", "type": "photo", "media": "attach://file" });
+        assert_eq!(test.tg.calls("editMessageMedia"), [json!({ "media": media, "chat_id": -100, "message_id": 5 })]);
+        assert_eq!(*test.tg.uploads.lock().unwrap(), [("file".to_string(), upload)]);
     }
 }

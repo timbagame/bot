@@ -1,0 +1,405 @@
+//! The swap that gives a wallet the SOL for the fees of a game.
+
+use std::sync::Arc;
+
+use timba_protocol::address::WRAPPED_SOL_MINT;
+use timba_protocol::Address;
+use timba_runtime::solana::Keypair;
+use timba_runtime::{error, info, time};
+
+use super::execute::{conclude, finish, pay, send, Work};
+use super::jupiter::{JupiterError, Trade};
+use super::offer::Offer;
+use super::problem::SwapError;
+use super::sponsor;
+use crate::app::App;
+use crate::format::amount_number;
+use crate::handlers::wallet::receipt;
+use crate::store::swaps::{OpenSwap, SwapFee, SwapKind, SwapPlan};
+use crate::store::StoreError;
+use crate::tokens::{sol, Token};
+use crate::wallet::{PaymentProblem, Unwrap, WalletError};
+
+/// More SOL than one game needs, so that the next one does not need a swap too.
+const CUSHION: u64 = 1_400_000;
+/// How often the bot asks for another amount, to swap neither too many tokens nor too few.
+const TRIES: usize = 3;
+
+/// Tokens that the bot may swap for SOL, so that a wallet can pay the fees of a game.
+pub struct TopUp<'a> {
+    pub key: &'a Arc<Keypair>,
+    pub token: &'a Token,
+    /// The most tokens to swap, in base units. The stake of the game is not in it.
+    pub spare: u64,
+    /// The SOL that the wallet needs after the swap.
+    pub lamports: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Problem {
+    #[error("another swap for the fees of this wallet is not finished")]
+    Busy,
+    #[error("the spare tokens give too little SOL")]
+    TooFewTokens,
+    #[error(transparent)]
+    Swap(#[from] SwapError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// The SOL that is missing.
+struct Gap {
+    /// Without it, the game cannot start.
+    need: u64,
+    /// With some more for the next fees.
+    wish: u64,
+}
+
+/// Swaps as few tokens as possible for the missing SOL, and waits for the confirmation. The
+/// caller reads the balances again. An error is a text for the user in HTML.
+pub async fn top_up(app: &App, order: TopUp<'_>) -> Result<(), String> {
+    fund(app, &order).await.map_err(|problem| {
+        error!("❌ No SOL for the fees of {}: {problem}", order.key.address());
+        text(app, &problem, order.token)
+    })
+}
+
+fn text(app: &App, problem: &Problem, token: &Token) -> String {
+    let text = match problem {
+        Problem::Busy => "⏳ The bot already gets SOL for your fees. Try again in a moment.",
+        Problem::Swap(SwapError::Wallet(WalletError::OutcomeUnknown { signature, .. })) => {
+            let link = receipt::transaction_link(app, signature);
+            return format!(
+                "⏳ The bot does not know yet whether it got the SOL for your fees. Try again when this transaction has a result.\n\n{link}"
+            );
+        }
+        Problem::TooFewTokens
+        | Problem::Swap(
+            SwapError::Jupiter(JupiterError::TooSmall)
+            | SwapError::Problem { problem: PaymentProblem::AmountTooSmall, .. },
+        ) => "The available tokens cannot provide enough SOL for fees. Add a small amount of SOL manually and try again.",
+        _ if token.mint == WRAPPED_SOL_MINT => {
+            "Unable to unwrap WSOL for fees. Add a small amount of SOL manually and try again."
+        }
+        Problem::Swap(SwapError::Jupiter(JupiterError::NoRoute | JupiterError::NotTradable)) => {
+            "Jupiter could not find a route for the automatic SOL fee top-up. Add a small amount of SOL manually or try again later."
+        }
+        _ => {
+            "Jupiter could not prepare the automatic SOL fee top-up. Try again shortly or add a small amount of SOL manually."
+        }
+    };
+    text.into()
+}
+
+async fn fund(app: &App, order: &TopUp<'_>) -> Result<(), Problem> {
+    let owner = order.key.address();
+    // A wallet has at most one such swap at a time, also after a restart.
+    let id = owner.to_base58();
+    let _work = Work::begin(app, &id).ok_or(Problem::Busy)?;
+    if let Some(earlier) = app.stores.swaps.all()?.into_iter().find(|swap| swap.id == id) {
+        match finish(app, earlier).await {
+            Err(error) if !error.is_unknown() => info!("The earlier swap for the fees of {id} changed nothing"),
+            result => return Ok(result?),
+        }
+    }
+    let balance = app.wallet.fresh_sol_balance(&owner).await.map_err(SwapError::from)?;
+    let Some(need) = order.lamports.checked_sub(balance).filter(|need| *need > 0) else { return Ok(()) };
+    let fees = app.wallet.fee_budget().await;
+    let usual = [fees.game, fees.swap, CUSHION].into_iter().fold(0, u64::saturating_add);
+    let wish = order.lamports.max(usual).saturating_sub(balance).saturating_add(fees.swap);
+    if order.token.mint == WRAPPED_SOL_MINT {
+        unwrap(app, order, Gap { need, wish }, id).await
+    } else {
+        swap(app, order, Gap { need, wish }, id).await
+    }
+}
+
+fn open_swap(id: String, order: &TopUp<'_>, kind: SwapKind, amount: u64) -> OpenSwap {
+    let (from, to) = (order.token.clone(), sol());
+    let plan = SwapPlan { kind, from, to, amount, amount_out: amount, fee: SwapFee::default(), sponsor: None };
+    let owner = order.key.address();
+    OpenSwap { id, owner, at: None, plan, signed: None, told: false, created_at: time::now_ms() }
+}
+
+async fn unwrap(app: &App, order: &TopUp<'_>, gap: Gap, id: String) -> Result<(), Problem> {
+    let amount = gap.wish.min(order.spare);
+    if amount < gap.need {
+        return Err(Problem::TooFewTokens);
+    }
+    let unwrap = Unwrap { amount: Some(amount), expected_balance: None };
+    let planned = app.wallet.user_unwrap_payment(order.key, unwrap).await.map_err(SwapError::from)?;
+    let mut swap = open_swap(id, order, SwapKind::Unwrap, amount);
+    let result = pay(app, &planned.payment, &mut swap).await;
+    conclude(app, swap, &result, true).await;
+    Ok(result?)
+}
+
+async fn swap(app: &App, order: &TopUp<'_>, gap: Gap, id: String) -> Result<(), Problem> {
+    let offer = fitting_offer(app, order, &gap).await?;
+    let signed = offer.sign(app, order.key, offer.least_out).await.map_err(SwapError::from)?;
+    let mut swap = open_swap(id, order, SwapKind::Swap, offer.trade.amount);
+    info!("Swapping {} of {} for the fees of {}", offer.trade.amount, order.token.mint, swap.id);
+    let result = send(app, &offer, signed, &mut swap).await;
+    conclude(app, swap, &result, true).await;
+    Ok(result?)
+}
+
+/// Finds a swap that gives the missing SOL and not much more.
+async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer, Problem> {
+    let mut amount = first_guess(app, order, gap.wish).await;
+    for tries_left in (0..TRIES).rev() {
+        let offer = offer(app, order, amount).await?;
+        let gain = offer.least_gain();
+        let better = scaled(amount, gap.wish, gain).min(order.spare);
+        let is_too_much = amount / 2 > better && tries_left > 0;
+        if gain >= gap.need && !is_too_much {
+            return Ok(offer);
+        }
+        if amount == order.spare && gain < gap.need {
+            break;
+        }
+        amount = better;
+    }
+    Err(Problem::TooFewTokens)
+}
+
+async fn offer(app: &App, order: &TopUp<'_>, amount: u64) -> Result<Offer, SwapError> {
+    let trade = Trade { input: order.token.mint, output: WRAPPED_SOL_MINT, amount, taker: order.key.address() };
+    let terms = sponsor::terms(app, &trade.taker, order.token, &sol(), amount).await?;
+    Offer::find(app, &trade, Some(&terms)).await
+}
+
+/// The tokens that the last prices ask for, or all of them without a price. Only a first guess:
+/// the offer of Jupiter decides.
+async fn first_guess(app: &App, order: &TopUp<'_>, lamports: u64) -> u64 {
+    let price = async |mint: Address| app.prices.quote(&mint).await.map(|quote| quote.usd);
+    let (sol, token) = tokio::join!(price(WRAPPED_SOL_MINT), price(order.token.mint));
+    let Some((sol, token)) = sol.zip(token) else { return order.spare };
+    let tokens = amount_number(lamports, 9) * sol / token * 10f64.powi(order.token.decimals.into());
+    // A number that is too large for the type becomes its largest value.
+    scaled(tokens as u64, 1, 1).clamp(1, order.spare)
+}
+
+/// The tokens for `lamports`, when `amount` of them give `gain`, with 5% more for a worse price.
+fn scaled(amount: u64, lamports: u64, gain: u64) -> u64 {
+    let tokens = (u128::from(amount) * u128::from(lamports)).div_ceil(gain.max(1).into());
+    u64::try_from(tokens.saturating_mul(21).div_ceil(20)).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+    use tokio::time::advance;
+
+    use super::*;
+    use crate::handlers::swaps::execute::recover;
+    use crate::handlers::swaps::testing::Market;
+    use crate::handlers::wallet::testing::SOL;
+    use crate::tokens::registry::USDC_MINT;
+    use crate::wallet::testing::{message, status};
+
+    const TOO_FEW: &str =
+        "The available tokens cannot provide enough SOL for fees. Add a small amount of SOL manually and try again.";
+    const NOT_PREPARED: &str = "Jupiter could not prepare the automatic SOL fee top-up. Try again shortly or add a small amount of SOL manually.";
+    const NOT_UNWRAPPED: &str = "Unable to unwrap WSOL for fees. Add a small amount of SOL manually and try again.";
+
+    /// User 7 has 0.001 SOL and 5 USDC, and one USDC gives 1/150 SOL.
+    fn market() -> Market {
+        let market = Market::open();
+        market.fund(1_000_000);
+        market.jupiter().rate = Some((20, 3));
+        market
+    }
+
+    fn token(mint: Address) -> Token {
+        Token { mint, ticker: "ANY".into(), decimals: 6, native: false }
+    }
+
+    async fn ask(market: &Market, mint: Address, spare: u64, lamports: u64) -> Result<(), String> {
+        let app = &market.test.app;
+        let key = &app.wallet.signer(7).unwrap();
+        top_up(app, TopUp { key, token: &token(mint), spare, lamports }).await
+    }
+
+    /// The amounts of all orders.
+    fn amounts(market: &Market) -> Vec<u64> {
+        let amount = |url: &str| url.split_once("&amount=").unwrap().1.split('&').next().unwrap().parse().unwrap();
+        market.requests("/order?").iter().map(|order| amount(&order.url)).collect()
+    }
+
+    /// The tokens for the missing SOL at 150 dollars, with 5% more.
+    async fn usdc_for(market: &Market, lamports: u64) -> u64 {
+        let fees = market.test.app.wallet.fee_budget().await;
+        let wish = lamports.max(fees.game + fees.swap + 1_400_000) - 1_000_000 + fees.swap;
+        (wish * 3 / 20 * 21).div_ceil(20)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swaps_only_what_the_fees_need() {
+        for lamports in [1_000_001, 9_000_000] {
+            let market = market();
+            assert_eq!(ask(&market, USDC_MINT, 5_000_000, lamports).await, Ok(()));
+            let [amount] = amounts(&market)[..] else { panic!("one order") };
+            assert!(amount.abs_diff(usdc_for(&market, lamports).await) <= 2, "{amount} for {lamports}");
+            assert_eq!((market.executions(), market.open_swaps().len()), (1, 0));
+            let order = market.requests("/order?").pop().unwrap();
+            assert!(order.url.contains(&format!("&payer={}&", market.operator)), "the operator pays the network");
+            let [swap] = &market.history()[..] else { panic!("one swap") };
+            assert_eq!((&swap.signature, swap.amount_in), (&market.signature(), amount));
+            assert_eq!((swap.input_ticker.as_str(), swap.output_ticker.as_str()), ("ANY", "SOL"));
+            assert!(market.test.tg.methods().is_empty(), "the menu of the game talks to the user");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wallet_with_enough_sol_swaps_nothing() {
+        let market = market();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 1_000_000).await, Ok(()));
+        assert!(amounts(&market).is_empty() && market.test.chain.payments().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn swaps_never_more_than_the_spare_tokens() {
+        let market = market();
+        // One more lamport than 99% of what 600,000 units give.
+        assert_eq!(ask(&market, USDC_MINT, 600_000, 1_000_000 + 3_960_001).await, Err(TOO_FEW.into()));
+        assert_eq!((amounts(&market), market.executions()), (vec![600_000], 0));
+        assert_eq!(ask(&market, USDC_MINT, 600_000, 1_000_000 + 3_960_000).await, Ok(()));
+        assert_eq!((amounts(&market), market.executions()), (vec![600_000, 600_000], 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn finds_the_amount_without_a_good_price() {
+        // Nobody knows the price of this token, so the first question is about all of them.
+        let market = market();
+        market.fund(12_000_000);
+        let unknown = Address([5; 32]);
+        market.hold(unknown, 5_000_000);
+        assert_eq!(ask(&market, unknown, 5_000_000, 21_000_000).await, Ok(()));
+        let [all, amount] = amounts(&market)[..] else { panic!("two orders") };
+        // It counts the least amount that a swap gives.
+        let wish = 9_000_000 + market.test.app.wallet.fee_budget().await.swap;
+        let expected = wish * 105 / 100 * 5_000_000 / (33_333_333 * 99 / 100 - 10_100);
+        assert_eq!(all, 5_000_000);
+        assert!(amount.abs_diff(expected) <= 2, "{amount} is not {expected}");
+
+        // The last prices promise four times more than Jupiter gives.
+        let market = self::market();
+        market.jupiter().rate = Some((5, 3));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 5_000_000).await, Ok(()));
+        let [low, amount] = amounts(&market)[..] else { panic!("two orders") };
+        assert!(amount.abs_diff(low * 400 / 99) <= 5, "{low} {amount}");
+
+        // An amount that is less than twice too large is good enough.
+        let market = self::market();
+        market.jupiter().rate = Some((12, 1));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 5_000_000).await, Ok(()));
+        assert_eq!(amounts(&market).len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_price_that_never_fits_stops_after_three_orders() {
+        for (amount_out, result, executions) in [(20_000, Err(TOO_FEW.to_string()), 0), (900_000_000, Ok(()), 1)] {
+            let market = market();
+            market.fund(12_000_000);
+            market.jupiter().rate = None;
+            (market.jupiter().amount_out, market.jupiter().least_out) = (amount_out, amount_out);
+            assert_eq!(ask(&market, USDC_MINT, u64::MAX, 21_000_000).await, result);
+            assert_eq!((amounts(&market).len(), market.executions()), (3, executions), "{amount_out}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_never_becomes_a_second_swap() {
+        let market = market();
+        market.jupiter().execution = (503, None);
+        market.hide_results();
+        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        let signature = market.signature();
+        let unknown = format!("⏳ The bot does not know yet whether it got the SOL for your fees. Try again when this transaction has a result.\n\n<a href=\"https://solscan.io/tx/{signature}\">🔗 View transaction</a>");
+        assert_eq!(error, unknown);
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Err(unknown));
+        assert_eq!((amounts(&market).len(), market.executions(), market.open_swaps().len()), (1, 1, 1));
+
+        market.find_results();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((amounts(&market).len(), market.executions(), market.open_swaps().len()), (1, 1, 0));
+        assert_eq!(market.history()[0].signature, signature);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_recovery_finds_the_result_without_a_message() {
+        let market = market();
+        market.jupiter().execution = (503, None);
+        market.hide_results();
+        ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        market.find_results();
+        recover(market.test.app.clone()).await.unwrap();
+        assert_eq!((market.history().len(), market.open_swaps().len()), (1, 0));
+        assert!(market.test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_changed_nothing_can_be_repeated() {
+        let market = market();
+        market.jupiter().execution = (503, None);
+        market.test.chain.lose();
+        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        assert!(error.starts_with("⏳"), "{error}");
+        // Now its blockhash is too old, so it can never arrive.
+        advance(std::time::Duration::from_secs(60)).await;
+        market.jupiter().execution = (200, Some(status("confirmed", json!({ "InstructionError": [0, "Custom"] }))));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Err(NOT_PREPARED.into()));
+        assert_eq!((market.executions(), market.open_swaps().len(), market.history().len()), (2, 0, 0));
+        market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((market.executions(), market.history().len()), (3, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_games_at_once_need_one_swap() {
+        let market = market();
+        let both = || ask(&market, USDC_MINT, 5_000_000, 9_000_000);
+        let busy = "⏳ The bot already gets SOL for your fees. Try again in a moment.";
+        assert_eq!(tokio::join!(both(), both()), (Ok(()), Err(busy.into())));
+        assert_eq!(market.executions(), 1);
+        assert_eq!(both().await, Ok(()), "the wallet is free again");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wrapped_sol_is_unwrapped() {
+        let market = market();
+        market.wrap(SOL);
+        let fees = market.test.app.wallet.fee_budget().await;
+        assert_eq!(ask(&market, WRAPPED_SOL_MINT, SOL, 9_000_000).await, Ok(()));
+        assert_eq!((market.test.chain.payments().len(), market.requests("/swap/").len()), (1, 0));
+        let instructions = message(&market.test.chain.payments()[0]).instructions(&[]).unwrap();
+        let rest = (SOL - 8_000_000 - fees.swap).to_le_bytes();
+        assert!(instructions.iter().any(|instruction| instruction.data.ends_with(&rest)), "{instructions:?}");
+        assert!(market.open_swaps().is_empty() && market.history().is_empty());
+
+        assert_eq!(ask(&market, WRAPPED_SOL_MINT, 7_999_999, 9_000_000).await, Err(TOO_FEW.into()));
+        assert_eq!(ask(&market, WRAPPED_SOL_MINT, 8_000_000, 9_000_000).await, Ok(()));
+        let market = self::market();
+        assert_eq!(ask(&market, WRAPPED_SOL_MINT, SOL, 9_000_000).await, Err(NOT_UNWRAPPED.into()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reason_has_its_text() {
+        let market = market();
+        let no_route = "Jupiter could not find a route for the automatic SOL fee top-up. Add a small amount of SOL manually or try again later.";
+        let app = &market.test.app;
+        let swap = |error: JupiterError| text(app, &SwapError::from(error).into(), &token(USDC_MINT));
+        assert_eq!(swap(JupiterError::NoRoute), no_route);
+        assert_eq!(swap(JupiterError::NotTradable), no_route);
+        assert_eq!(swap(JupiterError::TooSmall), TOO_FEW);
+        assert_eq!(swap(JupiterError::NotEnoughSol), NOT_PREPARED);
+        let small = SwapError::problem(PaymentProblem::AmountTooSmall, "the fee costs more");
+        assert_eq!(text(app, &small.into(), &token(USDC_MINT)), TOO_FEW);
+
+        let file = rusqlite::Connection::open(market.test.dir.path().join("swaps.sqlite")).unwrap();
+        file.execute_batch("DROP TABLE open_swaps").unwrap();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Err(NOT_PREPARED.into()));
+        assert_eq!(market.executions(), 0);
+    }
+}

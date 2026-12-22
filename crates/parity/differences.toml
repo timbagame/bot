@@ -1,0 +1,243 @@
+# Differences between the two bots that are wanted. See "Deliberate differences" in README.md.
+
+# --- All scenarios ---
+
+[[difference]]
+scenario = "*"
+place = "database > transaction-history.sqlite > wallet_payments*"
+reason = "The claim of each payment, so that a command or a press pays once"
+
+[[difference]]
+scenario = "*"
+place = "step * > editMessageText > link_preview_options*"
+candidate = "true"
+reason = "The result of a payment shows no preview of its link"
+
+[[difference]]
+scenario = "*"
+place = "database > tokens.sqlite > known_tokens > *"
+reference = "\"token_ticker\": \"TIMBA\""
+reason = "The tokens of the registry are part of the program and are not copied to the database"
+
+[[difference]]
+scenario = "*"
+place = "database > tokens.sqlite > known_tokens > *"
+reference = "\"token_ticker\": \"WSOL\""
+reason = "The tokens of the registry are part of the program and are not copied to the database"
+
+[[difference]]
+scenario = "*"
+place = "database > tokens.sqlite > known_tokens > *"
+reference = "\"token_ticker\": \"USDC\""
+reason = "The tokens of the registry are part of the program and are not copied to the database"
+
+[[difference]]
+scenario = "*"
+place = "database > tokens.sqlite > known_tokens > *"
+reference = "\"token_ticker\": \"USDT\""
+reason = "The tokens of the registry are part of the program and are not copied to the database"
+
+[[difference]]
+scenario = "*"
+place = "database > tokens.sqlite > known_tokens > *"
+reference = "\"token_ticker\": \"MAGAIBA\""
+reason = "The tokens of the registry are part of the program and are not copied to the database"
+
+[[difference]]
+scenario = "*"
+place = "step * > reads > * jupiter: GET /tokens/v2/tag"
+reason = "The verified tokens are read at the start, before anyone asks for them"
+
+# --- Payments that end once, and that everyone hears about ---
+
+[[difference]]
+scenario = "tip-restart"
+place = "step * bot: start > *"
+reason = "After a restart, the bot finishes a tip and tells both people"
+
+[[difference]]
+scenario = "tip-restart"
+place = "step * > sendVideo > *"
+reason = "The balances after the finished tips"
+
+[[difference]]
+scenario = "tip-restart"
+place = "database > games.sqlite > wrapped_tips > *"
+candidate = "signature"
+reason = "The finished tips count for Wrapped"
+
+[[difference]]
+scenario = "tip-same-twice"
+place = "step * > transactions > *"
+candidate = "landed"
+reason = "Two equal commands are two payments, each with its own transaction"
+
+[[difference]]
+scenario = "tip-same-twice"
+place = "step 9. * > editMessageText > text > line 3"
+reason = "The second withdrawal links to its own transaction"
+
+[[difference]]
+scenario = "tip-same-twice"
+place = "step * > sendVideo > caption > *"
+reason = "The balances after all payments"
+
+[[difference]]
+scenario = "tip-same-twice"
+place = "database > games.sqlite > wrapped_tips > *"
+candidate = "signature"
+reason = "Each tip counts for Wrapped"
+
+[[difference]]
+scenario = "updates"
+place = "step 1. Telegram delivers a tip twice > chat *"
+reference = "Message"
+reason = "The same update is one tip with one message"
+
+[[difference]]
+scenario = "updates"
+place = "step 7. ana presses Confirm twice > button answers > 2 > answerCallbackQuery > text"
+reference = "❌ Transaction expired or not found"
+reason = "The second press belongs to a payment that the message already shows"
+
+[[difference]]
+scenario = "updates-again"
+place = "step 3. bot: start > *"
+reason = "A tip whose update comes again after a restart is not paid again"
+
+[[difference]]
+scenario = "updates-again"
+place = "step 12. bot: start > *"
+reason = "A withdrawal whose update comes again after a restart is not paid again"
+
+[[difference]]
+scenario = "updates-again"
+place = "step * ana says \"/balance\" > chat ana > 1 > sendVideo > caption > *"
+reason = "The balances after one tip and one withdrawal"
+
+[[difference]]
+scenario = "updates-again"
+place = "database > games.sqlite > wrapped_tips > 2"
+reference = "signature"
+reason = "There is one tip"
+
+[[difference]]
+scenario = "transfer-trouble"
+place = "step * > editMessageText > text > line *"
+candidate = "🔗 View transaction"
+reason = "A payment without a result links to its transaction"
+
+[[difference]]
+scenario = "transfer-trouble"
+place = "step * > editMessageText > text > line 5"
+candidate = ""
+reason = "The empty line before that link"
+
+[[difference]]
+scenario = "transfer-trouble"
+place = "step * 2m pass > chat club > 1 editMessageText"
+candidate = "⛔ Transaction dropped"
+reason = "The message of a payment shows its result later"
+
+[[difference]]
+scenario = "transfer-trouble"
+place = "step 8. * > editMessageText > text > line *"
+candidate = "❌ Transaction failed"
+reason = "A transaction that failed on the chain says so"
+
+[[difference]]
+scenario = "transfer-trouble"
+place = "step 8. * > editMessageText > text > line 2"
+candidate = "The network rejected it."
+reason = "A transaction that failed on the chain says so"
+
+# --- Tokens with extensions ---
+
+[[difference]]
+scenario = "token-2022"
+place = "step 8. * > transactions > 1"
+reference = "refused"
+reason = "The wallet does not send a token whose transfer hook it cannot call"
+
+[[difference]]
+scenario = "token-2022"
+place = "step 9. * > transactions > 1"
+reference = "refused"
+reason = "The wallet does not send a token that cannot be transferred"
+
+[[difference]]
+scenario = "token-2022"
+place = "step 8. * > chat ana > *"
+reason = "The user reads the reason before anything is paid"
+
+[[difference]]
+scenario = "token-2022"
+place = "step 9. * > chat ana > *"
+reason = "The user reads the reason before anything is paid"
+
+[[difference]]
+scenario = "token-2022"
+place = "step 10. * > editMessageText > text > line *"
+reason = "The result of a withdrawal has the warnings of the token"
+
+[[difference]]
+scenario = "token-2022"
+place = "step 7. * > editMessageText > text"
+candidate = "⚠️ This token charges a transfer fee of up to 5%."
+reason = "The result of a tip has the warnings of the token"
+
+[[difference]]
+scenario = "token-2022"
+place = "step * > reads > * jupiter: GET /price/v3"
+reason = "A token without a price in one answer is not asked for again by itself"
+
+[[difference]]
+scenario = "token-2022"
+place = "database > tokens.sqlite > known_tokens > *"
+reason = "The tokens of the registry have no rows, and the token program is not stored because the chain names it"
+
+# --- Menus and commands ---
+
+[[difference]]
+scenario = "withdraw-*"
+place = "step * > button answers > 1 answerCallbackQuery"
+candidate = "callback_query_id"
+reason = "A preset amount answers its button"
+
+[[difference]]
+scenario = "token-2022"
+place = "step 4. ana presses \"25%\" > button answers > 1 answerCallbackQuery"
+reason = "A preset amount answers its button"
+
+[[difference]]
+scenario = "updates"
+place = "step 5. ana presses \"25%\" > button answers > 1 answerCallbackQuery"
+reason = "A preset amount answers its button"
+
+[[difference]]
+scenario = "withdraw-command"
+place = "step 16. * > chat ana > *"
+reason = "`/withdraw max` reads the balance at that moment"
+
+[[difference]]
+scenario = "wallet-menus"
+place = "step 5. ana presses \"Cancel\" > *"
+candidate = "Settings"
+reason = "Cancel under the private key warning goes back to the settings"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step 3. * > caption > *"
+candidate = "Updated"
+reason = "The age of the balances depends on how long each bot worked on the steps before"
+
+[[difference]]
+scenario = "trouble-telegram"
+place = "step 7. The menu message is gone > chat ana > 2 editMessageText"
+reference = "there is no text in the message to edit"
+reason = "A message that is gone is not edited a second time"
+
+[[difference]]
+scenario = "trouble-telegram"
+place = "step 12. Another program uses the token > *"
+reason = "The bot starts again and answers what came while another program used its token"

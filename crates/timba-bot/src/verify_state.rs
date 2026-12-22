@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags};
 use timba_protocol::Address;
 use url::Url;
 
-use crate::store::{chats, count, evm, faucets, games, history, hold_marks, lightning, rows, tokens};
+use crate::store::{chats, count, evm, faucets, games, hold_marks, lightning, payments, rows, swaps, tokens};
 use crate::store::{Layout, Record, Result, StoreError};
 
 #[derive(Debug, clap::Args)]
@@ -71,7 +71,7 @@ fn verify(
         ("faucets.sqlite", faucets::layout()),
         ("chat-settings.sqlite", chats::layout()),
         ("tokens.sqlite", tokens::layout()),
-        ("transaction-history.sqlite", history::layout()),
+        ("transaction-history.sqlite", payments::layout()),
         ("hold-marks.sqlite", hold_marks::layout()),
     ];
     if let Some(games) = check(&files.databases.join("games.sqlite"), &games::layout(), true, &mut report) {
@@ -85,6 +85,8 @@ fn verify(
         report.note("The orders are not opened, because FIXEDFLOAT_API_SECRET is not set");
     }
     check(&files.databases.join(&files.evm), &evm::layout(), false, &mut report);
+    // The first start of this bot makes it.
+    check(&files.databases.join("swaps.sqlite"), &swaps::layout(), false, &mut report);
     report
 }
 
@@ -301,6 +303,7 @@ pub(crate) fn problems(path: &Path, layout: &Layout) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::store::games::Games;
+    use crate::store::history;
     use crate::testing::section;
 
     const SECRET: &str = "test-secret";
@@ -324,9 +327,11 @@ mod tests {
         drop(chats::Chats::open(&path("chat-settings.sqlite")).unwrap());
         drop(tokens::Tokens::open(&path("tokens.sqlite")).unwrap());
         drop(history::History::open(&path("transaction-history.sqlite")).unwrap());
+        drop(payments::Payments::open(&path("transaction-history.sqlite")).unwrap());
         drop(hold_marks::HoldMarks::open(&path("hold-marks.sqlite")).unwrap());
         drop(lightning::Journal::open(&path("lightning.sqlite"), SECRET).unwrap());
         drop(evm::Evm::open(&path("evm-bot.sqlite"), "31337:proxy").unwrap());
+        drop(swaps::Swaps::open(&path("swaps.sqlite")).unwrap());
         directory
     }
 
@@ -353,7 +358,7 @@ mod tests {
             paths.map(|path| (path.clone(), std::fs::read(path).unwrap())).collect::<BTreeMap<_, _>>()
         };
         let before = state();
-        assert_eq!(before.len(), 8);
+        assert_eq!(before.len(), 9);
         let report = verify(&files(directory.path()), Some(SECRET), wallet);
         assert_eq!(report.problems, 0, "{}", report.text);
         assert!(before == state(), "the check changed the files");
@@ -517,7 +522,7 @@ mod tests {
         for file in ["games", "faucets", "chat-settings", "tokens", "transaction-history", "hold-marks"] {
             assert_eq!(about(directory.path(), &format!("{file}.sqlite")), ["PROBLEM: no such file"]);
         }
-        for file in ["lightning.sqlite", "evm-bot.sqlite"] {
+        for file in ["lightning.sqlite", "evm-bot.sqlite", "swaps.sqlite"] {
             assert_eq!(about(directory.path(), file), ["no such file"]);
         }
         assert_eq!(verify(&files(directory.path()), Some(SECRET), wallet).problems, 6);
@@ -560,6 +565,7 @@ mod tests {
             hold_marks::layout(),
             lightning::layout(None),
             evm::layout(),
+            swaps::layout(),
         ];
         let mut unread = Vec::new();
         for layout in layouts {
@@ -576,6 +582,7 @@ mod tests {
                 "game_message_deliveries",
                 "wrapped_announcements",
                 "wrapped_tips",
+                "faucet_commands",
                 "chat_settings",
                 "transaction_history",
                 "lightning_recovery_audit",
