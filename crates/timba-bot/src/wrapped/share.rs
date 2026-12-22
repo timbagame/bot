@@ -15,15 +15,14 @@ use timba_runtime::error;
 use timba_runtime::time::now_secs;
 
 use super::auth::{verify, Visitor};
-use super::Identity;
+use super::{Identity, YEAR_START};
 use crate::app::App;
 use crate::handlers::services;
 use crate::telegram::TgError;
 
 /// The most a request may hold, in bytes.
 pub const MAX_BODY: usize = 24_000;
-/// 2026-01-01 and 2027-01-01 in UTC, in Unix seconds.
-const YEAR_START: i64 = 1_767_225_600;
+/// 2027-01-01 in UTC, in Unix seconds.
 const YEAR_END: i64 = 1_798_761_600;
 /// Seconds after the launch: a recap is asked for at once, a card is shared later.
 const IDENTITY_AGE: i64 = 300;
@@ -275,6 +274,8 @@ mod tests {
         let known = identity_answer(services::wrapped_identity(&test.app, 42, CUTOFF));
         assert_eq!(read(ask(body(0, json!(CUTOFF))).await).await, read(known).await);
         assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
+        test.sql("games.sqlite", "DROP TABLE player_mappings");
+        assert_eq!(read(ask(body(0, json!(CUTOFF))).await).await, (400, String::new()));
     }
 
     #[tokio::test]

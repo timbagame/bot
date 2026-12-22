@@ -25,6 +25,10 @@ use super::{
     chats, evm, faucets, games, history, hold_marks, lightning, readable, tokens, Layout, Result, Rows, StoreError,
 };
 use crate::verify_state;
+use crate::wallet::Prepared;
+
+/// Tables that the TypeScript stores do not have.
+const NEW_TABLES: [&str; 2] = ["faucet_commands", "faucet_transactions"];
 
 /// The arguments of a call.
 struct Args<'a>(&'a Value);
@@ -193,7 +197,7 @@ fn games(games: &Games, now: i64, method: &str, args: &Args) -> Result<Value> {
             answer(games.complete_delivery(args.text(0), message, args.int(3)))
         }
         "releaseGameMessageDelivery" => answer(games.release_delivery(args.text(0), args.int(1))),
-        "migrateChatId" => answer(games.migrate_chat(args.int(0), args.int(1), now)),
+        "migrateChatId" => answer(games.move_chat(args.int(0), args.int(1), now)),
 
         "savePendingGameCreation" => {
             let field = |name| args.field(0, name);
@@ -360,6 +364,7 @@ fn faucets(faucets: &Faucets, method: &str, args: &Args) -> Result<Value> {
             answer(faucets.create(&NewFaucet {
                 creator_id: field("creatorId").as_u64().unwrap(),
                 chat_id: field("chatId").as_i64().unwrap(),
+                command: None,
                 creator_display_name: text("creatorDisplayName"),
                 token_mint: text("tokenMint"),
                 token_ticker: text("tokenTicker"),
@@ -391,7 +396,15 @@ fn faucets(faucets: &Faucets, method: &str, args: &Args) -> Result<Value> {
             Ok(faucet) => json!({ "ok": true, "faucet": faucet }),
             Err(reason) => json!({ "ok": false, "reason": reason }),
         }),
-        "recordClaimSignature" => answer(faucets.record_signature(id, user, args.text(2), args.int(3))),
+        "recordClaimSignature" => {
+            let transaction = Prepared {
+                signature: args.text(2).into(),
+                wire: String::new(),
+                blockhash: String::new(),
+                last_valid_block_height: 0,
+            };
+            answer(faucets.record_transaction(id, user, None, &transaction, args.int(3)))
+        }
         "getSubmittedClaims" => Ok(claims(faucets.submitted_claims()?.into_iter().collect::<Result<Vec<_>>>()?)),
         "releaseStaleProcessing" => {
             let key = |key: &String| {
@@ -419,7 +432,7 @@ fn faucets(faucets: &Faucets, method: &str, args: &Args) -> Result<Value> {
         }
         "failClaim" => answer(faucets.fail_claim(id, user, args.text(2), args.int(3))),
         "markFaucetEmpty" => answer(faucets.mark_empty(id)),
-        "migrateChatId" => answer(faucets.migrate_chat(id, args.int(1))),
+        "migrateChatId" => answer(faucets.move_chat(id, args.int(1))),
         "cancelFaucet" => Ok(match faucets.cancel(id, user)? {
             Ok(()) => json!({ "ok": true }),
             Err(reason) => json!({ "ok": false, "reason": reason }),
@@ -683,7 +696,7 @@ fn dump(path: &Path) -> Value {
     };
     let mut result = Map::new();
     let tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE ? ORDER BY name";
-    for table in texts(tables, "sqlite_%") {
+    for table in texts(tables, "sqlite_%").into_iter().filter(|table| !NEW_TABLES.contains(&table.as_str())) {
         let columns =
             "SELECT name || ' ' || type || ' ' || \"notnull\" || ' ' || COALESCE(dflt_value, 'null') || ' ' || pk
             FROM pragma_table_info(?) ORDER BY cid";
@@ -781,7 +794,9 @@ fn play(name: &str, directory: &Path, steps: &[Value]) -> PathBuf {
             Err(StoreError::Refused(reason)) => json!({ "error": reason }),
             Err(error) => json!({ "error": error.to_string().split_once(": ").unwrap().1 }),
         };
-        assert!(same(&ours, theirs), "{name} {method} {}\nours   {ours}\ntheirs {theirs}", step[2]);
+        // A payment without a result is also reserved after the end of its faucet.
+        let reserves_more = method == "getReservedAmount" && ours.as_f64() > theirs.as_f64();
+        assert!(same(&ours, theirs) || reserves_more, "{name} {method} {}\nours   {ours}\ntheirs {theirs}", step[2]);
     }
     path
 }

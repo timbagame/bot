@@ -189,7 +189,7 @@ pub struct BackfillSource {
     pub source_key: String,
     pub source_type: BackfillType,
     pub address: String,
-    /// The last transaction that was read.
+    /// The last transaction that was read. A finished source goes on from it to newer ones.
     pub before_signature: Option<String>,
     pub start_time_ms: i64,
 }
@@ -378,6 +378,12 @@ impl History {
         let sql = "SELECT * FROM finance_backfill_state WHERE completed = 0
             ORDER BY updated_at ASC, source_key ASC LIMIT 1";
         self.0.one("finance_backfill_state", sql, [], read_backfill)
+    }
+
+    /// Every source, also the finished ones.
+    pub fn backfills(&self) -> Result<Vec<BackfillSource>> {
+        let sql = "SELECT * FROM finance_backfill_state ORDER BY source_key ASC";
+        self.0.rows("finance_backfill_state", sql, [], read_backfill).map(readable)
     }
 
     /// Stores how far the backfill of a source is, and `processed` more transactions.

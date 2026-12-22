@@ -21,6 +21,9 @@ pub struct Fault {
     /// How many requests to hit. 0 means until `clear_faults`.
     #[serde(default = "once")]
     pub times: u32,
+    /// How many of `times` may find no request, because a bot can also stop asking.
+    #[serde(default)]
+    spare: u32,
     /// Answers with this error and does nothing: `{ status = 429, retry_after = 3 }`.
     refuse: Option<Refusal>,
     /// Closes the connection before (`request`) or after (`answer`) doing the work.
@@ -99,10 +102,10 @@ impl Faults {
         lock(&self.active).clear();
     }
 
-    /// Rules that wait for a request, but not those that stay until `clear_faults`.
+    /// Rules that still need a request, but not those that stay until `clear_faults`.
     pub fn unused(&self) -> Vec<String> {
         let active = lock(&self.active);
-        let open = active.iter().filter(|(fault, _)| fault.times > 0);
+        let open = active.iter().filter(|(fault, _)| fault.times > fault.spare);
         open.map(|(fault, _)| format!("{} {}", fault.service, fault.call.as_deref().unwrap_or("any call"))).collect()
     }
 
@@ -148,6 +151,17 @@ mod tests {
         assert_eq!(faults.take("beta", "sendTransaction", ""), Some(Effect::Lose(Lost::Answer)));
         assert_eq!(faults.take("alpha", "sendTransaction", ""), Some(Effect::Lose(Lost::Answer)));
         assert_eq!(faults.take("alpha", "sendTransaction", ""), None);
+    }
+
+    #[test]
+    fn a_rule_needs_its_requests_but_not_the_spare_ones() {
+        let faults = Faults::default();
+        faults.add(fault("service = 'alpha'\ntimes = 3\nspare = 1\nrefuse = { status = 429 }")).unwrap();
+        for unused in [vec!["alpha any call"], vec!["alpha any call"], vec![]] {
+            assert_eq!(faults.unused(), unused);
+            faults.take("alpha", "getSlot", "").unwrap();
+        }
+        assert_eq!(faults.take("alpha", "getSlot", ""), None);
     }
 
     #[test]

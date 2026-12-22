@@ -4,7 +4,8 @@
 # test notices is code whose behavior nothing checks. scripts/mutants.ts does the same for src/.
 # Usage: scripts/rust-mutants.sh BASE         mutants in the lines of crates/*/src changed since BASE
 #        scripts/rust-mutants.sh BASE K/N     part K of N of them, counted from 0
-#        scripts/rust-mutants.sh BASE parts   the parts to run, as a JSON list such as ["0/2","1/2"]
+#        scripts/rust-mutants.sh BASE parts   the parts to run, as a JSON list such as ["0/2","1/2"].
+#                                             A large change gets a sample: 8 parts of all files
 # Results land in build/rust-mutants, or MUTANTS_OUTPUT: lived.txt and tally.txt for
 # scripts/mutants-comment.sh, and everything else in mutants.out. Exits 0 when the run finished,
 # whatever it found.
@@ -20,8 +21,9 @@ git diff "$(git merge-base "$base" HEAD)" HEAD -- 'crates/*/src/*.rs' > "$diff"
 if [[ $part == parts ]]; then
   count=0
   [[ ! -s $diff ]] || count=$(cargo mutants --list --workspace --in-diff "$diff" | grep -c . || true)
-  # A part of 300 takes up to a few hours on a GitHub runner, which stops a job after six.
-  jq -cn --argjson count "$count" '($count / 300 | ceil) as $parts | [range($parts) | "\(.)/\($parts)"]'
+  # A part of 150 takes up to a few hours on a GitHub runner, which stops a job after six.
+  jq -cn --argjson count "$count" '($count / 150 | ceil) as $parts | ([$parts, 8] | min) as $run
+    | [range($run) | "\(. * $parts / $run | floor)/\($parts)"]'
   exit 0
 fi
 if [[ ! -s $diff ]]; then
@@ -39,7 +41,8 @@ if [[ -n $part ]]; then args+=(--shard "$part"); fi
 # A mutant can allocate forever and shut the runner down, which loses every result. With a limit
 # the test aborts and the mutant counts as caught. Only test programs get it, not rustc.
 if command -v prlimit >/dev/null; then
-  export "CARGO_TARGET_$(uname -m | tr '[:lower:]' '[:upper:]')_UNKNOWN_LINUX_GNU_RUNNER=prlimit --as=$((8 << 30))"
+  # The tests write many small databases, which is slow on a disk.
+  export "CARGO_TARGET_$(uname -m | tr '[:lower:]' '[:upper:]')_UNKNOWN_LINUX_GNU_RUNNER=env TMPDIR=/dev/shm prlimit --as=$((8 << 30))"
 fi
 status=0
 cargo mutants "${args[@]}" || status=$?

@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{json, Value};
@@ -24,6 +25,7 @@ const HANG: &str = "hang";
 pub struct FakeTelegram {
     calls: Mutex<Vec<(String, Value)>>,
     answers: Mutex<HashMap<String, VecDeque<Result<Value, TgError>>>>,
+    delays: Mutex<HashMap<String, VecDeque<Duration>>>,
     last_message_id: Mutex<i64>,
     /// The files of every call, with the names of their fields.
     pub uploads: Mutex<Vec<(String, Upload)>>,
@@ -50,6 +52,11 @@ impl FakeTelegram {
     /// The next call to a method never gets an answer.
     pub fn hang(&self, method: &str) {
         self.answer(method, Err(TgError::Unwanted { method: HANG.into() }));
+    }
+
+    /// The next answer to a method takes this long.
+    pub fn delay(&self, method: &str, delay: Duration) {
+        self.delays.lock().unwrap().entry(method.into()).or_default().push_back(delay);
     }
 
     /// The parameters of every call to a method.
@@ -98,7 +105,11 @@ impl BotTransport for FakeTelegram {
         self.calls.lock().unwrap().push((method.to_string(), params.clone()));
         let queued = self.answers.lock().unwrap().get_mut(method).and_then(VecDeque::pop_front);
         let answer = queued.unwrap_or_else(|| Ok(self.default_answer(method, &params)));
+        let delay = self.delays.lock().unwrap().get_mut(method).and_then(VecDeque::pop_front);
         Box::pin(async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
             match answer {
                 Err(TgError::Unwanted { method }) if method == HANG => std::future::pending().await,
                 answer => answer,
@@ -164,12 +175,14 @@ pub fn test_app() -> TestApp {
     test_app_with(|_| ())
 }
 
-/// An app with other settings.
+/// An app with other settings. Jupiter answers, but knows no prices and no names of tokens.
 pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let (tg, chain) = (Arc::new(FakeTelegram::default()), FakeChain::default());
     let http = chain.http.clone();
     http.json("/tokens/v2/tag?query=verified", 200, json!([{ "id": USDC_MINT, "symbol": "USDC" }]));
+    http.json("/price/v3", 200, json!({}));
+    http.json("/tokens/v2/search", 200, json!([]));
     let mut config = test_config(dir.path().into());
     change(&mut config);
     let app = App::with_transports(config, Telegram::new(tg.clone()), http.clone(), chain.wallet()).unwrap();
@@ -177,6 +190,11 @@ pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
 }
 
 impl TestApp {
+    /// Runs SQL on a database file of the bot, as another program would.
+    pub fn sql(&self, file: &str, sql: &str) {
+        rusqlite::Connection::open(self.dir.path().join(file)).unwrap().execute_batch(sql).unwrap();
+    }
+
     /// An update as Telegram sends it.
     pub fn ctx(&self, update: Value) -> Ctx {
         Ctx::new(self.app.clone(), parse_update(update).unwrap())

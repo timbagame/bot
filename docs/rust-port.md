@@ -90,6 +90,66 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `tokens`: after an error, the list of verified tokens is read again within 10 minutes. TypeScript waits 6 hours when it has an older list.
 - `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.
 
+### Services
+
+- `/settings`: a default token that several tokens could mean is refused with that reason.
+- `/settings`: the smallest buy for alerts is a decimal number with up to 9 places. TypeScript also reads other notations of `Number`.
+- `faucets.sqlite` has two more tables: `faucet_commands` for the command that created a faucet, and `faucet_transactions` for the signed payments of claims. A commit there survives a power cut.
+- `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
+- `/faucet`: when a group becomes a supergroup, its open faucets get a new message there within a minute.
+- `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
+- `/faucet`: a payment without a result stays reserved after the end of its faucet.
+- Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
+- Lightning deposits: dollars become sats with whole numbers, always rounded up.
+- Lightning deposits: an update that Telegram refuses to show in the card is not tried again.
+- Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
+- Buy alerts: a pool that DexScreener lists without its address is ignored.
+- Buy alerts: a buyer is new only when none of their token accounts had the token.
+- `/finance`: once the old history is complete, the bot looks for new fees every hour and before each report. A report says that the history is complete only when this worked within 10 seconds.
+- `/finance`: a transaction that no node returns is read again later, and stops the history until then.
+- `/finance`: a list shows the 10 most valuable tokens and says how many more there are. A token without known decimals shows its base units and has no value.
+- `/finance`: the capital in the contract is the rent of its accounts, without the stakes of players in wrapped SOL.
+- `/finance`: one request gets all prices of a report.
+- `/status`: an RPC that does not answer shows a reason in the words of the bot, such as `answered 503`, and never the text of the node.
+- `/status`: the callback answer queue and the heap are gone, because the Rust bot has neither.
+
+### Messages of games
+
+The code is in `crates/timba-bot/src/handlers/games`.
+
+- Each chat gets the message of a new game, its last state and its result once, also after a rate limit or a restart. `game_message_deliveries.status` is `finished` once a chat has the result.
+- An open game changes at most every 5 seconds in each chat, and a busy chat does not hold back the others.
+- A message lists as many players as Telegram accepts: 1024 characters below media, 4096 without media. Tags do not count.
+- A name has up to 64 characters. A name that the last check before Telegram would take for a technical error is a link to the wallet.
+- The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
+- A chat that refuses media gets the game as text.
+- In chats that ask for join notices, a player without a name is a link to the wallet.
+- When a group becomes a supergroup, its open games get a new message there with their next change, because a supergroup numbers its messages anew.
+- When the bot stops after it sent a message and before it knows the number of it, it sends the message again.
+- An edit that would change nothing is not sent. After the time of a game, its message stays until the end is known.
+
+### New games
+
+- One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
+- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired.
+- A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
+- When a menu cannot create its game, it comes back with all choices and with the reason.
+- Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.
+- A menu shows all digits of the stake.
+- A game with SOL can use the SOL and the wrapped SOL of the wallet, so the menus count both. A balance that nobody can read stops no menu, because the creation checks it again.
+
+### Joining and lists of games
+
+- Two presses of one person on **Join** join once. A press within 7 seconds after the join does not replace the first answer.
+- A player who joins from a list gets the message of the game in this chat first. A private game shows itself only in its own chat.
+- **Refresh** and **Join** on a finished game redraw the message in this chat and tell nobody again who won.
+- A game that nobody can read keeps its message, and the button says so.
+- A private chat gets the exact reason why there is no new game. A group gets the kind of the problem, because the exact reason can tell what is in a wallet.
+- A page of a list that no longer exists shows the last page. `/public SOL` also finds games with wrapped SOL.
+- `/games` counts the players of other apps too. It leaves out a finished game without a result, and the amount of a token that it does not know.
+- `/leaderboard` remembers for 30 minutes who is a member, but only after a clear answer of Telegram.
+- A person without a known name is `Player` with the Telegram ID, and a wallet of another app is `Wallet` with its short address.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.
@@ -110,10 +170,29 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - An unwrap that a sponsor pays can be signed again once its transaction provably expired.
 - The fee reserves for wrapping, small payments and games come from one estimate, which is kept for a short time.
 - The tokens of a wallet come from one scan for each token program. TypeScript joins a list of known tokens, a discovery and a census.
+- A token without a name shows as its short mint (`cGfH…izuN`) in the wallet and in the token menus. TypeScript shows the first characters of the mint.
 - A name that could not be looked up is looked up again the next time. TypeScript keeps the failure.
 - The key file of the oracle operator must be readable only by its owner, like the other keys. TypeScript accepts any permissions.
 - A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
 - Transactions of version 1 are read. Nodes refuse them to a client that asks for version 0, as all of `src` does, and most swaps on mainnet use version 1 now.
+
+### Wallet menus, tips and withdrawals
+
+The code is in `crates/timba-bot/src/handlers/wallet`.
+
+- A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
+- After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day.
+- Two equal commands are two payments, each with its own transaction.
+- A second press on a confirm button changes nothing. The message already shows the payment.
+- `/tip` and `/withdraw` review the token before they pay. A token that the wallet cannot send is refused with the reason, and a warning (transfer fee, permanent delegate) is part of the result. The send menu gives the same reasons.
+- `/withdraw max` reads the balance at that moment.
+- An amount that does not fit is refused with its reason in the answer to the button.
+- "MAX" for a wrap keeps the network fees, the rent of a new token account and the minimum balance that the network requires.
+- Only the user who opened a wrap or an unwrap can confirm it.
+- The message that starts a forum topic is not a message that `/tip` or a prompt answers.
+- Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
+- The private key is only sent to the private chat of its owner. A stop of the bot waits until the messages with a key are deleted.
 
 ### Games
 
@@ -131,6 +210,29 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - A new game saves the name of its creator, like a join does for a player.
 - The answer that a challenge is for others comes at once, without a read of the chain.
 - The bot follows the RPC that it uses now: after a change it listens there, and looks at all open games again.
+
+### Swaps and the fee sweeper
+
+The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part of `src/bot.ts`, `src/utils/swap-manager.ts`, `jupiter.ts`, `swap/` and `src/services/fee-sweeper.ts`.
+
+- **A swap keeps the mints of both tokens from the pick to the end.** Its buttons carry the ID of the pick or of the quote, and only the user who opened the menu can use them.
+- **A quote is confirmed once**, also when the press comes twice. `swaps.sqlite` is a new database with the swaps that are not finished. A row holds the signed transaction before it is sent.
+- After a restart, and then every minute, the bot looks up each open swap. It writes the result in the message that waits and in the history.
+- A signed swap that Jupiter does not send is sent by the bot. The chain decides whether a swap worked, not the answer of Jupiter.
+- When the result is not known yet, the message says so and links to the transaction. It offers no new try until the chain has the result.
+- Before the bot signs a transaction of Jupiter, it checks the fee payer, the signers, the network fee and the blockhash. A simulation must show that each wallet of the bot loses at most what the quote named, and that the user gets at least the least amount.
+- A confirm gets a new order. It runs only when the new order gives at least the least amount that the user saw.
+- Orders name `excludeRouters=jupiterz`, so the network fee always comes from a wallet of the bot and the signature is known before the swap is sent.
+- The same rule for the SOL that must stay in the wallet applies to swaps of every size. `JUPITER_GASLESS_MIN_TRADE_USD` has no effect.
+- A missing token account is part of the swap. There is no transaction for it before the swap.
+- A quote can be confirmed for 2 minutes. Later, the message says that it expired and has a button back to the amounts. The buttons of a pick work for 15 minutes.
+- A quote shows its price impact when it costs 1% or more.
+- An amount that leaves too little SOL for the fees is refused with that reason.
+- After a swap that fails, the message has the reason, and the answer to the button is empty.
+- Another menu closes the question for an amount or a token.
+- SOL for the fees of a game comes from one swap. While its result is not known, the wallet starts no second one.
+- The fee sweeper asks for a new price of SOL in each run and compares it with the last one that the bot had. Without a new price, or after a change above `FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO`, it swaps nothing. `FEE_SWEEP_SOL_PRICE_MAX_AGE_MS` has no effect.
+- Swap fees are claimed for up to 3 tokens in one transaction, without a lookup table. A transaction that fails does not stop the others.
 
 ## Operation
 

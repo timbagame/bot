@@ -9,7 +9,7 @@ use tokio::net::TcpListener;
 
 use crate::app::App;
 use crate::games;
-use crate::handlers::{evm, services};
+use crate::handlers::{self, evm, services, swaps, wallet};
 use crate::jobs::Jobs;
 use crate::router::commands::publish_menu;
 use crate::server;
@@ -18,8 +18,10 @@ use crate::telegram::poll;
 /// Shorter than `TimeoutStopSec` in the Quadlet, so that the bot still ends by itself.
 const FINISH_LIMIT: Duration = Duration::from_secs(70);
 const CREATION_RECOVERY: Duration = Duration::from_secs(3);
+const PAYMENT_CHECKS: Duration = Duration::from_secs(20);
 const FAUCET_EXPIRY: Duration = Duration::from_secs(60);
 const GAME_EXPIRY: Duration = Duration::from_secs(60);
+const SWAP_RECOVERY: Duration = Duration::from_secs(60);
 /// A day.
 const CLEANUP: Duration = Duration::from_secs(86_400);
 
@@ -65,11 +67,14 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     evm::start(app, jobs, shutdown).await?;
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
     publish_menu(&app.tg).await;
+    jobs.now_and_every("payments of users", PAYMENT_CHECKS, repeat(app, wallet::follow_payments));
 
+    handlers::games::start(app)?;
     games::resume_recovery(app)?;
     jobs.now_and_every("game recovery", CREATION_RECOVERY, repeat(app, games::recover));
     jobs.run("game events", games::follow(app.clone(), shutdown.clone()));
 
+    jobs.now_and_every("swap recovery", SWAP_RECOVERY, repeat(app, swaps::recover));
     jobs.run("finance history", services::fill_finance_history(app.clone(), shutdown.clone()));
     info!("Finance history backfill worker scheduled");
     jobs.run("buy alerts", services::follow_buys(app.clone(), shutdown.clone()));
@@ -80,7 +85,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     let sweep = &app.config.fee_sweep;
     if sweep.enabled {
         info!("🧹 Automated fee sweeper enabled (interval: {} min)", (sweep.interval.as_secs_f64() / 60.0).round());
-        jobs.every("fee sweep", sweep.interval, repeat(app, services::sweep_fees));
+        jobs.every("fee sweep", sweep.interval, repeat(app, swaps::sweep_fees));
     } else {
         info!("ℹ️ Automated fee sweeper disabled; skipping scheduled runs.");
     }

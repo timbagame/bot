@@ -1,0 +1,4 @@
+[env]
+# Builds without optimizations keep each future of a handler on the stack. This gives the threads
+# of tests as much stack as the main thread of the bot has.
+RUST_MIN_STACK = "8388608"

@@ -115,7 +115,7 @@ impl TgError {
     }
 
     /// Telegram refuses ephemeral messages that need admin rights the bot lacks.
-    pub(super) fn needs_admin(&self) -> bool {
+    pub fn needs_admin(&self) -> bool {
         self.mentions(&["bot_not_admin"])
     }
 }

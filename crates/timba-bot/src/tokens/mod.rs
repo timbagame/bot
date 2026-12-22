@@ -15,12 +15,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::{time, warn};
 
-pub use amount::{Amount, AmountProblem, MAX_GAME_AMOUNT};
+pub use amount::{in_dollars, Amount, AmountProblem, MAX_GAME_AMOUNT};
 pub use verified::{Source, SNAPSHOT};
 
 use crate::format::{address_ticker, compare, has_ticker_of_sol};
@@ -36,7 +37,7 @@ const MAX_DECIMALS: u8 = 18;
 /// The shortest text of an address. Longer text is an address with a mistake, not a ticker.
 const SHORTEST_ADDRESS: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     /// The mint of wrapped SOL for native SOL.
     pub mint: Address,
@@ -102,7 +103,8 @@ pub struct Tokens {
     settings: TokenSettings,
 }
 
-fn sol() -> Token {
+/// Native SOL.
+pub fn sol() -> Token {
     Token { mint: WRAPPED_SOL_MINT, ticker: "SOL".into(), decimals: 9, native: true }
 }
 
@@ -149,15 +151,18 @@ impl Tokens {
         *mint == self.settings.default_mint || listed(mint).is_some() || self.verified.contains(mint)
     }
 
-    /// The order of token lists: trusted tokens first, then by ticker and mint. A menu with a limit
-    /// sorts before it cuts.
+    /// The order of token lists: trusted tokens first, then by ticker and mint. A token without a
+    /// ticker has the place of its mint. A menu with a limit sorts before it cuts.
     pub fn sort<T>(&self, tokens: &mut [T], name: impl Fn(&T) -> (Address, &str)) {
         tokens.sort_by(|left, right| {
             let ((left, left_ticker), (right, right_ticker)) = (name(left), name(right));
             let trust = self.is_trusted(&right).cmp(&self.is_trusted(&left));
-            trust
-                .then_with(|| compare(left_ticker, right_ticker))
-                .then_with(|| compare(&left.to_base58(), &right.to_base58()))
+            trust.then_with(|| {
+                let (left, right) = (left.to_base58(), right.to_base58());
+                let left_name = if left_ticker.is_empty() { &left } else { left_ticker };
+                let right_name = if right_ticker.is_empty() { &right } else { right_ticker };
+                compare(left_name, right_name).then_with(|| compare(&left, &right))
+            })
         });
     }
 
@@ -301,28 +306,46 @@ impl Tokens {
         Ok(Token { ticker: chat.token_ticker.clone(), ..token })
     }
 
+    /// The tickers that the bot already knows, without asking anyone.
+    pub fn known_tickers(&self, mints: &[Address]) -> HashMap<Address, String> {
+        let known = |mint: &Address| {
+            let token = self.stored(mint).filter(|token| token.ticker != address_ticker(&mint.to_base58()))?;
+            Some((*mint, token.ticker))
+        };
+        mints.iter().filter_map(known).collect()
+    }
+
     /// The tickers of the tokens in a wallet, given with their decimals. Remembers new tokens.
     /// Tokens without a usable symbol are left out.
     pub async fn tickers(&self, holdings: &[(Address, u8)]) -> HashMap<Address, String> {
-        let mut tickers = HashMap::new();
-        let mut new = Vec::new();
-        for (mint, _) in holdings {
-            match self.stored(mint).filter(|token| token.ticker != address_ticker(&mint.to_base58())) {
-                Some(token) => drop(tickers.insert(*mint, token.ticker)),
-                None => new.push(*mint),
+        let mints: Vec<Address> = holdings.iter().map(|(mint, _)| *mint).collect();
+        let mut tickers = self.known_tickers(&mints);
+        let new = self.new_tickers(&mints, &tickers).await;
+        for (mint, decimals) in holdings {
+            if let Some(ticker) = new.get(mint) {
+                self.remember(&Token { mint: *mint, ticker: ticker.clone(), decimals: *decimals, native: false });
             }
         }
+        tickers.extend(new);
+        tickers
+    }
+
+    /// The tickers of the tokens on one page of a list that is in the order of
+    /// [`known_tickers`](Self::known_tickers). Remembers none of them, so that no token moves to
+    /// another page while a user reads the list.
+    pub async fn page_tickers(&self, mints: &[Address]) -> HashMap<Address, String> {
+        let mut tickers = self.known_tickers(mints);
+        tickers.extend(self.new_tickers(mints, &tickers).await);
+        tickers
+    }
+
+    async fn new_tickers(&self, mints: &[Address], known: &HashMap<Address, String>) -> HashMap<Address, String> {
+        let new: Vec<Address> = mints.iter().filter(|mint| !known.contains_key(mint)).copied().collect();
         if new.is_empty() {
-            return tickers;
+            return HashMap::new();
         }
         let symbols = self.mints.symbols(&new).await;
-        for (mint, decimals) in holdings {
-            if let Some(ticker) = symbols.get(mint).and_then(|symbol| ticker_from(symbol, mint)) {
-                self.remember(&Token { mint: *mint, ticker: ticker.clone(), decimals: *decimals, native: false });
-                tickers.insert(*mint, ticker);
-            }
-        }
-        tickers
+        symbols.into_iter().filter_map(|(mint, symbol)| Some((mint, ticker_from(&symbol, &mint)?))).collect()
     }
 }
 

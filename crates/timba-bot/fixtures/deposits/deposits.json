@@ -1,0 +1,2934 @@
+{
+ "markets": [
+  {
+   "usd": "100.00",
+   "sample": 100000,
+   "minSats": 5000,
+   "maxSats": 10000000,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $5.00 to $10,000.00",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      },
+      {
+       "text": "$50",
+       "callback_data": "ln_usd:50"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $5.00 to $10,000.00",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      },
+      {
+       "text": "$50",
+       "callback_data": "ln_usd:50"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "sats": "20000"
+    },
+    {
+     "text": "$20",
+     "sats": "20000"
+    },
+    {
+     "text": "20.50",
+     "sats": "20500"
+    },
+    {
+     "text": " 20.5 ",
+     "sats": "20500"
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "sats": "5000"
+    },
+    {
+     "text": "5.01",
+     "sats": "5010"
+    },
+    {
+     "text": "7.8",
+     "sats": "7800"
+    },
+    {
+     "text": "9",
+     "sats": "9000"
+    },
+    {
+     "text": "10",
+     "sats": "10000"
+    },
+    {
+     "text": "25",
+     "sats": "25000"
+    },
+    {
+     "text": "50",
+     "sats": "50000"
+    },
+    {
+     "text": "99.99",
+     "sats": "99990"
+    },
+    {
+     "text": "100",
+     "sats": "100000"
+    },
+    {
+     "text": "500",
+     "sats": "500000"
+    },
+    {
+     "text": "1000",
+     "sats": "1000000"
+    },
+    {
+     "text": "10000",
+     "sats": "10000000"
+    },
+    {
+     "text": "10000.01",
+     "problem": "Choose an amount between $5.00 and $10,000.00."
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $5.00 and $10,000.00."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $5.00 and $10,000.00."
+    }
+   ]
+  },
+  {
+   "usd": "64.1234",
+   "sample": 100000,
+   "minSats": 7800,
+   "maxSats": 1560000,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $5.01 to $1,000.32",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      },
+      {
+       "text": "$50",
+       "callback_data": "ln_usd:50"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $5.01 to $1,000.32",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      },
+      {
+       "text": "$50",
+       "callback_data": "ln_usd:50"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "sats": "31190"
+    },
+    {
+     "text": "$20",
+     "sats": "31190"
+    },
+    {
+     "text": "20.50",
+     "sats": "31970"
+    },
+    {
+     "text": " 20.5 ",
+     "sats": "31970"
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "problem": "Choose an amount between $5.01 and $1,000.32."
+    },
+    {
+     "text": "5.01",
+     "sats": "7814"
+    },
+    {
+     "text": "7.8",
+     "sats": "12165"
+    },
+    {
+     "text": "9",
+     "sats": "14036"
+    },
+    {
+     "text": "10",
+     "sats": "15595"
+    },
+    {
+     "text": "25",
+     "sats": "38988"
+    },
+    {
+     "text": "50",
+     "sats": "77975"
+    },
+    {
+     "text": "99.99",
+     "sats": "155934"
+    },
+    {
+     "text": "100",
+     "sats": "155950"
+    },
+    {
+     "text": "500",
+     "sats": "779747"
+    },
+    {
+     "text": "1000",
+     "sats": "1559494"
+    },
+    {
+     "text": "10000",
+     "problem": "Choose an amount between $5.01 and $1,000.32."
+    },
+    {
+     "text": "10000.01",
+     "problem": "Choose an amount between $5.01 and $1,000.32."
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $5.01 and $1,000.32."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $5.01 and $1,000.32."
+    }
+   ]
+  },
+  {
+   "usd": "99.99999999",
+   "sample": 100000,
+   "minSats": 9001,
+   "maxSats": 26000,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $9.01 to $25.99",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $9.01 to $25.99",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "sats": "20001"
+    },
+    {
+     "text": "$20",
+     "sats": "20001"
+    },
+    {
+     "text": "20.50",
+     "sats": "20501"
+    },
+    {
+     "text": " 20.5 ",
+     "sats": "20501"
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "5.01",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "7.8",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "9",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "10",
+     "sats": "10001"
+    },
+    {
+     "text": "25",
+     "sats": "25001"
+    },
+    {
+     "text": "50",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "99.99",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "100",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "500",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "1000",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "10000",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "10000.01",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $9.01 and $25.99."
+    }
+   ]
+  },
+  {
+   "usd": "118.5",
+   "sample": 100000,
+   "minSats": 42195,
+   "maxSats": 84388,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $50.01 to $99.99",
+    "keyboard": [
+     [
+      {
+       "text": "$55",
+       "callback_data": "ln_usd:55"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $50.01 to $99.99",
+    "keyboard": [
+     [
+      {
+       "text": "$55",
+       "callback_data": "ln_usd:55"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "$20",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "20.50",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": " 20.5 ",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "5.01",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "7.8",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "9",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "10",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "25",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "50",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "99.99",
+     "sats": "84380"
+    },
+    {
+     "text": "100",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "500",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "1000",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "10000",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "10000.01",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $50.01 and $99.99."
+    }
+   ]
+  },
+  {
+   "usd": "31.07",
+   "sample": 50000,
+   "minSats": 161000,
+   "maxSats": 40000000,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $100.05 to $24,856.00",
+    "keyboard": [
+     [
+      {
+       "text": "$105",
+       "callback_data": "ln_usd:105"
+      },
+      {
+       "text": "$250",
+       "callback_data": "ln_usd:250"
+      },
+      {
+       "text": "$500",
+       "callback_data": "ln_usd:500"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $100.05 to $24,856.00",
+    "keyboard": [
+     [
+      {
+       "text": "$105",
+       "callback_data": "ln_usd:105"
+      },
+      {
+       "text": "$250",
+       "callback_data": "ln_usd:250"
+      },
+      {
+       "text": "$500",
+       "callback_data": "ln_usd:500"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "$20",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "20.50",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": " 20.5 ",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "5.01",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "7.8",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "9",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "10",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "25",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "50",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "99.99",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "100",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "500",
+     "sats": "804635"
+    },
+    {
+     "text": "1000",
+     "sats": "1609270"
+    },
+    {
+     "text": "10000",
+     "sats": "16092694"
+    },
+    {
+     "text": "10000.01",
+     "sats": "16092711"
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $100.05 and $24,856.00."
+    }
+   ]
+  },
+  {
+   "usd": "100",
+   "sample": 100000,
+   "minSats": 105000,
+   "maxSats": 90000000,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $105.00 to $90,000.00",
+    "keyboard": [
+     [
+      {
+       "text": "$105",
+       "callback_data": "ln_usd:105"
+      },
+      {
+       "text": "$250",
+       "callback_data": "ln_usd:250"
+      },
+      {
+       "text": "$500",
+       "callback_data": "ln_usd:500"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $105.00 to $90,000.00",
+    "keyboard": [
+     [
+      {
+       "text": "$105",
+       "callback_data": "ln_usd:105"
+      },
+      {
+       "text": "$250",
+       "callback_data": "ln_usd:250"
+      },
+      {
+       "text": "$500",
+       "callback_data": "ln_usd:500"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "$20",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "20.50",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": " 20.5 ",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "5.01",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "7.8",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "9",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "10",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "25",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "50",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "99.99",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "100",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "500",
+     "sats": "500000"
+    },
+    {
+     "text": "1000",
+     "sats": "1000000"
+    },
+    {
+     "text": "10000",
+     "sats": "10000000"
+    },
+    {
+     "text": "10000.01",
+     "sats": "10000010"
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $105.00 and $90,000.00."
+    }
+   ]
+  },
+  {
+   "usd": "250.5",
+   "sample": 100000,
+   "minSats": 1,
+   "maxSats": 2000000000,
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nChoose an amount in USD.\nLimits: $0.01 to $5,010,000.00",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      },
+      {
+       "text": "$50",
+       "callback_data": "ln_usd:50"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "refused": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nPick &lt;another&gt; amount &amp; try again.\n\nChoose an amount in USD.\nLimits: $0.01 to $5,010,000.00",
+    "keyboard": [
+     [
+      {
+       "text": "$10",
+       "callback_data": "ln_usd:10"
+      },
+      {
+       "text": "$25",
+       "callback_data": "ln_usd:25"
+      },
+      {
+       "text": "$50",
+       "callback_data": "ln_usd:50"
+      }
+     ],
+     [
+      {
+       "text": "✏️ Custom Amount",
+       "callback_data": "ln_custom"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   },
+   "typed": [
+    {
+     "text": "20",
+     "sats": "7985"
+    },
+    {
+     "text": "$20",
+     "sats": "7985"
+    },
+    {
+     "text": "20.50",
+     "sats": "8184"
+    },
+    {
+     "text": " 20.5 ",
+     "sats": "8184"
+    },
+    {
+     "text": "0",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "0.00",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "-5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "abc",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1,000",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "20.123",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "1e2",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": ".",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "$$5",
+     "problem": "Enter a positive USD amount, such as 20 or 20.50."
+    },
+    {
+     "text": "5",
+     "sats": "1997"
+    },
+    {
+     "text": "5.01",
+     "sats": "2000"
+    },
+    {
+     "text": "7.8",
+     "sats": "3114"
+    },
+    {
+     "text": "9",
+     "sats": "3593"
+    },
+    {
+     "text": "10",
+     "sats": "3993"
+    },
+    {
+     "text": "25",
+     "sats": "9981"
+    },
+    {
+     "text": "50",
+     "sats": "19961"
+    },
+    {
+     "text": "99.99",
+     "sats": "39917"
+    },
+    {
+     "text": "100",
+     "sats": "39921"
+    },
+    {
+     "text": "500",
+     "sats": "199601"
+    },
+    {
+     "text": "1000",
+     "sats": "399202"
+    },
+    {
+     "text": "10000",
+     "sats": "3992016"
+    },
+    {
+     "text": "10000.01",
+     "sats": "3992020"
+    },
+    {
+     "text": "123456789",
+     "problem": "Choose an amount between $0.01 and $5,010,000.00."
+    },
+    {
+     "text": "99999999999999999999999",
+     "problem": "Choose an amount between $0.01 and $5,010,000.00."
+    }
+   ]
+  }
+ ],
+ "cards": [
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "quoted",
+    "order": null
+   },
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nYou pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13215000 SOL (≈ $19.80)\nFee: 1%\n\nQuote valid for one minute.\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Create invoice",
+       "callback_data": "ln_create:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "Change amount",
+       "callback_data": "ln_cancel:0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": null,
+    "receiveUsd": null,
+    "state": "quoted",
+    "order": null
+   },
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nYou pay: 20,000 sats\nYou receive: ≈ 0.13215000 SOL\nFee: 1%\n\nQuote valid for one minute.\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Create invoice",
+       "callback_data": "ln_create:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "Change amount",
+       "callback_data": "ln_cancel:0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "1234567",
+    "quotedSol": "0.13215000",
+    "payUsd": "1234.5",
+    "receiveUsd": "1222.155",
+    "state": "quoted",
+    "order": null
+   },
+   "page": {
+    "text": "⚡ <b>Deposit via Lightning</b>\n\nYou pay: 1,234,567 sats (≈ $1,234.50)\nYou receive: ≈ 0.13215000 SOL (≈ $1,222.16)\nFee: 1%\n\nQuote valid for one minute.\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Create invoice",
+       "callback_data": "ln_create:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "Change amount",
+       "callback_data": "ln_cancel:0f8fad5b-d9cb-469f-a165-70867728950e"
+      },
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "creating",
+    "order": null
+   },
+   "page": {
+    "text": "The invoice request could not be confirmed. Please contact support before creating another deposit.",
+    "keyboard": [
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "unknown",
+    "order": null
+   },
+   "page": {
+    "text": "The invoice request could not be confirmed. Please contact support before creating another deposit.",
+    "keyboard": [
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "unknown",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "NEW",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "The invoice request could not be confirmed. Please contact support before creating another deposit.\nFixedFloat order: ABC123",
+    "keyboard": [
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "failed",
+    "order": null
+   },
+   "page": {
+    "text": "This deposit request has expired or could not be created. Do not pay an old invoice.",
+    "keyboard": [
+     [
+      {
+       "text": "New deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "expired",
+    "order": null
+   },
+   "page": {
+    "text": "This deposit request has expired or could not be created. Do not pay an old invoice.",
+    "keyboard": [
+     [
+      {
+       "text": "New deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "expired",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "EXPIRED",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "This deposit request has expired or could not be created. Do not pay an old invoice.",
+    "keyboard": [
+     [
+      {
+       "text": "New deposit",
+       "callback_data": "wallet_deposit"
+      }
+     ],
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "emergency",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "EMERGENCY",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "FixedFloat needs your attention for order ABC123. Open the order to review its exchange or refund options.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "NEW",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "⚡ <b>Pay with Lightning</b>\n\nYou pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\nFee: 1%\n\n<code>lnbc200u1invoice&lt;&amp;&gt;</code>\n\nTap the invoice to copy. Pay once before 07:06 UTC.\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "NEW",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>",
+      "usd": "20.10"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "usd": "19.9"
+     }
+    }
+   },
+   "page": {
+    "text": "⚡ <b>Pay with Lightning</b>\n\nYou pay: 20,000 sats (≈ $20.10)\nYou receive: ≈ 0.13200000 SOL (≈ $19.90)\nFee: 1%\n\n<code>lnbc200u1invoice&lt;&amp;&gt;</code>\n\nTap the invoice to copy. Pay once before 07:06 UTC.\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": null,
+    "receiveUsd": null,
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "NEW",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "⚡ <b>Pay with Lightning</b>\n\nYou pay: 20,000 sats\nYou receive: ≈ 0.13200000 SOL\nFee: 1%\n\n<code>lnbc200u1invoice&lt;&amp;&gt;</code>\n\nTap the invoice to copy. Pay once before 07:06 UTC.\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "NEW",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "This invoice has expired. Do not pay it. Checking the final order status…\n\nExchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": null
+   },
+   "page": {
+    "text": "This invoice has expired. Do not pay it. Checking the final order status…",
+    "keyboard": [
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "PENDING",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "EXCHANGE",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "active",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "WITHDRAW",
+     "time": {
+      "expiration": 4000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "settling",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "completed",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "✅ <b>Deposit received</b>\n\n0.13200000 SOL (≈ $19.80) arrived in your wallet.",
+    "keyboard": [
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "settling",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "tx": {
+       "id": null,
+       "amount": null
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "completed",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "tx": {
+       "id": null,
+       "amount": null
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "✅ <b>Deposit received</b>\n\n0.13200000 SOL (≈ $19.80) arrived in your wallet.",
+    "keyboard": [
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "settling",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "tx": {
+       "id": "5signature",
+       "amount": "0.13100001"
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "completed",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "tx": {
+       "id": "5signature",
+       "amount": "0.13100001"
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "✅ <b>Deposit received</b>\n\n0.13100001 SOL (≈ $19.65) arrived in your wallet.",
+    "keyboard": [
+     [
+      {
+       "text": "View transaction",
+       "url": "https://solscan.io/tx/5signature"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "settling",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "usd": "19.9",
+      "tx": {
+       "id": "5signature",
+       "amount": "0.13100001"
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0.13200000 SOL (≈ $19.90)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "completed",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet",
+      "usd": "19.9",
+      "tx": {
+       "id": "5signature",
+       "amount": "0.13100001"
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "✅ <b>Deposit received</b>\n\n0.13100001 SOL (≈ $19.75) arrived in your wallet.",
+    "keyboard": [
+     [
+      {
+       "text": "View transaction",
+       "url": "https://solscan.io/tx/5signature"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "settling",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0",
+      "address": "wallet",
+      "tx": {
+       "id": "5signature",
+       "amount": "0.131"
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "⏳ <b>Deposit processing</b>\n\nPayment received. Waiting for SOL to arrive.\nYou receive: ≈ 0 SOL (≈ $19.80)\n\nThis card updates automatically.",
+    "keyboard": [
+     [
+      {
+       "text": "Open FixedFloat order",
+       "url": "https://ff.io/order/ABC123"
+      }
+     ],
+     [
+      {
+       "text": "🔁 Refresh",
+       "callback_data": "ln_status:0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": "20.00",
+    "receiveUsd": "19.804",
+    "state": "completed",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0",
+      "address": "wallet",
+      "tx": {
+       "id": "5signature",
+       "amount": "0.131"
+      }
+     }
+    }
+   },
+   "page": {
+    "text": "✅ <b>Deposit received</b>\n\n0.131 SOL arrived in your wallet.",
+    "keyboard": [
+     [
+      {
+       "text": "View transaction",
+       "url": "https://solscan.io/tx/5signature"
+      }
+     ],
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "deposit": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "owner": "7",
+    "destination": "wallet",
+    "sats": "20000",
+    "quotedSol": "0.13215000",
+    "payUsd": null,
+    "receiveUsd": null,
+    "state": "completed",
+    "order": {
+     "id": "ABC123",
+     "type": "float",
+     "status": "DONE",
+     "time": {
+      "expiration": 1000000000
+     },
+     "from": {
+      "code": "BTCLN",
+      "amount": "0.00020000",
+      "address": "lnbc200u1invoice<&>"
+     },
+     "to": {
+      "code": "SOL",
+      "amount": "0.13200000",
+      "address": "wallet"
+     }
+    }
+   },
+   "page": {
+    "text": "✅ <b>Deposit received</b>\n\n0.13200000 SOL arrived in your wallet.",
+    "keyboard": [
+     [
+      {
+       "text": "← Deposit",
+       "callback_data": "wallet_deposit"
+      },
+      {
+       "text": "← Wallet",
+       "callback_data": "main_wallet"
+      }
+     ]
+    ]
+   }
+  }
+ ],
+ "invoices": [
+  {
+   "invoice": "lnbc200u1pj9",
+   "sats": "20000",
+   "matches": true
+  },
+  {
+   "invoice": "LNBC200U1PJ9",
+   "sats": "20000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc200u1pj9",
+   "sats": "20001",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200000n1pj9",
+   "sats": "20000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc200000000p1pj9",
+   "sats": "20000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc10p1pj9",
+   "sats": "1",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc10000p1pj9",
+   "sats": "1",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc2m1pj9",
+   "sats": "200000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc21pj9",
+   "sats": "200000000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc111pj9",
+   "sats": "1100000000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc11pj9",
+   "sats": "100000000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc1pj9",
+   "sats": "100000000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc0200u1pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc0u1pj9",
+   "sats": "0",
+   "matches": false
+  },
+  {
+   "invoice": "lnbcu1pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200x1pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200u2pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200uu1pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lntb200u1pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "xlnbc200u1pj9",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200u1pj9 ",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200u1<b>",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc200u1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+   "sats": "20000",
+   "matches": true
+  },
+  {
+   "invoice": "lnbc200u1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+   "sats": "20000",
+   "matches": false
+  },
+  {
+   "invoice": "lnbc9999999999999999999999999999999999999999u1pj9",
+   "sats": "20000",
+   "matches": false
+  }
+ ],
+ "methods": [
+  {
+   "text": "💰 <b>Deposit</b>\n\nChoose a deposit method.",
+   "keyboard": [
+    [
+     {
+      "text": "◎ Solana",
+      "callback_data": "deposit_solana"
+     },
+     {
+      "text": "⚡ Lightning",
+      "callback_data": "wallet_lightning"
+     }
+    ],
+    [
+     {
+      "text": "← Wallet",
+      "callback_data": "main_wallet"
+     }
+    ]
+   ]
+  },
+  {
+   "text": "💰 <b>Deposit</b>\n\nChoose a deposit method.",
+   "keyboard": [
+    [
+     {
+      "text": "◎ Solana",
+      "callback_data": "deposit_solana"
+     }
+    ],
+    [
+     {
+      "text": "← Wallet",
+      "callback_data": "main_wallet"
+     }
+    ]
+   ]
+  }
+ ]
+}

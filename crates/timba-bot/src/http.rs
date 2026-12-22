@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use reqwest::redirect::Policy;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use timba_runtime::http_client;
@@ -78,7 +79,16 @@ pub struct Network(reqwest::Client);
 
 impl Network {
     pub fn new() -> anyhow::Result<Self> {
-        Ok(Self(http_client::client_builder().build()?))
+        // The headers can hold an API key, so no other server gets the request.
+        let same_server = Policy::custom(|attempt| {
+            let from = attempt.previous().last().map(|url| url.origin());
+            if from == Some(attempt.url().origin()) {
+                Policy::default().redirect(attempt)
+            } else {
+                attempt.stop()
+            }
+        });
+        Ok(Self(http_client::client_builder().redirect(same_server).build()?))
     }
 }
 

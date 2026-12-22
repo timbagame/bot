@@ -6,6 +6,7 @@ use timba_runtime::solana::message::MessageError;
 use timba_runtime::solana::rpc::{RpcError, TransactionFailure};
 
 use super::problem::PaymentProblem;
+use super::SwapRefusal;
 
 /// Callers decide from the variant, never from the text. The text is for the logs.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -82,6 +83,9 @@ pub enum WalletError {
     OracleChangedMessage,
     #[error("Invalid game transaction: {0}")]
     InvalidGameTransaction(String),
+    /// Nobody signed the transaction of a swap.
+    #[error("Swap transaction refused: {0}")]
+    SwapRefused(#[from] SwapRefusal),
 }
 
 impl WalletError {

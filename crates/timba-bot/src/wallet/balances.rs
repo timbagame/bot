@@ -1,5 +1,6 @@
 //! What a wallet holds, with short caches.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use timba_protocol::Address;
@@ -33,8 +34,11 @@ impl Wallet {
     /// The SOL of a wallet in lamports, read now.
     pub async fn fresh_sol_balance(&self, owner: &Address) -> Result<u64, WalletError> {
         self.pace.wait(owner).await;
+        let version = self.balance_version(owner);
         let lamports = self.rpc.get_balance(owner).await?;
-        self.sol.put(*owner, lamports, self.settings.balance_life);
+        if self.balance_version(owner) == version {
+            self.sol.put(*owner, lamports, self.settings.balance_life);
+        }
         Ok(lamports)
     }
 
@@ -55,6 +59,7 @@ impl Wallet {
 
     pub async fn fresh_holdings(&self, owner: &Address) -> Result<Vec<Holding>, WalletError> {
         self.pace.wait(owner).await;
+        let version = self.balance_version(owner);
         let (token, token_2022) = tokio::join!(
             self.rpc.get_token_accounts_by_owner(owner, TokenProgram::Token),
             self.rpc.get_token_accounts_by_owner(owner, TokenProgram::Token2022)
@@ -79,7 +84,9 @@ impl Wallet {
             }
         }
         holdings.sort_by_key(|holding| holding.mint.to_base58());
-        self.holdings.put(*owner, holdings.clone(), self.settings.balance_life);
+        if self.balance_version(owner) == version {
+            self.holdings.put(*owner, holdings.clone(), self.settings.balance_life);
+        }
         Ok(holdings)
     }
 
@@ -88,11 +95,25 @@ impl Wallet {
         self.holdings.stale(owner)
     }
 
+    /// The SOL and the tokens of a wallet, when both are at most 20 seconds old. For work that
+    /// has a limit only when it asks the RPC.
+    pub fn current_balances(&self, owner: &Address) -> Option<(u64, Vec<Holding>)> {
+        self.sol.get(owner).zip(self.holdings.get(owner))
+    }
+
     /// Forgets the balances of a wallet after something changed them. [`Wallet::pay`] does it
-    /// for the payer.
+    /// for the payer. A read that started before this is not kept.
     pub fn forget(&self, owner: &Address) {
+        let version = self.forgotten.fetch_add(1, Ordering::Relaxed) + 1;
+        self.versions.put(*owner, version, Duration::MAX);
         self.sol.remove(owner);
         self.holdings.remove(owner);
+    }
+
+    /// Changes with every [`Wallet::forget`], so that a copy of the balances with another version
+    /// is outdated.
+    pub fn balance_version(&self, owner: &Address) -> u64 {
+        self.versions.stale(owner).unwrap_or(0)
     }
 
     /// The time of the chain in seconds since 1970, which games use for their deadlines. It
@@ -123,7 +144,7 @@ mod tests {
     use timba_runtime::solana::rpc::RpcError;
     use timba_runtime::solana::token::{TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID};
 
-    use super::super::testing::FakeChain;
+    use super::super::testing::{FakeChain, OWN_RPC};
     use super::*;
 
     const OWNER: Address = Address([1; 32]);
@@ -184,6 +205,35 @@ mod tests {
         assert_eq!(wallet.holdings(&OWNER).await.unwrap().len(), 4);
         wallet.forget(&OWNER);
         assert_eq!(wallet.last_holdings(&OWNER), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_from_before_a_change_is_not_kept() {
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        chain.fund(&OWNER, 5);
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &Address([9; 32]), 1, 6);
+        assert_eq!((wallet.balance_version(&OWNER), wallet.current_balances(&OWNER)), (0, None));
+        wallet.sol_balance(&OWNER).await.unwrap();
+        assert_eq!(wallet.current_balances(&OWNER), None, "only a part");
+        wallet.holdings(&OWNER).await.unwrap();
+        let (lamports, holdings) = wallet.current_balances(&OWNER).unwrap();
+        assert_eq!((lamports, holdings.len()), (5, 1));
+        tokio::time::advance(Duration::from_secs(20)).await;
+        assert_eq!(wallet.current_balances(&OWNER), None);
+
+        wallet.forget(&Address([2; 32]));
+        assert_eq!(wallet.balance_version(&OWNER), 0, "another wallet");
+        chain.rpc.delay(OWN_RPC, Duration::from_secs(1));
+        let reads = async { tokio::try_join!(wallet.fresh_sol_balance(&OWNER), wallet.fresh_holdings(&OWNER)) };
+        let change = async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            wallet.forget(&OWNER);
+        };
+        let (read, ()) = tokio::join!(reads, change);
+        assert_eq!(read.unwrap().0, 5);
+        assert_eq!((wallet.last_sol_balance(&OWNER), wallet.last_holdings(&OWNER)), (None, None));
+        assert_eq!(wallet.balance_version(&OWNER), 2);
     }
 
     #[tokio::test(start_paused = true)]

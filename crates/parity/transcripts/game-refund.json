@@ -277,7 +277,7 @@
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000001", "text": "⏳ Joining…" } }
       ]
     },
-    { "step": "3. 5m pass" },
+    { "step": "3. 280s pass" },
     {
       "step": "4. ana presses \"Refresh\" in club",
       "presses": ["refresh_{game 1}"],

@@ -251,7 +251,7 @@ mod tests {
     async fn without_a_swap_the_wallet_needs_sol() {
         let table = table().with_menus();
         table.user(7, 100, 5 * ONE);
-        let text = "Unable to top up SOL balance automatically. Add SOL manually and try again.";
+        let text = "Jupiter could not find a route for the automatic SOL fee top-up. Add a small amount of SOL manually or try again later.";
         assert_eq!(check(&table, TIMBA, ONE, 130).await, Err(Shortage::Swap(text.into())));
     }
 
