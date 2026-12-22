@@ -18,6 +18,7 @@ use timba_runtime::{error, info, time, warn};
 use super::jupiter::Trade;
 use super::offer::Offer;
 use super::problem::SwapError;
+use super::rate::Rate;
 use crate::app::App;
 use crate::format::amount_number;
 use crate::prices::Quote;
@@ -44,15 +45,23 @@ pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
     if let Err(error) = referral::claim(app).await {
         error!("❌ The fees of the swaps are not collected: {error:#}");
     }
-    if needs_sol(app, last_price).await? {
-        swap_all(app, &mints).await?;
+    // Without a price to trust, the operator keeps its tokens.
+    match sol_price(app, last_price).await {
+        Ok(price) if needs_sol(app, &price).await? => swap_all(app, &mints, &price).await?,
+        Ok(_) => {}
+        Err(reason) => warn!("⚠️ The tokens of the operator are not swapped: {reason}"),
     }
     Ok(())
 }
 
 /// `sweep-to-sol`: swaps every token of the operator that is worth enough, however much SOL it has.
 pub async fn sweep_everything(app: &App) -> anyhow::Result<()> {
-    swap_all(app, &swept_mints(app).await).await
+    let last_price = app.prices.last(&WRAPPED_SOL_MINT);
+    let mints = swept_mints(app).await;
+    match sol_price(app, last_price).await {
+        Ok(price) => swap_all(app, &mints, &price).await,
+        Err(reason) => anyhow::bail!("The tokens of the operator are not swapped: {reason}"),
+    }
 }
 
 /// The tokens of games. With newer contracts the oracle knows more of them.
@@ -72,25 +81,17 @@ async fn usd(app: &App, mint: &Address, units: u64, decimals: u8) -> f64 {
     amount_number(units, decimals) * app.prices.quote(mint).await.map_or(0.0, |quote| quote.usd)
 }
 
-/// Whether the SOL of the operator is worth less than the limit. Without a price to trust, it
-/// keeps its tokens.
-async fn needs_sol(app: &App, last_price: Option<Quote>) -> anyhow::Result<bool> {
-    let price = match sol_price(app, last_price).await {
-        Ok(price) => price,
-        Err(reason) => {
-            warn!("⚠️ The tokens of the operator are not swapped: {reason}");
-            return Ok(false);
-        }
-    };
+/// Whether the SOL of the operator is worth less than the limit.
+async fn needs_sol(app: &App, price: &Quote) -> anyhow::Result<bool> {
     let operator = app.wallet.operator()?.address();
-    let usd = amount_number(app.wallet.fresh_sol_balance(&operator).await?, 9) * price;
+    let usd = amount_number(app.wallet.fresh_sol_balance(&operator).await?, 9) * price.usd;
     let limit = app.config.fee_sweep.threshold_usd;
     info!("The SOL of the operator is worth ${usd:.2}, and the limit is ${limit}");
     Ok(usd < limit)
 }
 
 /// The price of SOL from a new answer of Jupiter that is close to the last one.
-async fn sol_price(app: &App, last: Option<Quote>) -> Result<f64, String> {
+async fn sol_price(app: &App, last: Option<Quote>) -> Result<Quote, String> {
     let asked_at = tokio::time::Instant::now();
     // Without an answer, this gives a price from before.
     let new = app.prices.refresh(&[WRAPPED_SOL_MINT]).await.remove(&WRAPPED_SOL_MINT);
@@ -101,28 +102,32 @@ async fn sol_price(app: &App, last: Option<Quote>) -> Result<f64, String> {
     if most > 0.0 && drift > most {
         return Err(format!("the price of SOL changed by {:.0}%", drift * 100.0));
     }
-    Ok(new.usd)
+    Ok(new)
 }
 
 /// Swaps these tokens to SOL and unwraps wrapped SOL, as far as they are worth it.
-async fn swap_all(app: &App, mints: &IndexSet<Address>) -> anyhow::Result<()> {
+async fn swap_all(app: &App, mints: &IndexSet<Address>, sol: &Quote) -> anyhow::Result<()> {
     let operator = app.wallet.operator()?;
     for mint in mints.iter().filter(|mint| **mint != WRAPPED_SOL_MINT) {
-        if let Err(error) = swap(app, &operator, mint).await {
+        if let Err(error) = swap(app, &operator, mint, sol).await {
             error!("❌ The {mint} of the operator is not swapped: {error}");
         }
     }
     unwrap(app, &operator).await.context("The wrapped SOL of the operator is not unwrapped")
 }
 
-async fn swap(app: &App, operator: &Arc<Keypair>, mint: &Address) -> Result<(), SwapError> {
+async fn swap(app: &App, operator: &Arc<Keypair>, mint: &Address, sol: &Quote) -> Result<(), SwapError> {
     let taker = operator.address();
     let amount = app.wallet.token_balance(&taker, mint).await?;
     if amount == 0 {
         return Ok(());
     }
     let decimals = app.wallet.token_facts(mint).await?.decimals;
-    let usd = usd(app, mint, amount, decimals).await;
+    let Some(price) = app.prices.quote(mint).await else {
+        info!("Not swapping {mint} of the operator without a price");
+        return Ok(());
+    };
+    let usd = amount_number(amount, decimals) * price.usd;
     let what = format!("{} {mint} of the operator, worth ${usd:.2}", amount_number(amount, decimals));
     if usd < LEAST_USD {
         info!("Not swapping {what}");
@@ -131,6 +136,8 @@ async fn swap(app: &App, operator: &Arc<Keypair>, mint: &Address) -> Result<(), 
     info!("Swapping {what}");
     let trade = Trade { input: *mint, output: WRAPPED_SOL_MINT, amount, taker };
     let offer = Offer::find(app, &trade, None).await?;
+    // Nobody confirms this swap, so its price must be close to the known one.
+    Rate::new(&price, decimals, sol).check(&offer)?;
     let signed = offer.sign(app, operator, offer.least_out).await?;
     let result = offer.send(app, &signed).await;
     app.wallet.forget(&taker);
@@ -288,6 +295,41 @@ mod tests {
         assert!(app.prices.quote(&WRAPPED_SOL_MINT).await.is_some(), "the last price is still current");
         sweep_fees(app.clone()).await.unwrap();
         assert_eq!(market.executions(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_command_needs_the_same_price_of_sol() {
+        let market = Market::open();
+        let app = &market.test.app;
+        market.stock_operator(SOL, &[FIVE_DOLLARS]);
+        market.wrap_for(&market.operator, SOL);
+        app.prices.quote(&WRAPPED_SOL_MINT).await.unwrap();
+        price(&market.test, &[(WRAPPED_SOL_MINT, 180.1), (USDC_MINT, 1.0)]);
+        let error = sweep_everything(app).await.unwrap_err().to_string();
+        assert_eq!(error, "The tokens of the operator are not swapped: the price of SOL changed by 20%");
+        market.test.http.json(&format!("/price/v3?ids={WRAPPED_SOL_MINT}"), 503, json!({}));
+        tokio::time::advance(Duration::from_millis(1)).await;
+        let error = sweep_everything(app).await.unwrap_err().to_string();
+        assert_eq!(error, "The tokens of the operator are not swapped: Jupiter gave no new price of SOL");
+        assert_eq!((swapped(&market).len(), market.test.chain.payments().len()), (0, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tokens_are_swapped_only_close_to_their_price() {
+        // 5 USDC are worth 1/30 SOL.
+        for (least_out, swaps) in [(29_999_999, 0), (30_000_000, 1)] {
+            let market = Market::open();
+            market.stock_operator(LIMIT / 10, &[FIVE_DOLLARS]);
+            (market.jupiter().amount_out, market.jupiter().least_out) = (33_000_000, least_out);
+            sweep_fees(market.test.app.clone()).await.unwrap();
+            assert_eq!((swapped(&market), market.executions()), (vec!["USDC"], swaps));
+        }
+        // Nobody knows what this token is worth.
+        let market = Market::open();
+        market.stock_operator(LIMIT / 10, &[FIVE_DOLLARS]);
+        price(&market.test, &[(WRAPPED_SOL_MINT, 150.0)]);
+        sweep_everything(&market.test.app).await.unwrap();
+        assert!(swapped(&market).is_empty());
     }
 
     #[tokio::test(start_paused = true)]

@@ -64,7 +64,7 @@ async fn bring(app: &Arc<App>, game: &Address, at: MessageRef) -> anyhow::Result
     let Some(game) = games::view(app, game).await? else { return Ok(()) };
     // Other chats must not see a private game.
     if game.stage == Stage::Open && (!game.is_private || game.chat_id == Some(at.chat_id)) {
-        introduce(app, &game, at.chat_id, Some(at.message_id)).await;
+        introduce(app, &game, at.chat_id, Some(at.message_id)).await?;
     }
     Ok(())
 }

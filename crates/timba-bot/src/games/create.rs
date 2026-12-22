@@ -57,7 +57,7 @@ pub async fn minimum(app: &Arc<App>, mint: &Address) -> Result<u64, PolicyProble
 /// limits of the user, the rules of the oracle and the balances.
 pub async fn create(app: &Arc<App>, game: NewGame) -> Result<GameView, CreateError> {
     // The limits and the balances of a user count for one new game after another.
-    let turn = app.games.order.enqueue(vec![format!("creator {}", game.creator.telegram_id)]);
+    let turn = app.games.order.enqueue(format!("creator {}", game.creator.telegram_id));
     let bot = app.clone();
     let work = async move {
         turn.ready().await;

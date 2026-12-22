@@ -30,7 +30,7 @@ pub struct App {
     pub http: Http,
     /// Payments and other work that must not stop halfway run here.
     pub tasks: Tasks,
-    /// The order of the updates of each user and each game.
+    /// The order of the updates of each user.
     pub order: Sequencer,
     pub busy_chats: BusyChats,
     pub prompts: Prompts,

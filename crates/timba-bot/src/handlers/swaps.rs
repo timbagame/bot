@@ -9,6 +9,7 @@ mod menus;
 mod offer;
 mod problem;
 mod quote;
+mod rate;
 mod side;
 mod sponsor;
 mod stats;

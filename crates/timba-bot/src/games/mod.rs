@@ -65,8 +65,8 @@ use crate::wallet::Wallet;
 pub struct Games {
     pub oracle: Oracle,
     pub program: Program,
-    /// The work on each game. The router keeps its own order for button presses, so that a press
-    /// can wait here while it holds its place there.
+    /// The work on each game. The updates of each user have an order of their own, so a press waits
+    /// here for the presses of other people.
     order: Sequencer,
     public: public::PublicList,
     /// Payments whose result nobody knows yet.
@@ -101,7 +101,7 @@ impl Games {
 
     /// The next place in the work on a game.
     fn line(&self, game: &Address) -> Turn {
-        self.order.enqueue(vec![game.to_base58()])
+        self.order.enqueue(game.to_base58())
     }
 
     /// Forgets a game that is over.

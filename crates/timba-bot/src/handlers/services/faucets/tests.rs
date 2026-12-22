@@ -569,6 +569,41 @@ async fn a_faucet_ends_after_a_day() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_faucet_shows_its_claims_after_an_outage() {
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 2").await;
+    for _ in 0..4 {
+        test.tg.answer("editMessageText", Err(TgError::NoAnswer { method: "x".into(), reason: "reset".into() }));
+    }
+    claim(&test, id, 8).await;
+    assert_eq!(test.tg.calls("editMessageText").len(), 4);
+    job(&test).await;
+    assert!(last(&test, "editMessageText").contains("Collected by: <b>1/2 users</b>"));
+    job(&test).await;
+    assert_eq!(test.tg.calls("editMessageText").len(), 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn faucets_do_not_wait_for_a_slow_chat() {
+    let test = world();
+    for message_id in [5, 6] {
+        let id = open(&test, "/faucet 0.1 SOL 2").await;
+        test.app.stores.faucets.set_message(id, message_id).unwrap();
+    }
+    let slow = Duration::from_secs(10);
+    let time_of_job = async |method: &str| {
+        (0..2).for_each(|_| test.tg.delay(method, slow));
+        let start = tokio::time::Instant::now();
+        job(&test).await;
+        start.elapsed()
+    };
+    test.app.stores.faucets.migrate_chat(GROUP, -200).unwrap();
+    assert_eq!(time_of_job("sendMessage").await, slow);
+    edit(&test, "UPDATE faucets SET expires_at = created_at");
+    assert_eq!(time_of_job("editMessageText").await, slow);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_claim_that_stopped_before_its_payment_is_free_again() {
     let test = world();
     let id = open(&test, "/faucet 0.1 SOL 1").await;

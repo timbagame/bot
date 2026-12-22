@@ -20,13 +20,12 @@ use crate::router::route;
 use crate::store::history::Swap;
 use crate::store::swaps::OpenSwap;
 use crate::testing::{message, test_app_with, TestApp};
-use crate::tokens::registry::USDC_MINT;
+use crate::tokens::registry::{JUPITER_PROGRAM, REFERRAL_ACCOUNT, REFERRAL_WSOL_ACCOUNT, USDC_MINT};
 use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
 
 pub const RENT: u64 = 2_039_280;
 /// What the fake Jupiter names as the network fee: one signature and the priority.
 pub const NETWORK_FEE: u64 = 5_100;
-const EXCHANGE: Address = Address([8; 32]);
 
 /// How Jupiter answers.
 pub struct Jupiter {
@@ -36,12 +35,16 @@ pub struct Jupiter {
     pub rate: Option<(u64, u64)>,
     /// What a swap really gives, when that is not the amount of the order.
     pub gives: Option<u64>,
+    /// The fee that a sponsored swap really pays, when that is not the one of the order.
+    pub pays_fee: Option<u64>,
     /// Fields of an order to change.
     pub fields: Value,
     /// An answer in place of the next orders.
     pub refusal: Option<(u16, Value)>,
     /// The status of the answer to a signed swap, and what then happens on the chain.
     pub execution: (u16, Option<Value>),
+    /// What that answer says, when it is not what happened.
+    pub claim: Option<&'static str>,
     /// So many orders have the same bytes as the one before them.
     pub repeats: u8,
     pub lamports: u64,
@@ -82,11 +85,16 @@ impl Jupiter {
 
         let mut accounts = vec![AccountMeta::writable_signer(taker)];
         accounts.extend([input, output].map(|mint| AccountMeta::writable(account_of(&taker, &mint))));
-        let swap = Instruction { program_id: EXCHANGE, accounts, data: vec![self.orders] };
+        let swap = Instruction { program_id: JUPITER_PROGRAM, accounts, data: vec![self.orders] };
         let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &[swap], &[]).unwrap();
-        self.simulate(chain, (input, output), amount, taker, payer);
-
         let fee: Option<u64> = query.get("referralFee").map(|fee| fee.parse().unwrap());
+        self.simulate(chain, (input, output), amount, taker, payer);
+        if payer != taker {
+            let paid = self.pays_fee.unwrap_or(self.amount_out * fee.unwrap() / 10_000);
+            let data = token_data(&WRAPPED_SOL_MINT, &REFERRAL_ACCOUNT, paid, Some(RENT));
+            chain.simulate_account(&REFERRAL_WSOL_ACCOUNT, Some((&TOKEN_PROGRAM_ID, RENT + paid, &data)));
+        }
+
         let fee_mint = if output == WRAPPED_SOL_MINT { output } else { input };
         let mut order = json!({
             "inputMint": input.to_base58(), "outputMint": output.to_base58(), "swapMode": "ExactIn",
@@ -139,7 +147,7 @@ impl Jupiter {
             chain.set_status(&signature, status.clone());
         }
         let works = *answer == 200 && landing.as_ref().is_some_and(|status| status["err"].is_null());
-        let word = if works { "Success" } else { "Failed" };
+        let word = self.claim.unwrap_or(if works { "Success" } else { "Failed" });
         (*answer, json!({ "status": word, "signature": signature, "code": 0 }))
     }
 }
@@ -163,9 +171,11 @@ impl Market {
             least_out: 99_000_000,
             rate: None,
             gives: None,
+            pays_fee: None,
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),
+            claim: None,
             repeats: 0,
             lamports: 0,
             tokens: HashMap::new(),

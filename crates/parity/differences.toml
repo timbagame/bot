@@ -256,6 +256,12 @@ candidate = "jupiterz"
 reason = "The bot asks only for swaps whose network fee its own wallets pay"
 
 [[difference]]
+scenario = "fee-sweep*"
+place = "step * > jupiter: GET /swap/v2/order > query > excludeRouters"
+candidate = "jupiterz,dflow,okx"
+reason = "The operator swaps only through the program of Jupiter itself"
+
+[[difference]]
 scenario = "*"
 place = "step * > button answers > * > answerCallbackQuery > text"
 reference = "⏳ Getting a quote…"

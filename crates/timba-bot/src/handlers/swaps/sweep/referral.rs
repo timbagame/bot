@@ -14,10 +14,9 @@ use timba_runtime::{error, info};
 use super::{landed, landed_at, usd, LEAST_USD};
 use crate::app::App;
 use crate::store::history::{FinanceCategory, FinanceEvent, FinanceKind, FinanceSource};
-use crate::tokens::registry::REFERRAL_ACCOUNT;
+use crate::tokens::registry::{REFERRAL_ACCOUNT, REFERRAL_PROGRAM};
 use crate::wallet::Payment;
 
-const REFERRAL_PROGRAM: Address = Address::from_static("REFER4ZgmyYx9c6He5XfaTMiGfdLwRnkV4RPp9t9iF3");
 /// More of them do not fit in one transaction.
 const CLAIMS_PER_TRANSACTION: usize = 3;
 

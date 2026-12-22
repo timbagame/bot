@@ -69,6 +69,8 @@ impl Ctx {
                     warn!("Telegram is too busy to edit a menu, keeping the old one: {error}");
                     return Ok(Shown { at, is_new: false });
                 }
+                // Without Telegram, a new message does not arrive either.
+                Err(error @ TgError::NoAnswer { .. }) => return Err(error),
                 Err(error) if error.is_rate_limited() => return Err(error),
                 Err(error) => warn!("Could not edit a menu, trying another way: {error}"),
             }
@@ -227,6 +229,17 @@ mod tests {
         let error = ctx.show_in(Place::default().required(), Outgoing::html("new")).await.unwrap_err();
         assert!(error.is_rate_limited());
         assert!(test.tg.calls("sendMessage").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_telegram_gets_no_second_menu() {
+        let test = test_app();
+        let lost = || TgError::NoAnswer { method: "editMessageText".into(), reason: "reset".into() };
+        (0..4).for_each(|_| test.tg.answer("editMessageText", Err(lost())));
+        assert_eq!(test.press("noop", true).show(Outgoing::html("new")).await.unwrap_err(), lost());
+        assert!(test.tg.calls("sendMessage").is_empty());
+        (0..4).for_each(|_| test.tg.refuse("editMessageText", 500, "Internal Server Error"));
+        assert!(test.press("noop", true).show(Outgoing::html("new")).await.unwrap().is_new);
     }
 
     #[tokio::test(start_paused = true)]

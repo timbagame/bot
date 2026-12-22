@@ -278,6 +278,9 @@ mod tests {
     async fn without_a_swap_the_wallet_needs_sol() {
         let table = table().with_menus();
         table.user(7, 100, 5 * ONE);
+        let prices = [(WRAPPED_SOL_MINT, 150.0), (TIMBA, 0.002)];
+        let prices = prices.map(|(mint, usd)| (mint.to_base58(), serde_json::json!({ "usdPrice": usd })));
+        table.test.http.json("/price/v3", 200, serde_json::Value::Object(prices.into_iter().collect()));
         let text = "Jupiter could not find a route for the automatic SOL fee top-up. Add a small amount of SOL manually or try again later.";
         assert_eq!(check(&table, TIMBA, ONE, 130).await, Err(Shortage::Swap(text.into())));
     }
