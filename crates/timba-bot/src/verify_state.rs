@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags};
 use timba_protocol::Address;
 use url::Url;
 
-use crate::store::{chats, count, evm, faucets, games, history, hold_marks, lightning, rows, tokens};
+use crate::store::{chats, count, evm, faucets, games, history, hold_marks, lightning, rows, swaps, tokens};
 use crate::store::{Layout, Record, Result, StoreError};
 
 #[derive(Debug, clap::Args)]
@@ -85,6 +85,8 @@ fn verify(
         report.note("The orders are not opened, because FIXEDFLOAT_API_SECRET is not set");
     }
     check(&files.databases.join(&files.evm), &evm::layout(), false, &mut report);
+    // The first start of this bot makes it.
+    check(&files.databases.join("swaps.sqlite"), &swaps::layout(), false, &mut report);
     report
 }
 
@@ -327,6 +329,7 @@ mod tests {
         drop(hold_marks::HoldMarks::open(&path("hold-marks.sqlite")).unwrap());
         drop(lightning::Journal::open(&path("lightning.sqlite"), SECRET).unwrap());
         drop(evm::Evm::open(&path("evm-bot.sqlite"), "31337:proxy").unwrap());
+        drop(swaps::Swaps::open(&path("swaps.sqlite")).unwrap());
         directory
     }
 
@@ -353,7 +356,7 @@ mod tests {
             paths.map(|path| (path.clone(), std::fs::read(path).unwrap())).collect::<BTreeMap<_, _>>()
         };
         let before = state();
-        assert_eq!(before.len(), 8);
+        assert_eq!(before.len(), 9);
         let report = verify(&files(directory.path()), Some(SECRET), wallet);
         assert_eq!(report.problems, 0, "{}", report.text);
         assert!(before == state(), "the check changed the files");
@@ -517,7 +520,7 @@ mod tests {
         for file in ["games", "faucets", "chat-settings", "tokens", "transaction-history", "hold-marks"] {
             assert_eq!(about(directory.path(), &format!("{file}.sqlite")), ["PROBLEM: no such file"]);
         }
-        for file in ["lightning.sqlite", "evm-bot.sqlite"] {
+        for file in ["lightning.sqlite", "evm-bot.sqlite", "swaps.sqlite"] {
             assert_eq!(about(directory.path(), file), ["no such file"]);
         }
         assert_eq!(verify(&files(directory.path()), Some(SECRET), wallet).problems, 6);
@@ -560,6 +563,7 @@ mod tests {
             hold_marks::layout(),
             lightning::layout(None),
             evm::layout(),
+            swaps::layout(),
         ];
         let mut unread = Vec::new();
         for layout in layouts {

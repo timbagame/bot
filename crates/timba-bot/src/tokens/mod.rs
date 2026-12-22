@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_protocol::Address;
 use timba_runtime::env::js_trim;
@@ -36,7 +37,7 @@ const MAX_DECIMALS: u8 = 18;
 /// The shortest text of an address. Longer text is an address with a mistake, not a ticker.
 const SHORTEST_ADDRESS: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     /// The mint of wrapped SOL for native SOL.
     pub mint: Address,

@@ -135,7 +135,9 @@ mod tests {
         let lightning = Lightning { key: "key".into(), secret: "secret".into(), refcode: String::new() };
         let test = test_app_with(|config| config.lightning = Some(lightning));
         assert!(test.app.stores.lightning.is_some());
-        for name in ["games", "faucets", "chat-settings", "transaction-history", "hold-marks", "tokens", "lightning"] {
+        for name in
+            ["games", "faucets", "chat-settings", "transaction-history", "hold-marks", "tokens", "swaps", "lightning"]
+        {
             assert!(test.dir.path().join(format!("{name}.sqlite")).exists(), "{name}");
         }
     }
