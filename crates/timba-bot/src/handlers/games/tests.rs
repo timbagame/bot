@@ -5,10 +5,13 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use timba_protocol::contracts::ContractVersion;
 use timba_protocol::Address;
+use timba_runtime::solana::rpc::RpcError;
 
 use super::testing::GROUP;
 use super::*;
-use crate::games::testing::{table_with, Fate, Table, ONE, SOL};
+use crate::config::Config;
+use crate::games::testing::{table_with, Fate, Table, ONE, SOL, TIMBA};
+use crate::store::chats::ChatToken;
 use crate::telegram::Ctx;
 
 /// A private chat of user 8.
@@ -18,7 +21,15 @@ const FIRST: i64 = 1001;
 
 /// Users 7 and 8 have 1 SOL and 20 TIMBA each.
 fn table() -> Table {
-    let table = table_with(ContractVersion::V0_2_0, |config| config.prices_enabled = false).with_menus();
+    table_of(ContractVersion::V0_2_0, |_| ())
+}
+
+fn table_of(version: ContractVersion, change: impl FnOnce(&mut Config)) -> Table {
+    let set_up = |config: &mut Config| {
+        config.prices_enabled = false;
+        change(config);
+    };
+    let table = table_with(version, set_up).with_menus();
     for user in [7, 8] {
         table.user(user, SOL, 20 * ONE);
     }
@@ -90,6 +101,11 @@ fn game(table: &Table) -> Address {
     crate::games::parse_address(data.strip_prefix("refresh_").unwrap()).unwrap()
 }
 
+/// The RPCs do not answer the methods that contain this text, from now on.
+fn break_rpc(table: &Table, methods: &'static str) {
+    table.test.chain.rpc.on(move |_, method, _| method.contains(methods).then(|| Err(RpcError::http(500, "", None))));
+}
+
 async fn press_join(table: &Table, user: u64, chat_id: i64, id: i64, game: &Address) {
     join(&pressed(table, id, user, chat_id, "join"), &game.to_base58()).await.unwrap();
     table.idle().await;
@@ -97,10 +113,15 @@ async fn press_join(table: &Table, user: u64, chat_id: i64, id: i64, game: &Addr
 
 #[tokio::test(start_paused = true)]
 async fn a_command_creates_one_game() {
-    let table = table();
+    for version in [ContractVersion::V0_2_0, ContractVersion::V0_3_0] {
+        creates_one_game(&table_of(version, |_| ())).await;
+    }
+}
+
+async fn creates_one_game(table: &Table) {
     for _ in 0..2 {
         // Telegram can deliver the command again.
-        coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
+        coinflip(&said(table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
         table.idle().await;
     }
     let tg = &table.test.tg;
@@ -113,7 +134,7 @@ async fn a_command_creates_one_game() {
     assert_eq!(tg.calls("deleteMessage")[0]["message_id"], FIRST);
     assert_eq!(table.payments().len(), 1);
 
-    giveaway(&said(&table, 6, 7, 7, "/ga 5 TIMBA")).await.unwrap();
+    giveaway(&said(table, 6, 7, 7, "/ga 5 TIMBA")).await.unwrap();
     table.idle().await;
     let caption = tg.calls("sendVideo")[1]["caption"].as_str().unwrap().to_string();
     assert!(caption.contains("Giveaway") && caption.contains("0/10 players"), "{caption}");
@@ -142,6 +163,10 @@ async fn a_command_says_why_there_is_no_game() {
     assert!(usage.starts_with("❌ Please provide a valid amount greater than 0.\n\nUsage: <code>/cf &lt;amount&gt;"));
     let (players, _) = refused(5, 7, GROUP, "/cf 5 TIMBA 101").await;
     assert!(players.starts_with("❌ Coinflip "), "{players}");
+    let (nobody, _) = refused(5, 7, GROUP, "/cf 5 TIMBA @nobody").await;
+    assert!(nobody.starts_with("I don't know who <code>@nobody</code> is."), "{nobody}");
+    giveaway(&said(&table, 5, 7, GROUP, "/ga 0")).await.unwrap();
+    assert!(told(&table).pop().unwrap().contains("Usage: <code>/ga &lt;amount&gt;"));
     assert!(table.payments().is_empty());
 
     // Everything looked fine, and then the network refused the game.
@@ -149,9 +174,49 @@ async fn a_command_says_why_there_is_no_game() {
     let in_group = refused(5, 9, GROUP, "/cf 5 TIMBA").await;
     let text = "❌ Failed to create game: insufficient funds. Please add more funds and try again.";
     assert_eq!(in_group, (text.into(), 2));
+    table.test.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted");
     let (in_private, _) = refused(6, 9, 9, "/cf 5 TIMBA").await;
     assert!(in_private.contains("SOL"), "{in_private}");
     assert_eq!(table.test.tg.calls("deleteMessage").len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_learns_only_the_kind_of_a_problem() {
+    let told_for = async |table: &Table| {
+        coinflip(&said(table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
+        assert!(table.payments().is_empty());
+        table.test.tg.calls("sendMessage").pop().unwrap()["text"].as_str().unwrap().to_string()
+    };
+    let limited = |change: fn(&mut Config)| table_of(ContractVersion::V0_2_0, change);
+    assert_eq!(
+        told_for(&limited(|config| config.limits.active_games = 0)).await,
+        "❌ You have too many active games. Finish or cancel one and try again."
+    );
+    assert_eq!(
+        told_for(&limited(|config| config.limits.new_games = 0)).await,
+        "❌ Too many games are being created. Please try again shortly."
+    );
+    let without_oracle = table();
+    without_oracle.test.http.json("https://oracle.example/health", 503, json!({}));
+    assert_eq!(told_for(&without_oracle).await, "❌ Failed to create game. Please try again.");
+    let without_token = table();
+    without_token.chain().ledger.put_game_token(&TIMBA, ONE, false).unwrap();
+    assert_eq!(told_for(&without_token).await, "❌ This token is temporarily disabled for new games.");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_menu_needs_a_token_for_games() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf NOPE")).await.unwrap();
+    let (token_mint, token_ticker, set_by_telegram_id) = ("x".into(), "<X>".into(), "7".into());
+    let chat_token = ChatToken { chat_id: GROUP, token_mint, token_ticker, set_by_telegram_id, set_at: 1 };
+    table.test.app.stores.chats.set_default_token(&chat_token).unwrap();
+    coinflip(&said(&table, 6, 7, GROUP, "/cf")).await.unwrap();
+    let expected = ["Token unavailable. Check its symbol or address.", "❌ Unknown token <code>&lt;X&gt;</code>"];
+    assert_eq!(told(&table), expected.map(|text| format!("sendMessage: {text}")));
+    table.chain().ledger.put_game_token(&TIMBA, ONE, false).unwrap();
+    let refused = coinflip(&said(&table, 7, 7, 7, "/cf")).await.unwrap_err();
+    assert_eq!(refused.to_string(), "❌ This token is temporarily disabled for new games.");
 }
 
 #[tokio::test(start_paused = true)]
@@ -350,4 +415,90 @@ async fn the_refresh_button_shows_what_the_bot_missed() {
     press_join(&table, 8, GROUP, 6, &game).await;
     assert_eq!(toasts(&table).pop().unwrap(), "Game completed - message updated!");
     assert_eq!(told(&table).iter().filter(|text| text.contains("won the coinflip!")).count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_menus_of_one_command_create_one_game() {
+    let table = table();
+    for _ in 0..2 {
+        coinflip(&said(&table, 5, 7, GROUP, "/cf TIMBA")).await.unwrap();
+    }
+    let step = crate::setup::Step::Confirm {
+        amount: "5".into(),
+        players: 2,
+        timeout_seconds: 3_600,
+        min_players: 2,
+        is_private: false,
+    };
+    let data = crate::setup::Press::step(7, timba_protocol::games::GameType::Coinflip, step).data().unwrap();
+    table.test.tg.limit("editMessageText", 100);
+    for menu in [FIRST, FIRST + 1] {
+        setup_press(&pressed(&table, menu, 7, GROUP, &data), &data).await.unwrap();
+        table.idle().await;
+    }
+    assert_eq!((table.payments().len(), table.test.tg.calls("sendVideo").len()), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_menu_comes_back_when_nobody_knows_the_balance() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf TIMBA")).await.unwrap();
+    for label in ["2.5", "👥 2"] {
+        let data = button(&table, label);
+        setup_press(&pressed(&table, FIRST, 7, GROUP, &data), &data).await.unwrap();
+    }
+    break_rpc(&table, "getTokenAccounts");
+    table.wait(Duration::from_secs(60)).await;
+    let data = button(&table, "Create Game");
+    setup_press(&pressed(&table, FIRST, 7, GROUP, &data), &data).await.unwrap();
+    let text = told(&table).pop().unwrap();
+    let expected = "editMessageText: <b>❌ Game creation was interrupted. Please try again.</b>\n\n<b>Confirm Coinflip";
+    assert!(text.starts_with(expected), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn buttons_explain_that_a_game_is_not_readable() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
+    table.idle().await;
+    let (open, unknown) = (game(&table), Address([9; 32]));
+    let before = told(&table);
+    break_rpc(&table, "");
+    press_join(&table, 8, BOB, 6, &unknown).await;
+    for address in [open, unknown] {
+        refresh(&pressed(&table, FIRST, 7, GROUP, "refresh"), &address.to_base58()).await.unwrap();
+    }
+    assert_eq!(told(&table), before);
+    let unreadable = "The status of this game is not available. Try again in a moment.";
+    assert_eq!(toasts(&table), ["Failed to join game. Please try again.", unreadable, unreadable]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_player_sees_the_end() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 2")).await.unwrap();
+    table.idle().await;
+    let (game, stranger) = (game(&table), table.stranger("eve"));
+    table.join_outside(&game, &stranger);
+    table.chain().settle(&game);
+    let results = || told(&table).iter().filter(|text| text.contains("🏆")).count();
+    press_join(&table, 8, GROUP, FIRST + 1, &game).await;
+    assert_eq!((toasts(&table), results()), (vec!["Game completed - message updated!".into()], 1));
+    table.test.tg.limit("editMessageMedia", 100);
+    refresh(&pressed(&table, FIRST + 1, 7, GROUP, "refresh"), &game.to_base58()).await.unwrap();
+    assert_eq!(toasts(&table).pop().unwrap(), "Failed to update game message");
+    assert_eq!(results(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_player_learns_that_nobody_knows_the_result_yet() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 2")).await.unwrap();
+    table.idle().await;
+    let (game, stranger) = (game(&table), table.stranger("eve"));
+    table.join_outside(&game, &stranger);
+    table.chain().settle(&game);
+    break_rpc(&table, "getSignaturesForAddress");
+    join(&pressed(&table, FIRST + 1, 8, GROUP, "join"), &game.to_base58()).await.unwrap();
+    assert_eq!(toasts(&table), ["This game has already been completed!"]);
 }

@@ -112,6 +112,18 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - A menu shows all digits of the stake.
 - A game with SOL can use the SOL and the wrapped SOL of the wallet, so the menus count both. A balance that nobody can read stops no menu, because the creation checks it again.
 
+### Joining and lists of games
+
+- Two presses of one person on **Join** join once. A press within 7 seconds after the join does not replace the first answer.
+- A player who joins from a list gets the message of the game in this chat first. A private game shows itself only in its own chat.
+- **Refresh** and **Join** on a finished game redraw the message in this chat and tell nobody again who won.
+- A game that nobody can read keeps its message, and the button says so.
+- A private chat gets the exact reason why there is no new game. A group gets the kind of the problem, because the exact reason can tell what is in a wallet.
+- A page of a list that no longer exists shows the last page. `/public SOL` also finds games with wrapped SOL.
+- `/games` leaves out a finished game without a result, and leaves out the amount of a token that it does not know.
+- `/leaderboard` remembers for 30 minutes who is a member, but only after a clear answer of Telegram.
+- A person without a known name is `Player` with the Telegram ID, and a wallet of another app is `Wallet` with its short address.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.

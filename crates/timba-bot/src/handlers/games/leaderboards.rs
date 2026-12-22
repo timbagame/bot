@@ -101,7 +101,7 @@ async fn show(ctx: &Ctx, scope: Scope<'_>, players: Vec<&Player>) -> anyhow::Res
 mod tests {
     use serde_json::{json, Value};
 
-    use super::super::testing::{app_with_prices, name, play, GROUP};
+    use super::super::testing::{app_with_prices, damage, name, play, GROUP};
     use super::*;
     use crate::testing::TestApp;
 
@@ -193,5 +193,22 @@ mod tests {
              3. 🥉 <b>Player 7</b>\n-$1.50 • 0 wins • 1 loss • 0% WR"
         );
         assert!(asked(&test).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_board_works_without_the_memory_of_members() {
+        let test = app_with_prices();
+        name(&test, 7, "@alice");
+        play(&test, 1, &[7, 8], Some(7), DAY);
+        damage(
+            &test,
+            "games.sqlite",
+            "CREATE TRIGGER full BEFORE INSERT ON chat_membership_cache BEGIN SELECT RAISE(ABORT, 'full'); END",
+        );
+        for id in [7, 8] {
+            answer_member(&test, id, "member", json!({}));
+        }
+        leaderboard(&test.message("/lb", true)).await.unwrap();
+        assert!(sent(&test).contains("alice</b>\n+$1.50 • 1 win"), "{}", sent(&test));
     }
 }

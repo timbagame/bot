@@ -226,4 +226,14 @@ mod tests {
         assert_eq!(active_list(&test.message("/active", true), &[]).empty, "No active games in this chat.");
         assert_eq!(active_list(&test.message("/active", false), &[]).empty, "You don't have any active games.");
     }
+
+    #[tokio::test]
+    async fn a_local_network_has_no_links() {
+        let test = test_app_with(|config| {
+            (config.prices_enabled, config.explorer_endpoint) = (false, Some("localnet".into()));
+        });
+        list(&games(1)).send(&test.message("/active", true)).await.unwrap();
+        let title = ("1. 🪙 Coinflip (1/3) • TIMBA".to_string(), NO_ACTION.to_string());
+        assert_eq!(buttons(&test.tg.calls("sendMessage")[0])[0], title);
+    }
 }

@@ -245,10 +245,7 @@ impl Setup {
         players: u32,
         change: impl FnOnce(&mut Options),
     ) -> anyhow::Result<Outgoing> {
-        let chat = match ctx.chat_id() {
-            Some(chat_id) => ctx.app.stores.chats.game_settings(chat_id)?,
-            None => None,
-        };
+        let chat = ctx.chat_id().map(|chat_id| ctx.app.stores.chats.game_settings(chat_id)).transpose()?.flatten();
         let mut options = Options::new(self.game, players, self.choices, chat.as_ref());
         change(&mut options);
         // A private chat has nobody to hide a game from.

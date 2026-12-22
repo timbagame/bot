@@ -369,6 +369,8 @@ mod tests {
             url(&game)
         );
         assert_eq!(text(&test, &game).await, expected);
+        let nobody = text(&test, &GameView { creator: None, ..game.clone() }).await;
+        assert!(nobody.contains("\nCreator: Unknown • 0/20 players\n"), "{nobody}");
         let expired = text(&test, &GameView { pot: 1, expires_at: 5, ..game }).await;
         assert!(
             expired.contains("\nPrize pool: 0.000001 TIMBA\n") && expired.ends_with("⏰ Expires in: 0s"),

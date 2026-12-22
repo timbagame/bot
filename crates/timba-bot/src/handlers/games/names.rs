@@ -121,7 +121,7 @@ mod tests {
     use serde_json::json;
     use timba_protocol::Address;
 
-    use super::super::testing::{app, coinflip, player, stranger, won, GROUP};
+    use super::super::testing::{app, coinflip, damage, player, stranger, won, GROUP};
     use super::*;
     use crate::testing::TestApp;
 
@@ -206,5 +206,14 @@ mod tests {
         look_up(&test.app, &coinflip(&[player(8, ""), player(9, "")])).await;
         assert_eq!(start.elapsed(), PATIENCE);
         assert_eq!(test.app.stores.games.player_display_name("9").unwrap().as_deref(), Some("Fast"));
+    }
+
+    #[tokio::test]
+    async fn a_name_that_cannot_be_saved_is_left_out() {
+        let test = app();
+        members(&test, &["Creator"]);
+        damage(&test, "games.sqlite", "DROP TABLE player_mappings");
+        look_up(&test.app, &coinflip(&[player(8, "")])).await;
+        assert_eq!((asked(&test), quiet_name(&test.app, None, "8").await), (vec![8], "Player 8".into()));
     }
 }

@@ -282,7 +282,7 @@ mod tests {
     use serde_json::{json, Value};
     use tokio::time::{sleep, Instant};
 
-    use super::super::testing::{app, coinflip, player, save, won, GAME, GROUP};
+    use super::super::testing::{app, coinflip, damage, player, save, won, GAME, GROUP};
     use super::*;
     use crate::games::Player;
     use crate::store::chats::NO_MEDIA;
@@ -563,5 +563,30 @@ mod tests {
             tokio::join!(end.show(&test.app, GROUP), end.show(&test.app, GROUP), end.show(&test.app, GROUP));
         assert!(first.is_ok() && second.is_err() && third.is_ok());
         assert_eq!(test.tg.calls("sendMessage").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_chat_can_turn_media_off() {
+        let test = app();
+        let game = coinflip(&players(1));
+        save(&test, &game, &[]);
+        without_media(&test);
+        deliver(&test.app, &game, GROUP, None).await.unwrap();
+        update(&test.app, coinflip(&players(2)));
+        settle(&test).await;
+        assert_eq!(test.tg.methods(), ["sendMessage", "editMessageText"]);
+    }
+
+    #[tokio::test]
+    async fn an_edit_without_a_database_is_not_repeated() {
+        let test = app();
+        save(&test, &coinflip(&[]), &[GROUP]);
+        let game = coinflip(&players(1));
+        test.app.states.games.board.change(game.clone());
+        let version = test.app.states.games.board.next(&GAME).await.unwrap();
+        let card = Card::draw(&test.app, &game).await;
+        damage(&test, "games.sqlite", "DROP TABLE game_messages");
+        edit_current(&test.app, &version, &card, GROUP).await;
+        assert!(test.tg.methods().is_empty());
     }
 }

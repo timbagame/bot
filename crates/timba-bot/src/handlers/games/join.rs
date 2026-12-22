@@ -14,6 +14,7 @@ use crate::games::{self, GameView, JoinError, JoinRequest, Stage};
 use crate::telegram::{Ctx, MessageRef};
 
 const NOT_FOUND: &str = "Game not found or has expired.";
+const UNREADABLE: &str = "The status of this game is not available. Try again in a moment.";
 const JOINING: &str = "⏳ Joining…";
 /// A second tap on the join button within this time does not replace the first answer.
 const SECOND_TAP: Duration = Duration::from_secs(7);
@@ -86,11 +87,11 @@ pub async fn refresh(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
                 }
                 ctx.answer("Game status refreshed!").await;
             }
-            Ok(Some(_)) => ctx.refuse("The status of this game is not available. Try again in a moment.").await,
+            Ok(Some(_)) => ctx.refuse(UNREADABLE).await,
             Ok(None) => ctx.refuse(NOT_FOUND).await,
             Err(error) => {
                 error!("Could not refresh game {address}: {error:#}");
-                ctx.refuse("Error refreshing game status!").await;
+                ctx.refuse(UNREADABLE).await;
             }
         }
         Ok(())

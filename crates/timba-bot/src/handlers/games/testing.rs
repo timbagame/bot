@@ -122,3 +122,8 @@ pub fn app_with_prices() -> TestApp {
     test.http.json("https://prices.example/v3", 200, json!({ USDC_MINT.to_base58(): { "usdPrice": 1.0 } }));
     test
 }
+
+/// Changes a database behind the back of the bot, for example to make it unreadable.
+pub fn damage(test: &TestApp, database: &str, sql: &str) {
+    rusqlite::Connection::open(test.dir.path().join(database)).unwrap().execute_batch(sql).unwrap();
+}

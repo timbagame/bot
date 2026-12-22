@@ -175,7 +175,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::handlers::games::testing::challenged;
+    use crate::handlers::games::testing::{challenged, damage};
     use crate::testing::{alice, message, test_app, TestApp};
 
     fn bob() -> Value {
@@ -334,10 +334,7 @@ mod tests {
         let bot = json!({ "id": 9, "is_bot": true, "first_name": "Bot" });
         assert_eq!(invited(&test, "/cf 10 Bot", picked(&[(7, 3, bot)])).await, Err(html(A_BOT)));
 
-        rusqlite::Connection::open(test.dir.path().join("games.sqlite"))
-            .unwrap()
-            .execute("DROP TABLE username_mappings", [])
-            .unwrap();
+        damage(&test, "games.sqlite", "DROP TABLE username_mappings");
         let alone = format!("I couldn't look up {code}. Try again, or reply to one of their messages.");
         let several = format!("I couldn't look up {code}. Try again.");
         assert_eq!(both("@bob").await, (Err(html(&alone)), Err(html(&several))));

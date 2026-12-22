@@ -165,7 +165,7 @@ mod tests {
     use timba_runtime::time::now_ms;
     use tokio::time::{sleep, Instant};
 
-    use super::super::testing::{app, coinflip, player, save, stranger, won, GAME, GROUP};
+    use super::super::testing::{app, coinflip, damage, player, save, stranger, won, GAME, GROUP};
     use super::*;
     use crate::store::chats::GameSettings;
     use crate::testing::TestApp;
@@ -347,6 +347,7 @@ mod tests {
         let open = coinflip(std::slice::from_ref(&alice));
         let full = coinflip(&[alice.clone(), bob.clone()]);
         let over = won(&[alice, bob.clone()], &bob);
+        let gone = GameView { stage: Stage::Cancelled, ..open.clone() };
         for (news, expected) in [
             (None, vec!["sendVideo"]),
             (
@@ -354,8 +355,13 @@ mod tests {
                 vec!["sendVideo", "editMessageCaption"],
             ),
             (Some(GameEvent::Completed { game: over.clone() }), vec!["sendVideo", "editMessageMedia", "sendMessage"]),
+            // Telegram refuses the edit for a long time.
+            (Some(GameEvent::Cancelled { game: gone.clone() }), vec!["sendVideo", "editMessageMedia"]),
         ] {
             let test = app();
+            if matches!(news, Some(GameEvent::Cancelled { .. })) {
+                test.tg.limit("editMessageMedia", 100);
+            }
             save(&test, &open, &[]);
             change(&test, FEED, |settings| settings.global_public_game_feed = Some(true));
             // The state of the start is known, and the message takes a while.
@@ -387,5 +393,47 @@ mod tests {
         super::super::start(&test.app).unwrap();
         tell(&test, GameEvent::Created { game, place: PLACE }).await.unwrap();
         assert_eq!(test.tg.calls("sendVideo").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_delayed_creation_leaves_no_placeholder() {
+        let test = app();
+        tell(&test, GameEvent::CreationDelayed { game: GAME, place: PLACE }).await.unwrap();
+        tell(&test, GameEvent::CreationDelayed { game: GAME, place: Place { placeholder: None, ..PLACE } })
+            .await
+            .unwrap();
+        assert_eq!(test.tg.methods(), ["deleteMessage"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_that_stays_unreadable_changes_nothing() {
+        let test = app();
+        look_again(test.app.clone(), GAME).await;
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_without_readable_settings_still_gets_its_games() {
+        let test = app();
+        let (alice, bob) = (player(7, "@alice"), player(8, "Bob"));
+        save(&test, &coinflip(&[]), &[]);
+        damage(&test, "chat-settings.sqlite", "DROP TABLE chat_game_settings");
+        let game = coinflip(std::slice::from_ref(&alice));
+        tell(&test, GameEvent::Created { game: game.clone(), place: PLACE }).await.unwrap();
+        tell(&test, GameEvent::Announced { game }).await.unwrap();
+        tell(&test, GameEvent::Joined { game: coinflip(&[alice, bob.clone()]), player: bob }).await.unwrap();
+        assert_eq!(test.tg.methods(), ["sendVideo", "deleteMessage", "editMessageCaption"]);
+    }
+
+    #[tokio::test]
+    async fn an_end_waits_for_the_database() {
+        let test = app();
+        let bob = player(8, "Bob");
+        save(&test, &coinflip(&[]), &[GROUP]);
+        damage(&test, "games.sqlite", "DROP TABLE game_messages");
+        let game = coinflip(std::slice::from_ref(&bob));
+        tell(&test, GameEvent::Joined { game, player: bob.clone() }).await.unwrap();
+        assert!(tell(&test, GameEvent::Completed { game: won(std::slice::from_ref(&bob), &bob) }).await.is_err());
+        assert!(test.tg.methods().is_empty());
     }
 }
