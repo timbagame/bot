@@ -704,11 +704,6 @@ reason = "Each game has its message"
 
 [[difference]]
 scenario = "game-message-lost"
-place = "database > games.sqlite > game_participants > * > last_verified_at"
-reason = "The players are read again for the message"
-
-[[difference]]
-scenario = "game-message-lost"
 place = "database > games.sqlite > pending_game_creations > *"
 reason = "The creation of a game ends with its message"
 
@@ -1113,6 +1108,11 @@ reason = "A text without tags is sent as plain text"
 scenario = "evm-token-choice"
 place = "step * ana presses \"USDC on *\" in club > chat club > 1 > sendMessage > reply_parameters"
 reason = "The answer points to the command, also after the choice of its chain"
+
+[[difference]]
+scenario = "evm-token-choice"
+place = "step 8. * > chat club > 4 editMessageReplyMarkup"
+reason = "The buttons of the choice do not wait for the message of the new game"
 
 [[difference]]
 scenario = "evm-withdraw"
