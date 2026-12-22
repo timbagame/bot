@@ -8,7 +8,8 @@ const dir = mkdtempSync(join(tmpdir(), "mutants-comment-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // A fake gh: logs each call without its body, keeps the last body, and lists comment 7 as ours
-// when OLD=1.
+// when OLD=1 or after a new comment. The calls whose numbers are in FAIL do their work and lose
+// their answer. The fake sleep ends at once.
 const gh = join(dir, "gh");
 writeFileSync(
   gh,
@@ -17,15 +18,30 @@ writeFileSync(
     'all="$*"',
     'echo "${all%% -f *}" >> "$LOG"',
     '[[ $all == *" -f body="* ]] && echo "${all#* -f body=}" > "$LOG.body"',
-    "[[ $* == *--paginate* && $OLD == 1 ]] && echo 7",
-    "exit 0",
+    'if [[ " $FAIL " == *" $(wc -l < "$LOG") "* ]]; then',
+    '  echo \'{"message":"Server Error"}\'; result=1',
+    'elif [[ $* == *--paginate* && ($OLD == 1 || -e "$LOG.new") ]]; then echo 7; fi',
+    '[[ $* == "api repos/o/r/issues/5/comments -f"* ]] && touch "$LOG.new"',
+    'exit "${result:-0}"',
   ].join("\n"),
 );
-chmodSync(gh, 0o755);
+writeFileSync(join(dir, "sleep"), "#!/usr/bin/env bash\n");
+for (const program of ["gh", "sleep"]) chmodSync(join(dir, program), 0o755);
 
 let body = "";
 
-function comment(lived: string, old: boolean, fork = false, language?: string): string[] {
+interface Trouble {
+  fail: string;
+  status?: number;
+}
+
+function comment(
+  lived: string,
+  old: boolean,
+  fork = false,
+  language?: string,
+  { fail, status = 0 }: Trouble = { fail: "" },
+): string[] {
   const results = mkdtempSync(join(dir, "results-"));
   const log = join(results, "log");
   writeFileSync(log, "");
@@ -39,6 +55,7 @@ function comment(lived: string, old: boolean, fork = false, language?: string): 
       PATH: `${dir}:${process.env["PATH"]}`,
       LOG: log,
       OLD: old ? "1" : "0",
+      FAIL: fail,
       FORK: String(fork),
       GITHUB_REPOSITORY: "o/r",
       PR: "5",
@@ -46,7 +63,7 @@ function comment(lived: string, old: boolean, fork = false, language?: string): 
     },
   });
   expect(run.stderr).toBe("");
-  expect(run.status).toBe(0);
+  expect(run.status).toBe(status);
   body = existsSync(`${log}.body`) ? readFileSync(`${log}.body`, "utf8") : "";
   return readFileSync(log, "utf8").split("\n").filter(Boolean);
 }
@@ -74,6 +91,28 @@ describe("mutants comment", () => {
     const calls = comment("src/a.rs:3: replace x\n", false, false, "Rust");
     expect(calls[0]).toContain('startswith("<!-- mutants Rust -->")');
     expect(body).toStartWith("<!-- mutants Rust -->\n**Mutation testing of Rust:** 1 of 2 changes");
+  });
+
+  test("trouble at GitHub starts the search for our comment again", () => {
+    const calls = (old: boolean, trouble: Trouble, lived = "src/a.ts:3  survived: X\n") =>
+      comment(lived, old, false, undefined, trouble).map((call) => call.split(" --jq")[0]);
+    const search = "api --paginate repos/o/r/issues/5/comments";
+    const create = "api repos/o/r/issues/5/comments";
+    const change = "api -X PATCH repos/o/r/issues/comments/7";
+    const remove = "api -X DELETE repos/o/r/issues/comments/7";
+    expect(calls(false, { fail: "1" })).toEqual([search, search, create]);
+    expect(calls(true, { fail: "1" })).toEqual([search, search, change]);
+    // The new comment is there, and only its answer was lost.
+    expect(calls(false, { fail: "2" })).toEqual([search, create, search, change]);
+    expect(calls(true, { fail: "2 4" }, "")).toEqual([
+      search,
+      remove,
+      search,
+      remove,
+      search,
+      remove,
+    ]);
+    expect(calls(true, { fail: "1 2 3", status: 1 })).toEqual([search, search, search]);
   });
 
   test("a fork's run only summarizes", () => {
