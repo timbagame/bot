@@ -1,6 +1,7 @@
 //! Swaps between tokens.
 
 use super::not_ported;
+use crate::app::App;
 use crate::prompts::{Filling, Prompt};
 use crate::telegram::Ctx;
 
@@ -48,4 +49,10 @@ pub async fn open_from_alert(ctx: &Ctx, mint: &str) -> anyhow::Result<()> {
 pub async fn fill_prompt(ctx: &Ctx, prompt: &Prompt, filling: &Filling, text: &str) -> anyhow::Result<()> {
     let _ = (ctx, prompt, filling, text);
     not_ported("swaps::fill_prompt")
+}
+
+/// `show-swap-stats`
+pub fn print_stats(app: &App) -> anyhow::Result<()> {
+    let _ = app;
+    not_ported("swaps::print_stats")
 }

@@ -1,0 +1,193 @@
+//! Starts everything in order, runs until the shutdown, and stops without losing work.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use timba_runtime::{http, info, warn, Shutdown};
+use tokio::net::TcpListener;
+
+use crate::app::App;
+use crate::handlers::{evm, games, services, wallet};
+use crate::jobs::Jobs;
+use crate::router::commands::publish_menu;
+use crate::server;
+use crate::telegram::poll;
+
+/// Shorter than `TimeoutStopSec` in the Quadlet, so that the bot still ends by itself.
+const FINISH_LIMIT: Duration = Duration::from_secs(70);
+const CREATION_RECOVERY: Duration = Duration::from_secs(3);
+const FAUCET_EXPIRY: Duration = Duration::from_secs(60);
+const GAME_EXPIRY: Duration = Duration::from_secs(60);
+const CLEANUP: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Runs the bot until the shutdown. An error means that it must start again.
+pub async fn run(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+    let jobs = Jobs::new(app.tasks.clone(), shutdown.clone());
+    let ran = tokio::select! {
+        biased;
+        () = shutdown.wait() => Ok(()),
+        started = start(&app, &jobs, &shutdown) => started,
+    };
+    let ran = match ran {
+        Ok(()) => poll::run(&app, &shutdown).await.context("Could not fetch updates"),
+        Err(error) => Err(error),
+    };
+    shutdown.trigger();
+    finish(&app, &jobs, ran).await
+}
+
+/// Waits for the work that is not done yet, and decides how the bot ends.
+async fn finish(app: &App, jobs: &Jobs, ran: anyhow::Result<()>) -> anyhow::Result<()> {
+    if !app.tasks.wait_idle(FINISH_LIMIT).await {
+        warn!("{} task(s) did not finish in time", app.tasks.running());
+    }
+    ran?;
+    if let Some(name) = jobs.dead() {
+        anyhow::bail!("The job '{name}' died");
+    }
+    info!("✅ Bot stopped successfully");
+    Ok(())
+}
+
+/// A shutdown can stop this at any `await`, so payments run as jobs.
+async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Result<()> {
+    app.tg.identify().await.context("Could not ask Telegram who the bot is")?;
+    wallet::start(app).await.context("Failed to set up the program client")?;
+    info!("Starting bot...");
+    evm::start(app, jobs, shutdown).await?;
+    jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
+    publish_menu(&app.tg).await;
+
+    games::reload_messages(app).await?;
+    info!("Reloaded game message mappings from database");
+    jobs.now_and_every("game recovery", CREATION_RECOVERY, repeat(app, games::recover_creations));
+    jobs.run("game events", games::follow_events(app.clone(), shutdown.clone()));
+
+    jobs.run("finance history", services::fill_finance_history(app.clone(), shutdown.clone()));
+    info!("Finance history backfill worker scheduled");
+    jobs.run("buy alerts", services::follow_buys(app.clone(), shutdown.clone()));
+    info!("Buy alert feed synchronized");
+    // Nobody can claim from an old faucet after a long stop.
+    jobs.once("faucet expiry", services::expire_faucets(app.clone())).await;
+    jobs.every("faucet expiry", FAUCET_EXPIRY, repeat(app, services::expire_faucets));
+    let sweep = &app.config.fee_sweep;
+    if sweep.enabled {
+        info!("🧹 Automated fee sweeper enabled (interval: {} min)", (sweep.interval.as_secs_f64() / 60.0).round());
+        jobs.every("fee sweep", sweep.interval, repeat(app, services::sweep_fees));
+    } else {
+        info!("ℹ️ Automated fee sweeper disabled; skipping scheduled runs.");
+    }
+    info!("🗑️ Database cleanup scheduled (interval: 24h, threshold: {} days)", games::KEPT_DAYS);
+    jobs.every("database cleanup", CLEANUP, repeat(app, games::clean_up));
+    jobs.every("game expiry", GAME_EXPIRY, repeat(app, games::expire));
+
+    let port = app.config.internal_port;
+    let listener = TcpListener::bind(("0.0.0.0", port)).await.with_context(|| format!("Could not listen on {port}"))?;
+    info!("🤖 Bot internal API listening on port {}", listener.local_addr()?.port());
+    let (router, stop) = (server::router(app.clone()), shutdown.clone());
+    jobs.run("internal API", async move {
+        Ok(http::serve(listener, router, server::MAX_BODY, async move { stop.wait().await }).await?)
+    });
+    info!("Starting bot with concurrent processing...");
+    Ok(())
+}
+
+/// Gives each run of a job its own handle to the app.
+fn repeat<F>(app: &Arc<App>, work: fn(Arc<App>) -> F) -> impl Fn() -> F + Send + Sync + 'static
+where
+    F: 'static,
+{
+    let app = app.clone();
+    move || work(app.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{test_app, test_app_with, TestApp};
+
+    fn on_free_port(sweep: bool) -> TestApp {
+        test_app_with(|config| {
+            config.internal_port = 0;
+            config.fee_sweep.enabled = sweep;
+        })
+    }
+
+    #[tokio::test]
+    async fn runs_until_the_shutdown() {
+        for sweep in [true, false] {
+            let test = on_free_port(sweep);
+            test.tg.hang("getUpdates");
+            let shutdown = Shutdown::new();
+            let stop = async {
+                while test.tg.calls("getUpdates").is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                shutdown.trigger();
+            };
+            let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop);
+            ran.unwrap();
+            assert_eq!(test.tg.methods()[..2], ["getMe", "setMyCommands"]);
+            assert_eq!(test.app.tasks.running(), 0);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_ends_a_start_that_hangs() {
+        let test = test_app();
+        test.tg.hang("getMe");
+        let shutdown = Shutdown::new();
+        let stop = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            shutdown.trigger();
+        };
+        let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop);
+        ran.unwrap();
+        assert_eq!(test.tg.methods(), ["getMe"]);
+    }
+
+    #[tokio::test]
+    async fn a_start_or_a_polling_that_fails_is_an_error() {
+        let test = on_free_port(false);
+        test.tg.refuse("getMe", 401, "Unauthorized");
+        let error = run(test.app.clone(), Shutdown::new()).await.unwrap_err();
+        assert!(format!("{error:#}").starts_with("Could not ask Telegram who the bot is: "), "{error:#}");
+
+        let test = on_free_port(false);
+        test.tg.refuse("getUpdates", 409, "Conflict: terminated by other getUpdates request");
+        let shutdown = Shutdown::new();
+        let error = run(test.app.clone(), shutdown.clone()).await.unwrap_err();
+        assert!(format!("{error:#}").starts_with("Could not fetch updates: "), "{error:#}");
+        assert!(shutdown.is_triggered());
+    }
+
+    #[tokio::test]
+    async fn the_port_must_be_free() {
+        let taken = TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let test = test_app_with(|config| config.internal_port = port);
+        let error = run(test.app.clone(), Shutdown::new()).await.unwrap_err();
+        assert!(error.to_string().starts_with("Could not listen on "), "{error}");
+        assert!(test.tg.calls("getUpdates").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_waits_for_work_and_reports_a_dead_job() {
+        let test = test_app();
+        let shutdown = Shutdown::new();
+        let jobs = Jobs::new(test.app.tasks.clone(), shutdown.clone());
+        let started = tokio::time::Instant::now();
+        drop(test.app.tasks.spawn("payment", tokio::time::sleep(Duration::from_secs(69))));
+        finish(&test.app, &jobs, Ok(())).await.unwrap();
+        assert_eq!(started.elapsed().as_secs(), 69);
+        drop(test.app.tasks.spawn("payment", tokio::time::sleep(Duration::from_secs(200))));
+        finish(&test.app, &jobs, Ok(())).await.unwrap();
+        assert_eq!(started.elapsed().as_secs(), 69 + 70);
+
+        jobs.run("listener", async { Ok(()) });
+        shutdown.wait().await;
+        let error = finish(&test.app, &jobs, Ok(())).await.unwrap_err();
+        assert_eq!(error.to_string(), "The job 'listener' died");
+    }
+}

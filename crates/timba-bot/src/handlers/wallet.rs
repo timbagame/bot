@@ -1,11 +1,21 @@
 //! The wallet: balances, transfers, tips and the private key.
 
-use super::not_ported;
+use std::sync::Arc;
+
+use super::{not_ported, not_running};
+use crate::app::App;
 use crate::prompts::{Filling, Prompt};
 use crate::telegram::{Ctx, MessageRef};
 
 #[derive(Default)]
 pub struct State {}
+
+/// Connects to Solana before anything else starts: the program, the approved tokens, the oracle
+/// and its token policy. The bot does not start after an error.
+pub async fn start(app: &Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    not_running("wallet::start")
+}
 
 /// `/balance`, `/wallet` and `/start`, which can carry a payload such as `buy_<mint>`.
 pub async fn open(ctx: &Ctx) -> anyhow::Result<()> {
@@ -124,4 +134,10 @@ pub async fn fill_prompt(ctx: &Ctx, prompt: &Prompt, filling: &Filling, text: &s
 /// Someone used the menu in this message, so its balances stay fresh for a while longer.
 pub fn menu_used(ctx: &Ctx, at: MessageRef) {
     let _ = (ctx, at);
+}
+
+/// `initialize-referral-token-accounts`
+pub async fn open_referral_accounts(app: &Arc<App>, mints: &[String]) -> anyhow::Result<()> {
+    let _ = (app, mints);
+    not_ported("wallet::open_referral_accounts")
 }

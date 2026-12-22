@@ -3,16 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use timba_bot::{
-    app::App,
-    config::{internal_port, Config},
-    server,
-    telegram::poll,
-};
-use timba_runtime::{error, http, http_client, info, signal::Termination, warn, Shutdown};
-
-/// Shorter than `StopTimeout` in the Quadlet, so the bot still ends by itself.
-const FINISH_LIMIT: Duration = Duration::from_secs(70);
+use timba_bot::config::{internal_port, Config};
+use timba_bot::{admin, startup, App};
+use timba_runtime::signal::on_termination;
+use timba_runtime::{error, http_client, info, Shutdown};
 
 #[derive(Parser)]
 #[command(name = "timba-bot", version, about = "Timba Telegram bot")]
@@ -27,6 +21,8 @@ enum Command {
     Serve,
     /// Exit 0 when the local bot answers `GET /health` (container probe).
     Healthcheck,
+    #[command(flatten)]
+    Admin(admin::Command),
 }
 
 fn main() -> ExitCode {
@@ -43,6 +39,7 @@ fn main() -> ExitCode {
         match cli.command.unwrap_or(Command::Serve) {
             Command::Serve => serve().await,
             Command::Healthcheck => healthcheck().await,
+            Command::Admin(command) => admin::run(&app()?, command).await,
         }
     });
     runtime.shutdown_timeout(Duration::from_millis(100));
@@ -55,34 +52,21 @@ fn main() -> ExitCode {
     }
 }
 
+fn app() -> anyhow::Result<Arc<App>> {
+    Ok(Arc::new(App::new(Config::from_env()?)?))
+}
+
 async fn serve() -> anyhow::Result<()> {
-    // First of all: a stop during startup must end the bot, not be ignored.
+    // First of all: a stop during the start must end the bot, not be ignored.
     let shutdown = Shutdown::new();
-    let mut termination = Termination::listen();
-    tokio::spawn({
+    on_termination({
         let shutdown = shutdown.clone();
-        async move {
-            let signal = termination.recv().await;
+        move |signal| {
             info!("🛑 Received {signal}, shutting down gracefully...");
             shutdown.trigger();
         }
     });
-    let app = Arc::new(App::new(Config::from_env()?)?);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", app.config.internal_port)).await?;
-    info!("🤖 Bot internal API listening on port {}", app.config.internal_port);
-    let server = tokio::spawn({
-        let (router, shutdown) = (server::router(app.clone()), shutdown.clone());
-        async move { http::serve(listener, router, server::MAX_BODY, async move { shutdown.wait().await }).await }
-    });
-    let polled = poll::run(&app, &shutdown).await;
-    shutdown.trigger();
-    if !app.tasks.wait_idle(FINISH_LIMIT).await {
-        warn!("{} task(s) did not finish in time", app.tasks.running());
-    }
-    server.await??;
-    polled?;
-    info!("✅ Bot stopped successfully");
-    Ok(())
+    startup::run(app()?, shutdown).await
 }
 
 async fn healthcheck() -> anyhow::Result<()> {

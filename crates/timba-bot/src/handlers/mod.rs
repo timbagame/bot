@@ -15,3 +15,9 @@ pub mod wallet;
 fn not_ported(handler: &'static str) -> anyhow::Result<()> {
     anyhow::bail!("{handler} is not ported yet")
 }
+
+/// Stands in for work in the background that still has to be ported.
+fn not_running(work: &'static str) -> anyhow::Result<()> {
+    timba_runtime::warn!("{work} is not ported yet");
+    Ok(())
+}

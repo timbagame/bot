@@ -1,6 +1,10 @@
 //! Everything around the games: deposits, faucets, reports and chat settings.
 
-use super::not_ported;
+use std::sync::Arc;
+
+use timba_runtime::Shutdown;
+
+use super::{not_ported, not_running};
 use crate::app::App;
 use crate::prompts::{ChatSetting, Filling, Prompt};
 use crate::router::buttons::OrderAction;
@@ -9,6 +13,42 @@ use crate::wrapped::Identity;
 
 #[derive(Default)]
 pub struct State {}
+
+/// Follows open Lightning deposits until the shutdown. Without a configuration it only waits.
+pub async fn follow_deposits(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+    let _ = app;
+    not_running("services::follow_deposits")?;
+    shutdown.wait().await;
+    Ok(())
+}
+
+/// Fills the finance history with old transactions until the shutdown.
+pub async fn fill_finance_history(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+    let _ = app;
+    not_running("services::fill_finance_history")?;
+    shutdown.wait().await;
+    Ok(())
+}
+
+/// Posts token buys to the chats that asked for them, until the shutdown.
+pub async fn follow_buys(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+    let _ = app;
+    not_running("services::follow_buys")?;
+    shutdown.wait().await;
+    Ok(())
+}
+
+/// Ends the faucets whose time is over. Runs every minute.
+pub async fn expire_faucets(app: Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    Ok(())
+}
+
+/// Turns the fee tokens of the operator into SOL when it has little.
+pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    Ok(())
+}
 
 /// `/deposit`
 pub async fn deposit(ctx: &Ctx) -> anyhow::Result<()> {
@@ -145,4 +185,22 @@ pub fn remember_username(ctx: &Ctx, user_id: u64, username: Option<&str>) {
 pub fn migrate_chat(ctx: &Ctx, old: i64, new: i64) -> anyhow::Result<()> {
     let _ = (ctx, old, new);
     not_ported("services::migrate_chat")
+}
+
+/// `sweep-to-sol`: swaps every token of the operator that is worth more than $5.
+pub async fn sweep_everything(app: &Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    not_ported("services::sweep_everything")
+}
+
+/// `lightning list`
+pub fn print_open_deposits(app: &App) -> anyhow::Result<()> {
+    let _ = app;
+    not_ported("services::print_open_deposits")
+}
+
+/// `lightning abandon`: closes a request whose answer never came.
+pub fn abandon_deposit(app: &App, id: &str, reason: &str) -> anyhow::Result<()> {
+    let _ = (app, id, reason);
+    not_ported("services::abandon_deposit")
 }

@@ -1,0 +1,138 @@
+//! Commands for operators, for example `podman exec bot timba-bot show-swap-stats`.
+
+use std::sync::Arc;
+
+use clap::builder::NonEmptyStringValueParser;
+use clap::Subcommand;
+
+use crate::app::App;
+use crate::handlers::{games, services, swaps, wallet};
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum Command {
+    /// End games on the chain that the database does not know.
+    CloseOrphanedGames,
+    /// Create the accounts that receive the swap fees in these tokens.
+    InitializeReferralTokenAccounts {
+        #[arg(required = true, value_name = "MINT")]
+        mints: Vec<String>,
+    },
+    /// Print the game creations that the bot remembers.
+    ListPendingGameCreations { game_address: Option<String> },
+    /// Give up a game creation that the bot cannot finish, so that its creator can play again.
+    ResolvePendingGameCreation(Resolution),
+    /// Print how often each token was swapped.
+    ShowSwapStats,
+    /// Swap the tokens of the operator that are worth more than $5 into SOL.
+    SweepToSol,
+    /// Lightning deposits that need a person.
+    #[command(subcommand)]
+    Lightning(LightningCommand),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+pub struct Resolution {
+    pub game_address: String,
+    /// The state it must still have.
+    #[arg(long, value_parser = ["prepared", "submitted", "unknown", "confirmed"])]
+    pub state: String,
+    /// Say that you checked the chain.
+    #[arg(long, required = true)]
+    pub confirm: bool,
+    /// What you saw on the chain.
+    #[arg(long, value_parser = NonEmptyStringValueParser::new())]
+    pub reason: String,
+    #[arg(long, env = "SERVICE_ADMIN_ACTOR", default_value = "service-admin")]
+    pub actor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum LightningCommand {
+    /// Print the deposits that are not finished.
+    List,
+    /// Close a request whose answer never came, so that the user can ask again. Moves no money.
+    Abandon {
+        id: String,
+        /// Say that you asked the provider.
+        #[arg(long, required = true)]
+        confirm: bool,
+        /// What the provider said.
+        #[arg(long, value_parser = NonEmptyStringValueParser::new())]
+        reason: String,
+    },
+}
+
+pub async fn run(app: &Arc<App>, command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::CloseOrphanedGames => games::close_orphans(app).await,
+        Command::InitializeReferralTokenAccounts { mints } => wallet::open_referral_accounts(app, &mints).await,
+        Command::ListPendingGameCreations { game_address } => games::print_creations(app, game_address.as_deref()),
+        Command::ResolvePendingGameCreation(resolution) => games::resolve_creation(app, &resolution),
+        Command::ShowSwapStats => swaps::print_stats(app),
+        Command::SweepToSol => services::sweep_everything(app).await,
+        Command::Lightning(LightningCommand::List) => services::print_open_deposits(app),
+        Command::Lightning(LightningCommand::Abandon { id, reason, .. }) => {
+            services::abandon_deposit(app, &id, &reason)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::test_app;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: Command,
+    }
+
+    fn parse(line: &str) -> Option<Command> {
+        Cli::try_parse_from(line.split(' ')).ok().map(|cli| cli.command)
+    }
+
+    #[tokio::test]
+    async fn every_command_runs_its_part() {
+        for (line, part) in [
+            ("bot close-orphaned-games", "games::close_orphans"),
+            ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
+            ("bot list-pending-game-creations", "games::print_creations"),
+            ("bot list-pending-game-creations game", "games::print_creations"),
+            (
+                "bot resolve-pending-game-creation game --state unknown --confirm --reason seen",
+                "games::resolve_creation",
+            ),
+            ("bot show-swap-stats", "swaps::print_stats"),
+            ("bot sweep-to-sol", "services::sweep_everything"),
+            ("bot lightning list", "services::print_open_deposits"),
+            ("bot lightning abandon id --confirm --reason said", "services::abandon_deposit"),
+        ] {
+            let command = parse(line).expect(line);
+            let error = run(&test_app().app, command).await.unwrap_err();
+            assert_eq!(error.to_string(), format!("{part} is not ported yet"));
+        }
+    }
+
+    #[test]
+    fn a_decision_needs_its_evidence() {
+        let valid = "bot resolve-pending-game-creation game --state prepared --confirm --reason seen --actor me";
+        let expected = Resolution {
+            game_address: "game".into(),
+            state: "prepared".into(),
+            confirm: true,
+            reason: "seen".into(),
+            actor: "me".into(),
+        };
+        assert_eq!(parse(valid), Some(Command::ResolvePendingGameCreation(expected)));
+        for missing in ["game ", " --state prepared", " --confirm", " --reason seen", " seen", "prepared "] {
+            assert_eq!(parse(&valid.replacen(missing, "", 1)), None, "without{missing}");
+        }
+        assert_eq!(parse(&valid.replace("prepared", "delivered")), None);
+        assert_eq!(parse(&valid.replace("seen", "")), None, "an empty reason");
+        assert_eq!(parse("bot lightning abandon id --reason said"), None);
+        assert_eq!(parse("bot lightning abandon id --confirm"), None);
+        assert_eq!(parse("bot initialize-referral-token-accounts"), None);
+    }
+}

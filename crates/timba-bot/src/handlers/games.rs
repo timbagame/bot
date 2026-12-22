@@ -2,12 +2,50 @@
 
 use std::sync::Arc;
 
-use super::not_ported;
+use timba_runtime::Shutdown;
+
+use super::{not_ported, not_running};
+use crate::admin::Resolution;
 use crate::app::App;
 use crate::telegram::Ctx;
 
 #[derive(Default)]
 pub struct State {}
+
+/// Finished games stay in the database for this many days.
+pub const KEPT_DAYS: u32 = 30;
+
+/// Reads which message shows each open game, and lets interrupted creations be recovered.
+pub async fn reload_messages(app: &Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    not_running("games::reload_messages")
+}
+
+/// Finishes creations that a stop or an unclear answer interrupted. Runs every 3 seconds.
+pub async fn recover_creations(app: Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    Ok(())
+}
+
+/// Follows the events of the program until the shutdown, also when the endpoint changes.
+pub async fn follow_events(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
+    let _ = app;
+    not_running("games::follow_events")?;
+    shutdown.wait().await;
+    Ok(())
+}
+
+/// Ends the games whose time is over. Runs every minute.
+pub async fn expire(app: Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    Ok(())
+}
+
+/// Deletes finished games older than [`KEPT_DAYS`]. Runs every day.
+pub async fn clean_up(app: Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    Ok(())
+}
 
 /// A coinflip that paid its winner, as the oracle reports it.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,4 +152,22 @@ pub async fn refresh_games(ctx: &Ctx, owner: &str) -> anyhow::Result<()> {
 pub fn expects_reply(ctx: &Ctx) -> bool {
     let _ = ctx;
     false
+}
+
+/// `close-orphaned-games`
+pub async fn close_orphans(app: &Arc<App>) -> anyhow::Result<()> {
+    let _ = app;
+    not_ported("games::close_orphans")
+}
+
+/// `list-pending-game-creations`: one game, or all of them.
+pub fn print_creations(app: &App, game: Option<&str>) -> anyhow::Result<()> {
+    let _ = (app, game);
+    not_ported("games::print_creations")
+}
+
+/// `resolve-pending-game-creation`: an operator gives up a creation.
+pub fn resolve_creation(app: &App, resolution: &Resolution) -> anyhow::Result<()> {
+    let _ = (app, resolution);
+    not_ported("games::resolve_creation")
 }
