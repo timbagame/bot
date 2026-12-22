@@ -234,7 +234,7 @@ fn problem(app: &App, ask: Ask, error: &SwapError) -> Outgoing {
     if !error.is_busy() {
         return texts::no_quote(app, &ask, error);
     }
-    let id = format!("{:016x}", rand::random::<u64>());
+    let id = side::short_id();
     let menu = texts::busy(&ask, &id);
     app.states.swaps.retries.insert(id, ask);
     menu

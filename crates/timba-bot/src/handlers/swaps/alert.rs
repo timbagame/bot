@@ -13,12 +13,11 @@ const FAILED: &str = "Couldn't open Swap. Try Wallet → Swap.";
 
 /// Opens the amounts for SOL and the token of the alert. Every problem has its own answer here.
 pub async fn open(ctx: &Ctx, mint: &str) {
-    let work = async {
-        send_amounts(ctx, mint).await?;
+    let Err(error) = send_amounts(ctx, mint).await else {
+        // Only this tells people in a group where to look.
         ctx.answer("Swap opened in your private chat.").await;
-        Ok(())
+        return;
     };
-    let Err(error) = ctx.with_grace("", work).await else { return };
     warn!("Could not open the swap of a buy alert: {error:#}");
     let text = match error.downcast_ref::<TgError>() {
         Some(error) if error.is_private_chat_closed() => start_first(ctx),
@@ -39,9 +38,13 @@ async fn send_amounts(ctx: &Ctx, mint: &str) -> anyhow::Result<()> {
     let mint = Address::parse(mint).ok().filter(|mint| *mint != WRAPPED_SOL_MINT).ok_or_else(unavailable)?;
     let token = app.tokens.find(&mint.to_base58()).await.map_err(|_| unavailable())?;
     let sol = side::read(app, "SOL").await.ok_or_else(unavailable)?;
-    let menu = menus::amounts(app, user, &sol, &app.states.swaps.pick(token)).await?;
-    // In the private chat, because the menu shows the balance.
-    app.tg.send(i64::try_from(user)?, menu.no_preview()).await?;
+    let menu = menus::amounts(app, user, &sol, &app.states.swaps.pick(token)).await?.no_preview();
+    if ctx.is_private() {
+        ctx.reply(menu).await?;
+    } else {
+        // Not in the group, because the menu shows the balance.
+        app.tg.send(i64::try_from(user)?, menu).await?;
+    }
     Ok(())
 }
 
@@ -59,14 +62,11 @@ mod tests {
 
     use super::*;
     use crate::handlers::swaps::testing::Market;
-    use crate::handlers::wallet::balances;
     use crate::handlers::wallet::testing::TIMBA;
     use crate::router::route;
 
     /// User 7 presses the button of an alert in a group.
     async fn press(market: &Market, mint: &str) {
-        // With known balances the answer is so fast that it is still a toast.
-        balances::load(&market.test.app, 7).await.unwrap();
         route(&market.test.press(&format!("buy_alert_{mint}"), true)).await;
     }
 
@@ -89,6 +89,7 @@ mod tests {
 
         route(&market.test.message(&format!("/start ba_{TIMBA}"), false)).await;
         assert_eq!(market.shown()["chat_id"], 7);
+        assert_ne!(market.shown()["reply_parameters"]["message_id"], Value::Null);
         assert!(market.text().contains("<b>To:</b> TIMBA"));
     }
 

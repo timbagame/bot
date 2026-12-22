@@ -8,8 +8,6 @@ mod people;
 mod settings;
 mod status;
 
-use std::sync::Arc;
-
 use timba_runtime::warn;
 
 pub use buy_alerts::{announce_swap, follow_buys};
@@ -23,8 +21,6 @@ pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_
 pub use settings::{change_setting, settings, settings_press};
 pub use status::{oracle, status};
 
-use super::swaps;
-use crate::app::App;
 use crate::telegram::{Ctx, MessageRef};
 
 #[derive(Default)]
@@ -37,20 +33,10 @@ pub struct State {
     status: status::State,
 }
 
-/// Collects the fees, and turns them into SOL when the operator has little.
-pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
-    swaps::sweep_fees(app).await
-}
-
 /// Stops updating the deposit shown in this message, because another menu replaces it.
 pub fn detach_deposit(ctx: &Ctx, owner: u64, at: MessageRef) {
     let Some(journal) = &ctx.app.stores.lightning else { return };
     if let Err(error) = journal.detach_message(owner, at.message_id) {
         warn!("Could not leave the message of a deposit: {error}");
     }
-}
-
-/// `sweep-to-sol`: swaps every token of the operator that is worth more than $5.
-pub async fn sweep_everything(app: &Arc<App>) -> anyhow::Result<()> {
-    swaps::sweep_everything(app).await
 }

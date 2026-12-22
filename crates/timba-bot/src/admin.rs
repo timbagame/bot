@@ -70,7 +70,7 @@ pub async fn run(app: &Arc<App>, command: Command) -> anyhow::Result<()> {
         Command::ListPendingGameCreations { game_address } => games::print_creations(app, game_address.as_deref()),
         Command::ResolvePendingGameCreation(resolution) => games::resolve_creation(app, &resolution),
         Command::ShowSwapStats => swaps::print_stats(app),
-        Command::SweepToSol => services::sweep_everything(app).await,
+        Command::SweepToSol => swaps::sweep_everything(app).await,
         Command::Lightning(LightningCommand::List) => services::print_open_deposits(app),
         Command::Lightning(LightningCommand::Abandon { id, reason, .. }) => {
             services::abandon_deposit(app, &id, &reason)

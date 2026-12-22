@@ -173,6 +173,28 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - The answer that a challenge is for others comes at once, without a read of the chain.
 - The bot follows the RPC that it uses now: after a change it listens there, and looks at all open games again.
 
+### Swaps and the fee sweeper
+
+The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part of `src/bot.ts`, `src/utils/swap-manager.ts`, `jupiter.ts`, `swap/` and `src/services/fee-sweeper.ts`.
+
+- **A swap keeps the mints of both tokens from the pick to the end.** Its buttons carry the ID of the pick or of the quote, and only the user who opened the menu can use them.
+- **A quote is confirmed once**, also when the press comes twice. `swaps.sqlite` is a new database with the swaps that are not finished. A row holds the signed transaction before it is sent.
+- After a restart, and then every minute, the bot looks up each open swap. It writes the result in the message that waits and in the history.
+- When the result is not known yet, the message says so and links to the transaction. It offers no new try until the chain has the result.
+- Before the bot signs a transaction of Jupiter, it checks the fee payer, the signers, the network fee and the blockhash. A simulation must show that each wallet of the bot loses at most what the quote named, and that the user gets at least the least amount.
+- A confirm gets a new order. It runs only when the new order gives at least the least amount that the user saw.
+- Orders name `excludeRouters=jupiterz`, so the network fee always comes from a wallet of the bot and the signature is known before the swap is sent.
+- The same rule for the SOL that must stay in the wallet applies to swaps of every size. `JUPITER_GASLESS_MIN_TRADE_USD` has no effect.
+- A missing token account is part of the swap. There is no transaction for it before the swap.
+- A quote can be confirmed for 2 minutes. Later, the message says that it expired and has a button back to the amounts. The buttons of a pick work for 15 minutes.
+- A quote shows its price impact when it costs 1% or more.
+- An amount that leaves too little SOL for the fees is refused with that reason.
+- After a swap that fails, the message has the reason, and the answer to the button is empty.
+- Another menu closes the question for an amount or a token.
+- SOL for the fees of a game comes from one swap. While its result is not known, the wallet starts no second one.
+- The fee sweeper asks for a new price of SOL in each run and compares it with the last one that the bot had. Without a new price, or after a change above `FEE_SWEEP_SOL_PRICE_MAX_DRIFT_RATIO`, it swaps nothing. `FEE_SWEEP_SOL_PRICE_MAX_AGE_MS` has no effect.
+- Swap fees are claimed for up to 3 tokens in one transaction, without a lookup table. A transaction that fails does not stop the others.
+
 ## Operation
 
 - `timba-bot` runs the bot, `timba-bot healthcheck` is the health probe, and `timba-bot --help` lists the commands that replace `scripts/`.
