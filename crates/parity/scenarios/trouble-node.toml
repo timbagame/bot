@@ -3,7 +3,7 @@ covers = ["failure: node rate limit", "failure: node failover", "failure: all no
 
 steps = [
   { title = "The first node refuses the transaction", from = "ana", chat = "club", say = "/tip @[beto] 3 USDC", fault = { service = "alpha", call = "sendTransaction", refuse = { code = -32002, text = "Transaction simulation failed: Blockhash not found" } } },
-  { title = "The first node says 429 a few times", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 1, fault = { service = "alpha", times = 3, refuse = { status = 429, text = "Too Many Requests" } } },
+  { title = "The first node says 429 a few times", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 1, fault = { service = "alpha", times = 3, spare = 1, refuse = { status = 429, text = "Too Many Requests" } } },
   { from = "ana", say = "/balance" },
   { title = "The first node is down", from = "ana", chat = "club", say = "/tip @[beto] 2 USDC", transactions = 1, fault = { service = "alpha", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
   { from = "beto", say = "/balance" },
