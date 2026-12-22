@@ -28,8 +28,8 @@ PublishPort=127.0.0.1:3002:3002
 # The init process passes a stop on during startup, when the bot does not handle it yet. Without it
 # the bot ignores the stop and Podman kills it.
 RunInit=true
-# Podman kills a stopping bot after 10 seconds by default. Leave time for payments in progress, and
-# stay below TimeoutStopSec.
+# A stopping bot waits up to 70 seconds for payments in progress, and Podman's default is to kill it
+# after 10. Stay below TimeoutStopSec.
 StopTimeout=80
 NoNewPrivileges=true
 DropCapability=all

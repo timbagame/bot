@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { run } from "@grammyjs/runner";
 import { PublicKey } from "#solana";
 import {
   bot,
@@ -92,7 +93,7 @@ const createRuntime = (overrides: Record<string, unknown> = {}) => {
       served.push(options);
       return { stop: serverStop };
     },
-    runBot: () => ({ stop: handleStop, task: () => task }),
+    runBot: () => ({ stop: handleStop, task: () => task, size: () => 0 }),
     onSignal: (signal: string, handler: () => void) => signals.set(signal, handler),
     exit: (code: number) => exits.push(code),
     feeSweeperEnabled: true,
@@ -175,6 +176,75 @@ describe("startBot", () => {
     expect(env.handleStop).toHaveBeenCalledTimes(1);
     expect(env.serverStop).toHaveBeenCalledTimes(1);
     expect(env.exits).toEqual([0]);
+  });
+
+  test("a stop waits for updates in progress, also after a second signal", async () => {
+    // The real runner: its stop() ends the polling and does not wait for the handlers.
+    const { promise: paid, resolve: finishPayment } = Promise.withResolvers<void>();
+    const { promise: received, resolve: receive } = Promise.withResolvers<void>();
+    const batches = [[{ update_id: 1 }]];
+    const steps: string[] = [];
+    const env = createRuntime({
+      runBot: () =>
+        run({
+          api: {
+            getUpdates: async (_options: unknown, signal: AbortSignal) =>
+              batches.shift() ??
+              new Promise((_, reject) => signal.addEventListener("abort", () => reject("stopped"))),
+          },
+          handleUpdate: async () => {
+            receive();
+            await paid;
+            steps.push("payment finished");
+          },
+          errorHandler: () => {},
+        } as any),
+      exit: (code: number) => steps.push(`exit ${code}`),
+    });
+    const evmStop = mock(() => {
+      steps.push("services stopped");
+    });
+    botModule.__test_setEvmRuntime({ stop: evmStop } as any);
+    const waits: number[] = [];
+    botModule.__test_setSleepImplementation(async (ms) => {
+      waits.push(ms);
+      env.signals.get("SIGINT")!();
+      if (waits.length === 3) finishPayment();
+      await Bun.sleep(0);
+    });
+    try {
+      await botModule.startBot(env.runtime);
+      await received;
+      env.signals.get("SIGTERM")!();
+      await Bun.sleep(20);
+      expect(steps).toEqual(["payment finished", "services stopped", "exit 0"]);
+      expect(waits.slice(0, 3)).toEqual([100, 100, 100]);
+      expect(logged(logSpy, "Received SIGINT")).toBe(false);
+      expect(logged(errorSpy, "did not finish")).toBe(false);
+    } finally {
+      botModule.__test_resetSleepImplementation();
+      botModule.__test_setEvmRuntime(undefined);
+    }
+  });
+
+  test("a stop gives up on updates that never finish, before Podman kills the bot", async () => {
+    let waited = 0;
+    botModule.__test_setSleepImplementation(async (ms) => {
+      waited += ms;
+    });
+    const env = createRuntime({
+      runBot: () => ({ stop: async () => {}, task: () => undefined, size: () => 2 }),
+    });
+    try {
+      await botModule.startBot(env.runtime);
+      env.signals.get("SIGTERM")!();
+      await Bun.sleep(20);
+      expect(waited).toBe(70_000);
+      expect(lines(errorSpy)).toContain("⚠️ 2 update(s) did not finish in time");
+      expect(env.exits).toEqual([0]);
+    } finally {
+      botModule.__test_resetSleepImplementation();
+    }
   });
 
   test("a failing shutdown exits with an error code, and a failed runner is logged", async () => {
@@ -845,7 +915,7 @@ describe("startBot services", () => {
 
   test("a runner that is not running has no task to watch", async () => {
     const env = createRuntime({
-      runBot: () => ({ stop: async () => {}, task: () => undefined }),
+      runBot: () => ({ stop: async () => {}, task: () => undefined, size: () => 0 }),
     });
 
     await botModule.startBot(env.runtime);

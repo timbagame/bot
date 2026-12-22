@@ -56,4 +56,6 @@ Bot-specific database and wallet maintenance runs inside the container with `pod
 
 The bot keeps its databases in `~/timba/bot/data` (`BOT_DB_DIR=/app/data` in the container). Lightning deposits are separate, in `~/timba/bot/lightning/deposits.sqlite`. Always mount whole directories, never single files: SQLite keeps recent commits in a `-wal` file next to each database, and a file inside the container is deleted with it.
 
+A host that still has `~/timba/bot/games.sqlite` uses the old layout. Stop the bot cleanly and move its databases into `data/` before you install this Quadlet, or the bot starts with empty databases.
+
 `games.sqlite`, `faucets.sqlite` and `deposits.sqlite` hold pending transactions, claim reservations and orders, which reconcile payments after an ambiguous response. Stop the service, then back up both directories, including any `-wal` files.

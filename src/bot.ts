@@ -6373,7 +6373,7 @@ export type BotStartupRuntime = {
   serve: (options: { port: number; fetch: (request: Request) => Promise<Response> }) => {
     stop: () => unknown;
   };
-  runBot: () => Pick<RunnerHandle, "stop" | "task">;
+  runBot: () => Pick<RunnerHandle, "stop" | "task" | "size">;
   onSignal: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void;
   exit: (code: number) => void;
   feeSweeperEnabled: boolean;
@@ -6393,9 +6393,23 @@ const defaultStartupRuntime: BotStartupRuntime = {
   serve: Bun.serve.bind(Bun) as BotStartupRuntime["serve"],
   // run() infers its update type from the adapter; bind() cannot, so widen the bot.
   runBot: run.bind(undefined, bot as never, BOT_RUNNER_OPTIONS),
-  onSignal: process.once.bind(process) as BotStartupRuntime["onSignal"],
+  onSignal: process.on.bind(process) as BotStartupRuntime["onSignal"],
   exit: process.exit.bind(process),
   feeSweeperEnabled: ENABLE_FEE_SWEEPER,
+};
+
+/** How long a stop waits for updates in progress. Keep it below StopTimeout in the Quadlet. */
+const UPDATE_DRAIN_LIMIT_MS = 70_000;
+const UPDATE_DRAIN_CHECK_MS = 100;
+
+/** Stops polling, then waits for updates in progress: the runner's own stop does not. */
+const stopUpdates = async (handle: ReturnType<BotStartupRuntime["runBot"]>): Promise<void> => {
+  await handle.stop();
+  for (let waited = 0; waited < UPDATE_DRAIN_LIMIT_MS; waited += UPDATE_DRAIN_CHECK_MS) {
+    if (handle.size() === 0) return;
+    await sleep(UPDATE_DRAIN_CHECK_MS);
+  }
+  console.error(`⚠️ ${handle.size()} update(s) did not finish in time`);
 };
 
 /** Set up the program client, background jobs, internal API and update polling. */
@@ -6526,9 +6540,14 @@ export const startBot = async (
     const handle = runtime.runBot();
 
     // Set up graceful shutdown
+    let stopping = false;
     const shutdown = async (signal: string) => {
+      // A second signal must not cut off the payments that the first one waits for.
+      if (stopping) return;
+      stopping = true;
       console.log(`\n🛑 Received ${signal}, shutting down gracefully...`);
       try {
+        await stopUpdates(handle);
         rpcEndpointListenerCleanup?.();
         rpcEndpointListenerCleanup = null;
         evmRuntime?.stop();
@@ -6536,7 +6555,6 @@ export const startBot = async (
         financeBackfillWorker.stop();
         buyAlertService.stop();
         await unregisterProgramEventListeners();
-        await handle.stop();
         internalServer.stop();
         console.log("✅ Bot stopped successfully");
         runtime.exit(0);

@@ -26,23 +26,28 @@ for (const [name, db] of open) {
   console.log(`PROBE ${name} ${db.query("SELECT count(*) AS n FROM crash_probe").get().n}`);
   db.run("INSERT INTO crash_probe VALUES (1)");
 }
-// A payment in progress: the stop takes longer than Podman's default 10 seconds.
+// The bot waits for payments in progress, which can take longer than Podman's default 10 seconds.
 if (process.argv[2] === "slow-stop") process.once("SIGTERM", () => setTimeout(() => process.exit(0), 12_000));
 console.log("PROBE ready");
 // The interval keeps the databases referenced: Bun closes and checkpoints one it can collect.
 setInterval(() => open.length, 1000);
 TS
 
-setting() { sed -nE "s/^$1=//p" "$quadlet"; }
+# setting <section> <key>: Quadlet ignores a key in the wrong section, so this does too.
+setting() {
+  awk -v section="[$1]" -v key="$2=" '
+    /^\[/ { inside = $0 == section }
+    inside && index($0, key) == 1 { print substr($0, length(key) + 1) }' "$quadlet"
+}
 
 mkdir -p "$work/timba/bot"
 flags=()
 while IFS=: read -r source target; do
   mkdir -p "$work$source"
   flags+=(--volume "$work$source:$target:Z")
-done < <(setting Volume | sed -nE 's/^%h(.*\/data):(\/app[^:]*):Z$/\1:\2/p')
-flags+=(--env "$(setting Environment | grep '^BOT_DB_DIR=')")
-flags+=(--init="$(setting RunInit)" --stop-timeout "$(setting StopTimeout)")
+done < <(setting Container Volume | sed -nE 's/^%h(.*\/data):(\/app[^:]*):Z$/\1:\2/p')
+flags+=(--env "$(setting Container Environment | grep '^BOT_DB_DIR=')")
+flags+=(--init="$(setting Container RunInit)" --stop-timeout "$(setting Container StopTimeout)")
 
 # start [probe argument]: replaces the container and prints the rows each database had.
 start() {
@@ -103,8 +108,8 @@ check "a stop that the bot does not handle yet ends at once (exit $code after ${
 
 check "committed rows survive that stop" has_rows 2 "$(start slow-stop)"
 read -r code seconds < <(stop_bot)
-check "a stop waits for payments in progress (exit $code after ${seconds}s)" test "$code" -eq 0
-check "the Quadlet waits longer than Podman" test "$(setting TimeoutStopSec)" -gt "$(setting StopTimeout)"
+check "Podman lets a slow stop finish (exit $code after ${seconds}s)" test "$code" -eq 0
+check "the Quadlet waits longer than Podman" test "$(setting Service TimeoutStopSec)" -gt "$(setting Container StopTimeout)"
 
 if [[ $failures -ne 0 ]]; then
   echo "$failures database smoke check(s) failed"
