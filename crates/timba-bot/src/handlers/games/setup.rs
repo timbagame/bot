@@ -127,10 +127,16 @@ pub async fn press(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Answers a press on a menu that the bot does not remember. A menu whose game is on its way stays
+/// as it is.
 async fn expired(ctx: &Ctx, user: u64, at: MessageRef) -> anyhow::Result<()> {
+    let (games, creator) = (&ctx.app.stores.games, user.to_string());
     let request = ctx.menu_message().and_then(|menu| menu.reply_to_message.as_ref());
     let request = request.map_or(at.message_id, |command| command.message_id);
-    if !ctx.app.stores.games.has_creation_request(&user.to_string(), at.chat_id, request)? {
+    // A menu can be without its command, for example when somebody deleted the command.
+    let is_used = games.has_creation_request(&creator, at.chat_id, request)?
+        || games.shows_creation(&creator, at.chat_id, at.message_id)?;
+    if !is_used {
         ctx.show(Outgoing::text(EXPIRED)).await?;
     }
     ctx.answer("").await;

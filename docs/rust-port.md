@@ -131,7 +131,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 ### New games
 
 - One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
-- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired.
+- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired, unless its game is already on its way.
 - A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
 - When a menu cannot create its game, it comes back with all choices and with the reason.
 - Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.
