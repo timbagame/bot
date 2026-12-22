@@ -417,6 +417,22 @@ mod tests {
     }
 
     #[test]
+    fn an_account_of_many_people_is_a_note_and_no_problem() {
+        let directory = new_files();
+        let games = Games::open(&directory.path().join("games.sqlite"), 0).unwrap();
+        let wallets = || {
+            let mut lines = about(directory.path(), "games.sqlite");
+            lines.retain(|line| line.contains("wallets: "));
+            lines
+        };
+        games.save_player(&wallet(7).unwrap().to_string(), "7", None).unwrap();
+        let line = "wallets: 1 match, 0 differ, 0 cannot be checked";
+        assert_eq!(wallets(), [line]);
+        games.save_player(&Address([4; 32]).to_string(), "777000", None).unwrap();
+        assert_eq!(wallets(), ["wallets: 1 belong to accounts of many people, which have no wallet", line]);
+    }
+
+    #[test]
     fn rows_that_the_bot_cannot_read_are_counted_without_their_content() {
         let directory = new_files();
         let game = |address: &str, amount: &str| {
