@@ -29,7 +29,7 @@ const WARNING: &str = "⚠️ <b>Reveal private key?</b>\n\nAnyone with this key
                        will be deleted after one minute, but notifications, screenshots, and forwarded copies may \
                        remain.";
 
-const COMING: &str = "🔐 <b>Private Key</b>\n\n⏳ One moment…";
+const COMING: &str = "🔐 <b>Private Key</b>\n\nThe key appears here in a moment.";
 const REMOVED: &str = "🔐 The private key was removed from this message.";
 const UNCLEAR: &str = "⚠️ Telegram did not confirm the message with your key. The bot deletes it after one minute. \
                        If you still see it then, delete it yourself.";
