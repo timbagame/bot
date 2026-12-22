@@ -196,7 +196,8 @@ mod tests {
             assert_eq!(edit["text"], format!("🎮 <b>Games (11)</b> • A&amp;B • {title}"));
             let buttons = buttons(&edit);
             assert!(buttons.contains(&pair("← Prev", if last { "page:1:x" } else { "page:0:x" })), "{buttons:?}");
-            assert_eq!(buttons.contains(&pair("Next →", "page:2:x")), !last);
+            let next = buttons.iter().find(|(label, _)| label == "Next →").map(|(_, data)| data.as_str());
+            assert_eq!(next, (!last).then_some("page:2:x"));
             assert_eq!(
                 buttons[0].0,
                 if last { "11. 🪙 Coinflip (1/3) • TIMBA" } else { "6. 🪙 Coinflip (1/3) • TIMBA" }

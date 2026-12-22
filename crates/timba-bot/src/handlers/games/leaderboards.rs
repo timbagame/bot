@@ -146,6 +146,13 @@ mod tests {
         // The bot remembers all of this.
         leaderboard(&test.message("/lb", true)).await.unwrap();
         assert_eq!(asked(&test).len(), 5);
+        // For half an hour.
+        damage(&test, "games.sqlite", "UPDATE chat_membership_cache SET checked_at = checked_at - 1800001");
+        for id in 7..=10 {
+            answer_member(&test, id, "member", json!({}));
+        }
+        leaderboard(&test.message("/lb", true)).await.unwrap();
+        assert_eq!(asked(&test)[5..9], [7, 8, 9, 10]);
     }
 
     #[tokio::test]

@@ -204,7 +204,8 @@ fn lines(entries: &[&Entry]) -> String {
 fn header(name: &str, won: f64, lost: f64, wins: usize, losses: usize) -> String {
     let net = won - lost;
     let sign = if net >= 0.0 { "+" } else { "-" };
-    let rate = if wins + losses > 0 { wins as f64 / (wins + losses) as f64 * 100.0 } else { 0.0 };
+    // Without games this is no number, and `percent` shows 0.
+    let rate = wins as f64 / (wins + losses) as f64 * 100.0;
     format!(
         "🎲 <b>Games</b>: {} [30D]\nNet: {sign}{} (Won {} • Lost {})\n{wins} wins • {losses} losses • {}% WR\n────────",
         escape_html(name),
@@ -407,9 +408,16 @@ mod tests {
             NewGame { game_address: "ga", creator_telegram_id: "7", game_type: "giveaway", ..NewGame::default() };
         games.save_game(&giveaway).unwrap();
         games.complete_game("ga", "somebody", DAY, None).unwrap();
-        let old = NewGame { game_address: "old", game_type: "coinflip", token_mint: Some("?"), ..giveaway };
+        let old = NewGame {
+            game_address: "old",
+            game_type: "coinflip",
+            token_mint: Some("?"),
+            max_players: Some(0),
+            ..giveaway
+        };
         games.save_game(&old).unwrap();
         games.complete_game("old", "", DAY, None).unwrap();
+        games.save_participant_addresses("old", &["somebody".into()]).unwrap();
         let count = async || History::read(&test.message("/games", false), 7).await.unwrap().entries.len();
         assert_eq!(count().await, 1);
 
@@ -418,7 +426,7 @@ mod tests {
         let history = History::read(&test.message("/games", false), 7).await.unwrap();
         let entry = history.entries.iter().find(|entry| entry.tab == Tab::Cancelled).unwrap();
         // Nobody knows the token, so the line has no amount.
-        assert_eq!((entry.start.as_str(), entry.end.starts_with("• 0/0 • by Player 7 • ")), ("🚫 ? ", true));
+        assert_eq!((entry.start.as_str(), entry.end.starts_with("• 1/1 • by Player 7 • ")), ("🚫 ? ", true));
 
         // The winner has another app.
         let stranger = Address([9; 32]).to_base58();
