@@ -520,4 +520,28 @@ mod tests {
             assert_eq!(shortage_error(shortage, &token), expected);
         }
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_join_that_failed_can_stay_in_the_database() {
+        let (table, game) = open(ContractVersion::V0_2_0, |_| ()).await;
+        table.sql("CREATE TRIGGER t BEFORE DELETE ON game_participants BEGIN SELECT RAISE(ABORT, 'no'); END");
+        table.chain().fates.push_back(Fate::Fails(1));
+        assert_eq!(table.join(game, 8).await, Err(JoinError::Failed));
+        assert_eq!(pending(&table, &game).len(), 1);
+        table.sql("DROP TRIGGER t");
+        assert!(table.join(game, 8).await.is_ok(), "the chain says that the old one failed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_can_end_before_anybody_sees_the_last_player() {
+        let (table, game) = open(ContractVersion::V0_2_0, |_| ()).await;
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        table.test.chain.rpc.on(move |_, method, params| {
+            let is_game = method == "getAccountInfo" && params[0] == game.to_base58();
+            let is_gone = is_game && reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
+            is_gone.then(|| Ok(serde_json::json!({ "context": { "slot": 1 }, "value": null })))
+        });
+        let joined = table.join(game, 8).await.unwrap();
+        assert_eq!((joined.text(), joined.game), ("✅ Joined!".into(), None));
+    }
 }

@@ -340,6 +340,7 @@ mod tests {
             assert_eq!((game.creator, game.ticket_amount, game.token_mint), (creator, 5 * ONE, TIMBA));
             assert_eq!((game.min_tickets, game.max_tickets, game.timeout, game.is_private), (2, 3, 600, false));
             assert_eq!(program.game_deposit(3).await.unwrap(), table.sol(&address));
+            assert_eq!(program.wallet_reserve().await.unwrap(), parity::chain::programs::rent(0));
 
             let (owner, other) = (app.wallet.signer(7).unwrap(), app.wallet.signer(8).unwrap());
             pay(&table, &other, program.join(&address, &player, &TIMBA, None)).await.unwrap();

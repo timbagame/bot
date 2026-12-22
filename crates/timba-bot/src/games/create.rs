@@ -151,7 +151,7 @@ pub(super) async fn prepare(app: &Arc<App>, game: &NewGame) -> anyhow::Result<(A
     let lamports = deposit?.saturating_add(reserve?).saturating_add(fees.game);
     let needs = Needs { key: &key, token: &game.token, stake: game.amount, lamports };
     funds::secure(app, &needs).await.map_err(|shortage| not_enough(shortage, game))?;
-    games.save_player(&creator.to_base58(), &owner, None)?;
+    games.save_player(&creator.to_base58(), &owner, game.creator.name.as_deref())?;
 
     if !oracle.is_healthy().await {
         return Err(refused("❌ Oracle service is unavailable. Please try again later.").into());
@@ -344,6 +344,7 @@ mod tests {
             assert_eq!(progress::known_players(app, &address).unwrap(), players);
             assert_eq!(games.is_participant(&address, "7").unwrap(), kind == GameType::Coinflip);
             assert_eq!(games.last_slot(&address).unwrap().0, Some(account.last_slot.to_string()));
+            assert_eq!(games.player_display_name("7").unwrap().as_deref(), Some("@alice"));
             assert_eq!(state(&table), None, "nothing is left for the recovery");
             assert_eq!(app.games.busy(), 0);
         }
@@ -409,7 +410,10 @@ mod tests {
             let refused = create(&table.test.app, table.wish(GameType::Coinflip)).await;
             assert_eq!(refused, Err(CreateError::TooFast(limit)));
             let old = now_ms() + 61_000;
-            assert!(check_limits(&table.test.app, &table.wish(GameType::Coinflip), old).is_ok());
+            let mut wish = table.wish(GameType::Coinflip);
+            assert!(check_limits(&table.test.app, &wish, old).is_ok());
+            wish.place.request = None;
+            assert!(check_limits(&table.test.app, &wish, old).is_ok());
         }
     }
 
@@ -527,5 +531,66 @@ mod tests {
         let Err(Failure::Unclear(error)) = submit(app, &game, &prepared).await else { panic!("shown") };
         assert_eq!(error.to_string(), "the RPC does not have the new game yet");
         assert_eq!(state(&table), Some(CreationState::Submitted));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_oracle_can_refuse_a_creation() {
+        let table = table_with(ContractVersion::V0_3_0, |_| ());
+        table.user(7, SOL, 90 * ONE);
+        let app = &table.test.app;
+        let refused = OracleError::Policy(PolicyProblem::Disabled);
+        assert_eq!(oracle_refusal(refused).to_string(), PolicyProblem::Disabled.text());
+        table.test.http.json("https://oracle.example/generate-hash", 500, serde_json::json!({ "error": "secret" }));
+        let error = create(app, table.wish(GameType::Coinflip)).await.unwrap_err();
+        assert!(matches!(error, CreateError::Refused(_)) && !error.to_string().contains("secret"), "{error:?}");
+        assert!(table.payments().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_balance_that_nobody_can_read_stops_a_creation() {
+        let table = table();
+        table.user(7, SOL, 90 * ONE);
+        table.test.chain.rpc.on(|_, method, _| {
+            let is_balance = matches!(method, "getTokenAccountBalance" | "getTokenAccountsByOwner" | "getAccountInfo");
+            is_balance.then(|| Err(RpcError::http(500, "secret", None)))
+        });
+        let error = create(&table.test.app, table.wish(GameType::Coinflip)).await.unwrap_err();
+        assert!(matches!(error, CreateError::Refused(_)) && !error.to_string().contains("secret"), "{error:?}");
+        assert!(table.payments().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sender_without_its_lease_leaves_the_creation_to_the_recovery() {
+        let table = table();
+        table.user(7, SOL, 9 * ONE);
+        let app = &table.test.app;
+        let (game, prepared) = prepare(app, &table.wish(GameType::Coinflip)).await.unwrap();
+        // The wallet spent the stake, and somebody else took the lease during the broadcast.
+        table.user(7, SOL, ONE);
+        let path = table.test.dir.path().join("games.sqlite");
+        table.test.chain.rpc.on(move |_, method, _| {
+            if method == "sendTransaction" {
+                let games = rusqlite::Connection::open(&path).unwrap();
+                games.execute("UPDATE pending_game_creations SET submission_lease_id = 'other'", []).unwrap();
+            }
+            None
+        });
+        let Err(Failure::Unclear(error)) = submit(app, &game, &prepared).await else { panic!("a clear answer") };
+        assert!(error.to_string().contains("was refused before it was sent"), "{error}");
+        assert_eq!(state(&table), Some(CreationState::Submitted));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_broadcast_without_an_answer_is_unclear() {
+        let table = table();
+        table.user(7, SOL, 9 * ONE);
+        table
+            .test
+            .chain
+            .rpc
+            .on(|_, method, _| (method == "sendTransaction").then(|| Err(RpcError::http(500, "", None))));
+        let result = create(&table.test.app, table.wish(GameType::Coinflip)).await;
+        assert!(matches!(result, Err(CreateError::Pending { .. })), "{result:?}");
+        assert_eq!(state(&table), Some(CreationState::Unknown));
     }
 }

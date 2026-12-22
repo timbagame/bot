@@ -89,6 +89,7 @@ mod tests {
         let other = order.enqueue(keys(&["carol"]));
         let is_ready = |turn: &Turn| turn.ready().now_or_never().is_some();
         assert!(is_ready(&first) && is_ready(&other));
+        assert_eq!([&first, &second, &third, &other].map(Turn::is_first), [true, false, false, true]);
         assert!(!is_ready(&second), "the game is busy");
         assert!(!is_ready(&third), "bob is waiting for the game");
         drop(first);
@@ -108,6 +109,7 @@ mod tests {
         assert_eq!(order.keys(), 1, "the game key is gone and alice belongs to the second turn");
         drop(second);
         assert_eq!(order.keys(), 0);
+        assert!(order.enqueue(keys(&["alice"])).is_first());
         order.enqueue(Vec::new()).ready().await;
     }
 }

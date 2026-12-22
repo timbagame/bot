@@ -13,7 +13,7 @@ use crate::tokens::Token;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
     pub telegram_id: u64,
-    /// `@username`, or else the first and last name. The bot remembers it when the person joins.
+    /// `@username`, or else the first and last name. The bot remembers it when the person creates or joins.
     pub name: Option<String>,
 }
 
@@ -249,6 +249,69 @@ impl GameEvent {
             | Self::Refunded { game, .. }
             | Self::Completed { game }
             | Self::Cancelled { game } => &game.address,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_event_names_its_game() {
+        let (address, place) = (Address([1; 32]), Place { chat_id: 1, request: None, placeholder: None });
+        let player = Player { address, telegram_id: None, name: None };
+        let game = GameView {
+            address,
+            kind: GameType::Coinflip,
+            token: Token { mint: address, ticker: "T".into(), decimals: 0, native: false },
+            amount: 1,
+            pot: 1,
+            min_players: 1,
+            max_players: 1,
+            is_private: false,
+            creator: None,
+            players: Vec::new(),
+            challenge: Vec::new(),
+            created_at: 0,
+            expires_at: 0,
+            chat_id: None,
+            stage: Stage::Open,
+        };
+        for event in [
+            GameEvent::Created { game: game.clone(), place },
+            GameEvent::CreationFailed { game: address, place },
+            GameEvent::CreationDelayed { game: address, place },
+            GameEvent::Announced { game: game.clone() },
+            GameEvent::Joined { game: game.clone(), player: player.clone() },
+            GameEvent::Refunded { game: game.clone(), player },
+            GameEvent::Completed { game: game.clone() },
+            GameEvent::Cancelled { game },
+        ] {
+            assert_eq!(*event.address(), address);
+        }
+    }
+
+    #[test]
+    fn every_reason_not_to_join_fits_in_a_toast() {
+        let error = |error: JoinError| {
+            let text = error.text();
+            assert!(!text.is_empty() && text.chars().count() <= 200, "{text}");
+            text
+        };
+        for (reason, start) in [
+            (JoinError::NotFound, "Game not found"),
+            (JoinError::Completed, "This game has already been completed!"),
+            (JoinError::Ended, "This game is no longer active!"),
+            (JoinError::Full, "This game is already full!"),
+            (JoinError::AlreadyJoined, "You already joined this game."),
+            (JoinError::NotForYou("For Bob.".into()), "For Bob."),
+            (JoinError::Pending { signature: "s".into() }, "Your join is still confirming"),
+            (JoinError::NotEnoughSol, "❌ Not enough SOL for network fees"),
+            (JoinError::NotEnoughTokens("TIMBA".into()), "❌ Not enough TIMBA to join this game."),
+            (JoinError::Failed, "Failed to join game."),
+        ] {
+            assert!(error(reason).starts_with(start), "{start}");
         }
     }
 }
