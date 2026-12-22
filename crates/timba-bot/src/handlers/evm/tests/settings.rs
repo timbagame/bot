@@ -75,7 +75,7 @@ async fn a_press_without_a_chat_changes_nothing() {
 async fn a_group_keeps_its_network_as_a_supergroup() {
     let test = evm();
     test.evm().store.set_network(GROUP, Network::Evm).unwrap();
-    services::migrate_chat(&test.test.message("", true), GROUP, -200).unwrap();
+    services::migrate_chat(&test.test.app, GROUP, -200, 1).unwrap();
     assert_eq!(test.evm().store.network(-200).unwrap(), Network::Evm);
 }
 

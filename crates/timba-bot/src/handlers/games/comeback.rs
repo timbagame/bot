@@ -4,8 +4,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures::{stream, StreamExt};
 use timba_runtime::{warn, Shutdown};
 
+use super::late::{is_limited, learn};
+use super::messages::CHATS_AT_ONCE;
 use super::setup::{replace, Setup, INTERRUPTED};
 use crate::app::App;
 use crate::games;
@@ -77,11 +80,11 @@ async fn end(app: &App, at: MessageRef) -> anyhow::Result<()> {
     Ok(app.stores.games.forget_creating_message(at)?)
 }
 
-/// One round over the messages that wait.
+/// One round over the messages that wait, except in chats that Telegram limits.
 pub async fn bring_back(app: &Arc<App>, stop: &Shutdown) {
     let comebacks = &app.states.games.comebacks;
-    for (at, comeback) in comebacks.all() {
-        if stop.is_triggered() {
+    let bring = async |(at, comeback): (MessageRef, Option<Comeback>)| {
+        if stop.is_triggered() || is_limited(app, at.chat_id) {
             return;
         }
         let shown = match comeback {
@@ -90,7 +93,11 @@ pub async fn bring_back(app: &Arc<App>, stop: &Shutdown) {
         };
         match shown {
             Ok(()) => drop(comebacks.lock().remove(&at)),
-            Err(error) => warn!("A game setup in chat {} waits for the next try: {error:#}", at.chat_id),
+            Err(error) => {
+                learn(app, at.chat_id, &error);
+                warn!("A game setup in chat {} waits for the next try: {error:#}", at.chat_id);
+            }
         }
-    }
+    };
+    stream::iter(comebacks.all()).for_each_concurrent(CHATS_AT_ONCE, bring).await;
 }

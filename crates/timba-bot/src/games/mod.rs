@@ -10,8 +10,8 @@
 //! - [`minimum`], [`Program`] and [`Oracle`] know the rules of new games.
 //!
 //! What a chat must see later comes to `handlers::games::show` as a [`GameEvent`]: a new game,
-//! players, results, and creations that recovery finished. It returns an error while no chat has
-//! the message, and the same event then comes again.
+//! players, results, and creations that recovery finished. After an error, all but a result comes
+//! again. The menus themselves remember which chats miss the message of a game.
 //!
 //! All work on one game runs one after another, in the order in which it started.
 

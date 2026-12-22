@@ -1141,10 +1141,9 @@ mod tests {
              UPDATE pending_game_creations SET state = 'failed' WHERE game_address != 'c'",
         )
         .unwrap();
-        for request in [5, 7] {
-            games.report_refused_request("7", -100, request, NOW).unwrap();
+        for (creator, request, is_refused) in [("7", 5, true), ("7", 7, false), ("8", 6, false)] {
+            assert_eq!(games.report_refused_request(creator, -100, request, NOW).unwrap(), is_refused);
         }
-        games.report_refused_request("8", -100, 6, NOW).unwrap();
         let next = |address| games.creation(address).unwrap().unwrap().next_attempt_at;
         assert_eq!([next("a"), next("b"), next("c")], [NOW, 99, 99]);
     }

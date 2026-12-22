@@ -440,11 +440,9 @@ mod tests {
         let game = table.play(table.wish(GameType::Coinflip)).await;
         time_is_over(&table).await;
         table.shown();
-        table.answers(|answers| answers.refusals = 2);
-        assert!(sweep(&table).await.is_empty());
+        table.answers(|answers| answers.refusals = 1);
+        assert_eq!(sweep(&table).await, ["cancelled [7]/3 for 5"], "the chat did not hear about the refund");
         assert_eq!(table.chain().game(&game), None);
-        // The next look finds what the chat missed.
-        assert_eq!(sweep(&table).await, ["cancelled [7]/3 for 5"]);
     }
 
     #[tokio::test(start_paused = true)]
