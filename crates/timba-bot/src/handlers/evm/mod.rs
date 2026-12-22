@@ -26,12 +26,14 @@ mod transaction;
 mod wallet;
 mod withdraw;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use anyhow::Context;
+use alloy_primitives::Address;
+use anyhow::{ensure, Context};
 use serde_json::{json, Map};
 use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::time::now_ms;
@@ -67,6 +69,8 @@ struct Evm {
     store: Store,
     chain: Chain,
     oracle: Oracle,
+    /// The nonce after the last transaction that the bot signed, by wallet.
+    nonces: Mutex<HashMap<Address, u64>>,
     warned_at: AtomicI64,
 }
 
@@ -80,6 +84,7 @@ impl Evm {
             chain: Chain { http: http.clone(), nodes: config.rpc_urls.clone(), id: config.deployment.chain_id },
             oracle: Oracle { http, url: config.oracle_url.clone(), token },
             config,
+            nonces: Mutex::default(),
             warned_at: AtomicI64::new(0),
         })
     }
@@ -114,6 +119,15 @@ impl Evm {
         let MessageRef { chat_id: chat, message_id: message } = shown;
         let body = body.json();
         Ok(self.store.add(&Action { id, user, chat, message, kind, body, phase, raw: None, hash: None })?)
+    }
+
+    /// The nonce of the next transaction of a wallet. A node can be behind the one that had the
+    /// receipt of the last transaction, and two transactions with one nonce exclude each other.
+    async fn next_nonce(&self, owner: Address) -> anyhow::Result<u64> {
+        let nonce = self.chain.next_nonce(owner).await?;
+        let least = self.nonces.lock().unwrap_or_else(PoisonError::into_inner).get(&owner).copied();
+        ensure!(least.is_none_or(|least| nonce >= least), "a node is behind the last transaction of a wallet");
+        Ok(nonce)
     }
 
     fn busy_text(&self) -> String {

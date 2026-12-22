@@ -4,7 +4,7 @@
 //! them, so that the bot can always send the same bytes again and never pays twice. Nothing raises
 //! the fee of a transaction or gives it up, because it can still get into a block.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use alloy_primitives::{Address, Bytes, B256, U256};
 use alloy_sol_types::SolCall;
@@ -150,11 +150,12 @@ impl Evm {
         }
         self.chain.check().await?;
         let owner = signer.address();
-        let (nonce, fees) = (self.chain.next_nonce(owner).await?, self.chain.fees().await?);
+        let (nonce, fees) = (self.next_nonce(owner).await?, self.chain.fees().await?);
         let gas = self.chain.estimate_gas(owner, nonce, &fees, &call).await?;
         let Signed { raw, hash } = transaction::sign(signer, nonce, gas, &fees, &call);
         (action.raw, action.hash) = (Some(raw.clone()), Some(hash));
         self.save(action, &body)?;
+        self.nonces.lock().unwrap_or_else(PoisonError::into_inner).insert(owner, nonce.saturating_add(1));
         self.chain.send(&raw).await
     }
 

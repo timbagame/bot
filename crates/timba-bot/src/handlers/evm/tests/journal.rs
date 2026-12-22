@@ -112,6 +112,22 @@ async fn a_replaced_transaction_keeps_its_wallet_waiting() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_node_that_is_behind_gives_no_nonce() {
+    let test = evm();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    test.chain().mine(2);
+    test.sign().await;
+    // The approval had the nonce 0.
+    test.break_down("eth_getTransactionCount", Trouble::Answer(200, json!({ "id": 1, "result": "0x0" })));
+    test.sign().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7)), (New, 1));
+    test.repair();
+    test.settle().await;
+    assert_eq!((test.phase("1"), sent_by(&test, 7), test.balance(7)), (Done, 2, 15 * ONE));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_transaction_ends_its_action() {
     for (fates, sent) in [(vec![Fate::Fail], 1), (vec![Fate::Land, Fate::Fail], 2)] {
         let test = evm();
