@@ -375,6 +375,13 @@ impl Evm {
         Ok(())
     }
 
+    /// The unfinished setup whose question a user answers. `question` is the message that asked.
+    pub fn asking_setup(&self, user: u64, chat: i64, question: i32) -> Result<Option<String>> {
+        let sql = "SELECT body FROM setups WHERE json_extract(body, '$.user') = ? AND json_extract(body, '$.chat') = ?
+            AND json_extract(body, '$.prompt') = ? AND coalesce(json_extract(body, '$.done'), 0) = 0";
+        self.0.one("setups", sql, params![user.to_string(), chat, question], |row| row.text("body"))
+    }
+
     pub fn token_choice(&self, id: &str) -> Result<Option<TokenChoice>> {
         let sql = "SELECT body, selected FROM token_choices WHERE id = ?";
         self.0.one("token_choices", sql, [id], read_token_choice)
@@ -390,6 +397,18 @@ impl Evm {
         let sql = "UPDATE token_choices SET selected = ? WHERE id = ? AND selected IS NULL";
         self.0.run(sql, params![network, id])?;
         Ok(())
+    }
+
+    /// Moves the choices of a group to the ID that it got as a supergroup. The messages with games
+    /// stay behind, because no one can edit them any more.
+    pub fn migrate_chat(&self, old: i64, new: i64) -> Result<()> {
+        self.0.write(|tx| {
+            for table in ["network_preferences", "network_tokens"] {
+                let sql = format!("UPDATE OR REPLACE {table} SET chat = ? WHERE chat = ?");
+                run(tx, &sql, [new.to_string(), old.to_string()])?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -498,5 +517,35 @@ mod tests {
         evm.choose_token("1", Network::Evm).unwrap();
         evm.choose_token("1", Network::Solana).unwrap();
         assert_eq!(evm.token_choice("1").unwrap(), choice("a", Some(Network::Evm)));
+    }
+
+    #[test]
+    fn a_reply_finds_the_setup_that_asked() {
+        let (evm, ..) = store();
+        let setup = |chat: i64, rest: &str| format!(r#"{{"user":"7","chat":{chat},"prompt":5{rest}}}"#);
+        evm.save_setup("done", &setup(-100, r#","done":true"#)).unwrap();
+        assert_eq!(evm.asking_setup(7, -100, 5).unwrap(), None);
+        evm.save_setup("open", &setup(-100, "")).unwrap();
+        evm.save_setup("other", &setup(-200, r#","done":false"#)).unwrap();
+        evm.save_setup("quiet", r#"{"user":"7","chat":-100}"#).unwrap();
+        assert_eq!(evm.asking_setup(7, -100, 5).unwrap(), Some(setup(-100, "")));
+        assert_eq!(evm.asking_setup(7, -200, 5).unwrap(), Some(setup(-200, r#","done":false"#)));
+        for (user, chat, question) in [(8, -100, 5), (7, -300, 5), (7, -100, 6)] {
+            assert_eq!(evm.asking_setup(user, chat, question).unwrap(), None, "{user} {chat} {question}");
+        }
+    }
+
+    #[test]
+    fn a_group_keeps_its_choices_as_a_supergroup() {
+        let (evm, ..) = store();
+        evm.set_network(-5, Network::Evm).unwrap();
+        evm.set_token(-5, "0x1").unwrap();
+        evm.set_token(-100, "0x2").unwrap();
+        evm.set_token(-6, "0x3").unwrap();
+        evm.migrate_chat(-5, -100).unwrap();
+        let choices = |chat| (evm.network(chat).unwrap(), evm.token(chat).unwrap());
+        assert_eq!(choices(-100), (Network::Evm, Some("0x1".into())));
+        assert_eq!(choices(-5), (Network::Solana, None));
+        assert_eq!(choices(-6), (Network::Solana, Some("0x3".into())));
     }
 }
