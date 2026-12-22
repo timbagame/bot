@@ -73,7 +73,8 @@ async fn show(ctx: &Ctx, page: Outgoing, at: Option<MessageRef>) -> Result<Shown
     let shown = ctx.show_in(place.required(), page.standalone()).await?;
     if let Some(old) = old.filter(|_| !can_edit) {
         // Telegram can refuse this for an old message. The new one still works.
-        drop(ctx.app.tg.delete(old).await);
+        let tg = ctx.app.tg.clone();
+        drop(ctx.app.tasks.spawn("old deposit page", async move { drop(tg.delete(old).await) }));
     }
     Ok(shown)
 }

@@ -62,6 +62,11 @@ impl TgError {
         matches!(self.code(), Some(400 | 403))
     }
 
+    /// Telegram has problems of its own, or nobody can reach it.
+    pub fn is_outage(&self) -> bool {
+        matches!(self, Self::NoAnswer { .. } | Self::Refused { code: 500.., .. })
+    }
+
     pub fn is_rate_limited(&self) -> bool {
         self.code() == Some(429)
     }
@@ -176,7 +181,8 @@ pub(crate) mod tests {
     fn an_error_without_an_answer_has_no_details() {
         let lost = TgError::NoAnswer { method: "sendMessage".into(), reason: "connection reset".into() };
         assert_eq!((lost.code(), lost.description(), lost.retry_after()), (None, "", None));
-        assert!(!lost.is_refused());
+        assert!(!lost.is_refused() && lost.is_outage());
+        assert_eq!([499, 500, 502].map(|code| refused(code, "").is_outage()), [false, true, true]);
         assert_eq!(refused(400, "Bad Request").to_string(), "Telegram refused sendMessage: Bad Request (400)");
     }
 }

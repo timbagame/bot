@@ -2,9 +2,9 @@
 
 use frankenstein::types::Message;
 use timba_protocol::games::GameType;
-use timba_runtime::warn;
 
 use super::create::{create, name, obstacle, Order, CREATING};
+use super::show::delete_placeholder;
 use super::{challenge, player_limit, setup};
 use crate::args;
 use crate::games::{self, ChallengedPlayer, Place};
@@ -106,9 +106,7 @@ async fn open(
     let asked_at = i64::try_from(message.date)?.saturating_mul(1000);
     let Some(reason) = create(ctx, creator, order, place, asked_at).await else { return Ok(()) };
     let told = refuse(ctx, Refusal::Html(reason)).await;
-    if let Err(error) = ctx.app.tg.delete(placeholder).await {
-        warn!("Could not delete the message before a game: {error}");
-    }
+    delete_placeholder(&ctx.app, &place);
     told?;
     games::refusal_told(&ctx.app, creator, at.chat_id, at.message_id)
 }
