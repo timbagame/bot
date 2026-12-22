@@ -321,6 +321,24 @@ async fn the_default_token_can_take_the_tickers_of_timba_and_bonk() {
 }
 
 #[tokio::test]
+async fn a_page_of_a_wallet_does_not_change_the_order_of_the_next_one() {
+    let world = tokens(chain(&[(WIF, 6, "wif"), (OTHER, 6, " ")]));
+    world.saw(TWIN, "TWIN");
+    world.saw(OTHER, &address_ticker(&OTHER.to_base58()));
+    let mints = [WIF, TWIN, OTHER];
+    let known = HashMap::from([(TWIN, "TWIN".to_string())]);
+    assert_eq!(world.tokens.known_tickers(&mints), known);
+    let all = HashMap::from([(TWIN, "TWIN".to_string()), (WIF, "WIF".into())]);
+    assert_eq!(world.tokens.page_tickers(&mints).await, all);
+    assert_eq!(world.chain.reads.lock().unwrap().as_slice(), [("symbols", vec![WIF, OTHER])]);
+    assert_eq!(world.tokens.known_tickers(&mints), known);
+    assert_eq!(world.tokens.page_tickers(&[TWIN]).await, known);
+    assert_eq!(world.chain.reads.lock().unwrap().len(), 1, "nothing new to ask for");
+    world.tokens.tickers(&mints.map(|mint| (mint, 6))).await;
+    assert_eq!(world.tokens.known_tickers(&mints), all);
+}
+
+#[tokio::test]
 async fn a_wallet_gets_the_tickers_of_its_tokens() {
     let world = tokens(chain(&[(WIF, 6, "wif"), (OTHER, 6, ""), (TWIN, 30, "wide")]));
     let holdings = [(WIF, 6), (OTHER, 6), (TWIN, 30), (BONK, 5), (Address([7; 32]), 1)];
