@@ -410,7 +410,10 @@ mod tests {
             let refused = create(&table.test.app, table.wish(GameType::Coinflip)).await;
             assert_eq!(refused, Err(CreateError::TooFast(limit)));
             let old = now_ms() + 61_000;
-            assert!(check_limits(&table.test.app, &table.wish(GameType::Coinflip), old).is_ok());
+            let mut wish = table.wish(GameType::Coinflip);
+            assert!(check_limits(&table.test.app, &wish, old).is_ok());
+            wish.place.request = None;
+            assert!(check_limits(&table.test.app, &wish, old).is_ok());
         }
     }
 

@@ -269,6 +269,7 @@ mod tests {
         assert_eq!(view(app, &Address([9; 32])).await.unwrap(), None);
         table.test.chain.rpc.on(|_, _, _| Some(Err(RpcError::http(500, "", None))));
         assert!(view(app, &late).await.is_err());
+        assert!(view(app, &Address([9; 32])).await.is_err());
         assert_eq!(view(app, &own).await.unwrap().unwrap().stage, Stage::Unknown);
     }
 

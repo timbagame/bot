@@ -275,12 +275,12 @@ mod tests {
         rusqlite::Connection::open(dir.path().join("games.sqlite")).unwrap().execute("DROP TABLE games", []).unwrap();
         let change = async {
             requests.recv().await.unwrap();
-            assert!(app.tasks.wait_idle(Duration::from_secs(60)).await);
             chain.rpc.on(move |endpoint, _, _| (endpoint == own).then(|| Err(RpcError::http(503, "", None))));
             app.wallet.rpc().get_slot().await.unwrap();
         };
         let (Err(error), ()) = tokio::join!(listen(&app), change);
         assert_eq!(error, "the bot uses another RPC now");
+        assert!(app.tasks.wait_idle(Duration::from_secs(60)).await);
     }
 
     #[tokio::test(start_paused = true)]

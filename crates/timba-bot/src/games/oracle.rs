@@ -414,6 +414,7 @@ mod tests {
             assert_eq!(oracle.sign_creation("wire").await, Err(OracleError::Policy(problem)));
             assert!(problem.text().contains(text), "{}", problem.text());
         }
+        assert_eq!(PolicyProblem::from_code("odd"), None);
         assert_eq!(table.oracle_requests("/sign-game-transaction")[0], json!({ "txBase64": "wire" }));
         answer(&table, "/sign-game-transaction", 500, json!({ "error": "no" }));
         assert_eq!(oracle.sign_creation("wire").await, Err(OracleError::Status(500)));
