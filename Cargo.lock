@@ -3951,6 +3951,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "url",
+ "zeroize",
 ]
 
 [[package]]

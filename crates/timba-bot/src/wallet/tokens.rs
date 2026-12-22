@@ -206,7 +206,8 @@ impl Wallet {
             facts => facts?,
         };
         let account = facts.program.account_of(owner, mint);
-        Ok(self.read_token_account(owner, &account).await?.map_or(0, |(account, _)| account.amount))
+        let account = self.read_token_account(owner, &account).await?;
+        Ok(account.filter(|(account, _)| account.owner == *owner).map_or(0, |(account, _)| account.amount))
     }
 
     /// A token account and its lamports. Anyone can send lamports to an address where the
@@ -241,7 +242,9 @@ impl Wallet {
         }
         let address = program.account_of(owner, mint);
         let exists = match self.read_token_account(owner, &address).await {
-            Ok(account) => account.is_some(),
+            // The owner of an account can give it away. The instruction that creates it then
+            // stops the transaction, so that nothing goes to the new owner.
+            Ok(account) => account.is_some_and(|(account, _)| account.owner == *owner),
             // Creating an account that exists does nothing, so a failed read is no reason to stop.
             Err(error) => {
                 warn!("Error checking token account {address}: {error}");

@@ -54,3 +54,8 @@ lto = "thin"
 codegen-units = 1
 strip = true
 overflow-checks = true
+
+# The tests derive hundreds of wallets, with 4,096 hashes each.
+[profile.dev.package]
+bitcoin_hashes.opt-level = 3
+bip39.opt-level = 3

@@ -149,7 +149,7 @@ impl Submission {
 /// A transaction that the RPC did not accept.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SendError {
-    /// Its simulation failed and no node forwarded it. These bytes were not sent.
+    /// No node forwarded it: its simulation failed, or every endpoint limited the rate.
     #[error("{0}")]
     Refused(RpcError),
     /// A node may have forwarded it. Only the chain can tell whether it lands.
@@ -400,7 +400,7 @@ impl RpcPool {
                 break;
             }
         }
-        Err(SendError::Unclear(last_error))
+        Err(if maybe_forwarded { SendError::Unclear(last_error) } else { SendError::Refused(last_error) })
     }
 
     /// Sends an already sent transaction to every endpoint at once. Nodes drop transactions
@@ -764,12 +764,12 @@ pub mod testing {
             self.queued.lock().unwrap().push_back((method.to_string(), response));
         }
 
-        /// Adds a fallback handler consulted when nothing is queued.
+        /// Answers calls when nothing is queued. The newest handler goes first.
         pub fn on(
             &self,
             handler: impl Fn(&str, &str, &Value) -> Option<Result<Value, RpcError>> + Send + Sync + 'static,
         ) {
-            self.handlers.lock().unwrap().push(Box::new(handler));
+            self.handlers.lock().unwrap().insert(0, Box::new(handler));
         }
 
         /// Makes every answer of an endpoint take this long.
@@ -1107,6 +1107,12 @@ mod tests {
         let result = pool(&[A, B], &transport).send_transaction("wire", Submission::Checked).await;
         assert!(matches!(result, Err(SendError::Refused(_))), "{result:?}");
         assert_eq!(endpoints_of(&transport, "sendTransaction"), [A, A, A, A, A, B]);
+
+        // When no endpoint takes it, nothing was sent, and the user can try again.
+        let transport = FakeTransport::new();
+        transport.on(|_, _, _| Some(Err(rate_limited())));
+        let result = pool(&[A, B], &transport).send_transaction("wire", Submission::Checked).await;
+        assert_eq!(result, Err(SendError::Refused(rate_limited())));
     }
 
     #[tokio::test(start_paused = true)]

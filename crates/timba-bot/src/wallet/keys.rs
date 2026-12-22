@@ -2,7 +2,7 @@
 //!
 //! The Telegram ID, as decimal text, is the BIP-39 passphrase. Solana uses the first 32
 //! bytes of the seed as its key. EVM uses the BIP-44 path `m/44'/60'/0'/0/0`. A change here
-//! would lose every wallet, so `tests/fixtures/wallets.json` holds addresses that the
+//! would lose every wallet, so `fixtures/wallet/addresses.json` holds addresses that the
 //! TypeScript libraries derived.
 
 use std::sync::Arc;
@@ -122,5 +122,121 @@ impl Keys {
             return Err(WalletError::InvalidIdentity);
         }
         self.mnemonic.evm_key(telegram_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use timba_protocol::Address;
+    use timba_runtime::solana::keypair::verify_signature;
+
+    use super::super::testing::{in_child, write_secret, PHRASE};
+    use super::*;
+
+    /// Written by `fixtures/wallet/generate.ts` with the TypeScript wallet.
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../../fixtures/wallet/addresses.json")).unwrap()
+    }
+
+    fn keys(phrase: &str) -> Keys {
+        Keys::new(Mnemonic::parse(phrase).unwrap())
+    }
+
+    #[test]
+    fn users_keep_the_wallets_of_the_typescript_bot() {
+        let fixture = fixture();
+        let mut checked = (0, 0);
+        for (phrase, wallets) in [("phrase", "wallets"), ("longPhrase", "longPhraseWallets")] {
+            let keys = keys(fixture[phrase].as_str().unwrap());
+            for wallet in fixture[wallets].as_array().unwrap() {
+                let id: u64 = wallet[0].as_str().unwrap().parse().unwrap();
+                assert_eq!(keys.solana(id).unwrap().address().to_base58(), wallet[1], "Solana wallet of {id}");
+                checked.0 += 1;
+                match wallet[2].as_str() {
+                    Some(address) => {
+                        assert_eq!(keys.evm(id).unwrap().address().to_checksum(None), address, "EVM wallet of {id}");
+                        checked.1 += 1;
+                    }
+                    None => assert!(matches!(keys.evm(id), Err(WalletError::InvalidIdentity)), "{id}"),
+                }
+            }
+        }
+        assert!(checked.0 >= 300 && checked.1 >= 280, "{checked:?}");
+    }
+
+    #[test]
+    fn signatures_are_the_ones_of_the_typescript_libraries() {
+        let keys = keys(PHRASE);
+        for signed in fixture()["signatures"].as_array().unwrap() {
+            let id = signed["id"].as_str().unwrap().parse().unwrap();
+            let text = signed["text"].as_str().unwrap().as_bytes();
+            let keypair = keys.solana(id).unwrap();
+            let signature = keypair.sign(text);
+            assert_eq!(bs58::encode(signature).into_string(), signed["solana"]);
+            assert!(verify_signature(&keypair.address(), text, &signature));
+
+            let signer = keys.evm(id).unwrap();
+            let hash = keccak256(text);
+            let signature = signer.sign_hash(&hash);
+            assert_eq!(format!("0x{}", hex::encode(signature.as_bytes())), signed["evm"]);
+        }
+    }
+
+    #[test]
+    fn a_lost_id_has_no_wallet() {
+        let keys = keys(PHRASE);
+        assert!(matches!(keys.solana(0), Err(WalletError::MissingTelegramId)));
+        assert!(matches!(keys.evm(0), Err(WalletError::InvalidIdentity)));
+        assert!(keys.evm(MAX_EVM_TELEGRAM_ID).is_ok());
+        assert!(matches!(keys.evm(MAX_EVM_TELEGRAM_ID + 1), Err(WalletError::InvalidIdentity)));
+    }
+
+    #[test]
+    fn refuses_phrases_that_would_give_other_wallets() {
+        for phrase in [
+            "",
+            "abandon",
+            &PHRASE.replace("about", "abandon"),
+            &PHRASE.to_uppercase(),
+            &PHRASE.replace(' ', "  "),
+            &format!("{PHRASE} "),
+            &PHRASE.replace("about", "secretword"),
+        ] {
+            let error = Mnemonic::parse(phrase).err().unwrap().to_string();
+            assert_eq!(error, "Wallet mnemonic is not valid BIP-39", "the error never quotes the phrase");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_derived_key_is_kept_for_a_while() {
+        let keys = keys(PHRASE);
+        let first = keys.solana(7).unwrap();
+        tokio::time::advance(CACHE_LIFE - Duration::from_secs(1)).await;
+        assert!(Arc::ptr_eq(&first, &keys.solana(7).unwrap()));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let second = keys.solana(7).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(first.address(), second.address());
+        assert_ne!(first.address(), Address([0; 32]));
+    }
+
+    #[test]
+    fn reads_the_phrase_from_a_protected_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write_secret(&dir.path().join("phrase"), &format!("{PHRASE}\n"));
+        let test = "wallet::keys::tests::reads_the_phrase_from_a_protected_file";
+        if in_child(test, dir.path(), &[("MNEMONIC_FILE", "phrase"), ("MNEMONIC", "not this one")]) {
+            assert_eq!(Mnemonic::load().unwrap().0.to_string(), PHRASE);
+        }
+    }
+
+    #[test]
+    fn needs_a_phrase() {
+        let test = "wallet::keys::tests::needs_a_phrase";
+        if in_child(test, tempfile::tempdir().unwrap().path(), &[("MNEMONIC", " ")]) {
+            let error = Mnemonic::load().err().unwrap().to_string();
+            assert_eq!(error, "MNEMONIC_FILE is required (MNEMONIC is supported for development)");
+        }
     }
 }

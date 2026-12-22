@@ -41,6 +41,8 @@ mod payment;
 mod problem;
 mod submit;
 pub mod surcharge;
+#[cfg(test)]
+pub mod testing;
 mod tokens;
 mod transfers;
 
@@ -51,7 +53,7 @@ use timba_protocol::Address;
 use timba_runtime::env::read_env;
 use timba_runtime::solana::pool::{parse_rpc_endpoint_list, RpcPool};
 use timba_runtime::solana::rpc::LatestBlockhash;
-use timba_runtime::solana::Keypair;
+use timba_runtime::solana::{Keypair, Network};
 
 pub use absence::{Absence, ExpiredCreation};
 pub use balances::Holding;
@@ -152,6 +154,11 @@ impl Wallet {
     /// The Solana RPC, for reads that are not about wallets.
     pub fn rpc(&self) -> &Arc<RpcPool> {
         &self.rpc
+    }
+
+    /// The cluster of the first configured RPC, for links and for features of one cluster.
+    pub fn network(&self) -> Network {
+        self.rpc.endpoints().first().map_or(Network::Mainnet, |endpoint| Network::of_endpoint(endpoint))
     }
 
     // -- keys -----------------------------------------------------------------

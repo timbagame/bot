@@ -241,3 +241,210 @@ pub fn callback_text(message: &str) -> String {
     let long = |words: &&str| words.encode_utf16().count() * 10 > CALLBACK_TEXT_LENGTH * 7;
     format!("{}...", words.filter(long).unwrap_or(start))
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::super::testing::refusal;
+    use super::*;
+
+    fn fees() -> FeeBudget {
+        FeeBudget { single_transaction: 40_000, wrap: 65_000, swap: 200_000, game: 400_000 }
+    }
+
+    fn refused(failure: Value, logs: &[&str]) -> PaymentProblem {
+        WalletError::Refused { signature: "sig".into(), reason: Box::new(refusal(failure, logs)) }.problem()
+    }
+
+    fn failed(failure: Value) -> PaymentProblem {
+        WalletError::Failed { signature: "sig".into(), failure: TransactionFailure(failure) }.problem()
+    }
+
+    #[test]
+    fn shows_sol_rounded_up() {
+        for (lamports, text) in [
+            (0, "0"),
+            (1, "0.000001"),
+            (1_000, "0.000001"),
+            (1_001, "0.000002"),
+            (40_000, "0.00004"),
+            (999_999_001, "1"),
+            (10_000_000_000, "10"),
+            (12_345_678_901, "12.345679"),
+            (u64::MAX, "18446744073.709552"),
+        ] {
+            assert_eq!(sol_text(lamports), text);
+        }
+    }
+
+    #[test]
+    fn a_shortfall_names_the_reason_and_the_way_out() {
+        assert_eq!(
+            shortfall_text(1_500_000, None, None),
+            "💰 Not enough SOL\nYou need about 0.0015 SOL more.\nAdd SOL or reduce the amount and try again."
+        );
+        assert_eq!(
+            shortfall_text(1, Some(" Fees went up.. "), Some("Top up.")),
+            "💰 Not enough SOL\nFees went up. You need about 0.000001 SOL more.\nTop up."
+        );
+        assert!(shortfall_text(1, Some("?!"), None).starts_with("💰 Not enough SOL\nYou need"));
+    }
+
+    #[test]
+    fn a_refusal_names_what_is_missing() {
+        let custom = |code: u32| json!({ "InstructionError": [0, { "Custom": code }] });
+        let system = "Program 11111111111111111111111111111111 failed: custom program error: 0x1";
+        let token = "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA failed: custom program error: 0x1";
+        let token_2022 = "Program TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb failed: custom program error: 0x1";
+        let game = "Program timbaE77DkZ5SaVatRvuvmsF1hADj8g9kUwxRBwGNJA failed: custom program error: 0x1";
+        for (failure, logs, problem) in [
+            (
+                custom(1),
+                vec!["Program log: hi", "Transfer: insufficient lamports 5, need 1000005", system],
+                PaymentProblem::MissingSol { lamports: 1_000_000 },
+            ),
+            // Logs that do not hold two amounts say nothing.
+            (custom(1), vec!["insufficient lamports 5", system], PaymentProblem::NotEnoughSolForFees),
+            (custom(1), vec!["insufficient lamports 9, need 5", system], PaymentProblem::NotEnoughSolForFees),
+            (custom(1), vec!["insufficient lamports x, need 5", system], PaymentProblem::NotEnoughSolForFees),
+            (custom(1), vec![token, game], PaymentProblem::NotEnoughTokens),
+            (custom(1), vec![token_2022], PaymentProblem::NotEnoughTokens),
+            (custom(1), vec![game], PaymentProblem::Rejected),
+            (custom(1), vec!["Program nonsense failed: x"], PaymentProblem::Rejected),
+            (custom(2), vec![token], PaymentProblem::Rejected),
+            (json!("InsufficientFundsForFee"), vec![], PaymentProblem::NotEnoughSolForFees),
+            (json!("AccountNotFound"), vec![], PaymentProblem::NotEnoughSolForFees),
+            (
+                json!({ "InsufficientFundsForRent": { "account_index": 1 } }),
+                vec![],
+                PaymentProblem::NotEnoughSolForRent,
+            ),
+            (json!("BlockhashNotFound"), vec![], PaymentProblem::Rejected),
+            (Value::Null, vec![], PaymentProblem::Rejected),
+        ] {
+            assert_eq!(refused(failure.clone(), &logs), problem, "{failure} {logs:?}");
+        }
+        assert_eq!(failed(json!("InsufficientFundsForFee")), PaymentProblem::NotEnoughSolForFees);
+        assert_eq!(failed(custom(6000)), PaymentProblem::Rejected);
+    }
+
+    #[test]
+    fn every_error_has_a_problem() {
+        let signature = || "5xSig".to_string();
+        for (error, problem) in [
+            (
+                WalletError::OutcomeUnknown { signature: signature(), detail: "slow".into() },
+                PaymentProblem::StillConfirming { signature: signature() },
+            ),
+            (WalletError::Expired { signature: signature() }, PaymentProblem::Dropped { signature: signature() }),
+            (WalletError::NothingToWithdraw, PaymentProblem::NotEnoughSolForFees),
+            (WalletError::NotEnoughForFee, PaymentProblem::NotEnoughSolForFees),
+            (WalletError::UnwrapCannotRepaySponsor, PaymentProblem::NotEnoughSolForFees),
+            (WalletError::WrappedSolChanged, PaymentProblem::WrappedSolChanged),
+            (WalletError::DecimalsChanged, PaymentProblem::DecimalsChanged),
+            (WalletError::Rpc(RpcError::timed_out()), PaymentProblem::Unknown),
+        ] {
+            assert_eq!(error.problem(), problem, "{error}");
+        }
+    }
+
+    #[test]
+    fn errors_name_their_transaction() {
+        let signature = || "sig".to_string();
+        let failure = TransactionFailure(json!("x"));
+        for (error, unknown) in [
+            (WalletError::Refused { signature: signature(), reason: Box::new(RpcError::timed_out()) }, false),
+            (WalletError::Failed { signature: signature(), failure }, false),
+            (WalletError::Expired { signature: signature() }, false),
+            (WalletError::NotSaved { signature: signature(), reason: String::new() }, false),
+            (WalletError::OutcomeUnknown { signature: signature(), detail: String::new() }, true),
+        ] {
+            assert_eq!((error.signature(), error.is_outcome_unknown()), (Some("sig"), unknown), "{error}");
+        }
+        assert_eq!(WalletError::ZeroAmount.signature(), None);
+    }
+
+    #[test]
+    fn texts_are_the_ones_that_users_know() {
+        let signature = || "5xSig".to_string();
+        for (problem, text) in [
+            (
+                PaymentProblem::StillConfirming { signature: signature() },
+                "⏳ Still confirming\nThe network is slow, so this may still go through.\nSignature: 5xSig\nCheck it on Solscan before you retry.",
+            ),
+            (
+                PaymentProblem::Dropped { signature: signature() },
+                "⛔ Transaction dropped\nThe network dropped it before it was confirmed.\nSignature: 5xSig\nTry again to send a fresh transaction.",
+            ),
+            (
+                PaymentProblem::MissingSol { lamports: 1_500_000 },
+                "💰 Not enough SOL\nThis needs about 0.0015 SOL more. Top up with /deposit and try again.",
+            ),
+            (
+                PaymentProblem::NotEnoughSolForFees,
+                "💰 Not enough SOL for fees\nKeep at least 0.00004 SOL in your wallet, or top up with /deposit.",
+            ),
+            (
+                PaymentProblem::NotEnoughSolForRent,
+                "💰 Not enough SOL\nOpening a token account needs a small deposit. Keep at least 0.0004 SOL in your wallet and try again.",
+            ),
+            (
+                PaymentProblem::AccountMissing,
+                "🏗️ Account setup needed\nKeep at least 0.00004 SOL in your wallet to cover the setup fee.",
+            ),
+            (
+                PaymentProblem::NotEnoughTokens,
+                "💰 Not enough tokens\nCheck your balance with /balance and top up before trying again.",
+            ),
+        ] {
+            assert_eq!(problem.text(&fees()), text);
+        }
+        let others = [
+            (PaymentProblem::WrappedSolChanged, "⚠️ WSOL balance changed\n"),
+            (PaymentProblem::DecimalsChanged, "⚠️ Token decimals changed\n"),
+            (PaymentProblem::AmountTooSmall, "⚠️ Amount too small\nIncrease"),
+            (PaymentProblem::ZeroPercentage, "⚠️ Amount too small\nThat percentage"),
+            (PaymentProblem::WrappedSolLeftover, "🪙 Couldn't convert SOL\nUnwrap"),
+            (PaymentProblem::WrapFailed, "🪙 Couldn't convert SOL\nTry again"),
+            (PaymentProblem::Rejected, "❌ Transaction failed\n"),
+            (PaymentProblem::NoRoute, "🛣️ No swap route\n"),
+            (PaymentProblem::UnusableRoute, "🔗 No swap route\n"),
+            (PaymentProblem::PriceMoved, "📊 Price moved\n"),
+            (PaymentProblem::PriceImpact, "💹 Price impact too high\n"),
+            (PaymentProblem::PricesUnavailable, "🌐 Swaps temporarily unavailable\n"),
+            (PaymentProblem::NoPrice, "📋 No price available\n"),
+            (PaymentProblem::NotTradable, "🚫 Token can't be swapped\n"),
+            (PaymentProblem::SameToken, "🔄 Same token\n"),
+            (PaymentProblem::Unknown, "❌ Something went wrong\n"),
+        ];
+        for (problem, start) in others {
+            assert!(problem.text(&fees()).starts_with(start), "{problem:?}");
+        }
+    }
+
+    #[test]
+    fn button_alerts_fit() {
+        assert_eq!(callback_text("short"), "short");
+        let exact = "a".repeat(180);
+        assert_eq!(callback_text(&exact), exact);
+        assert_eq!(callback_text(&"a".repeat(181)), format!("{}...", "a".repeat(177)));
+        // An emoji takes two units.
+        assert_eq!(callback_text(&"💰".repeat(91)), format!("{}...", "💰".repeat(88)));
+        // It ends at a word, unless the last word is long.
+        let words = "word ".repeat(40);
+        assert_eq!(callback_text(&words), format!("{}...", "word ".repeat(35).trim_end()));
+        let long_word = format!("{} {}", "a".repeat(120), "b".repeat(100));
+        assert_eq!(callback_text(&long_word), format!("{} {}...", "a".repeat(120), "b".repeat(56)));
+        let shorter_word = format!("{} {}", "a".repeat(127), "b".repeat(100));
+        assert_eq!(callback_text(&shorter_word), format!("{}...", "a".repeat(127)));
+        // A warning keeps its first sentence.
+        let rest = "b".repeat(200);
+        for start in ["❌ No", "⚠️ Hm", "Error: x", "Failed: x", "Invalid: x"] {
+            assert_eq!(callback_text(&format!("{start}. {rest}")), format!("{start}."));
+        }
+        assert_eq!(callback_text(&format!("Info. {rest}")), format!("Info. {}...", "b".repeat(171)));
+        let long_sentence = format!("❌ {}. {rest}", "c".repeat(180));
+        assert_eq!(callback_text(&long_sentence), format!("❌ {}...", "c".repeat(175)));
+    }
+}

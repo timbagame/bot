@@ -106,7 +106,9 @@ impl Wallet {
         result
     }
 
-    /// Sends a prepared transaction and waits for its confirmation. It never signs a new one.
+    /// Sends a prepared transaction for the first time and waits for its confirmation. It never
+    /// signs a new one. For a transaction that may have been sent before, use
+    /// [`resend`](Self::resend) and [`settle`](Self::settle): there, a refusal proves nothing.
     pub async fn submit(&self, prepared: &Prepared) -> Result<(), WalletError> {
         match self.send(prepared).await {
             // The network may have it, so only the chain can answer.

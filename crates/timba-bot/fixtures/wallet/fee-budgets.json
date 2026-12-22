@@ -1,0 +1,25 @@
+{
+"default": [
+40000,
+65000,
+200000,
+405000
+],
+"budgets": [
+{"env":{},"fee":5000,"samples":[],"single":30000,"wrap":55000,"swap":200000,"game":400000},
+{"env":{},"fee":null,"samples":[],"single":40000,"wrap":65000,"swap":200000,"game":405000},
+{"env":{},"fee":0,"samples":[100],"single":40020,"wrap":65020,"swap":200000,"game":405080},
+{"env":{},"fee":5000,"samples":[0,0],"single":30000,"wrap":55000,"swap":200000,"game":400000},
+{"env":{},"fee":5000,"samples":[100000],"single":50000,"wrap":75000,"swap":200000,"game":445000},
+{"env":{},"fee":5001,"samples":[100001,5],"single":50003,"wrap":75003,"swap":200000,"game":445012},
+{"env":{},"fee":5000,"samples":[5,700000,9000],"single":31800,"wrap":56800,"swap":200000,"game":400000},
+{"env":{},"fee":5000,"samples":[10000,20000,30000,40000,50000,60000,70000,80000,90000,100000,110000,120000,130000,140000,150000,160000,170000,180000,190000,200000],"single":66000,"wrap":91000,"swap":219000,"game":509000},
+{"env":{},"fee":5000,"samples":[10000,20000,30000,40000,50000,60000,70000,80000,90000,100000,110000,120000,130000,140000,150000,160000,170000,180000,190000,200000,90000000],"single":68000,"wrap":93000,"swap":222000,"game":517000},
+{"env":{},"fee":5000,"samples":[9000000,9000000,9000000],"single":530000,"wrap":555000,"swap":915000,"game":2365000},
+{"env":{"FEE_SINGLE_TX_MULTIPLIER":"0","FEE_SINGLE_TX_EXTRA_LAMPORTS":"0"},"fee":5000,"samples":[],"single":10000,"wrap":35000,"swap":200000,"game":400000},
+{"env":{"FEE_COMPUTE_UNIT_LIMIT":"1e6"},"fee":5000,"samples":[100000],"single":130000,"wrap":155000,"swap":315000,"game":765000},
+{"env":{"FEE_COMPUTE_UNIT_LIMIT":"-1","FEE_GAME_BUFFER_MULTIPLIER":"x"},"fee":5000,"samples":[100000],"single":50000,"wrap":75000,"swap":200000,"game":445000},
+{"env":{"FEE_FALLBACK_SINGLE_TX_LAMPORTS":"7777","FEE_SINGLE_TX_MULTIPLIER":"1.3","FEE_SINGLE_TX_EXTRA_LAMPORTS":"11","FEE_WRAP_BUFFER_MULTIPLIER":"1.7","FEE_WRAP_BUFFER_EXTRA_LAMPORTS":"13","FEE_WRAP_BUFFER_MIN_LAMPORTS":"17","FEE_JIT_BUFFER_MULTIPLIER":"2.3","FEE_JIT_BUFFER_EXTRA_LAMPORTS":"19","FEE_JIT_BUFFER_MIN_LAMPORTS":"23","FEE_GAME_BUFFER_MULTIPLIER":"4.1","FEE_GAME_BUFFER_EXTRA_LAMPORTS":"29","FEE_GAME_BUFFER_MIN_LAMPORTS":"31"},"fee":9999,"samples":[123456],"single":37702,"wrap":64107,"swap":86734,"game":218715},
+{"env":{"FEE_WRAP_BUFFER_MIN_LAMPORTS":"1000001","FEE_JIT_BUFFER_MIN_LAMPORTS":"1000002","FEE_GAME_BUFFER_MIN_LAMPORTS":"3000003"},"fee":5000,"samples":[],"single":30000,"wrap":1000001,"swap":1000002,"game":3000003}
+]
+}

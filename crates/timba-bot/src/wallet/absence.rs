@@ -244,7 +244,7 @@ async fn walk(
             cursor: block.position(slot),
             checked_blocks: checked,
         });
-        if checked == pause_at {
+        if checked == pause_at && checked < MAX_BLOCKS {
             return Err(Stop::Retry(CONTINUE_AFTER));
         }
     }

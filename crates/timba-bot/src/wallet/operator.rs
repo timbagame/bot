@@ -66,3 +66,69 @@ impl OperatorKeys {
         Ok(keypair)
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::super::testing::{in_child, write_secret};
+    use super::*;
+
+    fn write_key(path: &Path) -> Keypair {
+        let keypair = Keypair::generate();
+        write_secret(path, &serde_json::to_string(&keypair.to_bytes().to_vec()).unwrap());
+        keypair
+    }
+
+    #[test]
+    fn a_new_file_name_comes_before_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        if in_child("wallet::operator::tests::a_new_file_name_comes_before_the_old_one", dir.path(), &[]) {
+            let keys = OperatorKeys::default();
+            assert!(matches!(keys.operator(), Err(WalletError::OperatorKey(reason)) if reason.contains(LEGACY_FILE)));
+            let old = write_key(Path::new(LEGACY_FILE));
+            assert_eq!(keys.operator().unwrap().address(), old.address(), "a failed load is tried again");
+            let new = write_key(Path::new(DEFAULT_FILE));
+            assert_eq!(OperatorKeys::default().operator().unwrap().address(), new.address());
+            assert_eq!(keys.operator().unwrap().address(), old.address(), "a loaded key stays");
+            assert_eq!(keys.oracle_operator().unwrap().address(), old.address(), "the oracle uses the same key");
+        }
+    }
+
+    #[test]
+    fn the_environment_names_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let test = "wallet::operator::tests::the_environment_names_the_files";
+        let variables =
+            [("OPERATOR_KEYPAIR_PATH", "a"), ("ADMIN_KEYPAIR_PATH", "b"), ("ORACLE_OPERATOR_KEYPAIR_PATH", "c")];
+        if in_child(test, dir.path(), &variables) {
+            let (operator, admin, oracle) =
+                (write_key(Path::new("a")), write_key(Path::new("b")), write_key(Path::new("c")));
+            let keys = OperatorKeys::default();
+            assert_eq!(keys.operator().unwrap().address(), operator.address());
+            assert_eq!(keys.oracle_operator().unwrap().address(), oracle.address());
+            std::fs::remove_file("c").unwrap();
+            assert_eq!(keys.oracle_operator().unwrap().address(), oracle.address(), "a loaded key stays");
+            std::env::remove_var("OPERATOR_KEYPAIR_PATH");
+            assert_eq!(OperatorKeys::default().operator().unwrap().address(), admin.address());
+        }
+    }
+
+    #[test]
+    fn refuses_files_that_are_not_a_protected_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("key.json");
+        let load = || match load(path.to_str().unwrap(), "Operator keypair") {
+            Err(WalletError::OperatorKey(reason)) => reason,
+            other => panic!("{other:?}"),
+        };
+        assert!(load().contains("could not be read"));
+        write_key(&path);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(load().contains("insecure permissions"));
+        write_secret(&path, "[1, 2, 333]");
+        assert!(load().ends_with("not a JSON list of bytes"));
+        write_secret(&path, "[1, 2, 3]");
+        assert!(load().contains("length 64"));
+    }
+}

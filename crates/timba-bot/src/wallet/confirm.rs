@@ -169,8 +169,9 @@ impl Watch<'_> {
         }
         if self.expired_at.is_none() && (now || Instant::now() >= self.next_height_check) {
             self.next_height_check = Instant::now() + HEIGHT_CHECK_EVERY;
+            let deadline = self.prepared.last_valid_block_height;
             match self.wallet.rpc.get_chain_position().await {
-                Ok(position) if position.block_height > self.prepared.last_valid_block_height + HEIGHT_GRACE => {
+                Ok(position) if position.block_height.saturating_sub(HEIGHT_GRACE) > deadline => {
                     self.expired_at = Some(position.slot);
                 }
                 Ok(_) => {}

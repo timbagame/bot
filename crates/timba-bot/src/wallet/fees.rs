@@ -167,3 +167,75 @@ impl Wallet {
         self.rpc.get_fee_for_message(&message.encode()).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+    use timba_runtime::solana::rpc::RpcError;
+
+    use super::super::testing::{in_child, FakeChain};
+    use super::*;
+
+    /// Written by `fixtures/wallet/generate.ts` with the TypeScript fee budget.
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../../fixtures/wallet/fee-budgets.json")).unwrap()
+    }
+
+    fn fees(chain: &FakeChain, samples: &Value) {
+        let samples: Vec<Value> =
+            samples.as_array().unwrap().iter().map(|fee| json!({ "slot": 1, "prioritizationFee": fee })).collect();
+        chain.rpc.on(move |_, method, _| (method == "getRecentPrioritizationFees").then(|| Ok(json!(samples))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn budgets_are_the_ones_of_the_typescript_bot() {
+        let fixture = fixture();
+        for case in fixture["budgets"].as_array().unwrap() {
+            let chain = FakeChain::default();
+            chain.change(|settings| settings.fee = case["fee"].as_u64());
+            fees(&chain, &case["samples"]);
+            let mut wallet = chain.wallet();
+            wallet.settings.fees = FeePolicy::read(|name| case["env"][name].as_str().map(String::from));
+            let budget = wallet.fee_budget().await;
+            let amounts = json!([budget.single_transaction, budget.wrap, budget.swap, budget.game]);
+            assert_eq!(amounts, json!([case["single"], case["wrap"], case["swap"], case["game"]]), "{case}");
+        }
+        let budget = FakeChain::default().wallet().last_fee_budget();
+        assert_eq!(json!([budget.single_transaction, budget.wrap, budget.swap, budget.game]), fixture["default"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_budget_is_kept_for_30_seconds() {
+        let chain = FakeChain::default();
+        fees(&chain, &json!([]));
+        let wallet = chain.wallet();
+        let first = wallet.fee_budget().await;
+        assert_eq!(first.single_transaction, 30_000);
+        chain.change(|settings| settings.fee = Some(10_000));
+        tokio::time::advance(Duration::from_secs(29)).await;
+        assert_eq!(wallet.fee_budget().await, first);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(wallet.last_fee_budget(), first, "an old budget is better than the default one");
+        assert_eq!(wallet.fee_budget().await.single_transaction, 40_000);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_budget_does_not_need_the_rpc() {
+        let chain = FakeChain::default();
+        chain.rpc.on(|_, _, _| Some(Err(RpcError::json_rpc(-32603, "broken"))));
+        let wallet = chain.wallet();
+        assert_eq!(wallet.fee_budget().await, wallet.last_fee_budget());
+        assert_eq!(wallet.last_fee_budget().single_transaction, 40_000);
+    }
+
+    #[test]
+    fn settings_come_from_the_environment() {
+        let test = "wallet::fees::tests::settings_come_from_the_environment";
+        let variables = [("FEE_CACHE_TTL_MS", "0"), ("FEE_FALLBACK_SINGLE_TX_LAMPORTS", " 7 ")];
+        if in_child(test, tempfile::tempdir().unwrap().path(), &variables) {
+            let policy = FeePolicy::from_env();
+            assert_eq!((policy.cache_life, policy.fallback_fee), (Duration::from_millis(1), 7.0));
+            assert_ne!(policy, FeePolicy::default());
+        }
+    }
+}
