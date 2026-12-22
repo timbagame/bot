@@ -31,8 +31,8 @@ const LIFE_MS: i64 = 24 * 60 * MINUTE_MS;
 const ABANDONED_AFTER_MS: i64 = 5 * MINUTE_MS;
 /// By then every transaction has long run out of blocks in which it can land.
 const LANDED_WITHIN_MS: i64 = 60 * MINUTE_MS;
-/// Waits before each new try to tell someone about their payment.
-const NOTIFICATION_RETRIES_MS: [i64; 4] = [MINUTE_MS, 5 * MINUTE_MS, 15 * MINUTE_MS, 60 * MINUTE_MS];
+/// The minutes before each new try to tell someone about their payment.
+const NOTIFICATION_RETRIES: [i64; 4] = [1, 5, 15, 60];
 
 type ClaimKey = (i64, u64);
 
@@ -362,10 +362,10 @@ async fn notify(app: &App, (id, claimant): ClaimKey) -> anyhow::Result<()> {
         return Ok(store.mark_notified(id, claimant)?);
     };
     warn!("Could not tell {claimant} about a claim: {error}");
-    let wait = NOTIFICATION_RETRIES_MS.get(claim.notification_attempts as usize);
+    let wait = NOTIFICATION_RETRIES.get(claim.notification_attempts as usize);
     // Someone who never wrote to the bot, or who blocked it, gets no message.
     let wait = wait.filter(|_| !matches!(error.code(), Some(400 | 403)));
-    let next = wait.map(|wait| now_ms() + wait);
+    let next = wait.map(|minutes| now_ms() + minutes * MINUTE_MS);
     Ok(store.record_notification_failure(id, claimant, &error.to_string(), next)?)
 }
 

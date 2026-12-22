@@ -55,9 +55,7 @@ impl Budget {
     /// Starts or extends the pause that a host asked for.
     pub fn note_rate_limit(&self, endpoint: &str, retry_after_ms: Option<u64>) {
         let pause = retry_after_ms.map_or(DEFAULT_COOLDOWN, |ms| Duration::from_millis(ms).max(MIN_COOLDOWN));
-        let now = Instant::now();
-        // A pause past the end of the clock is not a pause anyone meant.
-        let until = now.checked_add(pause).unwrap_or(now + DEFAULT_COOLDOWN);
+        let until = Instant::now() + pause;
         let mut state = self.state();
         let lane = state.lanes.entry(endpoint_host(endpoint)).or_default();
         lane.cooldown = lane.cooldown.max(Some(until));
