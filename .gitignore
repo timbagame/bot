@@ -48,3 +48,6 @@ admin-keypair.json
 .stryker-tmp/
 reports/
 build/
+
+# Rust builds
+/target/

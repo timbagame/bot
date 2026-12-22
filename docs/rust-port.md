@@ -1,0 +1,43 @@
+# Porting the bot to Rust
+
+Rules for everyone who ports a part. The goals, risks and phases are in [rust-rewrite-plan.md](rust-rewrite-plan.md).
+
+## What a port is
+
+Same behavior for users, databases, buttons and services. Not the same code. Read the TypeScript module, its callers and its tests, then write the Rust you would write from scratch. Drop what only served the old shape: `__test_` hooks, singletons, dependency bags, defensive checks for impossible types.
+
+- Keep every user-visible text, number format, command, button and callback format exactly.
+- Keep every table, column, stored value and pragma. Both versions open the same files.
+- Do not copy a bug. Fix it in Rust, and add it to **Deliberate differences** below with the file and the effect. When money can be lost in the running TypeScript bot, report it at once.
+- When the TypeScript matches on an error message, decide from a typed error instead.
+
+## Shape
+
+- `App` holds the shared services. Handlers are `async fn(ctx: &Ctx, ...) -> anyhow::Result<...>`. No global state.
+- A feature is a module with its own `State` struct in `App`. Other features call its functions, never its fields.
+- `router.rs` decides who handles an update. The order equals the TypeScript registration order.
+- One thread runs everything, so code between two `await` points is atomic. Re-check state after every `await`.
+- **Payments never stop halfway.** Start them with `app.tasks.spawn`, and never put them inside `select!` or `timeout`: dropping a future stops it. A timeout may only stop the waiting. Reads may be dropped.
+- Save a signature before sending the transaction. After an unclear answer, find out what happened before trying again.
+- Amounts are integers (`u64`, `u128`) in base units. Use `f64` only for prices and for text that the TypeScript bot computes with `Number`.
+- Only `UserError` text reaches users. Log other errors with `{error:#}` and show the generic message. Never log a URL, token, key or mnemonic.
+- Keys: a function gets a signer for one user, never the mnemonic.
+
+## Code
+
+- No `unwrap`, `expect`, panicking index or `allow` outside tests. Untrusted input must not panic.
+- No em dashes in new text, comments or docs. Comments explain why, not what.
+- Small public surface, no unused code, no speculative options.
+- New dependencies need a current version without advisories, and an entry in the root `Cargo.toml`.
+
+## Tests
+
+- Unit tests live next to the code and use the fakes in `testing.rs`. No sockets, so tests can pause the clock.
+- Generate fixtures with Bun from the TypeScript code for anything where a byte matters. Commit the generator and the fixture.
+- Aim for 100% line coverage of what you write, and make each test fail when its logic changes.
+- Check before each push: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+
+## Deliberate differences
+
+- Updates of one user run one after another for every button. In TypeScript, wallet and deposit buttons are registered before the ordering middleware and can overlap.
+- An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
