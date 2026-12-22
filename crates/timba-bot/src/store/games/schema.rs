@@ -135,11 +135,15 @@ CREATE TABLE IF NOT EXISTS chat_membership_cache (
 CREATE TABLE IF NOT EXISTS game_creation_requests (
     creator TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
     game_address TEXT NOT NULL, PRIMARY KEY (creator, chat_id, message_id));
--- The chats that miss the last state of a game.
+-- The chats that miss the last state of a game. With is_new, the chat waits for the message of a game
+-- that somebody made there. It replies to one message and replaces another one.
 CREATE TABLE IF NOT EXISTS late_game_messages (
     game_address TEXT NOT NULL,
     chat_id INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
+    is_new INTEGER NOT NULL DEFAULT 0,
+    request_message_id INTEGER,
+    placeholder_message_id INTEGER,
     PRIMARY KEY (game_address, chat_id)
 );
 -- The messages that say that a game is on its way, while pending_game_creations does not have it.
