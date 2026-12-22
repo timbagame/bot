@@ -225,6 +225,9 @@ async fn a_stop_during_the_end_of_a_game_loses_it_in_no_chat() {
     table.test.tg.hang("editMessageMedia");
     let ended = tokio::time::timeout(Duration::from_secs(60), finish(&table, &game)).await;
     assert!(ended.is_err(), "the process ends before the chat sees the end");
+    let games = rusqlite::Connection::open(table.test.dir.path().join("games.sqlite")).unwrap();
+    let fee = games.query_row("SELECT completion_network_fee_lamports FROM games", [], |row| row.get(0));
+    assert_eq!(fee, Ok(Some("5000".to_string())), "nobody looks at the game again");
     recover(&table);
     table.test.restart();
     start(&table.test.app).unwrap();

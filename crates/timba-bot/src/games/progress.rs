@@ -26,6 +26,8 @@ use crate::telegram::patience;
 /// An event of the program can be faster than the accounts of an RPC.
 const ACCOUNT_WAITS: [Duration; 4] =
     [Duration::ZERO, Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
+/// The chats wait this long for the network fee of an end, which only the database shows.
+const FEE_WAIT: Duration = Duration::from_secs(1);
 /// The bot gives up a game that disappeared without a trace after this many seconds.
 const PATIENCE: u64 = 24 * 60 * 60;
 
@@ -279,7 +281,9 @@ async fn complete_players(app: &App, game: &Address, prize: &Prize) -> anyhow::R
 /// gets it later, from the list of what the chats miss.
 async fn finish(app: &Arc<App>, game: &Address, row: &Game, ending: &Ending) -> anyhow::Result<()> {
     let (address, games) = (&row.game_address, &app.stores.games);
-    let (event, winner, pot) = match ending {
+    // The database has everything before the chats, because after a stop nobody looks at a finished
+    // game again.
+    let (event, winner, pot, unread_fee) = match ending {
         Ending::Won(prize) => {
             if let Err(error) = complete_players(app, game, prize).await {
                 warn!("The players of game {address} may be incomplete: {error:#}");
@@ -288,20 +292,23 @@ async fn finish(app: &Arc<App>, game: &Address, row: &Game, ending: &Ending) -> 
             game.pot = prize.amount.saturating_add(prize.fee);
             let (winner, signature) = (player(app, prize.winner)?, Some(prize.signature.clone()));
             game.stage = Stage::Won { winner, prize: prize.amount, signature };
+            let network_fee = tokio::time::timeout(FEE_WAIT, app.wallet.paid_fee(&prize.signature)).await;
+            let network_fee_lamports = network_fee.ok().flatten();
             let finance = CompletionFinance {
                 fee_amount_raw: Some(&prize.fee.to_string()),
                 signature: Some(&prize.signature),
-                network_fee_lamports: None,
+                network_fee_lamports,
             };
             games.record_completion_finance(address, &finance)?;
+            let unread_fee = network_fee_lamports.is_none().then_some(&prize.signature);
             let pot = Some(game.pot);
-            (GameEvent::Completed { game }, prize.winner.to_base58(), pot)
+            (GameEvent::Completed { game }, prize.winner.to_base58(), pot, unread_fee)
         }
         Ending::Closed => {
-            (GameEvent::Cancelled { game: stored_view(app, row, Stage::Cancelled).await? }, CANCELLED.into(), None)
+            let game = stored_view(app, row, Stage::Cancelled).await?;
+            (GameEvent::Cancelled { game }, CANCELLED.into(), None, None)
         }
     };
-    // First, because after a stop nobody looks at a finished game again.
     games.save_late_end(address, now_ms())?;
     games.complete_game(address, &winner, now_ms(), pot)?;
     for join in games.pending_participants(address)? {
@@ -311,8 +318,8 @@ async fn finish(app: &Arc<App>, game: &Address, row: &Game, ending: &Ending) -> 
     if let Err(error) = show(app, event).await {
         warn!("A chat gets the end of game {address} later: {error:#}");
     }
-    if let Ending::Won(prize) = ending {
-        let network_fee_lamports = app.wallet.paid_fee(&prize.signature).await;
+    if let Some(signature) = unread_fee {
+        let network_fee_lamports = app.wallet.paid_fee(signature).await;
         let finance = CompletionFinance { network_fee_lamports, ..CompletionFinance::default() };
         games.record_completion_finance(address, &finance)?;
     }
@@ -391,9 +398,35 @@ mod tests {
             let view = refresh(app, &game).await.unwrap().unwrap();
             let Stage::Won { prize, signature: shown, .. } = view.stage else { panic!("{view:?}") };
             assert_eq!((prize, view.pot, shown), (147 * ONE / 10, 15 * ONE, Some(signature)));
-            let games = rusqlite::Connection::open(table.test.dir.path().join("games.sqlite")).unwrap();
-            let sql = "SELECT completion_network_fee_lamports FROM games WHERE winner_address IS NOT NULL";
-            assert_eq!(games.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "5000");
+            assert_eq!(network_fee(&table), Some("5000".into()));
+        }
+    }
+
+    fn network_fee(table: &Table) -> Option<String> {
+        let games = rusqlite::Connection::open(table.test.dir.path().join("games.sqlite")).unwrap();
+        games.query_row("SELECT completion_network_fee_lamports FROM games", [], |row| row.get(0)).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_of_a_game_does_not_need_its_network_fee() {
+        // The first read has the end of the game, and the others ask for the fee. An RPC can miss
+        // a transaction that another one has.
+        for (misses, fee) in [(1..2, Some("5000")), (1..3, None)] {
+            let (table, game) = open().await;
+            for name in ["bob", "eve"] {
+                table.join_outside(&game, &table.stranger(name));
+            }
+            looks(&table, &game).await.unwrap();
+            let (_, signature) = table.chain().settle(&game).unwrap();
+            let reads = std::sync::atomic::AtomicUsize::new(0);
+            table.test.chain.rpc.on(move |_, method, params| {
+                let is_read = method == "getTransaction" && params[0] == signature.as_str();
+                let read = is_read.then(|| reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed))?;
+                misses.contains(&read).then(|| Ok(serde_json::Value::Null))
+            });
+            assert_eq!(looks(&table, &game).await.unwrap().len(), 1);
+            assert_eq!(row(&table, &game).status, GameStatus::Completed);
+            assert_eq!(network_fee(&table).as_deref(), fee);
         }
     }
 
