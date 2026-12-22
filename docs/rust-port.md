@@ -41,8 +41,29 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - Updates of one user run one after another, for every button.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
-- A stop confirms the last updates with Telegram. In TypeScript, a stop that cuts off this request makes Telegram send them again after the start, so a button can run twice.
-- Everything that a stop must wait for runs in `app.tasks`: updates and payments in background jobs. The TypeScript bot waits for updates only.
+- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
+
+### Updates and answers
+
+- After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
+- A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
+- An unknown detail in an update no longer costs the whole update. Only the parts that the bot uses must have the right type.
+- A menu names a topic only in a forum. `src/utils/menu-response.ts` also names one for replies in a normal group, which have a thread ID but no topic.
+- An error after the press was already answered is a reply that only its user sees. In TypeScript, nobody sees it.
+- Buttons of old versions stop their spinner without a text. In TypeScript, the spinner runs until Telegram gives up.
+- Every button and command that fails tells its user. In TypeScript, some have no error handler and stay silent.
+- "Cancel" under the private key warning works. In TypeScript, its button (`settings`) has no handler.
+- Rate limits longer than 65,535 seconds are understood.
+
+### People
+
+- Anonymous group admins and channels have no wallet: the bot asks them to write from their own account.
+- A mention inside a word, for example `(@ana)`, removes its own word from the arguments. `src/utils/user-mention.ts` removes another word.
+- A GIF for a chat setting is used once. In TypeScript, a second handler refuses the same message as a document.
+
+### Wrapped
+
+- The Wrapped post for a group is sent once, also after a lost answer. In TypeScript, the retries of `@grammyjs/auto-retry` can send it twice (`src/bot/wrapped-launch.ts`).
 
 ### Wallets and payments
 
@@ -68,3 +89,9 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - The key file of the oracle operator must be readable only by its owner, like the other keys. TypeScript accepts any permissions.
 - A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
 - Transactions of version 1 are read. Nodes refuse them to a client that asks for version 0, as all of `src` does, and most swaps on mainnet use version 1 now.
+
+## Operation
+
+- `timba-bot` runs the bot, `timba-bot healthcheck` is the health probe, and `timba-bot --help` lists the commands that replace `scripts/`.
+- The image has the user, the directory and the databases of the TypeScript image. Its Quadlet needs `HealthCmd=["timba-bot","healthcheck"]`.
+- `scripts/check-rust-coverage.py` fails when a line of `crates/*/src` never ran. `scripts/rust-mutants.sh` changes the lines of a branch and lists what no test noticed.

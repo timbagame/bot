@@ -109,8 +109,14 @@ mod tests {
         ] {
             assert!(!contains_raw_error_details(text), "{text}");
         }
-        let deep = json!([[[[[[{ "stack": 1 }]]]]]]).to_string();
-        assert!(!contains_raw_error_details(&deep), "the search stops at depth 5, as before");
+    }
+
+    #[test]
+    fn looks_for_keys_five_levels_deep() {
+        let rows = |depth| (0..depth).fold(json!({ "stack": 1 }), |inner, _| json!([inner])).to_string();
+        let fields = |depth| (0..depth).fold(json!({ "stack": 1 }), |inner, _| json!({ "a": inner })).to_string();
+        assert!(contains_raw_error_details(&rows(5)) && contains_raw_error_details(&fields(5)));
+        assert!(!contains_raw_error_details(&rows(6)) && !contains_raw_error_details(&fields(6)));
     }
 
     #[test]

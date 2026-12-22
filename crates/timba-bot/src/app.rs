@@ -7,11 +7,14 @@
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::handlers::{evm, games, services, swaps, wallet};
 use crate::http::{Http, Network};
+use crate::prompts::Prompts;
 use crate::tasks::Tasks;
 use crate::telegram::api::HttpBotTransport;
 use crate::telegram::order::Sequencer;
-use crate::telegram::Telegram;
+use crate::telegram::{BusyChats, Telegram};
+use crate::wrapped::launch;
 
 pub struct App {
     pub config: Config,
@@ -19,7 +22,16 @@ pub struct App {
     pub http: Http,
     /// Payments and other work that must not stop halfway run here.
     pub tasks: Tasks,
+    /// The order of the updates of each user and each game.
     pub order: Sequencer,
+    pub busy_chats: BusyChats,
+    pub prompts: Prompts,
+    pub wallet: wallet::State,
+    pub games: games::State,
+    pub swaps: swaps::State,
+    pub services: services::State,
+    pub evm: evm::State,
+    pub wrapped: launch::State,
 }
 
 impl App {
@@ -30,6 +42,20 @@ impl App {
 
     /// An app on other transports, for tests.
     pub fn with_transports(config: Config, tg: Telegram, http: Http) -> Self {
-        Self { config, tg, http, tasks: Tasks::default(), order: Sequencer::default() }
+        Self {
+            config,
+            tg,
+            http,
+            tasks: Tasks::default(),
+            order: Sequencer::default(),
+            busy_chats: BusyChats::default(),
+            prompts: Prompts::default(),
+            wallet: wallet::State::default(),
+            games: games::State::default(),
+            swaps: swaps::State::default(),
+            services: services::State::default(),
+            evm: evm::State::default(),
+            wrapped: launch::State::default(),
+        }
     }
 }

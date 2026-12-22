@@ -3,11 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use timba_bot::{app::App, config::Config, server, telegram::poll};
-use timba_runtime::{error, http, http_client, info, signal::Termination, warn, Shutdown};
-
-/// Shorter than `StopTimeout` in the Quadlet, so the bot still ends by itself.
-const FINISH_LIMIT: Duration = Duration::from_secs(70);
+use timba_bot::config::{internal_port, Config};
+use timba_bot::{admin, startup, App};
+use timba_runtime::signal::Termination;
+use timba_runtime::{error, http_client, info, Shutdown};
 
 #[derive(Parser)]
 #[command(name = "timba-bot", version, about = "Timba Telegram bot")]
@@ -22,26 +21,13 @@ enum Command {
     Serve,
     /// Exit 0 when the local bot answers `GET /health` (container probe).
     Healthcheck,
+    #[command(flatten)]
+    Admin(admin::Command),
 }
 
 fn main() -> ExitCode {
     timba_runtime::time::mark_process_start();
-    let cli = Cli::parse();
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Could not start the runtime: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let result = runtime.block_on(async {
-        match cli.command.unwrap_or(Command::Serve) {
-            Command::Serve => serve().await,
-            Command::Healthcheck => healthcheck().await,
-        }
-    });
-    runtime.shutdown_timeout(Duration::from_millis(100));
-    match result {
+    match run(Cli::parse().command.unwrap_or(Command::Serve)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!("{error:#}");
@@ -50,38 +36,44 @@ fn main() -> ExitCode {
     }
 }
 
+fn run(command: Command) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let result = runtime.block_on(async {
+        match command {
+            Command::Serve => serve().await,
+            Command::Healthcheck => healthcheck().await,
+            Command::Admin(command) => admin::run(&app()?, command).await,
+        }
+    });
+    // A blocked thread, for example a slow name lookup, must not hold up the end.
+    runtime.shutdown_timeout(Duration::from_millis(100));
+    result
+}
+
+fn app() -> anyhow::Result<Arc<App>> {
+    Ok(Arc::new(App::new(Config::from_env()?)?))
+}
+
 async fn serve() -> anyhow::Result<()> {
-    // First of all: a stop during startup must end the bot, not be ignored.
+    // First of all: a stop during the start must end the bot, not be ignored.
     let shutdown = Shutdown::new();
-    let mut termination = Termination::listen();
+    let mut signals = Termination::listen();
     tokio::spawn({
         let shutdown = shutdown.clone();
         async move {
-            let signal = termination.recv().await;
-            info!("🛑 Received {signal}, shutting down gracefully...");
-            shutdown.trigger();
+            loop {
+                let signal = signals.recv().await;
+                info!("🛑 Received {signal}, shutting down gracefully...");
+                // Another signal must not cut off the payments that the first one waits for.
+                shutdown.trigger();
+            }
         }
     });
-    let app = Arc::new(App::new(Config::from_env()?)?);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", app.config.internal_port)).await?;
-    info!("🤖 Bot internal API listening on port {}", app.config.internal_port);
-    let server = tokio::spawn({
-        let (router, shutdown) = (server::router(app.clone()), shutdown.clone());
-        async move { http::serve(listener, router, async move { shutdown.wait().await }).await }
-    });
-    let polled = poll::run(&app, &shutdown).await;
-    shutdown.trigger();
-    if !app.tasks.wait_idle(FINISH_LIMIT).await {
-        warn!("{} task(s) did not finish in time", app.tasks.running());
-    }
-    server.await??;
-    polled?;
-    info!("✅ Bot stopped successfully");
-    Ok(())
+    startup::run(app()?, shutdown).await
 }
 
 async fn healthcheck() -> anyhow::Result<()> {
-    let port = Config::from_env()?.internal_port;
+    let port = internal_port()?;
     let client = http_client::client_builder().timeout(Duration::from_secs(4)).build()?;
     let response = client.get(format!("http://127.0.0.1:{port}/health")).send().await?;
     anyhow::ensure!(response.status().is_success(), "the bot answered {}", response.status());

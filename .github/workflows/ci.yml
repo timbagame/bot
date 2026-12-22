@@ -160,6 +160,66 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  rust:
+    # The Rust bot (crates/), which replaces the TypeScript one later.
+    needs: reviewed
+    if: ${{ !cancelled() && needs.reviewed.outputs.tested != 'true' }}
+    name: Rust
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain
+        # Installs the channel and components pinned in rust-toolchain.toml.
+        run: rustup toolchain install
+      - name: Restore Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Install Cargo tools
+        # Installs the versions pinned in mise.toml, and caches them.
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Audit dependencies
+        run: cargo audit
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the Rust scripts
+        run: |
+          shellcheck scripts/*rust*.sh scripts/mutants-comment.sh
+          scripts/test-rust-mutants.sh
+          python3 scripts/test-check-rust-coverage.py
+      - name: Tests with coverage
+        id: tests
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov --workspace --locked --lcov --output-path coverage/rust-lcov.info
+          cargo llvm-cov report --summary-only
+      - name: Enforce 100% line coverage
+        run: python3 scripts/check-rust-coverage.py coverage/rust-lcov.info rust-coverage-scope.json
+      - name: Upload coverage
+        if: ${{ always() && steps.tests.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-coverage
+          path: coverage/
+          if-no-files-found: error
+      - name: Build and smoke-test the OCI image
+        run: |
+          command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
+          podman build --build-arg VCS_REF="${GITHUB_SHA}" --format oci --file Containerfile.rust --ignorefile Containerfile.rust.containerignore --tag bot-rust:ci .
+          scripts/smoke-rust-image.sh bot-rust:ci
+
   publish:
     name: Publish OCI image
     if: >-
@@ -240,6 +300,63 @@ jobs:
           sign_image "${IMAGE}@$(cat /tmp/image-digest)"
           sign_image "${WRAPPED_IMAGE}@$(cat /tmp/wrapped-image-digest)"
 
+  publish-rust:
+    # Only as `:rust`, and only from main: production follows `:main`, the TypeScript bot.
+    name: Publish Rust OCI image
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      (needs.rust.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && needs.rust.result == 'skipped'))
+    needs: [reviewed, rust]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes podman
+
+      - name: Log into registry
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "${GITHUB_ENV}"
+          mkdir -p "${HOME}/.docker"
+          printf '%s' "${REGISTRY_TOKEN}" | podman login --authfile "${HOME}/.docker/config.json" "${REGISTRY}" --username "${GITHUB_ACTOR}" --password-stdin
+          echo "REGISTRY_AUTH_FILE=${HOME}/.docker/config.json" >> "${GITHUB_ENV}"
+
+      - name: Build OCI image
+        run: podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file Containerfile.rust --ignorefile Containerfile.rust.containerignore --tag "${IMAGE}:rust" .
+
+      - name: Push OCI image
+        run: podman push --digestfile /tmp/image-digest "${IMAGE}:rust"
+
+      - name: Sign published image
+        env:
+          COSIGN_YES: "true"
+        shell: bash
+        run: |
+          image_ref="${IMAGE}@$(cat /tmp/image-digest)"
+          for attempt in 1 2 3 4 5; do
+            if cosign sign "${image_ref}"; then
+              exit 0
+            fi
+            if [[ "${attempt}" == "5" ]]; then
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
+
   required-ci:
     name: CI / Required
     # Always report a result, including when a prerequisite failed or was skipped.
@@ -248,6 +365,7 @@ jobs:
       - reviewed
       - checks
       - validate
+      - rust
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
@@ -255,4 +373,4 @@ jobs:
       - name: Require every PR validation job to pass
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq --exit-status 'length == 3 and all(. == "success")' <<< "$RESULTS"
+        run: jq --exit-status 'length == 4 and all(. == "success")' <<< "$RESULTS"

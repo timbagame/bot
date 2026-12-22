@@ -1,6 +1,7 @@
 node_modules
 coverage
 idl
+crates/*/fixtures/*.json
 bun.lock
 *.sqlite
 *.db

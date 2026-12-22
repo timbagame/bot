@@ -1,0 +1,10 @@
+# Only what Containerfile.rust copies.
+*
+!Cargo.toml
+!Cargo.lock
+!rustfmt.toml
+!rust-toolchain.toml
+!crates
+!src/bot/wrapped-2026.png
+crates/*/fixtures
+crates/*/tests

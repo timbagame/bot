@@ -25,13 +25,14 @@ chmodSync(gh, 0o755);
 
 let body = "";
 
-function comment(lived: string, old: boolean, fork = false): string[] {
+function comment(lived: string, old: boolean, fork = false, language?: string): string[] {
   const results = mkdtempSync(join(dir, "results-"));
   const log = join(results, "log");
   writeFileSync(log, "");
   writeFileSync(join(results, "lived.txt"), lived);
   writeFileSync(join(results, "tally.txt"), "1 of 2\n");
-  const run = spawnSync("bash", [join(import.meta.dir, "mutants-comment.sh"), results], {
+  const script = join(import.meta.dir, "mutants-comment.sh");
+  const run = spawnSync("bash", [script, results, ...(language ? [language] : [])], {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -67,6 +68,12 @@ describe("mutants comment", () => {
   test("the comment goes once every change is caught", () => {
     expect(comment("", true).slice(1)).toEqual(["api -X DELETE repos/o/r/issues/comments/7"]);
     expect(comment("", false).slice(1)).toEqual([]);
+  });
+
+  test("Rust has a comment of its own", () => {
+    const calls = comment("src/a.rs:3: replace x\n", false, false, "Rust");
+    expect(calls[0]).toContain('startswith("<!-- mutants Rust -->")');
+    expect(body).toStartWith("<!-- mutants Rust -->\n**Mutation testing of Rust:** 1 of 2 changes");
   });
 
   test("a fork's run only summarizes", () => {
