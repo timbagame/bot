@@ -116,6 +116,11 @@ pub async fn press(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     match (press.action, setup) {
+        // A menu that the bot does not remember stays as it is when its game is on its way.
+        (_, None) if is_used(ctx, user, at)? => {
+            ctx.answer("").await;
+            Ok(())
+        }
         (Action::Cancel, _) => {
             setups.take(&at);
             ctx.show(Outgoing::html("❌ Game creation cancelled.")).await?;
@@ -123,18 +128,22 @@ pub async fn press(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
             Ok(())
         }
         (Action::Step(game, step), Some(setup)) if setup.game == game => take_step(ctx, at, setup, step).await,
-        (Action::Step(..), _) => expired(ctx, user, at).await,
+        (Action::Step(..), _) => {
+            ctx.show(Outgoing::text(EXPIRED)).await?;
+            ctx.answer("").await;
+            Ok(())
+        }
     }
 }
 
-async fn expired(ctx: &Ctx, user: u64, at: MessageRef) -> anyhow::Result<()> {
+/// Whether the bot already makes the game of this menu.
+fn is_used(ctx: &Ctx, user: u64, at: MessageRef) -> anyhow::Result<bool> {
+    let (games, creator) = (&ctx.app.stores.games, user.to_string());
     let request = ctx.menu_message().and_then(|menu| menu.reply_to_message.as_ref());
     let request = request.map_or(at.message_id, |command| command.message_id);
-    if !ctx.app.stores.games.has_creation_request(&user.to_string(), at.chat_id, request)? {
-        ctx.show(Outgoing::text(EXPIRED)).await?;
-    }
-    ctx.answer("").await;
-    Ok(())
+    // A menu can be without its command, for example when somebody deleted the command.
+    Ok(games.has_creation_request(&creator, at.chat_id, request)?
+        || games.shows_creation(&creator, at.chat_id, at.message_id)?)
 }
 
 async fn take_step(ctx: &Ctx, at: MessageRef, mut setup: Setup, step: Step) -> anyhow::Result<()> {

@@ -124,14 +124,14 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
 - A chat that refuses media gets the game as text.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
-- When a group becomes a supergroup, its open games get a new message there with their next change, because a supergroup numbers its messages anew.
+- When a group becomes a supergroup, its open games get one new message there with their next change or the next join from a list, because a supergroup numbers its messages anew.
 - When the bot stops after it sent a message and before it knows the number of it, it sends the message again.
 - An edit that would change nothing is not sent. After the time of a game, its message stays until the end is known.
 
 ### New games
 
 - One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
-- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired.
+- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired, unless its game is already on its way.
 - A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
 - When a menu cannot create its game, it comes back with all choices and with the reason.
 - Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.

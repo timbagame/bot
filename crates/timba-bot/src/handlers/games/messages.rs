@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::game_text;
 use crate::games::{GameView, Stage};
 use crate::store::games::{DeliveryReservation, GameMessage};
+use crate::telegram::order::Turn;
 use crate::telegram::{Media, MessageRef, Outgoing, Telegram, TgError};
 
 /// How many chats of a game get a message at the same time.
@@ -35,9 +36,21 @@ pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Opt
     Ok(messages.into_iter().find(|message| message.chat_id == chat_id))
 }
 
+/// Waits until nobody else sends the message of this game to this chat.
+async fn turn_to_send(app: &App, game: &Address, chat_id: i64) -> Turn {
+    let turn = app.states.games.sends.enqueue(vec![format!("{game} {chat_id}")]);
+    turn.ready().await;
+    turn
+}
+
 /// Sends the message of a game to a chat, unless the chat has it.
 pub async fn deliver(app: &App, game: &GameView, chat_id: i64, reply_to: Option<i32>) -> anyhow::Result<()> {
     let (games, address) = (&app.stores.games, game.address.to_base58());
+    // A chat that has the message does not wait for a slow edit.
+    if message_in(app, &game.address, chat_id)?.is_some_and(|message| !message.is_lost()) {
+        return Ok(());
+    }
+    let _turn = turn_to_send(app, &game.address, chat_id).await;
     match games.reserve_delivery(&address, chat_id, now_ms())? {
         DeliveryReservation::Acquired => {}
         DeliveryReservation::AlreadySent(_) => return Ok(()),
@@ -160,6 +173,7 @@ pub async fn edit_current(app: &Arc<App>, version: &Version, card: &Card, chat_i
 
 /// Edits the message of a chat, or sends it again when somebody deleted it.
 async fn refresh(app: &App, tg: &Telegram, game: &GameView, card: &Card, chat_id: i64) -> anyhow::Result<()> {
+    let _turn = turn_to_send(app, &game.address, chat_id).await;
     let Some(message) = message_in(app, &game.address, chat_id)? else { return Ok(()) };
     if !message.is_lost() {
         let at = MessageRef { chat_id, message_id: message.message_id };
@@ -338,6 +352,46 @@ mod tests {
         test.app.stores.games.reserve_delivery(&GAME.to_base58(), FEED, now_ms()).unwrap();
         let error = deliver(&test.app, &game, FEED, None).await.unwrap_err();
         assert!(error.to_string().ends_with(" is on its way") && !is_final(&error));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_message_comes_once() {
+        let lost = || {
+            let test = app();
+            save(&test, &coinflip(&[]), &[]);
+            let message = GameMessage { chat_id: GROUP, message_id: 0 };
+            test.app.stores.games.save_message(&GAME.to_base58(), message, now_ms()).unwrap();
+            test.tg.delay("sendVideo", Duration::from_secs(1));
+            test
+        };
+        let (test, old, new, end) = (lost(), coinflip(&players(1)), coinflip(&players(2)), end());
+        let (sent, shown) = tokio::join!(deliver(&test.app, &old, GROUP, None), finish(&test.app, &end));
+        assert!(sent.is_ok() && shown.is_ok());
+        assert_eq!(test.tg.methods(), ["sendVideo", "editMessageMedia", "sendMessage"]);
+        assert_eq!(test.tg.calls("editMessageMedia")[0]["message_id"], 1001);
+        assert_eq!(test.tg.calls("sendMessage")[0]["reply_parameters"], json!({ "message_id": 1001 }));
+
+        let test = lost();
+        let (shown, sent) = tokio::join!(redraw(&test.app, &new, GROUP), deliver(&test.app, &old, GROUP, None));
+        assert!(shown.is_ok() && sent.is_ok());
+        assert_eq!((test.tg.methods(), sent_id(&test, GROUP)), (vec!["sendVideo".to_string()], Some(1001)));
+        assert_eq!(joined(&test.tg.calls("sendVideo")[0]), "2/3");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_with_the_message_does_not_wait_for_an_edit() {
+        let (test, game) = (app(), coinflip(&players(1)));
+        save(&test, &game, &[GROUP]);
+        test.tg.delay("editMessageCaption", Duration::from_secs(30));
+        let start = Instant::now();
+        let join = async {
+            deliver(&test.app, &game, GROUP, None).await.unwrap();
+            start.elapsed()
+        };
+        let (edited, waited) = tokio::join!(redraw(&test.app, &game, GROUP), join);
+        assert!(edited.is_ok());
+        assert_eq!((waited, start.elapsed()), (Duration::ZERO, Duration::from_secs(30)));
+        assert_eq!(test.tg.methods(), ["editMessageCaption"]);
     }
 
     #[tokio::test]
