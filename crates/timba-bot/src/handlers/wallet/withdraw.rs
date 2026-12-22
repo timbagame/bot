@@ -47,6 +47,8 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use timba_runtime::solana::rpc::RpcError;
+
     use super::super::testing::{fund, fund_extended, unnamed, usual, SOL, TIMBA};
     use super::*;
     use crate::testing::{test_app, TestApp};
@@ -121,6 +123,20 @@ mod tests {
         assert_eq!(test.tg.calls("sendMessage").len(), 3);
         assert!(test.chain.sent().is_empty());
         assert_eq!(test.app.stores.payments.open_actions().unwrap(), [""; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_cannot_start_says_so() {
+        let test = test_app();
+        fund(&test, SOL, &[]);
+        let words = format!("{} 0.5 SOL", unnamed(9));
+        let problem = "❌ Something went wrong\nThat didn't go through. Try again in a moment, or ask an admin if it keeps happening.";
+        test.chain.rpc.push("getBalance", Err(RpcError::json_rpc(-32000, "down")));
+        assert_eq!(texts(&test, &words).await, [problem]);
+        test.tg.refuse("sendMessage", 400, "Bad Request: something else");
+        command(&test.message(&format!("/withdraw {words}"), true)).await.unwrap();
+        assert_eq!(test.tg.calls("sendMessage").pop().unwrap()["text"], problem);
+        assert!(test.chain.sent().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

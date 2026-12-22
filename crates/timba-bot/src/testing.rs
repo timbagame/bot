@@ -173,6 +173,11 @@ pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
 }
 
 impl TestApp {
+    /// Runs SQL on a database file of the bot, as another program would.
+    pub fn sql(&self, file: &str, sql: &str) {
+        rusqlite::Connection::open(self.dir.path().join(file)).unwrap().execute_batch(sql).unwrap();
+    }
+
     /// An update as Telegram sends it.
     pub fn ctx(&self, update: Value) -> Ctx {
         Ctx::new(self.app.clone(), parse_update(update).unwrap())
