@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::args;
 use crate::format::escape_html;
 use crate::store::faucets::{
-    CancelRefusal, Claim, ClaimRefusal, ClaimStatus, Faucet, FaucetStatus, NewFaucet, Progress,
+    CancelRefusal, Claim, ClaimRefusal, ClaimStatus, Faucet, FaucetStatus, NewFaucet, Progress, NATIVE,
 };
 use crate::store::readable;
 use crate::telegram::display::display_name;
@@ -111,14 +111,15 @@ async fn create(ctx: &Ctx, creator: u64, command: MessageRef) -> anyhow::Result<
     let Some(total) = total else { return Ok(Err("❌ The total faucet amount is too large.".into())) };
 
     let token = &amount.token;
-    let balance = match balance(app, creator, &token.mint, token.native).await {
+    let mint = (!token.native).then_some(token.mint);
+    let balance = match balance(app, creator, mint).await {
         Ok(balance) => balance,
         Err(error) => {
             warn!("Could not read the balance for a new faucet: {error}");
             return Ok(Err("❌ Could not verify your balance. Please try again.".into()));
         }
     };
-    let (now, mint) = (now_ms(), token.mint.to_base58());
+    let (now, mint) = (now_ms(), mint.map_or(NATIVE.into(), |mint| mint.to_base58()));
     let reserved = app.stores.faucets.reserved_amount(creator, &mint, token.native, now)?;
     if u128::from(balance) < reserved + u128::from(total) {
         let ticker = escape_html(&token.ticker);
@@ -142,12 +143,12 @@ async fn create(ctx: &Ctx, creator: u64, command: MessageRef) -> anyhow::Result<
     })?))
 }
 
-async fn balance(app: &App, owner: u64, mint: &Address, is_sol: bool) -> Result<u64, WalletError> {
+/// Of SOL itself without a mint.
+async fn balance(app: &App, owner: u64, mint: Option<Address>) -> Result<u64, WalletError> {
     let owner = app.wallet.address(owner)?;
-    if is_sol {
-        app.wallet.fresh_sol_balance(&owner).await
-    } else {
-        app.wallet.token_balance(&owner, mint).await
+    match mint {
+        None => app.wallet.fresh_sol_balance(&owner).await,
+        Some(mint) => app.wallet.token_balance(&owner, &mint).await,
     }
 }
 
@@ -248,8 +249,8 @@ async fn collect(ctx: Ctx, faucet: Faucet, running: Running) -> anyhow::Result<(
 async fn pay(app: &App, faucet: &Faucet, claim: ClaimKey) -> anyhow::Result<Ending> {
     let store = &app.stores.faucets;
     let (id, claimant) = claim;
-    let mint = Address::parse(&faucet.token_mint)?;
-    match balance(app, faucet.creator_id, &mint, faucet.is_sol).await {
+    let mint = if faucet.is_sol { None } else { Some(Address::parse(&faucet.token_mint)?) };
+    match balance(app, faucet.creator_id, mint).await {
         Ok(balance) if balance >= faucet.amount_per_claim => {}
         Ok(_) => {
             store.fail_claim(id, claimant, "the balance of the creator is too low", now_ms())?;
@@ -262,7 +263,7 @@ async fn pay(app: &App, faucet: &Faucet, claim: ClaimKey) -> anyhow::Result<Endi
             return Ok(Ending::Failed("❌ Could not verify the faucet balance. Please try again."));
         }
     }
-    let result = match transfer(app, faucet, &mint, claimant).await {
+    let result = match transfer(app, faucet, mint, claimant).await {
         Ok(payment) => {
             let mut last: Option<String> = None;
             let save = |prepared: &Prepared| {
@@ -277,12 +278,11 @@ async fn pay(app: &App, faucet: &Faucet, claim: ClaimKey) -> anyhow::Result<Endi
     settle(app, claim, result)
 }
 
-async fn transfer(app: &App, faucet: &Faucet, mint: &Address, claimant: u64) -> Result<Payment, WalletError> {
+async fn transfer(app: &App, faucet: &Faucet, mint: Option<Address>, claimant: u64) -> Result<Payment, WalletError> {
     let (from, to) = (app.wallet.signer(faucet.creator_id)?, app.wallet.address(claimant)?);
-    if faucet.is_sol {
-        app.wallet.sol_transfer(&from, &to, faucet.amount_per_claim)
-    } else {
-        app.wallet.token_transfer(&from, &to, mint, faucet.amount_per_claim, faucet.decimals).await
+    match mint {
+        None => app.wallet.sol_transfer(&from, &to, faucet.amount_per_claim),
+        Some(mint) => app.wallet.token_transfer(&from, &to, &mint, faucet.amount_per_claim, faucet.decimals).await,
     }
 }
 
