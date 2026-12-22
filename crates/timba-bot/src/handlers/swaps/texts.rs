@@ -80,11 +80,7 @@ pub fn unknown(app: &App, signature: &str) -> Outgoing {
 
 /// The bot stopped looking for the result of a swap.
 pub fn never_known(app: &App, signature: &str) -> Outgoing {
-    let link = receipt::transaction_link(app, signature);
-    let text = format!(
-        "❓ <b>Result unknown</b>\n\nThe bot found no result for this swap in a day, so it stopped looking. Check the transaction and your balance before you swap again.\n\n{link}"
-    );
-    Outgoing::html(text).keyboard(back_to_wallet()).no_preview()
+    Outgoing::html(receipt::never_known(app, signature)).keyboard(back_to_wallet()).no_preview()
 }
 
 /// Why nothing was swapped.
