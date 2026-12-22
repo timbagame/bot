@@ -1,8 +1,8 @@
 //! Ordered RPC endpoints with failover, and the typed RPC methods.
 //!
 //! A read has 5 seconds and moves to the next endpoint after 1.5. A transaction goes to the
-//! next endpoint only when the one before did not answer or could not take it, and the
-//! result says whether it can still land.
+//! next endpoint only when the one before did not answer in 3 seconds or could not take it, and
+//! the result says whether it can still land.
 
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -31,6 +31,10 @@ pub const MAINNET_GENESIS_HASH: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw
 
 const READ_LIMIT: Duration = Duration::from_secs(5);
 const READ_ATTEMPT_LIMIT: Duration = Duration::from_millis(1_500);
+/// How long an endpoint may take for a transaction, which it simulates first. A healthy one needs
+/// less than a second. A blockhash can be good for only half a minute, and the next endpoint must
+/// get the bytes well before its end.
+const SEND_LIMIT: Duration = Duration::from_secs(3);
 const FALLBACK_CHECK_LIMIT: Duration = Duration::from_secs(1);
 /// For one request of a slow search or of an old transaction.
 const SEARCH_LIMIT: Duration = Duration::from_secs(8);
@@ -292,15 +296,21 @@ impl RpcPool {
         (0..total).map(move |offset| (start + offset) % total).map(|index| (index, self.endpoint_at(index)))
     }
 
-    /// One request to one endpoint, which gets it again after its rate limit refused it.
-    async fn send_to(&self, endpoint: &str, method: &str, params: &Value) -> Result<Value, RpcError> {
+    async fn send_once(&self, endpoint: &str, method: &str, params: Value, limit: Duration) -> Result<Value, RpcError> {
+        let sent = tokio::time::timeout(limit, self.transport.send(endpoint, method, params)).await;
+        sent.unwrap_or_else(|_| Err(RpcError::timed_out()))
+    }
+
+    /// One request to one endpoint, which gets it again after its rate limit refused it. The limit
+    /// is for each try, without the waits.
+    async fn send_to(&self, endpoint: &str, method: &str, params: &Value, limit: Duration) -> Result<Value, RpcError> {
         for wait in RATE_LIMIT_WAITS_MS {
-            match self.transport.send(endpoint, method, params.clone()).await {
+            match self.send_once(endpoint, method, params.clone(), limit).await {
                 Err(error) if error.status == Some(429) => tokio::time::sleep(Duration::from_millis(wait)).await,
                 result => return result,
             }
         }
-        self.transport.send(endpoint, method, params.clone()).await
+        self.send_once(endpoint, method, params.clone(), limit).await
     }
 
     async fn read_from(
@@ -310,7 +320,7 @@ impl RpcPool {
         params: &Value,
         limit: Duration,
     ) -> Result<Value, RpcError> {
-        match tokio::time::timeout(limit, self.send_to(endpoint, method, params)).await {
+        match tokio::time::timeout(limit, self.send_to(endpoint, method, params, limit)).await {
             Ok(result) => result,
             Err(_) => Err(RpcError::timed_out()),
         }
@@ -372,7 +382,7 @@ impl RpcPool {
         let mut maybe_forwarded = false;
         let mut last_error = RpcError::timed_out();
         for (attempt, (index, endpoint)) in self.endpoints_in_order().enumerate() {
-            let error = match self.send_to(endpoint, "sendTransaction", &params).await {
+            let error = match self.send_to(endpoint, "sendTransaction", &params, SEND_LIMIT).await {
                 Ok(result) => {
                     if let Some(signature) = result.as_str() {
                         self.promote(index);
@@ -394,7 +404,7 @@ impl RpcPool {
                     SendError::Refused(error)
                 });
             }
-            // A provider that limits the rate did not pass the request on.
+            // A provider that limits the rate did not pass the request on. A silent one may have.
             maybe_forwarded |= error.status != Some(429);
             let retryable = error.is_retryable();
             warn!("RPC call sendTransaction failed on {label} ({}/{total}): {error}", attempt + 1);
@@ -471,8 +481,7 @@ impl RpcPool {
         params: Value,
         limit: Duration,
     ) -> Result<Value, RpcError> {
-        let sent = tokio::time::timeout(limit, self.transport.send(endpoint, method, params)).await;
-        let result = sent.unwrap_or_else(|_| Err(RpcError::timed_out()));
+        let result = self.send_once(endpoint, method, params, limit).await;
         if let Err(error) = &result {
             if error.is_rate_limit() {
                 self.budget.note_rate_limit(endpoint, error.retry_after_ms);
@@ -1214,11 +1223,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_send_waits_for_a_slow_answer() {
-        let transport = FakeTransport::new();
-        transport.delay(A, Duration::from_secs(50));
-        transport.push("sendTransaction", Ok(json!("sig")));
-        assert!(pool(&[A], &transport).send_transaction("wire", Submission::Checked).await.is_ok());
+    async fn a_silent_endpoint_holds_a_send_for_three_seconds() {
+        let timed_out = Err(SendError::Unclear(RpcError::timed_out()));
+        for (endpoints, slow, millis, expected, seconds) in [
+            (&[A][..], &[A][..], 2_999, Ok("sig".to_string()), 2),
+            (&[A], &[A], 3_001, timed_out.clone(), 3),
+            (&[A, B], &[A], 3_001, Ok("sig".to_string()), 3),
+            (&[A, B], &[A, B], 3_001, timed_out, 6),
+        ] {
+            let transport = FakeTransport::new();
+            slow.iter().for_each(|endpoint| transport.delay(endpoint, Duration::from_millis(millis)));
+            transport.on(|_, _, _| Some(Ok(json!("sig"))));
+            let start = Instant::now();
+            let result = pool(endpoints, &transport).send_transaction("wire", Submission::Checked).await;
+            assert_eq!((result, start.elapsed().as_secs()), (expected, seconds), "{endpoints:?} {slow:?} {millis}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
