@@ -47,10 +47,15 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use serde_json::{json, Value};
     use timba_runtime::solana::rpc::RpcError;
+    use tokio::time::timeout;
 
     use super::super::testing::{fund, fund_extended, unnamed, usual, SOL, TIMBA};
     use super::*;
+    use crate::telegram::poll;
     use crate::testing::{test_app, TestApp};
     use crate::wallet::testing::message;
 
@@ -90,6 +95,30 @@ mod tests {
             fund(&test, 0, &[]);
             assert_eq!(texts(&test, &words).await, Vec::<String>::new());
             assert_eq!(test.chain.payments().len(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_waited_too_long_pays_nothing() {
+        for (wait, payments) in [(60, 3), (121, 0)] {
+            let test = test_app();
+            fund(&test, 9 * SOL, &[]);
+            let update = |id: i64| {
+                let text = format!("/withdraw {} 1 SOL", unnamed(9));
+                json!({ "update_id": id, "message": crate::testing::message(id, &text, false) })
+            };
+            test.tg.answer("getUpdates", Ok(json!({ "ok": true, "result": [update(5), update(6), update(7)] })));
+            test.tg.hang("getUpdates");
+            let earlier = test.app.order.enqueue("7");
+            let polling = poll::run(&test.app, &test.app.shutdown);
+            assert!(timeout(Duration::from_secs(wait), polling).await.is_err());
+            drop(earlier);
+            assert!(test.app.tasks.wait_idle(Duration::from_secs(60)).await);
+            assert_eq!(test.chain.payments().len(), payments);
+            let sent = test.tg.calls("sendMessage");
+            assert_eq!(sent.len(), 3);
+            let is_late = |call: &&Value| call["text"].as_str().unwrap().contains("Please try again");
+            assert_eq!(sent.iter().filter(is_late).count(), 3 - payments);
         }
     }
 

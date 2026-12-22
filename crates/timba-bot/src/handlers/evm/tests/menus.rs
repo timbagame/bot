@@ -1,11 +1,15 @@
 //! The menus for a new game, when messages get lost or come late.
 
+use std::time::Duration;
+
 use alloy_primitives::U256;
 use serde_json::{json, Value};
 
 use crate::handlers::evm;
 use crate::handlers::evm::testing::{evm, message, message_of, TestEvm, Trouble, FIRST, GROUP};
+use crate::router::route;
 use crate::store::evm::ActionPhase::New;
+use crate::telegram::LINE_LIMIT;
 
 const CUSTOM: usize = 4;
 const CANCEL: usize = 5;
@@ -124,6 +128,44 @@ async fn a_menu_belongs_to_its_creator_and_message() {
         assert_eq!(test.last("answerCallbackQuery"), failed);
     }
     assert_eq!(setup(&test)["generation"], 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_waited_too_long_changes_no_setup() {
+    let test = opened().await;
+    test.press(2, 7, MENU, &button(1, CUSTOM)).await;
+    let answers = |from: u64, to: i64| {
+        let mut answer = message(10, from, GROUP, "5");
+        answer["reply_to_message"] = message_of(to, 99, GROUP, "?");
+        test.ctx(json!({ "update_id": 10, "message": answer }))
+    };
+    let mut photo = message(11, 7, GROUP, "");
+    photo.as_object_mut().unwrap().remove("text");
+    let late = [
+        (answers(7, FIRST + 1), true),
+        (test.said(12, 7, GROUP, "/ecf 5 TEST"), true),
+        (test.said(13, 7, GROUP, "/invite 0x12 8"), true),
+        (answers(8, FIRST + 1), false),
+        (answers(7, FIRST), false),
+        (test.said(14, 7, GROUP, "5"), false),
+        (test.ctx(json!({ "update_id": 11, "message": photo })), false),
+    ];
+    let (before, shown) = (setup(&test), test.tg.methods().len());
+    tokio::time::advance(LINE_LIMIT + Duration::from_secs(1)).await;
+    for (ctx, is_told) in &late {
+        let sent = test.texts("sendMessage").len();
+        route(ctx).await;
+        assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
+        let told = &test.texts("sendMessage")[sent..];
+        assert_eq!(told.len(), usize::from(*is_told), "{told:?}");
+        assert!(told.iter().all(|text| text.ends_with("Please try again.")), "{told:?}");
+    }
+    assert_eq!((setup(&test), test.tg.methods().len()), (before, shown + 3));
+    // Nobody knows what this answers. The text about it changes nothing either.
+    test.sql("evm.sqlite", "DROP TABLE setups");
+    route(&late[4].0).await;
+    assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
+    assert_eq!(test.tg.methods().len(), shown + 4);
 }
 
 #[tokio::test(start_paused = true)]

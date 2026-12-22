@@ -19,6 +19,7 @@ use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
 use crate::wrapped::launch;
 
 const EXPIRED: &str = "⏱️ This action expired. Please open a new menu.";
+const TOO_LATE: &str = "⏱️ The bot was busy for too long, so it did not do this. Please try again.";
 const RETIRED_SETUP: &str = "This setup uses retired buttons. Start a new game with /coinflip or /giveaway.";
 const SEND_DIRECTLY: &str = "❌ <b>Please send media directly</b>
 
@@ -56,6 +57,9 @@ pub async fn route(ctx: &Ctx) {
     if let Some(user) = ctx.from() {
         services::remember_username(ctx, user.id, user.username.as_deref().and_then(handle));
     }
+    if ctx.is_late() {
+        return refuse_late(ctx);
+    }
     leave_deposit(ctx);
     if ctx.callback().is_some() {
         press(ctx).await;
@@ -79,6 +83,32 @@ async fn explain_message_error(ctx: &Ctx, message: &Message, error: &anyhow::Err
     if let Err(error) = ctx.reply_to_sender(user_text(error)).await {
         warn!("Could not tell the user about an error: {error}");
     }
+}
+
+/// Drops an update that waited too long in line: whoever sent a payment again and again meanwhile
+/// wants it once. The user reads it, unless the bot had nothing to do.
+fn refuse_late(ctx: &Ctx) {
+    let is_wanted = match ctx.message() {
+        Some(message) => match first_step(ctx, message) {
+            Some(step) => step != Step::TooOld,
+            None => evm::expects(ctx, message) || later_step(ctx, message) != Step::Nothing,
+        },
+        None => ctx.callback_data().and_then(Button::parse).is_some_and(|button| button != Button::Noop),
+    };
+    if !is_wanted {
+        return;
+    }
+    let late = ctx.clone();
+    // A task, because the next update must not wait for Telegram too.
+    drop(ctx.app.tasks.spawn("late update", async move {
+        let told = match late.callback() {
+            Some(_) => late.reply_to_press(TOO_LATE).await,
+            None => late.reply_to_sender(TOO_LATE).await.map(drop),
+        };
+        if let Err(error) = told {
+            warn!("Could not say that an update came too late: {error}");
+        }
+    }));
 }
 
 /// In a private chat, any press or command leaves an open deposit: its prompt for an amount
@@ -400,12 +430,14 @@ mod tests {
     use crate::error::UserError;
     use crate::games::testing::{table_with, Table};
     use crate::prompts::ChatSetting;
+    use crate::telegram::LINE_LIMIT;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
     use timba_protocol::address::TOKEN_PROGRAM_ID;
     use timba_protocol::contracts::{ContractVersion, GameType};
     use timba_protocol::Address;
     use timba_runtime::solana::rpc::RpcError;
+    use tokio::time::{advance, timeout};
 
     const PRIVATE: i64 = 7;
     const GROUP: i64 = -100;
@@ -714,6 +746,74 @@ mod tests {
         explain_reply_error(&test.message("5", true), filling, true, anyhow::anyhow!("late")).await.unwrap();
         assert!(test.tg.methods().is_empty());
         assert!(test.app.prompts.at(prompt.at).is_some(), "the new prompt stays open");
+    }
+
+    /// Handles an update again that waited in line for too long, and returns what the user reads.
+    async fn come_late(test: &TestApp, ctx: &Ctx) -> Vec<String> {
+        let before = test.tg.methods().len();
+        route(ctx).await;
+        assert!(test.app.tasks.wait_idle(Duration::from_secs(1)).await);
+        assert!(test.tg.methods()[before..].iter().all(|method| method == "sendMessage"));
+        texts(test, "sendMessage")[before..].to_vec()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_update_waits_in_line_for_two_minutes_at_most() {
+        let test = test_app();
+        let ctx = test.message("/unknown", true);
+        let prompt = open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
+        let deposit = open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
+        let (help, moved) = (test.message("/help", true), media(&test, json!({ "migrate_to_chat_id": -200 })));
+        let press = |data: &str| test.press(data, false);
+        let done: Vec<_> = [
+            test.message("/tip 5", false),
+            reply(&test, "5", true, 5),
+            test.message("10", false),
+            press("main_wallet"),
+            press("confirm_swap_x"),
+        ]
+        .into();
+        let ignored: Vec<_> = [
+            test.message("hi", true),
+            ctx,
+            with(&test, old(message(6, "/tip 5", true), 62), json!({})),
+            press("noop"),
+            press("from an old version"),
+            test.ctx(json!({ "update_id": 2, "poll_answer": {
+                "poll_id": "1", "option_ids": [], "option_persistent_ids": [],
+            }})),
+        ]
+        .into();
+        advance(LINE_LIMIT).await;
+        assert!(come_late(&test, &help).await[0].contains("/coinflip"), "it is still in time");
+        advance(Duration::from_millis(1)).await;
+        for ctx in done.iter().chain([&help]) {
+            assert_eq!(come_late(&test, ctx).await, [TOO_LATE], "{:?}", ctx.update);
+        }
+        for ctx in &ignored {
+            assert_eq!(come_late(&test, ctx).await, Vec::<String>::new(), "{:?}", ctx.update);
+        }
+        let last = test.tg.calls("sendMessage").pop().unwrap();
+        assert_eq!(last["ephemeral_message_parameters"]["receiver_user_id"], 7, "a group does not see it");
+        assert_eq!((test.app.prompts.at(prompt.at), test.app.prompts.at(deposit.at)), (Some(prompt), Some(deposit)));
+
+        test.app.stores.chats.update_game_settings(GROUP, 1, |_| ()).unwrap();
+        route(&moved).await;
+        assert!(test.app.stores.chats.game_settings(-200).unwrap().is_some(), "the move of a group is never late");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_waits_for_the_text_about_a_late_update() {
+        let test = test_app();
+        let late = [test.message("/help", false), test.press("main_wallet", true)];
+        advance(LINE_LIMIT * 2).await;
+        test.tg.delay("sendMessage", Duration::from_secs(9));
+        test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
+        for ctx in &late {
+            assert!(timeout(Duration::from_secs(1), route(ctx)).await.is_ok());
+        }
+        assert!(test.app.tasks.wait_idle(Duration::from_secs(10)).await);
+        assert_eq!(texts(&test, "sendMessage"), [TOO_LATE, TOO_LATE]);
     }
 
     #[tokio::test]

@@ -1,15 +1,9 @@
 //! Menus replace the message whose button was pressed, or arrive as a new message.
 
-use std::future::Future;
-use std::time::Duration;
-
 use timba_runtime::warn;
 
 use super::outgoing::{MessageRef, Outgoing};
 use super::{Ctx, Telegram, TgError};
-
-/// Tries for a message that Telegram refuses because of a rate limit.
-const RATE_LIMIT_TRIES: u32 = 3;
 
 /// How to show a menu. The default replaces the message of the pressed button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +70,7 @@ impl Ctx {
             }
         }
         // On the heap, because every handler above this one holds its state too.
-        let sent = Box::pin(after_rate_limits(|| self.reply(menu.clone()))).await?;
+        let sent = Box::pin(self.reply(menu)).await?;
         Ok(Shown { at: (&sent).into(), is_new: true })
     }
 
@@ -111,29 +105,11 @@ impl Telegram {
     }
 }
 
-/// Repeats a request that Telegram refused because of a rate limit, after the time it asks for.
-/// The client already waited out short limits, so this is for messages worth a long wait.
-pub async fn after_rate_limits<T, F>(mut request: impl FnMut() -> F) -> Result<T, TgError>
-where
-    F: Future<Output = Result<T, TgError>>,
-{
-    for _ in 1..RATE_LIMIT_TRIES {
-        match request().await {
-            Err(error) if error.is_rate_limited() => {
-                tokio::time::sleep(error.retry_after().unwrap_or(Duration::from_secs(1))).await;
-            }
-            result => return result,
-        }
-    }
-    request().await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
-    use tokio::time::Instant;
 
     const PRESSED: MessageRef = MessageRef { chat_id: -100, message_id: 5 };
     const OTHER: MessageRef = MessageRef { chat_id: -100, message_id: 9 };
@@ -242,18 +218,14 @@ mod tests {
         assert!(test.press("noop", true).show(Outgoing::html("new")).await.unwrap().is_new);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_new_menu_waits_for_long_rate_limits() {
+    #[tokio::test]
+    async fn a_new_menu_is_sent_once() {
         let test = test_app();
-        (0..2).for_each(|_| busy(&test, "sendMessage", 100));
-        let start = Instant::now();
-        test.message("/wallet", true).show(Outgoing::html("new")).await.unwrap();
-        assert_eq!(start.elapsed().as_secs(), 200);
-        (0..3).for_each(|_| busy(&test, "sendMessage", 100));
-        assert!(test.message("/wallet", true).show(Outgoing::html("new")).await.is_err());
-        assert_eq!(test.tg.calls("sendMessage").len(), 6);
+        busy(&test, "sendMessage", 100);
         test.tg.refuse("sendMessage", 403, "Forbidden");
-        assert!(test.message("/wallet", true).show(Outgoing::html("new")).await.is_err());
-        assert_eq!(test.tg.calls("sendMessage").len(), 7);
+        for calls in [1, 2] {
+            assert!(test.message("/wallet", true).show(Outgoing::html("new")).await.is_err());
+            assert_eq!(test.tg.calls("sendMessage").len(), calls);
+        }
     }
 }

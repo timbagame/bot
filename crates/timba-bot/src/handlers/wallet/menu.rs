@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::error::GENERIC_ERROR;
 use crate::format::{amount, amount_number, copyable, duration, escape_html, signed_percent, symbols, truncate, usd};
 use crate::keyboards;
-use crate::telegram::{after_rate_limits, Ctx, Media, MessageRef, Outgoing, Telegram, TgError};
+use crate::telegram::{Ctx, Media, MessageRef, Outgoing, Telegram, TgError};
 use crate::wallet::Holding;
 
 const PAGE_SIZE: usize = 8;
@@ -180,7 +180,7 @@ async fn deliver(ctx: &Ctx, user: u64, menu: Outgoing) -> Result<Option<MessageR
     // The bot can only edit its own messages.
     let pressed = ctx.menu_message().filter(|message| message.from.as_ref().is_some_and(|from| from.is_bot));
     if let Some(at) = pressed.map(MessageRef::from) {
-        match after_rate_limits(|| tg.edit_media(at, &video)).await {
+        match tg.edit_media(at, &video).await {
             Ok(()) => return Ok(Some(at)),
             Err(error) if error.is_not_modified() => return Ok(Some(at)),
             Err(error) if error.is_bad_media() => return ctx.show(menu).await.map(|shown| Some(shown.at)),
@@ -188,12 +188,10 @@ async fn deliver(ctx: &Ctx, user: u64, menu: Outgoing) -> Result<Option<MessageR
         }
     }
     let sent = match i64::try_from(user) {
-        Ok(chat_id) if ctx.message().is_some() && !ctx.is_private() => {
-            after_rate_limits(|| tg.send_with_fallback(chat_id, video.clone())).await
-        }
+        Ok(chat_id) if ctx.message().is_some() && !ctx.is_private() => tg.send_with_fallback(chat_id, video).await,
         _ => {
             let video = if ctx.callback().is_some() { video.standalone() } else { video };
-            match after_rate_limits(|| ctx.reply(video.clone())).await {
+            match ctx.reply(video).await {
                 Err(error) if error.is_bad_media() => return ctx.show(menu).await.map(|shown| Some(shown.at)),
                 sent => sent,
             }

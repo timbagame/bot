@@ -1,7 +1,5 @@
 //! A message on its way to Telegram: sent, or edited into an existing one.
 
-use std::time::Duration;
-
 use frankenstein::types::{
     EphemeralMessageParameters, InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyMarkup,
 };
@@ -11,9 +9,6 @@ use timba_runtime::warn;
 
 use super::api::Upload;
 use super::{Telegram, TgError};
-
-/// The pause of a deletion during an outage.
-const NEXT_DELETION: Duration = Duration::from_secs(30);
 
 /// Where a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -257,19 +252,13 @@ impl Telegram {
         self.call_raw(method, fields, file).await.map(drop)
     }
 
-    /// Deletes a message. What the bot deletes must go, for example a private key, so this goes on
-    /// until an outage is over. Call it in a task of its own.
+    /// Deletes a message.
     pub async fn delete(&self, at: MessageRef) -> Result<(), TgError> {
         let fields = Map::from_iter([
             ("chat_id".to_string(), json!(at.chat_id)),
             ("message_id".to_string(), json!(at.message_id)),
         ]);
-        loop {
-            match self.call_raw("deleteMessage", fields.clone(), None).await {
-                Err(error) if error.is_outage() => tokio::time::sleep(NEXT_DELETION).await,
-                answered => return answered.map(drop),
-            }
-        }
+        self.call_raw("deleteMessage", fields, None).await.map(drop)
     }
 }
 
@@ -362,18 +351,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_deletion_goes_on_until_the_outage_is_over() {
+    async fn a_deletion_gives_up_in_a_long_outage() {
         let test = test_app();
-        for _ in 0..4 {
-            test.tg.answer("deleteMessage", Err(TgError::NoAnswer { method: "x".into(), reason: "reset".into() }));
-        }
-        (0..4).for_each(|_| test.tg.refuse("deleteMessage", 502, "Bad Gateway"));
+        (0..5).for_each(|_| test.tg.refuse("deleteMessage", 502, "Bad Gateway"));
         let start = tokio::time::Instant::now();
+        assert!(test.app.tg.delete(AT).await.unwrap_err().is_outage());
+        assert_eq!((test.tg.calls("deleteMessage").len(), start.elapsed().as_secs()), (4, 3 + 6 + 12));
         test.app.tg.delete(AT).await.unwrap();
-        assert_eq!(test.tg.calls("deleteMessage").len(), 9);
-        assert_eq!(start.elapsed().as_secs(), 2 * (3 + 6 + 12 + 30));
-        test.tg.refuse("deleteMessage", 400, "Bad Request: message can't be deleted");
-        assert!(test.app.tg.delete(AT).await.unwrap_err().is_refused());
+        assert_eq!(test.tg.calls("deleteMessage")[5], json!({ "chat_id": -100, "message_id": 5 }));
     }
 
     #[tokio::test]

@@ -11,12 +11,12 @@ use reqwest::multipart::{Form, Part};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use timba_runtime::{http_client, warn};
-use tokio::time::Instant;
+use timba_runtime::{http_client, warn, Shutdown};
+use tokio::time::{timeout, Instant};
 
 use super::error::TgError;
 use super::guard::guard_payload;
-use super::parse;
+use super::{parse, patience};
 
 pub const OFFICIAL_API_ROOT: &str = "https://api.telegram.org";
 const GET_MEMBER: &str = "getChatMember";
@@ -25,7 +25,8 @@ const GET_UPDATES: &str = "getUpdates";
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// Longer than the 30 seconds a `getUpdates` call may stay open.
 const UPDATES_LIMIT: Duration = Duration::from_secs(60);
-/// How often a call waits out a rate limit, and the longest one that it waits for.
+/// How often a call waits out a rate limit, and the longest one that it waits for. Work that
+/// others wait for stops waiting earlier, see [`patience`].
 const MAX_RATE_LIMITS: u32 = 3;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 const FIRST_BACKOFF: Duration = Duration::from_secs(3);
@@ -48,6 +49,7 @@ pub struct Telegram {
     transport: Arc<dyn BotTransport>,
     me: Arc<OnceLock<Me>>,
     wanted: Option<Wanted>,
+    shutdown: Shutdown,
 }
 
 /// A file to upload.
@@ -112,7 +114,12 @@ impl BotTransport for HttpBotTransport {
 
 impl Telegram {
     pub fn new(transport: Arc<dyn BotTransport>) -> Self {
-        Self { transport, me: Arc::default(), wanted: None }
+        Self { transport, me: Arc::default(), wanted: None, shutdown: Shutdown::new() }
+    }
+
+    /// The same client, which repeats no request after this shutdown starts.
+    pub fn until(self, shutdown: Shutdown) -> Self {
+        Self { shutdown, ..self }
     }
 
     /// Asks Telegram who the bot is. Commands for `@botname` need it, so do it before polling.
@@ -137,7 +144,7 @@ impl Telegram {
     }
 
     /// Sends a request, and repeats it after a rate limit and during a short outage. Who must reach
-    /// Telegram later than that keeps the work and calls again.
+    /// Telegram later than that, or during a stop, keeps the work and calls again.
     async fn call(&self, method: &str, body: Body) -> Result<Value, TgError> {
         let mut rate_limits = 0;
         let (mut outage_start, mut backoff) = (Instant::now(), FIRST_BACKOFF);
@@ -149,22 +156,26 @@ impl Telegram {
                 Err(error) => error,
                 done => return done,
             };
-            match error.retry_after() {
+            let wait = match error.retry_after() {
                 Some(wait)
                     if wait <= MAX_RETRY_AFTER
                         && rate_limits < MAX_RATE_LIMITS
-                        && (self.wanted.is_none() || error.is_rate_limited()) =>
+                        && (self.wanted.is_none() || error.is_rate_limited())
+                        && patience::take(wait) =>
                 {
                     rate_limits += 1;
-                    tokio::time::sleep(wait).await;
-                    (outage_start, backoff) = (Instant::now(), FIRST_BACKOFF);
+                    (outage_start, backoff) = (Instant::now() + wait, FIRST_BACKOFF);
+                    wait
                 }
                 _ if self.wanted.is_none() && error.is_outage() && outage_start.elapsed() + backoff <= PATIENCE => {
                     warn!("{error}; trying again in {}s", backoff.as_secs());
-                    tokio::time::sleep(backoff).await;
                     backoff *= 2;
+                    backoff / 2
                 }
                 _ => return Err(error),
+            };
+            if timeout(wait, self.shutdown.wait()).await.is_ok() {
+                return Err(error);
             }
         }
     }
@@ -370,6 +381,26 @@ mod tests {
         fake.answer("sendMessage", Err(lost()));
         tg.send(5, "hi").await.unwrap();
         assert_eq!(fake.calls("sendMessage").len(), 3, "the wait for Telegram is no outage");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeats_nothing_after_a_stop() {
+        for answer in [Ok(limited(50)), Err(lost())] {
+            let (tg, fake) = telegram();
+            let shutdown = Shutdown::new();
+            let tg = tg.until(shutdown.clone());
+            (0..2).for_each(|_| fake.answer("sendMessage", answer.clone()));
+            let start = Instant::now();
+            let stop = async {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                shutdown.trigger();
+            };
+            let (sent, ()) = tokio::join!(tg.send(5, "hi"), stop);
+            assert!(sent.is_err());
+            assert!(tg.send(5, "hi").await.is_err());
+            assert_eq!((fake.calls("sendMessage").len(), start.elapsed().as_secs()), (2, 2));
+            tg.send(5, "hi").await.unwrap();
+        }
     }
 
     #[tokio::test(start_paused = true)]
