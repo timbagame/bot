@@ -1,7 +1,7 @@
 //! `key_messages` in `transaction-history.sqlite`: the messages that show a private key until the
 //! bot deletes them. It has their place, and never the key.
 //!
-//! After a crash, the next start deletes what is left. The TypeScript bot does not know this table.
+//! The next start deletes what a crash left.
 
 use std::path::Path;
 
