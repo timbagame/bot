@@ -96,11 +96,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_command_runs_its_part() {
-        for (line, part) in [
-            ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
-            ("bot show-swap-stats", "swaps::print_stats"),
-            ("bot sweep-to-sol", "services::sweep_everything"),
-        ] {
+        for (line, part) in [("bot sweep-to-sol", "services::sweep_everything")] {
             let command = parse(line).expect(line);
             let error = run(&test_app().app, command).await.unwrap_err();
             assert_eq!(error.to_string(), format!("{part} is not ported yet"));
@@ -109,6 +105,15 @@ mod tests {
             let error = run(&test_app().app, parse(line).expect(line)).await.unwrap_err();
             assert_eq!(error.to_string(), "FixedFloat must be configured to read its journal");
         }
+    }
+
+    #[tokio::test]
+    async fn the_statistics_need_the_history() {
+        let test = test_app();
+        run(&test.app, parse("bot show-swap-stats").unwrap()).await.unwrap();
+        let file = rusqlite::Connection::open(test.dir.path().join("transaction-history.sqlite")).unwrap();
+        file.execute_batch("DROP TABLE swap_stats").unwrap();
+        run(&test.app, parse("bot show-swap-stats").unwrap()).await.unwrap_err();
     }
 
     #[tokio::test(start_paused = true)]
@@ -122,6 +127,14 @@ mod tests {
         let line = "bot resolve-pending-game-creation game --state unknown --confirm --reason seen";
         let error = run(&table.test.app, parse(line).unwrap()).await.unwrap_err();
         assert_eq!(error.to_string(), "No game creation intent found for game");
+    }
+
+    #[tokio::test]
+    async fn the_accounts_for_swap_fees_need_real_mints() {
+        let command = parse("bot initialize-referral-token-accounts a b").unwrap();
+        let error = run(&test_app().app, command).await.unwrap_err();
+        assert_eq!(error.to_string(), "a is not the address of a mint");
+        assert_eq!(parse("bot initialize-referral-token-accounts"), None);
     }
 
     #[test]

@@ -19,6 +19,12 @@ pub fn author(message: &Message) -> Option<&User> {
     message.from.as_deref().filter(|_| message.sender_chat.is_none())
 }
 
+/// The message that this one answers. In a forum, one that answers nothing names the start of its
+/// topic, which is not what its author means.
+pub fn answered(message: &Message) -> Option<&Message> {
+    message.reply_to_message.as_deref().filter(|answered| answered.forum_topic_created.is_none())
+}
+
 /// Handle on one incoming update. Cheap to clone into a task.
 #[derive(Clone)]
 pub struct Ctx {
@@ -232,6 +238,20 @@ mod tests {
         assert_eq!(press.menu_message().unwrap().text.as_deref(), Some("menu"));
         assert!(press.message().is_none() && press.words().is_empty() && press.is_private());
         assert_eq!(press.user_id(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn the_start_of_a_topic_is_not_an_answered_message() {
+        let test = test_app();
+        let answered_id = |start: Value| {
+            let mut answers = message(4, "hi", true);
+            answers.as_object_mut().unwrap().extend(start.as_object().unwrap().clone());
+            let ctx = test.ctx(update(message(5, "/tip 5", true), json!({ "reply_to_message": answers })));
+            answered(ctx.message().unwrap()).map(|message| message.message_id)
+        };
+        assert_eq!(answered_id(json!({})), Some(4));
+        assert_eq!(answered_id(json!({ "forum_topic_created": { "name": "Games", "icon_color": 1 } })), None);
+        assert!(answered(test.message("hi", true).message().unwrap()).is_none());
     }
 
     #[tokio::test]

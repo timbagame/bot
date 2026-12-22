@@ -1,0 +1,155 @@
+//! `/withdraw <address> <amount> [token]`.
+
+use timba_protocol::Address;
+use timba_runtime::env::js_trim;
+
+use super::command::{self, amount, check_funds, refuse, transfer};
+use super::pay::{self, Order, Receipt, Transfer};
+use crate::format;
+use crate::telegram::{Ctx, Outgoing};
+
+const USAGE: &str = "Usage: /withdraw &lt;address&gt; &lt;amount&gt; [TOKEN|USD] (or use $ for USD, e.g. /withdraw &lt;address&gt; $10 WBTC)";
+const BAD_ADDRESS: &str = "Invalid wallet address. Please provide a valid Solana address.";
+const ONLY_SOL: &str = "Use a numeric amount when withdrawing SPL tokens. `all` is only supported for SOL.";
+const NO_SOL: &str = "Your wallet has no SOL available to withdraw.";
+
+pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
+    let owner = ctx.require_user()?;
+    let words = ctx.words();
+    let [_, address, typed, ..] = words.as_slice() else { return refuse(ctx, USAGE).await };
+    let Ok(to) = Address::parse(address) else { return refuse(ctx, BAD_ADDRESS).await };
+
+    let wants_all = ["all", "max"].iter().any(|all| js_trim(typed).eq_ignore_ascii_case(all));
+    let (transfer, description, receipt): (Transfer, String, Receipt) = if wants_all {
+        let token = words.get(3).map_or("", |token| js_trim(token));
+        if !token.is_empty() && !token.eq_ignore_ascii_case("SOL") {
+            return refuse(ctx, ONLY_SOL).await;
+        }
+        let wallet = &ctx.app.wallet;
+        if wallet.fresh_sol_balance(&wallet.address(owner)?).await? == 0 {
+            return refuse(ctx, NO_SOL).await;
+        }
+        let receipt = |lamports, link: &str| {
+            format!("✅ <b>Withdrawal sent</b>\n\n{} SOL is on its way.\n\n{link}", format::amount(lamports, 9))
+        };
+        (Transfer::AllSol { to }, "SOL withdrawal".into(), Box::new(receipt))
+    } else {
+        let Some(amount) = amount(ctx, &words, 2).await? else { return Ok(()) };
+        let Some(warnings) = check_funds(ctx, owner, &amount).await? else { return Ok(()) };
+        let description = format!("Withdrawal of {}", amount.text());
+        let done = format!("✅ {} sent{warnings}", format::escape_html(&description));
+        (transfer(to, &amount), description, Box::new(move |_, link| format!("{done}\n\n{link}")))
+    };
+    let waiting = Outgoing::text(format!("⏳ {description}…"));
+    let action = pay::command_action(ctx)?;
+    command::pay(ctx, Order { action, owner, transfer, waiting, in_menu: false, receipt, tip: None }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{fund, fund_extended, unnamed, usual, SOL, TIMBA};
+    use super::*;
+    use crate::testing::{test_app, TestApp};
+    use crate::wallet::testing::message;
+
+    /// The texts that `/withdraw` sends, and then the result.
+    async fn texts(test: &TestApp, words: &str) -> Vec<String> {
+        let before = test.tg.methods().len();
+        command(&test.message(&format!("/withdraw {words}"), true)).await.unwrap();
+        let calls = ["sendMessage", "editMessageText"].map(|method| test.tg.calls(method));
+        let new = test.tg.methods().len() - before;
+        let texts: Vec<String> = calls.concat().iter().map(|call| call["text"].as_str().unwrap().into()).collect();
+        assert!(new <= 2);
+        texts[texts.len() - new..].to_vec()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sol_goes_to_an_address() {
+        let test = test_app();
+        usual(&test);
+        let to = unnamed(9);
+        let texts = texts(&test, &format!("{to} 0.5 SOL")).await;
+        assert_eq!(texts[0], "⏳ Withdrawal of 0.5 SOL…");
+        let done = format!("✅ Withdrawal of 0.5 SOL sent\n\n<a href=\"{}", "https://solscan.io/tx/");
+        assert!(texts[1].starts_with(&done), "{}", texts[1]);
+        let paid = message(&test.chain.payments()[0]);
+        assert!(paid.static_keys.contains(&to));
+        let claim = test.app.stores.payments.get("command:-100:5").unwrap().unwrap();
+        assert!(claim.finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_sol_leaves_only_the_fee() {
+        for all in ["all", "MAX", "Max sol"] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            let texts = texts(&test, &format!("{} {all}", unnamed(9))).await;
+            assert_eq!(texts[0], "⏳ SOL withdrawal…");
+            assert!(texts[1].starts_with("✅ <b>Withdrawal sent</b>\n\n1.9"), "{}", texts[1]);
+            assert!(texts[1].contains(" SOL is on its way.\n\n<a href="));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_cannot_pay_says_why() {
+        let test = test_app();
+        let to = unnamed(9).to_base58();
+        for (words, answer) in [
+            ("", USAGE),
+            (to.as_str(), USAGE),
+            ("nobody 1", BAD_ADDRESS),
+            (&format!("{to} all TIMBA"), ONLY_SOL),
+            (&format!("{to} all"), NO_SOL),
+            (&format!("{to} 0"), "Please provide a valid amount greater than 0."),
+            (&format!("{to} 1 SOL"), "❌ Not enough SOL. Deposit more with /deposit or lower the amount."),
+        ] {
+            assert_eq!(texts(&test, words).await, [answer], "{words}");
+        }
+        assert!(test.chain.sent().is_empty());
+        assert_eq!(test.app.stores.payments.open_actions().unwrap(), [""; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_paid_where_the_bot_cannot_write() {
+        let test = test_app();
+        fund(&test, SOL, &[]);
+        for _ in ["⏳", "an answer for one user", "an answer for all"] {
+            test.tg.refuse("sendMessage", 403, "Forbidden: bot was kicked from the supergroup chat");
+        }
+        let text = format!("/withdraw {} 0.5 SOL", unnamed(9));
+        command(&test.message(&text, true)).await.unwrap();
+        assert_eq!(test.tg.calls("sendMessage").len(), 3);
+        assert!(test.chain.sent().is_empty());
+        assert_eq!(test.app.stores.payments.open_actions().unwrap(), [""; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_shows_its_warnings_with_the_result() {
+        let test = test_app();
+        let delegate = 12;
+        fund_extended(&test, TIMBA, 10_000_000, delegate, &[1; 32]);
+        fund(&test, SOL, &[]);
+        let words = format!("{} 5 {TIMBA}", unnamed(9));
+        let texts = texts(&test, &words).await;
+        assert_eq!(texts[0], "⏳ Withdrawal of 5 TIMBA…");
+        let warning = "This token has a permanent delegate that can transfer or burn balances.";
+        let done = format!("✅ Withdrawal of 5 TIMBA sent\n\n⚠️ {warning}\n\n<a href=");
+        assert!(texts[1].starts_with(&done), "{}", texts[1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_that_cannot_be_sent_stops_before_the_payment() {
+        let test = test_app();
+        let hook = 14;
+        let program = |byte| [[0; 32], [byte; 32]].concat();
+        fund_extended(&test, TIMBA, 10_000_000, hook, &program(1));
+        fund(&test, SOL, &[]);
+        let words = format!("{} 5 {TIMBA}", unnamed(9));
+        let reason = "❌ Transfers for this token use a hook that the wallet does not support.";
+        assert_eq!(texts(&test, &words).await, [reason]);
+        assert!(test.chain.sent().is_empty());
+        // An empty hook does nothing.
+        fund_extended(&test, TIMBA, 10_000_000, hook, &program(0));
+        assert!(texts(&test, &words).await[1].starts_with("✅ Withdrawal of 5 TIMBA sent\n\n<a href="));
+    }
+}

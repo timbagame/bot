@@ -138,6 +138,24 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
 - Transactions of version 1 are read. Nodes refuse them to a client that asks for version 0, as all of `src` does, and most swaps on mainnet use version 1 now.
 
+### Wallet menus, tips and withdrawals
+
+The code is in `crates/timba-bot/src/handlers/wallet`.
+
+- A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
+- After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day.
+- Two equal commands are two payments, each with its own transaction.
+- A second press on a confirm button changes nothing. The message already shows the payment.
+- `/tip` and `/withdraw` review the token before they pay. A token that the wallet cannot send is refused with the reason, and a warning (transfer fee, permanent delegate) is part of the result. The send menu gives the same reasons.
+- `/withdraw max` reads the balance at that moment.
+- An amount that does not fit is refused with its reason in the answer to the button.
+- "MAX" for a wrap keeps the network fees, the rent of a new token account and the minimum balance that the network requires.
+- Only the user who opened a wrap or an unwrap can confirm it.
+- The message that starts a forum topic is not a message that `/tip` or a prompt answers.
+- Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
+- The private key is only sent to the private chat of its owner. A stop of the bot waits until the messages with a key are deleted.
+
 ## Operation
 
 - `timba-bot` runs the bot, `timba-bot healthcheck` is the health probe, and `timba-bot --help` lists the commands that replace `scripts/`.

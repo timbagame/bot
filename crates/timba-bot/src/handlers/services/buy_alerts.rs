@@ -26,7 +26,6 @@ use crate::config::DefaultToken;
 use crate::format::{amount, amount_number};
 use crate::limits::RateLimiter;
 use crate::store::chats::{BuyAlerts, ChatToken, MediaType, NO_MEDIA};
-use crate::store::swaps::{OpenSwap, SwapKind};
 use crate::telegram::{Media, Outgoing};
 
 /// How many alerts a chat gets in a minute.
@@ -81,6 +80,14 @@ struct Buy {
     exchange: Option<String>,
 }
 
+/// What went in or out of a swap.
+pub struct Swapped<'a> {
+    pub mint: Address,
+    pub units: u64,
+    pub decimals: u8,
+    pub ticker: &'a str,
+}
+
 /// Posts token buys to the chats that asked for them, until the shutdown.
 pub async fn follow_buys(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
     let mut feed = Feed::new();
@@ -98,21 +105,16 @@ pub async fn follow_buys(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()
     }
 }
 
-/// Posts a swap that a user just made with the bot. The feed reports it too, but later.
-pub fn announce_swap(app: &Arc<App>, swap: &OpenSwap) {
-    let OpenSwap { user, plan, signed, .. } = swap;
-    let (Some(signed), Ok(trader)) = (signed, app.wallet.address(*user)) else { return };
-    if plan.kind != SwapKind::Swap {
-        return;
-    }
+/// Posts a swap that a user made with the bot. The feed reports it too, but later.
+pub fn announce_swap(app: &Arc<App>, signature: &str, trader: Address, paid: Swapped, got: Swapped) {
     let buy = Buy {
-        signature: signed.signature.clone(),
-        mint: plan.to.mint,
+        signature: signature.into(),
+        mint: got.mint,
         trader,
-        lamports: (plan.from.mint == WRAPPED_SOL_MINT).then_some(plan.amount),
-        paid: Some(amount_number(plan.amount, plan.from.decimals)),
-        symbol: Some(plan.from.ticker.clone()),
-        amount: amount_number(plan.amount_out, plan.to.decimals),
+        lamports: (paid.mint == WRAPPED_SOL_MINT).then_some(paid.units),
+        paid: Some(amount_number(paid.units, paid.decimals)),
+        symbol: Some(paid.ticker.into()),
+        amount: amount_number(got.units, got.decimals),
         exchange: Some("jupiter".into()),
     };
     announce(app, buy);

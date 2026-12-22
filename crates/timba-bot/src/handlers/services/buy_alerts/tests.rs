@@ -7,11 +7,7 @@ use timba_runtime::solana::Network;
 use super::pairs::Pair;
 use super::*;
 use crate::http::{HttpError, Response};
-use crate::store::swaps::{SwapFee, SwapPlan};
-use crate::telegram::MessageRef;
 use crate::testing::{section, test_app, test_app_with, TestApp};
-use crate::tokens::Token;
-use crate::wallet::Prepared;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/buy-alerts/buy-alerts.json");
 const MINT: &str = "TimbaMBiQDFvK4oqNUHSoc4dPp9QmtFh3xKfr9CbFgz";
@@ -223,33 +219,6 @@ fn swap(signature: &str, lamports: Option<u64>) -> Buy {
     Buy { signature: signature.into(), lamports, ..buy(&case["buy"]) }
 }
 
-/// A swap of a user, with the amount in units of 6 decimals.
-fn own_swap(signature: &str, paid: Address, amount: u64) -> OpenSwap {
-    let token = |mint, ticker: &str| Token { mint, ticker: ticker.into(), decimals: 6, native: false };
-    OpenSwap {
-        id: "quote".into(),
-        user: 7,
-        at: MessageRef { chat_id: 7, message_id: 5 },
-        plan: SwapPlan {
-            kind: SwapKind::Swap,
-            from: token(paid, "USDC"),
-            to: token(mint(MINT), "TIMBA"),
-            amount,
-            amount_out: 75_000_000_000,
-            fee: SwapFee::default(),
-            sponsor: None,
-        },
-        signed: Some(Prepared {
-            signature: signature.into(),
-            wire: "wire".into(),
-            blockhash: "hash".into(),
-            last_valid_block_height: 1,
-        }),
-        told: false,
-        created_at: 1,
-    }
-}
-
 const SECOND: Duration = Duration::from_secs(1);
 
 #[tokio::test(start_paused = true)]
@@ -328,8 +297,9 @@ async fn an_alert_shows_the_media_of_the_chat() {
 async fn a_chat_gets_a_buy_once_from_both_sources() {
     let world = world();
     world.alerts(CHAT, |alerts| alerts.enabled = true);
-    let mut swap = own_swap("own", mint(OTHER), 2_500_000);
-    announce_swap(&world.app, &swap);
+    let paid = |mint| Swapped { mint, units: 2_500_000, decimals: 6, ticker: "USDC" };
+    let got = || Swapped { mint: mint(MINT), units: 75_000_000_000, decimals: 6, ticker: "TIMBA" };
+    announce_swap(&world.app, "own", mint(TRADER), paid(mint(OTHER)), got());
     tokio::time::sleep(SECOND).await;
     let text = world.tg.calls("sendMessage")[0]["text"].to_string();
     for part in ["Spent: <code>2.5</code> USDC", "Got: <code>75K</code> TIMBA", "DEX: 🪐 Jupiter USDC"] {
@@ -343,16 +313,10 @@ async fn a_chat_gets_a_buy_once_from_both_sources() {
     assert_eq!(world.posted(CHAT), ["own"]);
     assert_eq!(world.posted(-200), ["own"], "another chat did not get it yet");
 
-    announce_swap(&world.app, &own_swap("in-sol", WRAPPED_SOL_MINT, 2_000_000));
+    let sol = Swapped { mint: WRAPPED_SOL_MINT, units: 2_000_000_000, decimals: 9, ticker: "SOL" };
+    announce_swap(&world.app, "in-sol", mint(TRADER), sol, got());
     tokio::time::sleep(SECOND).await;
-    assert!(world.tg.calls("sendMessage")[2]["text"].to_string().contains("Spent: <code>0.002</code> SOL"));
-
-    swap.plan.kind = SwapKind::Wrap;
-    announce_swap(&world.app, &swap);
-    let unsigned = OpenSwap { signed: None, ..own_swap("unsigned", WRAPPED_SOL_MINT, 1) };
-    announce_swap(&world.app, &unsigned);
-    tokio::time::sleep(SECOND).await;
-    assert_eq!(world.tg.calls("sendMessage").len(), 4);
+    assert!(world.tg.calls("sendMessage")[2]["text"].to_string().contains("Spent: <code>2</code> SOL"));
     world.shutdown.trigger();
 }
 

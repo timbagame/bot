@@ -3,6 +3,7 @@
 use frankenstein::types::{
     EphemeralMessageParameters, InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyMarkup,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use timba_runtime::warn;
 
@@ -10,7 +11,7 @@ use super::api::Upload;
 use super::{Telegram, TgError};
 
 /// Where a message is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MessageRef {
     pub chat_id: i64,
     pub message_id: i32,

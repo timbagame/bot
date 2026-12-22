@@ -170,6 +170,11 @@ impl Offer {
         newer.amount_out >= self.least_out && newer.least_out >= self.least_out.saturating_sub(slippage)
     }
 
+    /// The lamports that a swap to SOL adds to the wallet, at least.
+    pub fn least_gain(&self) -> u64 {
+        self.least_out.saturating_sub(self.taker_cost)
+    }
+
     /// Puts what this offer gives into the plan of a swap.
     pub fn update(&self, plan: SwapPlan) -> SwapPlan {
         let sponsor = SwapSponsor { estimate: self.network_fee, repayment: self.repayment };

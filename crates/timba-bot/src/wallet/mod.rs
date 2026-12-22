@@ -67,7 +67,7 @@ pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
 pub use submit::{Outcome, Probe};
 pub use swap_transaction::{network_fee, SwapProbe, SwapRefusal, SwapTerms, MAX_SWAP_UNITS};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
-pub use transfers::{Unwrap, UnwrapPayment, Unwrapped, Withdrawal};
+pub use transfers::{Unwrap, UnwrapPayment, Unwrapped};
 
 use crate::cache::Cache;
 use crate::config::Config;

@@ -1,5 +1,6 @@
 //! `swaps.sqlite`: swaps that are not finished. A row exists from the moment a user confirmed
-//! until the user read the result, so a restart can finish every swap.
+//! until the user read the result, so a restart can finish every swap. A swap that pays the fees of
+//! a game has a row too, until its result is known.
 
 use std::path::Path;
 
@@ -15,9 +16,9 @@ use crate::wallet::Prepared;
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS open_swaps (
     id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    chat_id INTEGER NOT NULL,
-    message_id INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    chat_id INTEGER,
+    message_id INTEGER,
     plan TEXT NOT NULL,
     signature TEXT,
     wire TEXT,
@@ -76,11 +77,12 @@ pub struct SwapPlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenSwap {
-    /// The ID of the quote that the user confirmed.
+    /// The ID of the quote that the user confirmed, or the wallet of a swap for the fees of a game.
     pub id: String,
-    pub user: u64,
-    /// The message that shows the swap.
-    pub at: MessageRef,
+    /// The wallet of the user.
+    pub owner: Address,
+    /// The message that shows the swap. A swap for the fees of a game has none.
+    pub at: Option<MessageRef>,
     pub plan: SwapPlan,
     /// The transaction, saved before it is sent. Without one, nothing was sent.
     pub signed: Option<Prepared>,
@@ -91,6 +93,7 @@ pub struct OpenSwap {
 
 fn read(row: &Record) -> Result<OpenSwap> {
     let unreadable = |_| StoreError::Unreadable { table: "open_swaps", column: "plan", found: "another plan" };
+    let message = row.opt_int("chat_id")?.zip(row.opt_int("message_id")?);
     let signed = match row.opt_text("signature")? {
         None => None,
         Some(signature) => Some(Prepared {
@@ -102,8 +105,8 @@ fn read(row: &Record) -> Result<OpenSwap> {
     };
     Ok(OpenSwap {
         id: row.text("id")?,
-        user: row.parsed("user_id")?,
-        at: MessageRef { chat_id: row.int("chat_id")?, message_id: row.int("message_id")? },
+        owner: row.parsed("owner")?,
+        at: message.map(|(chat_id, message_id)| MessageRef { chat_id, message_id }),
         plan: serde_json::from_str(&row.text("plan")?).map_err(unreadable)?,
         signed,
         told: row.opt_flag("told")?.unwrap_or_default(),
@@ -124,14 +127,14 @@ impl Swaps {
         let signed = swap.signed.as_ref();
         self.0.run(
             "INSERT OR REPLACE INTO open_swaps (
-                id, user_id, chat_id, message_id, plan, signature, wire, blockhash, last_valid_block_height, told,
+                id, owner, chat_id, message_id, plan, signature, wire, blockhash, last_valid_block_height, told,
                 created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 swap.id,
-                swap.user.to_string(),
-                swap.at.chat_id,
-                swap.at.message_id,
+                swap.owner.to_base58(),
+                swap.at.map(|at| at.chat_id),
+                swap.at.map(|at| at.message_id),
                 plan,
                 signed.map(|signed| &signed.signature),
                 signed.map(|signed| &signed.wire),
@@ -176,8 +179,8 @@ mod tests {
             fee: SwapFee { mint: Some(Address([6; 32])), amount: Some(u64::MAX - 2), bps: Some(255) },
             sponsor: Some(SwapSponsor { estimate: 5_000, repayment: 7 }),
         };
-        let at = MessageRef { chat_id: -100, message_id: 5 };
-        OpenSwap { id: id.into(), user: 7, at, plan, signed: None, told: false, created_at }
+        let at = Some(MessageRef { chat_id: -100, message_id: 5 });
+        OpenSwap { id: id.into(), owner: Address([7; 32]), at, plan, signed: None, told: false, created_at }
     }
 
     #[test]
@@ -185,7 +188,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("swaps.sqlite");
         let swaps = Swaps::open(&path).unwrap();
-        let (mut new, old) = (swap("a", 20), swap("b", 10));
+        let (mut new, mut old) = (swap("a", 20), swap("b", 10));
+        old.at = None;
         swaps.save(&new).unwrap();
         swaps.save(&old).unwrap();
         assert_eq!(swaps.all().unwrap(), [old.clone(), new.clone()]);

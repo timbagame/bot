@@ -397,6 +397,7 @@ mod tests {
     use crate::prompts::ChatSetting;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
+    use timba_runtime::solana::rpc::RpcError;
 
     const PRIVATE: i64 = 7;
     const GROUP: i64 = -100;
@@ -599,8 +600,9 @@ mod tests {
     #[tokio::test]
     async fn a_failed_reply_closes_its_prompt() {
         let test = test_app();
+        test.chain.rpc.on(|_, method, _| (method == "getBalance").then(|| Err(RpcError::json_rpc(-32000, "down"))));
         for kind in [
-            PromptKind::SendAmount { token: "SOL".into(), decimals: None },
+            PromptKind::SendAmount { token: "native-sol".into(), decimals: 9 },
             PromptKind::WrapAmount,
             PromptKind::ChatSetting(ChatSetting::Timeout),
         ] {
@@ -643,12 +645,14 @@ mod tests {
     #[tokio::test]
     async fn a_command_that_fails_says_so_to_its_sender() {
         let test = test_app();
-        route(&test.message("/tip 5", true)).await;
+        test.chain.rpc.on(|_, method, _| (method == "getBalance").then(|| Err(RpcError::json_rpc(-32000, "down"))));
+        let command = test.message("/withdraw 11111111111111111111111111111112 all", true);
+        route(&command).await;
         let sent = test.tg.calls("sendMessage").remove(0);
         assert_eq!(sent["text"], GENERIC_ERROR);
         assert_eq!(sent["ephemeral_message_parameters"]["receiver_user_id"], 7);
         (0..2).for_each(|_| test.tg.refuse("sendMessage", 403, "Forbidden"));
-        route(&test.message("/tip 5", true)).await;
+        route(&command).await;
         route(&test.message("/help", true)).await;
         route(&test.message("just talking", true)).await;
         assert_eq!(test.tg.calls("sendMessage").len(), 4);
@@ -721,13 +725,14 @@ mod tests {
     #[tokio::test]
     async fn every_press_gets_an_answer() {
         let test = test_app();
+        test.chain.rpc.on(|_, _, _| Some(Err(RpcError::json_rpc(-32000, "down"))));
         for (data, answer) in [
             ("noop", ""),
             ("from an old version", ""),
             ("other_abc", "Game not found or has expired."),
             ("confirm_game_x", RETIRED_SETUP),
             ("active_list:noop", "Select a join button below to enter a game."),
-            ("cmd_wrap", GENERIC_ERROR),
+            ("cmd_swap", GENERIC_ERROR),
             ("finance:7d", ""),
             ("buy_alert_x", "This token isn't available to buy here."),
         ] {
@@ -750,7 +755,7 @@ mod tests {
             (press("noop", now - 86_390), ""),
             (press("noop", now - 86_410), EXPIRED),
             (press("noop", 0), ""),
-            (press("cmd_wrap", now - 86_410), GENERIC_ERROR),
+            (press("cmd_wrap", now - 86_410), "🔧 Select wrap amount"),
             (
                 json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "inline_message_id": "i" }),
                 EXPIRED,

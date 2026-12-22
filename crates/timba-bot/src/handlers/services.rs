@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use timba_runtime::warn;
 
-pub use buy_alerts::{announce_swap, follow_buys};
+pub use buy_alerts::{announce_swap, follow_buys, Swapped};
 pub use deposits::{
     abandon_deposit, ask_lightning_amount, choose_lightning_amount, deposit_amount, follow_deposits, lightning_order,
     print_open_deposits, refuse_lightning_sats, show_deposit_menu, show_lightning_deposit, show_solana_deposit,

@@ -103,7 +103,8 @@ pub struct Tokens {
     settings: TokenSettings,
 }
 
-fn sol() -> Token {
+/// Native SOL.
+pub fn sol() -> Token {
     Token { mint: WRAPPED_SOL_MINT, ticker: "SOL".into(), decimals: 9, native: true }
 }
 
