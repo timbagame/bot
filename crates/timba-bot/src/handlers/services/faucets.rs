@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Context;
+use frankenstein::types::Message;
 use futures::{stream, StreamExt};
 use timba_protocol::Address;
 use timba_runtime::time::now_ms;
@@ -82,14 +83,13 @@ impl Drop for Running {
 // -- creating ---------------------------------------------------------------------------------
 
 /// `/faucet`
-pub async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
-    let creator = ctx.require_user()?;
-    let Some(command) = ctx.message().map(MessageRef::from) else { return Ok(()) };
+pub async fn faucet(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
+    let (creator, command) = (ctx.require_user()?, MessageRef::from(message));
     let created = match ctx.app.stores.faucets.created_by(command.chat_id, command.message_id)? {
         // The same update came again, after a stop before the message was sent.
         Some(faucet) if faucet.status == FaucetStatus::Active && faucet.message_id.is_none() => Ok(faucet),
         Some(_) => return Ok(()),
-        None => create(ctx, creator, command).await?,
+        None => create(ctx, creator, message).await?,
     };
     match created {
         Ok(faucet) => post(ctx, faucet).await,
@@ -101,10 +101,9 @@ pub async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 /// Reserves the tokens of a new faucet, or says why not.
-async fn create(ctx: &Ctx, creator: u64, command: MessageRef) -> anyhow::Result<Result<Faucet, Outgoing>> {
-    let app = &ctx.app;
-    let typed = ctx.message().and_then(|message| message.text.as_deref()).unwrap_or_default();
-    let words: Vec<&str> = typed.split_whitespace().collect();
+async fn create(ctx: &Ctx, creator: u64, message: &Message) -> anyhow::Result<Result<Faucet, Outgoing>> {
+    let (app, command) = (&ctx.app, MessageRef::from(message));
+    let words: Vec<&str> = message.text.as_deref().unwrap_or_default().split_whitespace().collect();
     let Some(typed_amount) = words.get(1) else { return Ok(Err(Outgoing::html(text::help()))) };
 
     let chat = app.stores.chats.default_token(command.chat_id)?;

@@ -5,6 +5,7 @@ mod screens;
 
 use std::ops::RangeInclusive;
 
+use frankenstein::types::Message;
 use timba_protocol::games::GameType;
 use timba_runtime::warn;
 
@@ -21,8 +22,8 @@ use screens::{named, Screen, MINIMUMS};
 const JOIN_RATES: RangeInclusive<u32> = 0..=30;
 
 /// `/settings`, or `/settings TOKEN` to choose the default token.
-pub async fn settings(ctx: &Ctx) -> anyhow::Result<()> {
-    let Some(id) = ctx.chat_id() else { return Ok(()) };
+pub async fn settings(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
+    let id = message.chat.id;
     if ctx.is_private() {
         ctx.reply("🚫 Default tokens can only be set in groups or channels.").await?;
         return Ok(());

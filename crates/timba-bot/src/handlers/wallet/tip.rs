@@ -26,12 +26,11 @@ struct Recipient {
     args: Vec<String>,
 }
 
-pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
+pub(super) async fn command(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
     let sender = ctx.require_user()?;
-    let Some(message) = ctx.message() else { return Ok(()) };
     let Some(action) = pay::command_action(ctx)? else { return Ok(()) };
     let recipient = match answered(message) {
-        Some(answered) if answered.from.is_some() => of_answer(ctx, answered, sender),
+        Some(answered) if answered.from.is_some() => of_answer(ctx, message, answered, sender),
         _ => of_name(ctx, message, sender).await?,
     };
     let recipient = match recipient {
@@ -65,7 +64,7 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 /// The author of the message that the command answers. The error is HTML for the sender.
-fn of_answer(ctx: &Ctx, answered: &Message, sender: u64) -> Result<Recipient, String> {
+fn of_answer(ctx: &Ctx, message: &Message, answered: &Message, sender: u64) -> Result<Recipient, String> {
     if answered.from.as_ref().is_some_and(|user| user.is_bot) {
         return Err(TO_BOT.into());
     }
@@ -73,8 +72,7 @@ fn of_answer(ctx: &Ctx, answered: &Message, sender: u64) -> Result<Recipient, St
     if user.id == sender {
         return Err(TO_SELF.into());
     }
-    let args = ctx.message().and_then(|message| message.text.as_deref()).unwrap_or_default();
-    let args = args.split_whitespace().map(String::from).collect();
+    let args = message.text.as_deref().unwrap_or_default().split_whitespace().map(String::from).collect();
     Ok(Recipient { id: user.id, name: known_name(ctx, user), args })
 }
 
@@ -130,9 +128,13 @@ async fn dollars(ctx: &Ctx, amount: &Amount) -> String {
 mod tests {
     use serde_json::{json, Value};
 
-    use super::super::testing::{fund, usual};
+    use super::super::testing::{fund, price, usual};
     use super::*;
     use crate::testing::{message, test_app, TestApp};
+
+    async fn command(ctx: &Ctx) -> anyhow::Result<()> {
+        super::command(ctx, ctx.message().unwrap()).await
+    }
 
     fn bob() -> Value {
         json!({ "id": 8, "is_bot": false, "first_name": "Bob <3" })
@@ -270,5 +272,14 @@ mod tests {
         super::super::testing::fund(&test, 2_000_000_000, &[]);
         command(&answer_to(&test, &bob(), "0.5 SOL")).await.unwrap();
         assert_eq!(said(&test), "⏳ Tip of 0.5 SOL to Bob <3…");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_value_without_an_end_is_not_shown() {
+        let test = test_app();
+        fund(&test, 3_000_000_000, &[]);
+        price(&test, &[(timba_protocol::address::WRAPPED_SOL_MINT, f64::MAX)]);
+        command(&answer_to(&test, &bob(), "2 SOL")).await.unwrap();
+        assert_eq!(said(&test), "⏳ Tip of 2 SOL to Bob <3…");
     }
 }

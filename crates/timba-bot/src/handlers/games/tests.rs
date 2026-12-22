@@ -59,6 +59,14 @@ fn said(table: &Table, id: i64, user: u64, chat_id: i64, text: &str) -> Ctx {
     table.test.ctx(json!({ "update_id": 1, "message": message(id, user, chat_id, text) }))
 }
 
+async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {
+    super::coinflip(ctx, ctx.message().unwrap()).await
+}
+
+async fn giveaway(ctx: &Ctx) -> anyhow::Result<()> {
+    super::giveaway(ctx, ctx.message().unwrap()).await
+}
+
 /// A press below message `id` of the bot, which replies to message 5.
 fn pressed(table: &Table, id: i64, user: u64, chat_id: i64, data: &str) -> Ctx {
     let mut menu = message(id, 99, chat_id, "menu");
@@ -474,8 +482,12 @@ async fn a_private_game_stays_in_its_chat() {
     assert_eq!(table.test.tg.calls("sendVideo").len(), 1);
     assert_eq!(toasts(&table)[1], "This challenge is for @user8.");
     assert_eq!(table.payments().len(), 1);
+    // Its own chat gets it again when the message is gone.
+    table.sql("DELETE FROM game_messages");
     press_join(&table, 8, GROUP, 6, &game).await;
     assert_eq!(table.payments().len(), 2);
+    let cards = table.test.tg.calls("sendVideo");
+    assert_eq!((cards.len(), &cards[1]["chat_id"]), (2, &json!(GROUP)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -504,6 +516,23 @@ async fn the_refresh_button_shows_what_the_bot_missed() {
     press_join(&table, 8, GROUP, 6, &game).await;
     assert_eq!(toasts(&table).pop().unwrap(), "Game completed - message updated!");
     assert_eq!(told(&table).iter().filter(|text| text.contains("won the coinflip!")).count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_refresh_button_shows_that_a_game_is_cancelled() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
+    table.idle().await;
+    let (app, game) = (&table.test.app, game(&table));
+    // The first look after a start gives nothing back yet.
+    for seconds in [2 * 86_400, 61] {
+        table.wait(Duration::from_secs(seconds)).await;
+        games::expire(app.clone()).await.unwrap();
+        table.idle().await;
+    }
+    assert!(told(&table).pop().unwrap().contains("Status: Cancelled"), "{:?}", told(&table));
+    refresh(&pressed(&table, FIRST + 1, 7, GROUP, "refresh"), &game.to_base58()).await.unwrap();
+    assert_eq!(toasts(&table), ["Game cancelled - message updated!"]);
 }
 
 #[tokio::test(start_paused = true)]

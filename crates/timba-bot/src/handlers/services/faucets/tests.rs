@@ -37,6 +37,10 @@ fn last(test: &TestApp, method: &str) -> String {
     texts(test, method).pop().unwrap_or_default()
 }
 
+async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
+    super::faucet(ctx, ctx.message().unwrap()).await
+}
+
 /// The last message after a command in the group.
 async fn answer_to(test: &TestApp, command: &str) -> String {
     faucet(&test.message(command, true)).await.unwrap();

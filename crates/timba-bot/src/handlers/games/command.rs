@@ -62,9 +62,8 @@ pub fn is_amount(word: &str) -> bool {
 }
 
 /// `/coinflip`
-pub async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {
+pub async fn coinflip(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
     let creator = ctx.require_user()?;
-    let Some(message) = ctx.message() else { return Ok(()) };
     match challenge::read(ctx, message, creator).await {
         Ok(invitation) => open(ctx, message, creator, GameType::Coinflip, &invitation.words, invitation.players).await,
         Err(refusal) => refuse(ctx, refusal).await,
@@ -72,9 +71,8 @@ pub async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 /// `/giveaway`
-pub async fn giveaway(ctx: &Ctx) -> anyhow::Result<()> {
+pub async fn giveaway(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
     let creator = ctx.require_user()?;
-    let Some(message) = ctx.message() else { return Ok(()) };
     open(ctx, message, creator, GameType::Giveaway, &challenge::words(message), Vec::new()).await
 }
 
