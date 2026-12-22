@@ -182,7 +182,7 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - Tokens that only reserve room for a transfer hook can be sent (PUMP, xStocks). TypeScript blocks them, although no hook runs.
 - "Not enough tokens" and "Not enough SOL for fees" name the right shortage. TypeScript mixes them up for a failure of a token program and for a fee payer without an account.
 - A payment that failed on the chain shows "❌ Transaction failed" instead of "Something went wrong", and a failed read no longer shows "Swaps temporarily unavailable".
-- A partial unwrap creates its account again with the instruction that also accepts an existing account.
+- A partial unwrap creates its account again with the instruction that also accepts an existing account. The user pays the rent that the network asks for now out of the closed account, and keeps the rest. A sponsor pays only the network fee, and gets exactly that back.
 - An unwrap that a sponsor pays can be signed again once its transaction provably expired.
 - The fee reserves for wrapping, small payments and games come from one estimate, which is kept for a short time.
 - The tokens of a wallet come from one scan for each token program. TypeScript joins a list of known tokens, a discovery and a census.

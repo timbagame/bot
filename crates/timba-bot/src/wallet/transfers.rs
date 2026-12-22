@@ -47,8 +47,6 @@ struct UnwrapPlan {
     instructions: Vec<Instruction>,
     lamports: u64,
     remaining: u64,
-    /// The payer puts this in the new account that keeps the rest.
-    payer_rent: u64,
     /// The closed account gives this back to its owner.
     released_rent: u64,
 }
@@ -181,8 +179,8 @@ impl Wallet {
     }
 
     /// Closes the wrapped SOL account, which gives back everything, and opens a new one for
-    /// the part that stays wrapped.
-    async fn plan_unwrap(&self, owner: &Address, payer: &Address, unwrap: Unwrap) -> Result<UnwrapPlan, WalletError> {
+    /// the part that stays wrapped. The owner pays for it out of the closed one.
+    async fn plan_unwrap(&self, owner: &Address, unwrap: Unwrap) -> Result<UnwrapPlan, WalletError> {
         let (available, rent) = self.read_wrapped_sol(owner).await?.ok_or(WalletError::NoWrappedSolAccount)?;
         if available == 0 {
             return Err(WalletError::WrappedSolEmpty);
@@ -201,25 +199,24 @@ impl Wallet {
             vec![sync_native(&account), close_token_account(&TOKEN_PROGRAM_ID, &account, owner, owner)];
         if remaining > 0 {
             instructions.extend([
-                create_token_account(payer, &account, owner, &WRAPPED_SOL_MINT, &TOKEN_PROGRAM_ID),
+                create_token_account(owner, &account, owner, &WRAPPED_SOL_MINT, &TOKEN_PROGRAM_ID),
                 transfer_sol(owner, &account, remaining),
                 sync_native(&account),
             ]);
         }
-        let (payer_rent, released_rent) = if remaining > 0 { (rent, 0) } else { (0, rent) };
-        Ok(UnwrapPlan { instructions, lamports, remaining, payer_rent, released_rent })
+        Ok(UnwrapPlan { instructions, lamports, remaining, released_rent: rent })
     }
 
     /// The lamports that a wallet lacks to pay the fee of an unwrap itself. The SOL that the
     /// unwrap releases comes too late for its own fee.
     pub async fn unwrap_shortfall(&self, owner: &Address, unwrap: Unwrap) -> Result<u64, WalletError> {
         let balance = self.rpc.get_balance(owner).await?;
-        let plan = self.plan_unwrap(owner, owner, unwrap).await?;
+        let plan = self.plan_unwrap(owner, unwrap).await?;
         Ok(self.fee_of(owner, &plan.instructions).await?.saturating_sub(balance))
     }
 
-    /// A payment that converts wrapped SOL to SOL. A `sponsor` pays the network fee and the rent
-    /// of the new account, and gets both back in the same transaction.
+    /// A payment that converts wrapped SOL to SOL. A `sponsor` pays the network fee, and gets it
+    /// back in the same transaction.
     pub async fn unwrap_payment(
         &self,
         owner: &Arc<Keypair>,
@@ -228,7 +225,7 @@ impl Wallet {
     ) -> Result<UnwrapPayment, WalletError> {
         let address = owner.address();
         let payer = sponsor.unwrap_or(owner);
-        let mut plan = self.plan_unwrap(&address, &payer.address(), unwrap).await?;
+        let mut plan = self.plan_unwrap(&address, unwrap).await?;
         let mut payment = Payment::new("Unwrap WSOL", payer, std::mem::take(&mut plan.instructions));
         if sponsor.is_some() {
             let repay = |lamports| transfer_sol(&address, &payer.address(), lamports);
@@ -236,13 +233,18 @@ impl Wallet {
             // The sponsor must get back what it pays, so an estimate is not enough.
             let fee = self.fee_of(&payer.address(), &payment.instructions).await?;
             payment.instructions.pop();
-            // The rent of the new account comes out of the closed one. The fee must come from
-            // the converted SOL, or from SOL that the wallet already has.
+            // The network can ask for another rent than for the closed account.
+            let rent = match plan.remaining {
+                0 => 0,
+                _ => self.rpc.get_minimum_balance_for_rent_exemption(TOKEN_ACCOUNT_BYTES).await?,
+            };
+            // Both must come from the closed account, or from SOL that the wallet already has.
+            let costs = fee.saturating_add(rent);
             let proceeds = plan.lamports.saturating_add(plan.released_rent);
-            if proceeds < fee && proceeds.saturating_add(self.rpc.get_balance(&address).await?) < fee {
+            if proceeds < costs && proceeds.saturating_add(self.rpc.get_balance(&address).await?) < costs {
                 return Err(WalletError::UnwrapCannotRepaySponsor);
             }
-            payment.instructions.push(repay(fee.saturating_add(plan.payer_rent)));
+            payment.instructions.push(repay(fee));
             payment = payment.cosigned_by(owner);
         }
         Ok(UnwrapPayment { payment, lamports: plan.lamports, remaining: plan.remaining })
@@ -367,11 +369,20 @@ mod tests {
             if partial {
                 // TypeScript creates the new account with an instruction that fails when the
                 // account exists. The bot uses the one that does not everywhere.
-                let (sent, mut expected) = (message(&chain.payments()[0]), message(expected));
-                let mut create = expected.instructions.iter_mut().filter(|ix| ix.data == [0]);
-                create.next().unwrap().data = vec![1];
+                let (sent, expected) = (message(&chain.payments()[0]), message(expected));
+                let mut instructions = expected.instructions(&[]).unwrap();
+                let mut create = instructions.iter_mut().filter(|ix| ix.data == [0]);
+                let new = create.next().unwrap();
                 assert!(create.next().is_none());
-                assert_eq!(sent, expected, "{call}");
+                new.data = vec![1];
+                if new.accounts[0].address == operator.address() {
+                    // There the sponsor pays for the account and gets it back. Here the owner pays.
+                    new.accounts[0].address = user.address();
+                    let repaid = instructions.last_mut().unwrap();
+                    repaid.data = transfer_sol(&Address([0; 32]), &FRIEND, lamports_of(repaid) - RENT).data;
+                }
+                assert_eq!(sent.instructions(&[]).unwrap(), instructions, "{call}");
+                assert_eq!((sent.static_keys[0], sent.header), (expected.static_keys[0], expected.header));
             } else {
                 assert_eq!(chain.payments(), [expected], "{call}");
             }
@@ -468,7 +479,7 @@ mod tests {
         let (chain, wallet, owner, account) = chain_with_wrapped(100);
         let plan = |amount, expected_balance| {
             let (wallet, owner) = (&wallet, owner.address());
-            async move { wallet.plan_unwrap(&owner, &owner, Unwrap { amount, expected_balance }).await.map(|p| p.lamports) }
+            async move { wallet.plan_unwrap(&owner, Unwrap { amount, expected_balance }).await.map(|p| p.lamports) }
         };
         assert_eq!(plan(None, None).await.unwrap(), 100);
         assert_eq!(plan(Some(100), Some(100)).await.unwrap(), 100);
@@ -493,8 +504,8 @@ mod tests {
             // The rent of the closed account pays the fee when the balance does not.
             (10, None, 0, Some(5_000), 0),
             // A partial unwrap spends that rent on the new account.
-            (10_000, Some(5_000), 0, Some(5_000 + RENT), 0),
-            (10_000, Some(4_999), 1, Some(5_000 + RENT), 1),
+            (10_000, Some(5_000), 0, Some(5_000), 0),
+            (10_000, Some(4_999), 1, Some(5_000), 1),
             (10_000, Some(4_999), 0, None, 1),
         ] {
             let (chain, wallet, owner, _) = chain_with_wrapped(available);
@@ -514,6 +525,35 @@ mod tests {
             let last = instructions.last().unwrap();
             assert_eq!((last.accounts[0].address, last.accounts[1].address), (owner.address(), sponsor.address()));
             assert_eq!(lamports_of(last), repaid);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_owner_pays_what_a_new_account_costs_now() {
+        let sponsor = Arc::new(Keypair::generate());
+        for (rent, amount, works) in [
+            // The owner keeps the difference to the rent of the closed account.
+            (754_475, 5_000, true),
+            // The fee is 5,000, and the converted SOL pays for a higher rent too.
+            (RENT + 1_000, 6_000, true),
+            (RENT + 1_000, 5_999, false),
+        ] {
+            let (chain, wallet, owner, _) = chain_with_wrapped(10_000);
+            chain.fund(&owner.address(), 0);
+            chain.rpc.on(move |_, method, _| {
+                (method == "getMinimumBalanceForRentExemption").then(|| Ok(serde_json::json!(rent)))
+            });
+            let unwrap = Unwrap { amount: Some(amount), expected_balance: None };
+            let result = wallet.unwrap_payment(&owner, unwrap, Some(&sponsor)).await;
+            assert_eq!(result.is_ok(), works, "{rent} {amount}");
+            let Ok(unwrap) = result else { continue };
+            let paid = |instruction: &&Instruction| {
+                let payer = instruction.accounts.first().map(|account| account.address);
+                payer == Some(sponsor.address())
+            };
+            assert_eq!(unwrap.payment.instructions.iter().filter(paid).count(), 0, "the sponsor opens no account");
+            let last = unwrap.payment.instructions.last().unwrap();
+            assert_eq!((last.accounts[1].address, lamports_of(last)), (sponsor.address(), 5_000));
         }
     }
 
