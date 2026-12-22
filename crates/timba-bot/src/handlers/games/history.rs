@@ -163,7 +163,8 @@ async fn entry(app: &App, tab: Tab, game: &Game, decimals: &mut HashMap<String, 
     // Without the decimals of the token, nobody knows the amount.
     let amount = decimals.map(|decimals| compact_amount(amount_number(game.amount, decimals)) + " ");
     let ticker = escape_html(&symbol(game.token_ticker.as_deref().unwrap_or_default(), &mint));
-    let joined = games.count_participants(address)?;
+    // The first list has the players of this bot, the second one also those of other apps.
+    let joined = games.count_participants(address)?.max(u32::try_from(games.participant_addresses(address)?.len())?);
     let max = game.max_players.filter(|max| *max > 0).unwrap_or(joined);
     let winner = game.winner_address.clone().unwrap_or_default();
     let person = match tab {
@@ -313,13 +314,16 @@ mod tests {
         let lost = play(&test, 2, &[7, 8, 9], Some(8), DAY + MINUTE);
         let cancelled = play(&test, 3, &[9, 7], None, DAY + 2 * MINUTE);
         play(&test, 4, &[8, 9], Some(8), DAY);
+        // One player used another app.
+        let wallets = ["a", "b", "c"].map(String::from);
+        test.app.stores.games.save_participant_addresses(&won.to_base58(), &wallets).unwrap();
         my_games(&test.message("/games", false)).await.unwrap();
         let sent = last(&test, "sendMessage");
         let at = |minutes: i64| short_date(DAY + minutes * MINUTE);
         let lines = [
             format!("• 🚫 1.5 USDC {}• 2/3 • by Player 9 • {}", icon(cancelled), at(2)),
             format!("• ❌ 1.5 USDC {}• 3/3 • vs @\u{2060}bob • {}", icon(lost), at(1)),
-            format!("• ✅ 1.5 USDC {}• 2/3 • by @\u{2060}bob • {}", icon(won), at(0)),
+            format!("• ✅ 1.5 USDC {}• 3/3 • by @\u{2060}bob • {}", icon(won), at(0)),
         ];
         assert_eq!(
             sent["text"],

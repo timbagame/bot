@@ -29,7 +29,7 @@ pub fn is_final(error: &anyhow::Error) -> bool {
     )
 }
 
-/// The message of a game in a chat.
+/// The message of a game in a chat. It can be lost.
 pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Option<GameMessage>> {
     let messages = app.stores.games.messages(&game.to_base58())?;
     Ok(messages.into_iter().find(|message| message.chat_id == chat_id))
@@ -161,14 +161,15 @@ pub async fn edit_current(app: &Arc<App>, version: &Version, card: &Card, chat_i
 /// Edits the message of a chat, or sends it again when somebody deleted it.
 async fn refresh(app: &App, tg: &Telegram, game: &GameView, card: &Card, chat_id: i64) -> anyhow::Result<()> {
     let Some(message) = message_in(app, &game.address, chat_id)? else { return Ok(()) };
-    let at = MessageRef { chat_id, message_id: message.message_id };
-    match edit(tg, card, at, media(app, game.kind, chat_id)).await {
-        Err(error) if error.is_message_missing() => {
-            let message = send(app, tg, game, card, chat_id, None).await?;
-            Ok(app.stores.games.save_message(&game.address.to_base58(), message, now_ms())?)
+    if !message.is_lost() {
+        let at = MessageRef { chat_id, message_id: message.message_id };
+        match edit(tg, card, at, media(app, game.kind, chat_id)).await {
+            Err(error) if error.is_message_missing() => {}
+            edited => return Ok(edited?),
         }
-        edited => Ok(edited?),
     }
+    let message = send(app, tg, game, card, chat_id, None).await?;
+    Ok(app.stores.games.save_message(&game.address.to_base58(), message, now_ms())?)
 }
 
 /// Edits a message in the first way that it accepts. Nobody knows whether it has media: the
@@ -257,7 +258,9 @@ impl<'a> End<'a> {
     async fn tell(&self, app: &App, chat_id: i64) -> anyhow::Result<()> {
         let (games, address) = (&app.stores.games, self.game.address.to_base58());
         let Some(result) = &self.result else { return Ok(()) };
-        let Some(message) = message_in(app, &self.game.address, chat_id)? else { return Ok(()) };
+        // Without a message, the edit before this has the error.
+        let message = message_in(app, &self.game.address, chat_id)?.filter(|message| !message.is_lost());
+        let Some(message) = message else { return Ok(()) };
         if games.has_result(&address, chat_id)? {
             return Ok(());
         }

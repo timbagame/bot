@@ -42,7 +42,7 @@ pub async fn join(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
                 joined.put((game, user), (), SECOND_TAP);
                 ctx.answer(&result.text()).await;
             }
-            Err(JoinError::AlreadyJoined) if joined.get(&(game, user)).is_some() => {}
+            Err(_) if joined.get(&(game, user)).is_some() => {}
             Err(problem @ JoinError::AlreadyJoined) => ctx.answer(&problem.text()).await,
             Err(problem @ JoinError::Completed) => match games::view(&ctx.app, &game).await? {
                 Some(game) if is_over(&game) => show_end(ctx, &game, at).await,
@@ -58,7 +58,7 @@ pub async fn join(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
 /// A list can offer a game that has no message in this chat. The player needs one to see the
 /// result.
 async fn bring(app: &Arc<App>, game: &Address, at: MessageRef) -> anyhow::Result<()> {
-    if message_in(app, game, at.chat_id)?.is_some() {
+    if message_in(app, game, at.chat_id)?.is_some_and(|message| !message.is_lost()) {
         return Ok(());
     }
     let Some(game) = games::view(app, game).await? else { return Ok(()) };

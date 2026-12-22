@@ -104,7 +104,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
 - Buy alerts: a pool that DexScreener lists without its address is ignored.
 - Buy alerts: a buyer is new only when none of their token accounts had the token.
-- `/finance`: the bot looks for new fees every hour once the old history is complete, and the report says that the history is complete only while this works.
+- `/finance`: once the old history is complete, the bot looks for new fees every hour and before each report. A report says that the history is complete only when this worked within 10 seconds.
 - `/finance`: a transaction that no node returns is read again later, and stops the history until then.
 - `/finance`: a list shows the 10 most valuable tokens and says how many more there are. A token without known decimals shows its base units and has no value.
 - `/finance`: the capital in the contract is the rent of its accounts, without the stakes of players in wrapped SOL.
@@ -123,6 +123,9 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
 - A chat that refuses media gets the game as text.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
+- When a group becomes a supergroup, its open games get a new message there with their next change, because a supergroup numbers its messages anew.
+- When the bot stops after it sent a message and before it knows the number of it, it sends the message again.
+- An edit that would change nothing is not sent. After the time of a game, its message stays until the end is known.
 
 ### New games
 
@@ -142,7 +145,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - A game that nobody can read keeps its message, and the button says so.
 - A private chat gets the exact reason why there is no new game. A group gets the kind of the problem, because the exact reason can tell what is in a wallet.
 - A page of a list that no longer exists shows the last page. `/public SOL` also finds games with wrapped SOL.
-- `/games` leaves out a finished game without a result, and leaves out the amount of a token that it does not know.
+- `/games` counts the players of other apps too. It leaves out a finished game without a result, and the amount of a token that it does not know.
 - `/leaderboard` remembers for 30 minutes who is a member, but only after a clear answer of Telegram.
 - A person without a known name is `Player` with the Telegram ID, and a wallet of another app is `Wallet` with its short address.
 

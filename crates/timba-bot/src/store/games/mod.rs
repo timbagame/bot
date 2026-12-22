@@ -13,7 +13,7 @@ pub use stats::PlayerStats;
 
 use std::path::Path;
 
-use rusqlite::{named_params, params, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use timba_runtime::env::js_trim;
 use timba_runtime::info;
 
@@ -156,7 +156,14 @@ pub struct ChallengedPlayer {
 #[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "camelCase"))]
 pub struct GameMessage {
     pub chat_id: i64,
+    /// Zero while the chat needs a new message, see [`Games::migrate_chat`].
     pub message_id: i32,
+}
+
+impl GameMessage {
+    pub fn is_lost(&self) -> bool {
+        self.message_id == 0
+    }
 }
 
 /// Whether this caller may send the message of a game to a chat.
@@ -444,7 +451,8 @@ impl Games {
     pub fn reserve_delivery(&self, game_address: &str, chat_id: i64, now: i64) -> Result<DeliveryReservation> {
         self.0.write(|tx| {
             let key = params![game_address, chat_id];
-            let sql = "SELECT message_id FROM game_messages WHERE game_address = ? AND chat_id = ?";
+            let sql = "SELECT message_id FROM game_messages
+                WHERE game_address = ? AND chat_id = ? AND message_id != 0";
             if let Some(message_id) = one(tx, "game_messages", sql, key, |row| row.int("message_id"))? {
                 return Ok(DeliveryReservation::AlreadySent(message_id));
             }
@@ -514,25 +522,26 @@ impl Games {
     }
 
     /// Moves everything to the new ID that Telegram gives a group when it becomes a supergroup.
+    /// Moves everything of a group to its supergroup. A supergroup numbers its messages anew, so the
+    /// old numbers would mean other messages there: each game needs a new message.
     pub fn migrate_chat(&self, old: i64, new: i64, now: i64) -> Result<()> {
-        if old == new {
-            return Ok(());
-        }
         self.0.write(|tx| {
             for sql in [
-                "UPDATE games SET chat_id = :new WHERE chat_id = :old",
-                "UPDATE OR REPLACE game_messages SET chat_id = :new WHERE chat_id = :old",
-                "UPDATE OR REPLACE game_message_deliveries SET chat_id = :new WHERE chat_id = :old",
+                "UPDATE game_messages SET message_id = 0 WHERE chat_id = ?",
+                "DELETE FROM game_message_deliveries WHERE chat_id = ? AND status != 'finished'",
+                "UPDATE pending_game_creations SET reply_to_message_id = NULL, creation_message_id = NULL
+                WHERE chat_id = ?",
             ] {
-                run(tx, sql, named_params! { ":new": new, ":old": old })?;
+                run(tx, sql, [old])?;
             }
-            run(
-                tx,
-                "UPDATE pending_game_creations SET chat_id = ?, updated_at = ? WHERE chat_id = ?",
-                params![new, now, old],
-            )?;
-            Ok(())
+            move_chat(tx, old, new, now)
         })
+    }
+
+    /// Moves the rows as they are.
+    #[cfg(test)]
+    pub fn move_chat(&self, old: i64, new: i64, now: i64) -> Result<()> {
+        self.0.write(|tx| move_chat(tx, old, new, now))
     }
 
     // Participants on chain, in ticket order
@@ -578,6 +587,21 @@ impl Games {
             save_participant_addresses(tx, game_address, &addresses)
         })
     }
+}
+
+fn move_chat(tx: &rusqlite::Connection, old: i64, new: i64, now: i64) -> Result<()> {
+    if old == new {
+        return Ok(());
+    }
+    for sql in [
+        "UPDATE games SET chat_id = ? WHERE chat_id = ?",
+        "UPDATE OR REPLACE game_messages SET chat_id = ? WHERE chat_id = ?",
+        "UPDATE OR REPLACE game_message_deliveries SET chat_id = ? WHERE chat_id = ?",
+    ] {
+        run(tx, sql, [new, old])?;
+    }
+    let sql = "UPDATE pending_game_creations SET chat_id = ?, updated_at = ? WHERE chat_id = ?";
+    run(tx, sql, params![new, now, old]).map(drop)
 }
 
 fn save_message(tx: &rusqlite::Connection, game_address: &str, message: GameMessage, now: i64) -> Result<()> {
@@ -953,5 +977,32 @@ mod tests {
         conn.execute_batch("DELETE FROM player_mappings; INSERT INTO player_mappings VALUES (x'01', '7', NULL)")
             .unwrap();
         assert!(games.wrapped_context("7", 0, NOW).is_err());
+    }
+
+    #[test]
+    fn a_supergroup_needs_new_messages() {
+        let (games, conn, _directory) = store();
+        for address in ["open", "over"] {
+            games.save_game(&NewGame { chat_id: Some(-100), ..new_game(address, NOW) }).unwrap();
+            games.complete_delivery(address, message(), NOW).unwrap();
+        }
+        games.save_result("over", message(), NOW).unwrap();
+        games.prepare_creation(&creation("new"), NOW).unwrap();
+        conn.execute_batch("UPDATE pending_game_creations SET reply_to_message_id = 3, creation_message_id = 5")
+            .unwrap();
+        games.migrate_chat(-100, -200, NOW + 1).unwrap();
+        // Telegram can tell it twice.
+        games.complete_delivery("open", GameMessage { chat_id: -200, message_id: 9 }, NOW).unwrap();
+        games.migrate_chat(-100, -200, NOW + 2).unwrap();
+        let messages = |address| games.messages(address).unwrap();
+        assert_eq!(messages("open"), [GameMessage { chat_id: -200, message_id: 9 }]);
+        assert_eq!(messages("over"), [GameMessage { chat_id: -200, message_id: 0 }]);
+        assert!(messages("over")[0].is_lost() && !messages("open")[0].is_lost());
+        assert!(games.has_result("over", -200).unwrap() && !games.has_result("open", -200).unwrap());
+        assert_eq!(games.reserve_delivery("over", -200, NOW).unwrap(), DeliveryReservation::Acquired);
+        assert_eq!(games.game("open").unwrap().unwrap().chat_id, Some(-200));
+        let pending = games.creation("new").unwrap().unwrap();
+        let place = (pending.chat_id, pending.reply_to_message_id, pending.creation_message_id, pending.updated_at);
+        assert_eq!(place, (-200, None, None, NOW + 1));
     }
 }

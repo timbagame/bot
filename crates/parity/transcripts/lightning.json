@@ -490,49 +490,13 @@
       ]
     },
     {
-      "step": "12. 1m pass",
+      "step": "12. 2m pass",
       "reads": [
         { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR001", "token": "made-up-order-token-PAR001" } } }
       ]
     },
     {
-      "step": "13. ana presses \"Refresh\"",
-      "presses": ["ln_status:{id 1}"],
-      "chat ana": [
-        {
-          "editMessageText": {
-            "link_preview_options": { "is_disabled": true },
-            "message_id": 2,
-            "parse_mode": "HTML",
-            "reply_markup": {
-              "inline_keyboard": [
-                ["Open FixedFloat order -> https://ff.io/order/PAR001"],
-                ["🔁 Refresh => ln_status:{id 1}"],
-                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
-              ]
-            },
-            "text": [
-              "⏳ <b>Deposit processing</b>",
-              "",
-              "Payment received. Waiting for SOL to arrive.",
-              "You receive: ≈ 0.19800000 SOL (≈ $29.70)",
-              "",
-              "This card updates automatically."
-            ]
-          },
-          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
-        }
-      ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }]
-    },
-    {
-      "step": "14. 1m pass",
-      "reads": [
-        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR001", "token": "made-up-order-token-PAR001" } } }
-      ]
-    },
-    {
-      "step": "15. ana says \"/balance\"",
+      "step": "13. ana says \"/balance\"",
       "chat ana": [
         {
           "sendVideo": {
@@ -564,7 +528,7 @@
       ]
     },
     {
-      "step": "16. The first deposit is over. A second one starts",
+      "step": "14. The first deposit is over. A second one starts",
       "chat ana": [
         {
           "sendMessage": {
@@ -589,7 +553,7 @@
       ]
     },
     {
-      "step": "17. ana presses \"Lightning\"",
+      "step": "15. ana presses \"Lightning\"",
       "presses": ["wallet_lightning"],
       "chat ana": [
         {
@@ -615,7 +579,7 @@
           }
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000007" } }]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }]
     },
     { "step": "stop" }
   ],
@@ -643,7 +607,7 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 15}",
+          "updated_at": "{ms: step 13}",
           "trusted": 1
         }
       ],
@@ -652,7 +616,7 @@
     },
     "hold-marks.sqlite": {
       "hold_marks": [
-        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 15}" }
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 13}" }
       ]
     },
     "lightning.sqlite": {
@@ -686,7 +650,7 @@
               "token": "made-up-order-token-PAR001"
             }
           },
-          "nextPoll": "{ms: step 9 +5m}",
+          "nextPoll": "{ms: step 8 +5m}",
           "attempts": 0,
           "notified": "settling",
           "messageId": 8,
