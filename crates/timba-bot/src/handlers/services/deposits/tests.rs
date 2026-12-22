@@ -188,6 +188,13 @@ impl World {
         Lightning::new(&self.app).unwrap().follow().await.unwrap();
     }
 
+    /// The next look at the deposit is `wait` milliseconds after a change since `before`.
+    #[track_caller]
+    fn assert_next(&self, before: i64, wait: i64) {
+        let next: i64 = self.read("SELECT CAST(nextPoll AS TEXT) FROM lightning_deposits").parse().unwrap();
+        assert!((before + wait..=now_ms() + wait).contains(&next), "{next}");
+    }
+
     /// The chain has the payment of FixedFloat, with these balances of the wallet.
     fn pay(&self, change: Value) {
         let mut transaction = json!({
@@ -647,7 +654,9 @@ async fn another_quote_can_come_first() {
 #[tokio::test]
 async fn an_accepted_quote_becomes_one_invoice() {
     let world = world();
+    let before = now_ms();
     world.invoice().await;
+    world.assert_next(before, 30_000);
     let card = world.last("editMessageText");
     let text = "⚡ <b>Pay with Lightning</b>\n\nYou pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL\n\
         Fee: 1%\n\n<code>lnbc200u1invoice</code>\n\nTap the invoice to copy. Pay once before 07:06 UTC.";
@@ -862,8 +871,7 @@ async fn an_order_can_end_in_other_ways() {
         assert_eq!(world.state(), state);
         assert!(world.card().starts_with(card), "{}", world.card());
         let wait = if state == "active" { 30_000 } else { 300_000 };
-        let next: i64 = world.read("SELECT CAST(nextPoll AS TEXT) FROM lightning_deposits").parse().unwrap();
-        assert!((before + wait..=now_ms() + wait).contains(&next), "{status}");
+        world.assert_next(before, wait);
         // A late payment opens it again.
         world.done();
         world.pay(json!({}));
@@ -893,8 +901,7 @@ async fn an_answer_about_something_else_changes_nothing() {
         let wait = [30_000, 60_000, 120_000, 240_000, 300_000][attempts];
         attempts += 1;
         assert_eq!((world.state().as_str(), world.deposit().attempts), ("active", attempts as u32), "{change}");
-        let next: i64 = world.read("SELECT CAST(nextPoll AS TEXT) FROM lightning_deposits").parse().unwrap();
-        assert!((before + wait..=now_ms() + wait).contains(&next), "{change}");
+        world.assert_next(before, wait);
     }
     world.done();
     world.follow().await;
