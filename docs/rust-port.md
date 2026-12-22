@@ -124,6 +124,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
 - A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day.
 - Two equal commands are two payments, each with its own transaction.
+- A second press on a confirm button changes nothing. The message already shows the payment.
 - `/tip` and `/withdraw` review the token before they pay. A token that the wallet cannot send is refused with the reason, and a warning (transfer fee, permanent delegate) is part of the result. The send menu gives the same reasons.
 - `/withdraw max` reads the balance at that moment.
 - An amount that does not fit is refused with its reason in the answer to the button.
