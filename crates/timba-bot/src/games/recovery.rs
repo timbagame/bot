@@ -438,10 +438,31 @@ mod tests {
                 let (games, address) = (&table.test.app.stores.games, game.to_base58());
                 let saved = games.game(&address).unwrap().unwrap();
                 assert_eq!((saved.chat_id, saved.creator_telegram_id.as_str()), (Some(-100), "7"));
-                assert_eq!(games.is_participant(&address, "7").unwrap(), kind == GameType::Coinflip);
-                assert_eq!(table.payments().len(), 1, "{signature} is the only transaction");
+                let expected = (kind == GameType::Coinflip).then_some(signature);
+                assert_eq!(join_of_the_creator(&table), expected.into_iter().collect::<Vec<_>>());
+                assert_eq!(table.payments().len(), 1);
             }
         }
+    }
+
+    /// The transaction with which user 7 joined the only game.
+    fn join_of_the_creator(table: &Table) -> Vec<String> {
+        let games = rusqlite::Connection::open(table.test.dir.path().join("games.sqlite")).unwrap();
+        let sql = "SELECT join_signature FROM game_participants WHERE telegram_id = '7' AND status = 'confirmed'";
+        let mut joins = games.prepare(sql).unwrap();
+        joins.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_creator_who_left_the_game_is_no_player() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Late(Duration::from_secs(55))).await;
+        table.wait(MINUTE).await;
+        table.test.app.games.program.game(&game).await.unwrap();
+        let left = GameAccount { participants: vec![Address([9; 32])], ..table.chain().game(&game).unwrap() };
+        table.chain().ledger.accounts.get_mut(&game).unwrap().data = left.encode();
+        assert_eq!(round(&table, 1).await.len(), 2);
+        assert!(join_of_the_creator(&table).is_empty());
     }
 
     #[tokio::test(start_paused = true)]

@@ -360,6 +360,25 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_rpc_can_show_the_wrapped_sol_late() {
+        let table = table();
+        let owner = table.user(7, SOL, 0);
+        let seat = timba_protocol::contracts::ata(&owner, &WRAPPED_SOL_MINT).to_base58();
+        let sent = std::sync::Mutex::new(None);
+        table.test.chain.rpc.on(move |_, method, params| {
+            let mut sent = sent.lock().unwrap();
+            if method == "sendTransaction" {
+                *sent = Some(tokio::time::Instant::now());
+            }
+            let is_late = sent.is_none_or(|sent| sent.elapsed() < Duration::from_secs(2));
+            let is_seat = method == "getAccountInfo" && params[0] == seat;
+            (is_seat && is_late).then(|| Ok(serde_json::json!({ "context": { "slot": 1 }, "value": null })))
+        });
+        assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await, Ok(()));
+        assert_eq!((table.tokens(&owner, &WRAPPED_SOL_MINT), table.payments().len()), (SOL / 10, 1));
+    }
+
     #[test]
     fn the_creator_of_a_game_reads_what_is_missing() {
         let text = |shortage: Shortage, mint| shortage.creation_text(&token(mint), 5 * ONE);

@@ -185,9 +185,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn payments_from_before_the_start_are_over_after_a_minute() {
         let table = table();
-        for (seconds, expected) in [(0, false), (60, false), (1, true)] {
-            table.wait(Duration::from_secs(seconds)).await;
-            assert_eq!(is_past_start(&table.test.app).await.unwrap(), expected, "{seconds}");
+        // The chain makes a block every 400 ms, so 151 blocks take 60.4 seconds.
+        for (millis, expected) in [(0, false), (60_000, false), (400, false), (400, true)] {
+            table.wait(Duration::from_millis(millis)).await;
+            assert_eq!(is_past_start(&table.test.app).await.unwrap(), expected, "{millis}");
         }
     }
 }
