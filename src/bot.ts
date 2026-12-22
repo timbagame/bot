@@ -244,6 +244,13 @@ bot.api.config.use(outboundErrorGuard);
 
 bot.api.config.use(telegramRetry);
 
+/** The update after the last one that started. A stop tells Telegram to continue there. */
+let nextUpdateId = 0;
+bot.use((ctx, next) => {
+  nextUpdateId = ctx.update.update_id + 1;
+  return next();
+});
+
 // Global error boundary for unhandled middleware errors
 bot.catch((err) => {
   const ctx = err.ctx as Context | undefined;
@@ -6404,6 +6411,18 @@ const UPDATE_DRAIN_LIMIT_MS = 70_000;
 const UPDATE_DRAIN_CHECK_MS = 100;
 
 /**
+ * Telegram sends an update again until a later request asks for the next one, and the runner
+ * makes no such request when it stops. Without it, a restart could pay the same tip twice.
+ */
+const confirmUpdates = async (): Promise<void> => {
+  try {
+    await bot.api.getUpdates({ offset: nextUpdateId, limit: 1, timeout: 0 });
+  } catch (error) {
+    console.error("Could not confirm the last updates with Telegram:", error);
+  }
+};
+
+/**
  * Stops polling and waits for updates in progress: the runner's own stop does not. One limit
  * covers both, because after an error the runner can sleep for minutes before it stops.
  */
@@ -6411,6 +6430,7 @@ const stopUpdates = async (handle: ReturnType<BotStartupRuntime["runBot"]>): Pro
   let late = false;
   const finishUpdates = async () => {
     await handle.stop();
+    await confirmUpdates();
     while (!late && handle.size() > 0) await sleep(UPDATE_DRAIN_CHECK_MS);
   };
   const limit = sleep(UPDATE_DRAIN_LIMIT_MS).then(() => {

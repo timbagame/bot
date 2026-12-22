@@ -6,6 +6,7 @@ import {
   botModule,
   callsTo,
   failApiMethod,
+  overrideApiMethod,
   resetCalls,
   restoreStubs,
   stub,
@@ -226,6 +227,51 @@ describe("startBot", () => {
       botModule.__test_resetSleepImplementation();
       botModule.__test_setEvmRuntime(undefined);
     }
+  });
+
+  test("a stop confirms and finishes an update that arrives with it", async () => {
+    const { promise: fetched, resolve: deliver } = Promise.withResolvers<unknown[]>();
+    const { promise: paid, resolve: finishPayment } = Promise.withResolvers<void>();
+    const steps: string[] = [];
+    overrideApiMethod("getUpdates", (payload) => {
+      if (payload.timeout !== 0) return fetched;
+      steps.push(`asked for ${payload.limit} from ${payload.offset}`);
+      return [];
+    });
+    const env = createRuntime({
+      runBot: () =>
+        run({
+          api: bot.api,
+          handleUpdate: async (update: any) => {
+            steps.push(`started ${update.update_id}`);
+            await bot.handleUpdate(update);
+            await paid;
+            steps.push("payment finished");
+          },
+          errorHandler: () => {},
+        } as any),
+      exit: (code: number) => steps.push(`exit ${code}`),
+    });
+
+    await botModule.startBot(env.runtime);
+    deliver([{ update_id: 41 }]);
+    env.signals.get("SIGTERM")!();
+    await Bun.sleep(20);
+    expect(steps).toEqual(["started 41", "asked for 1 from 42"]);
+    finishPayment();
+    await Bun.sleep(150);
+    expect(steps.slice(2)).toEqual(["payment finished", "exit 0"]);
+  });
+
+  test("a stop still ends the bot when Telegram does not take the confirmation", async () => {
+    failApiMethod("getUpdates", "Internal Server Error", 500);
+    const env = createRuntime();
+    await botModule.startBot(env.runtime);
+    env.signals.get("SIGTERM")!();
+    await Bun.sleep(20);
+    expect(callsTo("getUpdates")).toHaveLength(1);
+    expect(logged(errorSpy, "Could not confirm the last updates with Telegram")).toBe(true);
+    expect(env.exits).toEqual([0]);
   });
 
   test.each([

@@ -20,7 +20,7 @@ The Oracle API token must match the Oracle repository copy.
 
 ## Rootless Podman Quadlet
 
-If `~/timba/bot/games.sqlite` exists and `~/timba/bot/data` does not, the host uses the old layout. Stop the bot cleanly and move its databases into `data/` before the steps below, or the bot starts with empty databases. When both exist, `data/` is the live one: never copy the old files over it.
+If `~/timba/bot/games.sqlite` exists and `~/timba/bot/data/games.sqlite` does not, the host uses the old layout. Stop the bot cleanly and move its databases into `data/` before the steps below, or the bot starts with empty databases. When both exist, `data/` is the live one: never copy the old files over it.
 
 The production checkout is expected at `~/timba/bot`. Install the Oracle service first, then:
 
