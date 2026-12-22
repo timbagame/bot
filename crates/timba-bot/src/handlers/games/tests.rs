@@ -33,6 +33,8 @@ fn table_of(version: ContractVersion, change: impl FnOnce(&mut Config)) -> Table
     for user in [7, 8] {
         table.user(user, SOL, 20 * ONE);
     }
+    // Nobody can swap tokens for the fees of a game.
+    table.test.http.json("api.jup.ag/swap", 400, json!({ "error": "Failed to get quotes" }));
     table
 }
 
