@@ -4,10 +4,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use base64::Engine;
 use serde_json::{json, Value};
-use timba_protocol::address::{SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
+use timba_protocol::address::{COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
 use timba_protocol::transaction::Transaction;
 use timba_protocol::{AccountMeta, Address, Instruction};
+use timba_runtime::solana::instructions::{set_compute_unit_limit, set_compute_unit_price};
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::rpc::RpcError;
 use timba_runtime::solana::token::TokenProgram;
@@ -26,6 +28,11 @@ use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
 pub const RENT: u64 = 2_039_280;
 /// What the fake Jupiter names as the network fee: one signature and the priority.
 pub const NETWORK_FEE: u64 = 5_100;
+/// The wallet of Jupiter that pays for a taker with less SOL than this.
+const JUPITER_WALLET: Address = Address([77; 32]);
+const LITTLE_SOL: u64 = 10_000_000;
+/// An account that a pool needs, and that does not exist before the swap.
+const POOL_ACCOUNT: Address = Address([78; 32]);
 
 /// How Jupiter answers.
 pub struct Jupiter {
@@ -37,6 +44,8 @@ pub struct Jupiter {
     pub gives: Option<u64>,
     /// The fee that a sponsored swap really pays, when that is not the one of the order.
     pub pays_fee: Option<u64>,
+    /// Lamports that the taker pays for a new account of a pool. No order names them.
+    pub opens: u64,
     /// Fields of an order to change.
     pub fields: Value,
     /// An answer in place of the next orders.
@@ -72,7 +81,8 @@ impl Jupiter {
         let address = |name: &str| query.get(name).map(|text| Address::parse(text).unwrap());
         let (input, output) = (address("inputMint").unwrap(), address("outputMint").unwrap());
         let taker = address("taker").unwrap();
-        let payer = address("payer").unwrap_or(taker);
+        let is_poor = self.lamports < LITTLE_SOL;
+        let payer = address("payer").unwrap_or(if is_poor { JUPITER_WALLET } else { taker });
         let amount: u64 = query["amount"].parse().unwrap();
         if let Some((gets, pays)) = self.rate {
             self.amount_out = amount * gets / pays;
@@ -85,12 +95,16 @@ impl Jupiter {
 
         let mut accounts = vec![AccountMeta::writable_signer(taker)];
         accounts.extend([input, output].map(|mint| AccountMeta::writable(account_of(&taker, &mint))));
+        if self.opens > 0 {
+            accounts.push(AccountMeta::writable(POOL_ACCOUNT));
+            chain.simulate_account(&POOL_ACCOUNT, Some((&TOKEN_PROGRAM_ID, self.opens, &[])));
+        }
         let swap = Instruction { program_id: JUPITER_PROGRAM, accounts, data: vec![self.orders] };
         let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &[swap], &[]).unwrap();
         let fee: Option<u64> = query.get("referralFee").map(|fee| fee.parse().unwrap());
         self.simulate(chain, (input, output), amount, taker, payer);
-        if payer != taker {
-            let paid = self.pays_fee.unwrap_or(self.amount_out * fee.unwrap() / 10_000);
+        if let Some(fee) = fee.filter(|_| payer != taker) {
+            let paid = self.pays_fee.unwrap_or(self.amount_out * fee / 10_000);
             let data = token_data(&WRAPPED_SOL_MINT, &REFERRAL_ACCOUNT, paid, Some(RENT));
             chain.simulate_account(&REFERRAL_WSOL_ACCOUNT, Some((&TOKEN_PROGRAM_ID, RENT + paid, &data)));
         }
@@ -131,8 +145,8 @@ impl Jupiter {
             let data = token_data(&mint, &taker, (held + more).saturating_sub(less), None);
             chain.simulate_account(&account_of(&taker, &mint), Some((&TOKEN_PROGRAM_ID, RENT, &data)));
         }
-        let own_fee = if payer == taker { NETWORK_FEE } else { 0 };
-        chain.simulate_account(&taker, Some((&SYSTEM_PROGRAM_ID, lamports.saturating_sub(own_fee), &[])));
+        let own_cost = if payer == taker { NETWORK_FEE + self.opens } else { 0 };
+        chain.simulate_account(&taker, Some((&SYSTEM_PROGRAM_ID, lamports.saturating_sub(own_cost), &[])));
         if payer != taker {
             chain.simulate_account(&payer, Some((&SYSTEM_PROGRAM_ID, 2 * SOL - 10_000, &[])));
         }
@@ -172,6 +186,7 @@ impl Market {
             rate: None,
             gives: None,
             pays_fee: None,
+            opens: 0,
             fields: json!({}),
             refusal: None,
             execution: (200, Some(status("confirmed", Value::Null))),
@@ -253,6 +268,34 @@ impl Market {
         for (mint, amount) in tokens {
             self.give(&self.operator, *mint, *amount);
         }
+    }
+
+    /// Lets Jupiter answer with the instructions of a swap of 5 USDC, for 200,000 compute units.
+    pub fn offer_build(&self, taker: Address, payer: Address, (amount_out, least_out): (u64, u64)) {
+        let meta = |address: Address, signs: bool| json!({ "pubkey": address.to_base58(), "isSigner": signs, "isWritable": true });
+        let instruction = |program: Address, accounts: Value, data: &[u8]| {
+            let data = base64::engine::general_purpose::STANDARD.encode(data);
+            json!({ "programId": program.to_base58(), "accounts": accounts, "data": data })
+        };
+        let accounts = json!([
+            meta(taker, true),
+            meta(payer, true),
+            meta(account_of(&taker, &USDC_MINT), false),
+            meta(account_of(&taker, &WRAPPED_SOL_MINT), false),
+        ]);
+        let price = set_compute_unit_price(1_000);
+        let build = json!({
+            "inputMint": USDC_MINT.to_base58(), "outputMint": WRAPPED_SOL_MINT.to_base58(), "swapMode": "ExactIn",
+            "inAmount": "5000000", "outAmount": amount_out, "otherAmountThreshold": least_out,
+            "computeBudgetInstructions": [
+                instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &price.data),
+                instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &set_compute_unit_limit(77).data),
+            ],
+            "setupInstructions": [], "swapInstruction": instruction(JUPITER_PROGRAM, accounts, &[1]),
+            "cleanupInstruction": null, "otherInstructions": [instruction(Address([9; 32]), json!([]), &[2])],
+        });
+        self.test.http.json("/swap/v2/build?", 200, build);
+        self.test.chain.change(|settings| settings.units = Some(200_000));
     }
 
     /// User 7 presses a button under message 5 in the private chat.

@@ -101,7 +101,7 @@ async fn fund(app: &App, order: &TopUp<'_>) -> Result<(), Problem> {
     // A wallet has at most one such swap at a time, also after a restart.
     let id = owner.to_base58();
     let _work = Work::begin(app, &id).ok_or(Problem::Busy)?;
-    if let Some(earlier) = app.stores.swaps.all()?.into_iter().find(|swap| swap.id == id) {
+    if let Some(earlier) = app.stores.swaps.get(&id)? {
         match finish(app, earlier).await {
             Err(error) if !error.is_unknown() => info!("The earlier swap for the fees of {id} changed nothing"),
             result => return Ok(result?),
@@ -418,6 +418,44 @@ mod tests {
         market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
         assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
         assert_eq!((market.executions(), market.history().len()), (3, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_without_a_result_blocks_the_wallet_for_a_day() {
+        let market = market();
+        market.jupiter().execution = (503, None);
+        market.test.chain.lose();
+        ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
+        let mut swap = market.open_swaps().remove(0);
+        swap.created_at -= 24 * 60 * 60 * 1_000;
+        market.test.app.stores.swaps.save(&swap).unwrap();
+        // Its blockhash is too old, and still a missing transaction proves nothing.
+        advance(std::time::Duration::from_secs(60)).await;
+        let error = ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        assert!(error.starts_with("⏳ The bot does not know yet"), "{error}");
+        assert_eq!((market.executions(), market.open_swaps().len()), (1, 0));
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!(market.executions(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_swap_stops_the_next_one() {
+        let market = market();
+        market.jupiter().execution = (503, None);
+        market.hide_results();
+        ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
+        market.find_results();
+        market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
+        let file = rusqlite::Connection::open(market.test.dir.path().join("swaps.sqlite")).unwrap();
+        file.execute("UPDATE open_swaps SET plan = '{}'", []).unwrap();
+        for (mint, spare) in [(USDC_MINT, 5_000_000), (WRAPPED_SOL_MINT, SOL)] {
+            market.wrap(SOL);
+            assert!(ask(&market, mint, spare, 9_000_000).await.is_err());
+        }
+        assert_eq!((market.executions(), market.test.chain.payments().len()), (1, 0));
+        let left: String = file.query_row("SELECT signature FROM open_swaps", [], |row| row.get(0)).unwrap();
+        assert_eq!(left, market.signature());
     }
 
     #[tokio::test(start_paused = true)]

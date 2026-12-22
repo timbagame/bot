@@ -24,8 +24,6 @@ const OFFER_LIFE: Duration = Duration::from_secs(5);
 const OWN_SLIPPAGE_BPS: u64 = 50;
 /// Room for one more signature than Jupiter counted.
 const COST_MARGIN: u64 = 5_000;
-/// The user and the operator.
-const SPONSORED_SIGNERS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Offer {
@@ -48,6 +46,8 @@ pub struct Offer {
     pub network_fee: u64,
     /// Lamports that the taker may lose besides the swap.
     taker_cost: u64,
+    /// Lamports that the taker may also lose for accounts that Jupiter does not name.
+    taker_deposits: u64,
     /// Lamports that the operator may lose.
     sponsor_cost: u64,
     /// Lamports of the fee that pay the operator back.
@@ -67,12 +67,11 @@ impl Offer {
     /// Asks Jupiter for the best swap now.
     pub async fn find(app: &App, trade: &Trade, terms: Option<&Terms>) -> Result<Self, SwapError> {
         match Jupiter::of(app).order(trade, terms).await {
+            Ok(order) if terms.is_none() && order.has_other_signer() => Self::build(app, trade, None).await,
             Ok(order) => Self::from_order(app, order, terms).await,
-            Err(error) => match terms.filter(|terms| terms.payer != trade.taker) {
-                // Jupiter knows fewer routes when another wallet pays for the network.
-                Some(terms) if error == JupiterError::NoRoute => Self::build(app, trade, terms).await,
-                _ => Err(error.into()),
-            },
+            // Jupiter knows fewer routes when another wallet pays for the network.
+            Err(JupiterError::NoRoute) if has_sponsor(trade, terms) => Self::build(app, trade, terms).await,
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -89,10 +88,12 @@ impl Offer {
 
     async fn from_order(app: &App, order: Order, terms: Option<&Terms>) -> Result<Self, SwapError> {
         let trade = order.trade;
-        // The payer spends what Jupiter named, and nothing else.
+        // The payer spends what Jupiter named. Only a taker also pays for accounts that Jupiter did
+        // not name: the operator would not get them back.
         let most = order.cost.saturating_add(COST_MARGIN);
         let (mut taker_cost, mut sponsor_cost, mut least_fee) = (most.min(app.config.limits.swap_min_lamports), 0, 0);
-        if terms.is_some_and(|terms| terms.payer != trade.taker) {
+        let mut taker_deposits = unnamed_deposits(app, taker_cost);
+        if has_sponsor(&trade, terms) {
             if order.fee_mint != Some(WRAPPED_SOL_MINT) || order.cost == 0 {
                 let reason = format!("no way to pay the operator back: {:?}, cost {}", order.fee_mint, order.cost);
                 return Err(JupiterError::BadAnswer(reason).into());
@@ -102,7 +103,7 @@ impl Offer {
                 let reason = format!("the fee returns {recovered} lamports and the swap costs {}", order.cost);
                 return Err(SwapError::problem(PaymentProblem::AmountTooSmall, reason));
             }
-            (taker_cost, sponsor_cost, least_fee) = (0, most.min(recovered), order.cost);
+            (taker_cost, taker_deposits, sponsor_cost, least_fee) = (0, 0, most.min(recovered), order.cost);
             sponsor::check_operator(app, sponsor_cost).await?;
         }
         Ok(Self {
@@ -117,50 +118,60 @@ impl Offer {
             repayment: 0,
             network_fee: order.network_fee,
             taker_cost,
+            taker_deposits,
             sponsor_cost,
             least_fee,
             body: Body::Order(Box::new(order)),
         })
     }
 
-    /// A swap to SOL whose transaction the bot puts together. The user pays the operator back in
+    /// A swap to SOL whose transaction the bot puts together. A user pays the operator back in
     /// the same transaction, so both happen or none.
-    async fn build(app: &App, trade: &Trade, terms: &Terms) -> Result<Self, SwapError> {
+    async fn build(app: &App, trade: &Trade, terms: Option<&Terms>) -> Result<Self, SwapError> {
         let build = Jupiter::of(app).build(trade, terms, OWN_SLIPPAGE_BPS).await?;
+        let payer = terms.map_or(trade.taker, |terms| terms.payer);
+        let is_sponsored = has_sponsor(trade, terms);
+        let signers = if is_sponsored { 2 } else { 1 };
         let assemble = |units: u64, repayment: u64| -> Vec<Instruction> {
             // A limit is at most 1.4 million.
             let limit = set_compute_unit_limit(u32::try_from(units).unwrap_or(u32::MAX));
             let budget = build.budget.iter().filter(|instruction| !sets_compute_unit_limit(instruction)).cloned();
-            let repay = transfer_sol(&trade.taker, &terms.payer, repayment);
-            let swap = build.swap.iter().cloned().chain([repay]).chain(build.other.iter().cloned());
+            let repay = is_sponsored.then(|| transfer_sol(&trade.taker, &payer, repayment));
+            let swap = build.swap.iter().cloned().chain(repay).chain(build.other.iter().cloned());
             std::iter::once(limit).chain(budget).chain(swap).collect()
         };
         let trial = assemble(MAX_SWAP_UNITS, 0);
-        let probe = app.wallet.probe_swap(&terms.payer, &trial, &build.tables).await?;
+        let probe = app.wallet.probe_swap(&payer, &trial, &build.tables).await?;
         let units = probe.units.saturating_mul(6).div_ceil(5).min(MAX_SWAP_UNITS);
-        let network_fee_now = network_fee(SPONSORED_SIGNERS, &assemble(units, 0));
+        let network_fee_now = network_fee(signers, &assemble(units, 0));
         // Deposits of accounts that the swap closes go to the user.
-        let deposits = probe.payer_loss.saturating_sub(network_fee(SPONSORED_SIGNERS, &trial));
-        let repayment = network_fee_now.saturating_add(deposits);
+        let deposits = probe.payer_loss.saturating_sub(network_fee(signers, &trial));
+        let repayment = if is_sponsored { network_fee_now.saturating_add(deposits) } else { 0 };
         let rest = |lamports: u64| lamports.checked_sub(repayment).filter(|rest| *rest > 0);
         let (Some(amount_out), Some(least_out)) = (rest(build.amount_out), rest(build.least_out)) else {
             let reason = format!("the swap gives {} lamports and costs {repayment}", build.least_out);
             return Err(SwapError::problem(PaymentProblem::AmountTooSmall, reason));
         };
-        sponsor::check_operator(app, repayment).await?;
+        let (mut taker_cost, mut sponsor_cost) = (network_fee_now, 0);
+        if is_sponsored {
+            sponsor::check_operator(app, repayment).await?;
+            (taker_cost, sponsor_cost) = (0, network_fee_now);
+        }
+        let fee_bps = terms.map(|terms| terms.fee_bps);
         Ok(Self {
             trade: *trade,
-            terms: Some(*terms),
+            terms: terms.copied(),
             amount_out,
             least_out,
             slippage_bps: OWN_SLIPPAGE_BPS,
             price_impact: None,
-            shown_fee_bps: terms.fee_bps,
-            fee: SwapFee { mint: Some(WRAPPED_SOL_MINT), amount: None, bps: Some(terms.fee_bps) },
+            shown_fee_bps: fee_bps.unwrap_or_default(),
+            fee: SwapFee { mint: Some(WRAPPED_SOL_MINT), amount: None, bps: fee_bps },
             repayment,
             network_fee: network_fee_now,
-            taker_cost: 0,
-            sponsor_cost: network_fee_now,
+            taker_cost,
+            taker_deposits: if is_sponsored { 0 } else { unnamed_deposits(app, taker_cost) },
+            sponsor_cost,
             least_fee: 0,
             body: Body::Own { instructions: assemble(units, repayment), tables: build.tables },
         })
@@ -193,7 +204,7 @@ impl Offer {
 
     /// Whether the operator pays for the network.
     pub fn is_sponsored(&self) -> bool {
-        self.terms.is_some_and(|terms| terms.payer != self.trade.taker)
+        has_sponsor(&self.trade, self.terms.as_ref())
     }
 
     /// Signs the swap when it gives at least `least_out` and costs no more than this offer says.
@@ -208,6 +219,7 @@ impl Offer {
             amount: self.trade.amount,
             least_out,
             taker_cost: self.taker_cost,
+            taker_deposits: self.taker_deposits,
             sponsor_cost: self.sponsor_cost,
             least_fee: self.least_fee,
         };
@@ -240,6 +252,17 @@ impl Offer {
     }
 }
 
+/// Whether another wallet than the taker pays for the network.
+fn has_sponsor(trade: &Trade, terms: Option<&Terms>) -> bool {
+    terms.is_some_and(|terms| terms.payer != trade.taker)
+}
+
+/// Lamports for new accounts of others that a swap needs, such as the fee account of a pool. With
+/// the other costs, a swap never takes more than the SOL that an amount leaves for fees.
+fn unnamed_deposits(app: &App, taker_cost: u64) -> u64 {
+    app.config.limits.swap_min_lamports.saturating_sub(taker_cost)
+}
+
 /// Asks the chain when the first answer about a sent transaction does not tell its result.
 pub(super) async fn find_unknown(
     app: &App,
@@ -263,9 +286,8 @@ pub(super) async fn find_result(app: &App, signed: &Prepared) -> Result<(), Wall
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine;
     use serde_json::{json, Value};
-    use timba_protocol::address::{COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID};
+    use timba_protocol::address::{SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID};
     use timba_protocol::Address;
     use timba_runtime::solana::instructions::set_compute_unit_price;
 
@@ -273,7 +295,7 @@ mod tests {
     use crate::handlers::swaps::testing::{account_of, Market, RENT};
     use crate::handlers::wallet::testing::SOL;
     use crate::store::swaps::SwapKind;
-    use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
+    use crate::tokens::registry::USDC_MINT;
     use crate::tokens::Token;
     use crate::wallet::testing::{message, status, token_data};
 
@@ -325,11 +347,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_swap_may_open_accounts_that_jupiter_does_not_name() {
+        let market = Market::open();
+        let (app, taker) = (&market.test.app, market.test.app.wallet.signer(7).unwrap());
+        for trade in [sells_usdc(&market), Trade { input: WRAPPED_SOL_MINT, output: USDC_MINT, ..sells_usdc(&market) }]
+        {
+            // With the network fee, never more than the SOL that the amount leaves for fees.
+            for (lamports, works) in [(RENT, true), (10_000_000 - 5_100, true), (10_000_000 - 5_099, false)] {
+                (market.jupiter().opens, market.jupiter().gives) = (lamports, Some(99_000_000));
+                let offer = Offer::find(app, &trade, Some(&own(&market))).await.unwrap();
+                assert_eq!(offer.sign(app, &taker, offer.least_out).await.is_ok(), works, "{lamports} {trade:?}");
+                assert_eq!(offer.taker_cost, 10_100);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_fee_must_pay_the_sponsor_back() {
         let market = Market::open();
         let offer = find(&market, sponsored(&market)).await.unwrap();
         assert!(offer.is_sponsored());
         assert_eq!((offer.taker_cost, offer.sponsor_cost, offer.repayment), (0, 5_100 + 5_000, 0));
+        assert_eq!(offer.taker_deposits, 0, "the operator pays only for what Jupiter names");
 
         // The whole fee of Jupiter is what a user reads.
         market.jupiter().fields = json!({ "feeBps": 265, "rentFeeLamports": 1_550_000 - 5_100 });
@@ -394,33 +433,9 @@ mod tests {
     /// Jupiter finds no route with another payer, and answers with instructions instead.
     fn build_only(market: &Market, amount_out: u64, least_out: u64) {
         market.jupiter().refusal = Some((400, json!({ "error": "Failed to get quotes" })));
-        let (taker, payer) = (market.owner(), market.operator);
-        let meta = |address: Address, signs: bool| json!({ "pubkey": address.to_base58(), "isSigner": signs, "isWritable": true });
-        let instruction = |program: Address, accounts: Value, data: &[u8]| {
-            let data = base64::engine::general_purpose::STANDARD.encode(data);
-            json!({ "programId": program.to_base58(), "accounts": accounts, "data": data })
-        };
-        let accounts = json!([
-            meta(taker, true),
-            meta(payer, true),
-            meta(account_of(&taker, &USDC_MINT), false),
-            meta(account_of(&taker, &WRAPPED_SOL_MINT), false),
-        ]);
-        let price = set_compute_unit_price(1_000);
-        let build = json!({
-            "inputMint": USDC_MINT.to_base58(), "outputMint": WRAPPED_SOL_MINT.to_base58(), "swapMode": "ExactIn",
-            "inAmount": "5000000", "outAmount": amount_out, "otherAmountThreshold": least_out,
-            "computeBudgetInstructions": [
-                instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &price.data),
-                instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &set_compute_unit_limit(77).data),
-            ],
-            "setupInstructions": [], "swapInstruction": instruction(JUPITER_PROGRAM, accounts, &[1]),
-            "cleanupInstruction": null, "otherInstructions": [instruction(Address([9; 32]), json!([]), &[2])],
-        });
-        market.test.http.json("/swap/v2/build?", 200, build);
-        market.test.chain.change(|settings| settings.units = Some(200_000));
+        market.offer_build(market.owner(), market.operator, (amount_out, least_out));
         // The swap closes an account whose deposit the operator paid, and its fee is for 1.4M units.
-        leaves(&market.test.chain, &payer, 2 * SOL - 11_400 - RENT);
+        leaves(&market.test.chain, &market.operator, 2 * SOL - 11_400 - RENT);
     }
 
     fn leaves(chain: &crate::wallet::testing::FakeChain, owner: &Address, lamports: u64) {
@@ -436,7 +451,8 @@ mod tests {
         let (network_fee, repayment) = (10_240, 10_240 + RENT);
         assert_eq!((offer.network_fee, offer.repayment, offer.sponsor_cost), (network_fee, repayment, network_fee));
         assert_eq!((offer.amount_out, offer.least_out), (100_000_000 - repayment, 99_000_000 - repayment));
-        assert_eq!((offer.taker_cost, offer.shown_fee_bps, offer.slippage_bps), (0, 255, 50));
+        assert_eq!((offer.taker_cost, offer.taker_deposits), (0, 0));
+        assert_eq!((offer.shown_fee_bps, offer.slippage_bps), (255, 50));
         assert_eq!((offer.least_value(), offer.least_gain()), (99_000_000 - network_fee, 99_000_000 - repayment));
         assert_eq!(offer.fee, SwapFee { mint: Some(WRAPPED_SOL_MINT), amount: None, bps: Some(255) });
         let url = &market.requests("/build?")[0].url;
@@ -470,6 +486,29 @@ mod tests {
         assert_eq!((plan.amount, plan.amount_out), (5, offer.amount_out));
         assert_eq!(plan.sponsor, Some(SwapSponsor { estimate: network_fee, repayment }));
         assert_eq!(plan.fee, offer.fee);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_pays_for_its_own_swap_when_jupiter_would() {
+        let market = Market::open();
+        let (operator, lamports) = (market.operator, 9_999_999);
+        market.stock_operator(lamports, &[(USDC_MINT, 5_000_000)]);
+        market.offer_build(operator, operator, (100_000_000, 99_000_000));
+        let (app, chain) = (&market.test.app, &market.test.chain);
+        let trade = Trade { taker: operator, ..sells_usdc(&market) };
+        let offer = Offer::find(app, &trade, None).await.unwrap();
+        // One signature and 240,000 units at 0.001 lamports.
+        assert_eq!((offer.network_fee, offer.taker_cost, offer.taker_deposits), (5_240, 5_240, 10_000_000 - 5_240));
+        assert_eq!((offer.repayment, offer.sponsor_cost, offer.least_fee), (0, 0, 0));
+        assert_eq!((offer.amount_out, offer.least_out), (100_000_000, 99_000_000));
+        assert_eq!((offer.is_sponsored(), offer.shown_fee_bps, offer.fee.bps), (false, 0, None));
+
+        let key = app.wallet.operator().unwrap();
+        leaves(chain, &operator, lamports + 99_000_000 - 5_241);
+        assert!(offer.sign(app, &key, offer.least_out).await.is_err());
+        leaves(chain, &operator, lamports + 99_000_000 - 5_240);
+        let signed = offer.sign(app, &key, offer.least_out).await.unwrap();
+        assert_eq!(message(&signed.wire).header.num_required_signatures, 1);
     }
 
     /// The plan of a swap after this offer.

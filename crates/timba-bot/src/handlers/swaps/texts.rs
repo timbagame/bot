@@ -78,6 +78,15 @@ pub fn unknown(app: &App, signature: &str) -> Outgoing {
     Outgoing::html(text).keyboard(back_to_wallet()).no_preview()
 }
 
+/// The bot stopped looking for the result of a swap.
+pub fn never_known(app: &App, signature: &str) -> Outgoing {
+    let link = receipt::transaction_link(app, signature);
+    let text = format!(
+        "❓ <b>Result unknown</b>\n\nThe bot found no result for this swap in a day, so it stopped looking. Check the transaction and your balance before you swap again.\n\n{link}"
+    );
+    Outgoing::html(text).keyboard(back_to_wallet()).no_preview()
+}
+
 /// Why nothing was swapped.
 pub fn failed(app: &App, plan: &SwapPlan, error: &SwapError) -> Outgoing {
     let text = error.text(&plan.from.mint, &app.wallet.last_fee_budget());
