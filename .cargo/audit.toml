@@ -1,0 +1,6 @@
+[advisories]
+# RUSTSEC-2026-0387: Cargo.lock names crypto-bigint 0.5.5 for an optional feature of
+# alloy-primitives 1.8 (k256 0.13) that nothing here turns on, so it is never compiled:
+# `cargo tree --invert crypto-bigint@0.5.5 --all-features --target all` prints nothing.
+# Remove this when alloy-primitives moves to k256 0.14.
+ignore = ["RUSTSEC-2026-0387"]
