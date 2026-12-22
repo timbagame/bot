@@ -6,3 +6,4 @@ bun.lock
 *.db
 admin-keypair.json
 secrets
+crates/**/fixtures/**/*.json

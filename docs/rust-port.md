@@ -43,3 +43,10 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
 - A stop confirms the last updates with Telegram. In TypeScript, a stop that cuts off this request makes Telegram send them again after the start, so a button can run twice.
 - Everything that a stop must wait for runs in `app.tasks`: updates and payments in background jobs. The TypeScript bot waits for updates only.
+- `store/`: a failed database upgrade stops the start and changes nothing. TypeScript logs it and continues with the old columns.
+- `store/`: a row with an unexpected value gives an error with its table and column. Lists for people skip and log it, lists of payments return it, and a single lookup or a sum of reserved money fails.
+- `store/`: amounts between 2^53 and 2^63 stay exact. TypeScript rounds them.
+- `store/games`: the clean-up deletes only finished games older than 30 days, with their challenges and messages. TypeScript also deletes unfinished games, so the bot forgets a game that can still need a refund.
+- `store/games`: saving a wallet without a name keeps the stored name. TypeScript erases it.
+- `store/games`: the recent games of a player without a saved wallet include the games they joined.
+- `store/games`: player statistics follow the rules of the leaderboard, and their sums cannot overflow.

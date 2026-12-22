@@ -6,6 +6,7 @@ pub mod error;
 pub mod http;
 pub mod router;
 pub mod server;
+pub mod store;
 pub mod tasks;
 pub mod telegram;
 #[cfg(test)]
