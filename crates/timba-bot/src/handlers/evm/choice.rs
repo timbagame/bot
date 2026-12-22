@@ -197,9 +197,10 @@ async fn run(ctx: &Ctx, evm: &Evm, network: Network) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use alloy_primitives::U256;
+    use serde_json::json;
 
     use super::*;
-    use crate::handlers::evm::testing::{evm, GROUP};
+    use crate::handlers::evm::testing::{evm, person, GROUP};
 
     #[tokio::test(start_paused = true)]
     async fn the_token_replaces_its_ticker_and_nothing_else() {
@@ -236,7 +237,10 @@ mod tests {
         test.say(1, 7, GROUP, "/cf 1 usdc").await;
         let stored = test.evm().store.token_choice("1").unwrap().unwrap().body;
         let mut question: Question = serde_json::from_str(&stored).unwrap();
-        question.update = serde_json::json!({ "update_id": 1 });
+        question.update = json!({ "update_id": 1, "callback_query": {
+            "id": "1", "from": person(7), "chat_instance": "1", "data": "game_network",
+        }});
+        assert!(parse_update(question.update.clone()).is_ok());
         assert!(with_token(&ctx, question, Network::Evm).is_none(), "it has no message");
     }
 }
