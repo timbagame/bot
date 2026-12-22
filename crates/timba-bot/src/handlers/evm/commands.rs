@@ -121,3 +121,38 @@ async fn run(ctx: &Ctx, evm: &Evm, command: Command, args: &str, request: &Reque
         Command::Withdraw => withdraw::propose(ctx, evm, user, request).await,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::evm::testing::VALUES;
+    use crate::testing::section;
+
+    #[test]
+    fn commands_are_the_ones_of_the_typescript_bot() {
+        let rows = section(VALUES, "commands");
+        assert!(rows.len() > 20);
+        for row in rows {
+            let text = row[0].as_str().unwrap();
+            let read = shared(text, "timba_bot").map(|(command, args)| match command {
+                Command::Withdraw => (command, format!("{:?}", with_coin(Request::address_first(args)))),
+                _ => (command, args.to_string()),
+            });
+            let expected = row[1].as_array().map(|route| {
+                let (name, args) = (route[0].as_str().unwrap(), route[1].as_str().unwrap());
+                let command = named(OWN, name).unwrap();
+                match command {
+                    Command::Withdraw => (command, format!("{:?}", with_coin(Request::symbol_first(args)))),
+                    _ => (command, args.to_string()),
+                }
+            });
+            assert_eq!(read, expected, "{text:?}");
+        }
+    }
+
+    /// The TypeScript bot adds the symbol of the coin when the user names none.
+    fn with_coin(mut request: Request<'_>) -> Request<'_> {
+        request.symbol = request.symbol.or(Some("ETH"));
+        request
+    }
+}

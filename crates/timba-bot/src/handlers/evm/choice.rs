@@ -83,7 +83,7 @@ pub async fn of_game(
             (Some(solana), Some(token)) => {
                 let is_default = match network {
                     Network::Solana => on_solana(ctx, chat, None).await.is_some_and(|other| other.mint == solana.mint),
-                    Network::Evm => evm.default_token(&tokens, chat)? == Some(token),
+                    Network::Evm => evm.default_token(&tokens, chat)? == token,
                 };
                 if !is_default {
                     let question = Question {
@@ -196,5 +196,37 @@ async fn run(ctx: &Ctx, evm: &Evm, network: Network) -> anyhow::Result<()> {
         (Network::Evm, game) => create::game(ctx, evm, user, game, args).await,
         (Network::Solana, GameType::Coinflip) => games::coinflip(ctx).await,
         (Network::Solana, GameType::Giveaway) => games::giveaway(ctx).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy_primitives::U256;
+
+    use super::*;
+    use crate::handlers::evm::testing::{evm, GROUP};
+
+    #[tokio::test(start_paused = true)]
+    async fn the_token_replaces_its_ticker_and_nothing_else() {
+        let test = evm();
+        let usdc = test.chain().add_token("USDC", 6, U256::from(1)).to_string();
+        for (update, text, replayed) in [
+            (1, "/cf 1 usdc 3", "/cf 1 EVM 3"),
+            (2, "/cf 1 @ana usdc", "/cf 1 @ana EVM"),
+            (3, "/cf usdc @ana", "/cf EVM @ana"),
+            (4, "/cf @ana 1 usdc", "/cf @ana 1 EVM"),
+            (5, "/ga usdc", "/ga EVM"),
+            (6, "/ga  5   usdc", "/ga  5   EVM"),
+        ] {
+            assert!(test.say(update, 7, GROUP, text).await, "{text}");
+            let stored = test.evm().store.token_choice(&update.to_string()).unwrap().unwrap().body;
+            let question = || serde_json::from_str::<Question>(&stored).unwrap();
+            let solana = question().solana;
+            for (network, address) in [(Network::Evm, &usdc), (Network::Solana, &solana)] {
+                let command = with_token(&test.said(9, 7, GROUP, ""), question(), network).unwrap();
+                assert_eq!(command.message().unwrap().text, Some(replayed.replace("EVM", address)));
+                assert_eq!(command.update.update_id, u32::try_from(update).unwrap());
+            }
+        }
     }
 }

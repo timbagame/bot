@@ -12,8 +12,9 @@ use crate::format::{copyable, escape_html, symbols};
 use crate::keyboards::evm_wallet;
 use crate::telegram::{Ctx, Outgoing};
 
-/// The most balances of the menu, and its most UTF-16 units, as in the Solana wallet.
+/// The most balances of the menu, as in the Solana wallet.
 const BALANCES: usize = 8;
+/// The most UTF-16 units below a picture, because the menu can replace one.
 const MAX_LENGTH: usize = 1_024;
 
 pub async fn show(ctx: &Ctx, evm: &Evm) -> anyhow::Result<()> {

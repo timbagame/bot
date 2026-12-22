@@ -265,7 +265,8 @@ const flows: Record<string, (flow: Flow) => Promise<void>> = {
     const game = (chain.games[id] = openGame({}));
     await flow.work(2);
     game.participants.push(bob);
-    game.totalAmount *= 2n;
+    game.ticketAmount = 1_234_567_890n;
+    game.totalAmount = 98_765_432_100_001n;
     await flow.work();
     game.status = 2;
     await flow.work(2);

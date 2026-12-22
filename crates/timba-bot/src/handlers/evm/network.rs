@@ -61,7 +61,7 @@ async fn menu(evm: &Evm, chat: i64, chosen: Option<&str>) -> anyhow::Result<Outg
         evm.store.set_token(chat, &token.address.to_string())?;
         evm.store.set_network(chat, Network::Evm)?;
     }
-    let symbol = evm.default_token(&tokens, chat)?.map_or("none", |token| &token.symbol);
+    let symbol = &evm.default_token(&tokens, chat)?.symbol;
     let add = |keyboard: Keyboard, token: &super::token::Token| {
         keyboard.text(&token.symbol, format!("game_token:{}", token.address)).row()
     };

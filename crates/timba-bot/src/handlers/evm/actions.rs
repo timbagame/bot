@@ -63,3 +63,29 @@ fn is_possible(kind: ActionKind, game: &Game, own: &EvmGameActions, can: impl Fn
         _ => own.close || own.creator && game.participants.first().is_some_and(|player| can(*player).refund),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::evm::testing::VALUES;
+    use crate::testing::section;
+
+    #[test]
+    fn buttons_are_the_ones_of_the_typescript_bot() {
+        let rows = section(VALUES, "buttons");
+        assert_eq!(rows.len(), 9);
+        for row in rows {
+            let [action, game, button] = [0, 1, 2].map(|index| row[index].as_str().unwrap());
+            let id: B256 = game.parse().unwrap();
+            assert_eq!(data(action, &id), button);
+            assert!(button.len() <= 64);
+            let kind = match action {
+                "j" => ActionKind::Join,
+                "r" => ActionKind::Refund,
+                _ => ActionKind::Close,
+            };
+            assert_eq!(read(action, button.rsplit(':').next().unwrap()).unwrap(), (kind, id));
+        }
+        assert!(read("x", "AAAA").is_err());
+    }
+}

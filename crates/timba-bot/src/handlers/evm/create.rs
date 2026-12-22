@@ -137,10 +137,9 @@ async fn create(ctx: &Ctx, evm: &Evm, user: u64, game: GameType, args: &str) -> 
 
     let tokens = evm.tokens().await?;
     let token = match symbol {
-        Some(symbol) => find(&tokens, symbol),
+        Some(symbol) => find(&tokens, symbol).context("unknown token")?,
         None => evm.default_token(&tokens, chat)?,
     };
-    let token = token.context("unknown token")?;
     let settings = app.stores.chats.game_settings(chat)?;
     let default = default_players(game, settings.as_ref(), MAX_PLAYERS);
     let max_players = players.map_or(Ok(default), str::parse).context("too many players")?;

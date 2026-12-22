@@ -82,3 +82,38 @@ pub fn parse_units(text: &str, decimals: u8) -> Option<U256> {
     }
     U256::from_str_radix(&format!("{whole}{fraction:0<decimals$}"), 10).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::evm::testing::VALUES;
+    use crate::testing::section;
+
+    #[test]
+    fn amounts_are_the_ones_of_the_typescript_bot() {
+        let rows = section(VALUES, "amounts");
+        assert!(rows.len() > 30);
+        for row in rows {
+            let (text, decimals) = (row[0].as_str().unwrap(), row[1].as_u64().unwrap() as u8);
+            // An amount that no transaction can hold is no amount.
+            let expected = row[2].as_str().and_then(|units| units.parse().ok());
+            assert_eq!(parse_units(text, decimals), expected, "{text:?} with {decimals} decimals");
+        }
+        let rows = section(VALUES, "units");
+        assert!(rows.len() > 30);
+        for row in rows {
+            let (units, decimals) = (row[0].as_str().unwrap().parse().unwrap(), row[1].as_u64().unwrap() as u8);
+            assert_eq!(format_units(units, decimals), row[2].as_str().unwrap(), "{units} with {decimals} decimals");
+        }
+    }
+
+    #[test]
+    fn a_number_in_json_is_decimal_text() {
+        let read = |json: &str| serde_json::from_str::<Decimal>(json).ok();
+        assert_eq!(read(r#""12""#), Some(Decimal(U256::from(12))));
+        for wrong in ["12", r#""0x12""#, r#""-1""#, r#""1.5""#, r#""""#, r#""012""#] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+        assert_eq!(serde_json::to_string(&Decimal(U256::MAX)).unwrap(), format!("\"{}\"", U256::MAX));
+    }
+}

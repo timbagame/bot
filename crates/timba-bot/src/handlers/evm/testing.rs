@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::http::{HttpError, Request, Response};
 use crate::store::evm::{Action, ActionPhase};
 use crate::telegram::{Ctx, Telegram};
-use crate::testing::{alice, test_app, test_config, TestApp};
+use crate::testing::{alice, test_app_with, test_config, TestApp};
 use crate::wallet::testing::write_secret;
 
 pub const VALUES: &str = include_str!("../../../fixtures/evm/values.json");
@@ -81,7 +81,14 @@ fn name_of(request: &Request, body: &Value) -> String {
 }
 
 pub fn evm_with(change: impl FnOnce(&mut Value)) -> TestEvm {
-    let test = test_app();
+    let test = before_start(change);
+    open(&test.app, test.app.config.evm_file.as_ref().unwrap()).unwrap();
+    test
+}
+
+/// An app with the configuration of the EVM games, before they start.
+pub fn before_start(change: impl FnOnce(&mut Value)) -> TestEvm {
+    let test = test_app_with(|config| config.evm_file = Some(config.database_dir.join("evm.json")));
     let mut chain = FakeEvm::new(31337, CONTRACT, now_secs().unsigned_abs()).unwrap();
     let token = chain.add_token("TEST", 6, U256::from(ONE / 10));
     for user in [7, 8] {
@@ -107,8 +114,7 @@ pub fn evm_with(change: impl FnOnce(&mut Value)) -> TestEvm {
         };
         Some(Ok(Response { status, headers: Vec::new(), body: answer.to_string().into_bytes() }))
     });
-    let file = configure(&test, change);
-    open(&test.app, &file).unwrap();
+    configure(&test, change);
     TestEvm { test, chain, token, trouble }
 }
 

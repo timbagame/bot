@@ -101,3 +101,62 @@ fn url(value: &Value, path: &str) -> SchemaResult<Url> {
     // The error of the parser does not say what is wrong with the URL, and neither does this.
     Url::parse(string(value, path)?).or_else(|_| fail(path, "This is not a URL"))
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::handlers::evm::testing::{configure, VALUES};
+    use crate::testing::{section, test_app};
+
+    #[test]
+    fn a_configuration_is_valid_when_the_typescript_bot_takes_it() {
+        let rows = section(VALUES, "configurations");
+        assert!(rows.len() > 30);
+        for row in rows {
+            let config = Config::parse(&row[0]).ok();
+            let config = config.map(|config| {
+                let urls: Vec<String> =
+                    config.rpc_urls.iter().map(|url| url.as_str().trim_end_matches('/').into()).collect();
+                json!([
+                    config.identity(),
+                    config.name,
+                    urls,
+                    config.oracle_token_file,
+                    config.database,
+                    config.web_url,
+                    config.confirmations
+                ])
+            });
+            let wanted = &row[1];
+            let expected = (!wanted.is_null()).then(|| {
+                let identity = format!("{}:{}", wanted["chainId"], wanted["address"].as_str().unwrap().to_lowercase());
+                let urls = wanted["rpcUrls"].as_array().unwrap().iter();
+                let urls: Vec<&str> = urls.map(|url| url.as_str().unwrap().trim_end_matches('/')).collect();
+                json!([
+                    identity,
+                    wanted["name"],
+                    urls,
+                    wanted["oracleTokenFile"],
+                    wanted["database"],
+                    wanted["webUrl"],
+                    wanted["confirmations"]
+                ])
+            });
+            assert_eq!(config, expected, "{}", row[0]);
+        }
+    }
+
+    #[test]
+    fn an_error_says_what_is_wrong_and_shows_no_key() {
+        let test = test_app();
+        let error = |file: &Path| format!("{:#}", Config::load(file).err().unwrap());
+        assert!(error(&test.dir.path().join("nothing")).starts_with("EVM_BOT_CONFIG_FILE could not be read: "));
+        let file = configure(&test, |settings| settings["rpcUrls"] = json!(["https://a.invalid", "secret-key"]));
+        assert_eq!(error(&file), "EVM_BOT_CONFIG_FILE is not valid: rpcUrls.1: This is not a URL");
+        std::fs::write(&file, "{ secret").unwrap();
+        let text = error(&file);
+        assert!(text.starts_with("EVM_BOT_CONFIG_FILE is not JSON: ") && !text.contains("secret"), "{text}");
+    }
+}

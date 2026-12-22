@@ -92,10 +92,10 @@ impl Evm {
     }
 
     /// The token that a chat chose, or the first one.
-    fn default_token<'a>(&self, tokens: &'a [Token], chat: i64) -> anyhow::Result<Option<&'a Token>> {
+    fn default_token<'a>(&self, tokens: &'a [Token], chat: i64) -> anyhow::Result<&'a Token> {
         let chosen = self.store.token(chat)?;
         let chosen = chosen.and_then(|address| tokens.iter().find(|token| token.address.to_string() == address));
-        Ok(chosen.or(tokens.first()))
+        chosen.or(tokens.first()).context("the oracle has no tokens")
     }
 
     /// Stores something that a user wants to do. An action with this ID that exists stays as it is.
