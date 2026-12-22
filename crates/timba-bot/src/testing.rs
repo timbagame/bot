@@ -33,6 +33,14 @@ impl FakeTelegram {
         self.answers.lock().unwrap().entry(method.into()).or_default().push_back(answer);
     }
 
+    /// Telegram is too busy for the next call to a method.
+    pub fn limit(&self, method: &str, seconds: u64) {
+        let parameters = json!({ "retry_after": seconds });
+        let answer =
+            json!({ "ok": false, "error_code": 429, "description": "Too Many Requests", "parameters": parameters });
+        self.answer(method, Ok(answer));
+    }
+
     pub fn refuse(&self, method: &str, code: u64, description: &str) {
         self.answer(method, Ok(json!({ "ok": false, "error_code": code, "description": description })));
     }
@@ -143,9 +151,16 @@ pub fn test_config(database_dir: PathBuf) -> Config {
 }
 
 pub fn test_app() -> TestApp {
+    test_app_with(|_| ())
+}
+
+/// An app with other settings.
+pub fn test_app_with(change: impl FnOnce(&mut Config)) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let (tg, http) = (Arc::new(FakeTelegram::default()), Arc::new(FakeHttp::default()));
-    let app = App::with_transports(test_config(dir.path().into()), Telegram::new(tg.clone()), http.clone());
+    let mut config = test_config(dir.path().into());
+    change(&mut config);
+    let app = App::with_transports(config, Telegram::new(tg.clone()), http.clone());
     TestApp { app: Arc::new(app), tg, http, dir }
 }
 

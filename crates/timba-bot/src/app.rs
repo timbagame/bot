@@ -14,6 +14,7 @@ use crate::tasks::Tasks;
 use crate::telegram::api::HttpBotTransport;
 use crate::telegram::order::Sequencer;
 use crate::telegram::{BusyChats, Telegram};
+use crate::wrapped::launch;
 
 pub struct App {
     pub config: Config,
@@ -30,6 +31,7 @@ pub struct App {
     pub swaps: swaps::State,
     pub services: services::State,
     pub evm: evm::State,
+    pub wrapped: launch::State,
 }
 
 impl App {
@@ -53,6 +55,7 @@ impl App {
             swaps: swaps::State::default(),
             services: services::State::default(),
             evm: evm::State::default(),
+            wrapped: launch::State::default(),
         }
     }
 }

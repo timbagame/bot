@@ -16,6 +16,7 @@ use crate::error::{user_text, written_text, PromptRefused, Reported, GENERIC_ERR
 use crate::handlers::{evm, games, help, services, swaps, wallet};
 use crate::prompts::{Filling, Prompt, PromptKind};
 use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
+use crate::wrapped::launch;
 
 const EXPIRED: &str = "⏱️ This action expired. Please open a new menu.";
 const RETIRED_SETUP: &str = "This setup uses retired buttons. Start a new game with /coinflip or /giveaway.";
@@ -130,7 +131,7 @@ async fn take_message(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
         }
         Step::GameSetup => games::setup_reply(ctx).await,
         Step::Command(command) => run_command(ctx, command).await,
-        Step::WrappedGroup => services::wrapped_group_chosen(ctx).await,
+        Step::WrappedGroup => launch::group_chosen(ctx).await,
         Step::Fill(prompt) => fill(ctx, message, prompt).await,
         Step::NotYours(prompt) => {
             let text = |menu: &str| {
@@ -225,7 +226,7 @@ async fn run_command(ctx: &Ctx, command: Command) -> anyhow::Result<()> {
         Command::Globalboard => games::globalboard(ctx).await,
         Command::Settings => services::settings(ctx).await,
         Command::Help => help::help(ctx).await,
-        Command::WrappedLaunch => services::wrapped_launch(ctx).await,
+        Command::WrappedLaunch => launch::start(ctx).await,
         Command::Finance => services::finance(ctx).await,
         Command::Status => services::status(ctx).await,
         Command::Oracle => services::oracle(ctx).await,
@@ -357,8 +358,8 @@ async fn run_button(ctx: &Ctx, button: Button<'_>) -> anyhow::Result<()> {
         Button::FaucetClaim(id) => services::claim_faucet(ctx, id).await,
         Button::FaucetCancel(id) => services::cancel_faucet(ctx, id).await,
         Button::Finance(period) => services::show_finance(ctx, period).await,
-        Button::WrappedPost(id) => services::post_wrapped(ctx, id).await,
-        Button::WrappedCancel(id) => services::cancel_wrapped(ctx, id).await,
+        Button::WrappedPost(id) => launch::post(ctx, id).await,
+        Button::WrappedCancel(id) => launch::cancel(ctx, id).await,
         Button::Evm(data) => evm::press(ctx, data).await,
         Button::Noop => say(ctx, "").await,
         Button::Unknown => say(ctx, "Game not found or has expired.").await,
@@ -684,13 +685,12 @@ mod tests {
             "leaderboard",
             "globalboard",
             "settings",
-            "wrappedlaunch",
             "finance",
             "status",
             "oracle",
         ] {
             route(&test.message(&format!("/{name}"), true)).await;
         }
-        assert_eq!(test.tg.calls("sendMessage").len(), 17);
+        assert_eq!(test.tg.calls("sendMessage").len(), 16);
     }
 }

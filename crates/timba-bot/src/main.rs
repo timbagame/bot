@@ -72,7 +72,7 @@ async fn serve() -> anyhow::Result<()> {
     info!("🤖 Bot internal API listening on port {}", app.config.internal_port);
     let server = tokio::spawn({
         let (router, shutdown) = (server::router(app.clone()), shutdown.clone());
-        async move { http::serve(listener, router, async move { shutdown.wait().await }).await }
+        async move { http::serve(listener, router, server::MAX_BODY, async move { shutdown.wait().await }).await }
     });
     let polled = poll::run(&app, &shutdown).await;
     shutdown.trigger();

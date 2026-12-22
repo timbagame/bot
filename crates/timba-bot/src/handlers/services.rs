@@ -1,9 +1,11 @@
 //! Everything around the games: deposits, faucets, reports and chat settings.
 
 use super::not_ported;
+use crate::app::App;
 use crate::prompts::{ChatSetting, Filling, Prompt};
 use crate::router::buttons::OrderAction;
 use crate::telegram::{Ctx, MessageRef};
+use crate::wrapped::Identity;
 
 #[derive(Default)]
 pub struct State {}
@@ -108,26 +110,17 @@ pub async fn change_setting(ctx: &Ctx, setting: ChatSetting, prompt: &Prompt, fi
     not_ported("services::change_setting")
 }
 
-/// `/wrappedlaunch`
-pub async fn wrapped_launch(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::wrapped_launch")
+/// What the bot knows about a player for Timba Wrapped, with their tips of the year until `cutoff`
+/// in Unix seconds. `None` when they have no wallet.
+pub fn wrapped_identity(app: &App, user_id: u64, cutoff: i64) -> anyhow::Result<Option<Identity>> {
+    let _ = (app, user_id, cutoff);
+    not_ported("services::wrapped_identity").map(|()| None)
 }
 
-/// The admin picked the group for the Wrapped post.
-pub async fn wrapped_group_chosen(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::wrapped_group_chosen")
-}
-
-pub async fn post_wrapped(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("services::post_wrapped")
-}
-
-pub async fn cancel_wrapped(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("services::cancel_wrapped")
+/// Remembers that the Wrapped post goes to this group. `false` when it already went there.
+pub fn reserve_wrapped_post(app: &App, group: i64) -> anyhow::Result<bool> {
+    let _ = (app, group);
+    not_ported("services::reserve_wrapped_post").map(|()| false)
 }
 
 /// Dollars for a Lightning deposit, as a reply to its prompt. Returns whether they were accepted;

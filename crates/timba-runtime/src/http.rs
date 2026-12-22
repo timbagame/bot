@@ -1,13 +1,13 @@
 //! HTTP/1.1 serving with the limits `Bun.serve` applied to the TypeScript oracles:
 //! connections idle for 10 seconds while the server waits for a request are closed
-//! (slow or abandoned clients cannot pin sockets), and request bodies over
-//! `MAX_REQUEST_BODY_BYTES` get 413 before any route or bearer check runs.
+//! (slow or abandoned clients cannot pin sockets), and request bodies over the
+//! limit of the service get 413 before any route or bearer check runs.
 
 use std::future::Future;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -18,8 +18,6 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use tokio::net::TcpListener;
 
-use crate::security::MAX_REQUEST_BODY_BYTES;
-
 /// `Bun.serve`'s default `idleTimeout`.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -27,15 +25,15 @@ fn status(code: StatusCode) -> Response {
     Response::builder().status(code).body(Body::empty()).expect("static response parts are valid")
 }
 
-/// Reads the whole body (at most `MAX_REQUEST_BODY_BYTES`, within `IDLE_TIMEOUT`)
-/// before routing, so oversized chunked uploads fail like oversized declared ones.
-async fn buffer_body(request: Request, next: Next) -> Response {
+/// Reads the whole body (at most `max_body` bytes, within `IDLE_TIMEOUT`) before
+/// routing, so oversized chunked uploads fail like oversized declared ones.
+async fn buffer_body(State(max_body): State<usize>, request: Request, next: Next) -> Response {
     let declared = request
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > MAX_REQUEST_BODY_BYTES as u64) {
+    if declared.is_some_and(|length| length > max_body as u64) {
         return status(StatusCode::PAYLOAD_TOO_LARGE);
     }
     let (parts, body) = request.into_parts();
@@ -44,7 +42,7 @@ async fn buffer_body(request: Request, next: Next) -> Response {
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
-            if bytes.len() + chunk.len() > MAX_REQUEST_BODY_BYTES {
+            if bytes.len() + chunk.len() > max_body {
                 return Err(StatusCode::PAYLOAD_TOO_LARGE);
             }
             bytes.extend_from_slice(&chunk);
@@ -59,13 +57,18 @@ async fn buffer_body(request: Request, next: Next) -> Response {
 }
 
 /// Adds the body limit in front of every route of `router`.
-pub fn limit_bodies(router: Router) -> Router {
-    router.layer(axum::middleware::from_fn(buffer_body))
+fn limit_bodies(router: Router, max_body: usize) -> Router {
+    router.layer(axum::middleware::from_fn_with_state(max_body, buffer_body))
 }
 
 /// Serves `router` until `shutdown` resolves, then waits for in-flight requests.
-pub async fn serve(listener: TcpListener, router: Router, shutdown: impl Future<Output = ()>) -> std::io::Result<()> {
-    serve_with(listener, limit_bodies(router), shutdown, IDLE_TIMEOUT).await
+pub async fn serve(
+    listener: TcpListener,
+    router: Router,
+    max_body: usize,
+    shutdown: impl Future<Output = ()>,
+) -> std::io::Result<()> {
+    serve_with(listener, limit_bodies(router, max_body), shutdown, IDLE_TIMEOUT).await
 }
 
 async fn serve_with(
@@ -129,6 +132,8 @@ mod tests {
 
     use super::*;
 
+    const MAX_BODY: usize = 16 * 1024;
+
     fn echo() -> Router {
         Router::new().route("/echo", post(|body: String| async move { body.len().to_string() })).route(
             "/slow",
@@ -140,7 +145,7 @@ mod tests {
     }
 
     async fn send(request: Request) -> (StatusCode, String) {
-        let response = limit_bodies(echo()).oneshot(request).await.unwrap();
+        let response = limit_bodies(echo(), MAX_BODY).oneshot(request).await.unwrap();
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -172,12 +177,9 @@ mod tests {
 
     #[tokio::test]
     async fn passes_bodies_up_to_the_limit() {
-        let full = "x".repeat(MAX_REQUEST_BODY_BYTES);
-        assert_eq!(
-            send(post_to(Body::from(full.clone()), None)).await,
-            (StatusCode::OK, MAX_REQUEST_BODY_BYTES.to_string())
-        );
-        let declared = MAX_REQUEST_BODY_BYTES.to_string();
+        let full = "x".repeat(MAX_BODY);
+        assert_eq!(send(post_to(Body::from(full.clone()), None)).await, (StatusCode::OK, MAX_BODY.to_string()));
+        let declared = MAX_BODY.to_string();
         assert_eq!(send(post_to(Body::from(full), Some(&declared))).await.0, StatusCode::OK);
         let parts = chunked(vec![Ok(vec![b'a'; 10]), Ok(vec![b'b'; 5])]);
         assert_eq!(send(post_to(parts, None)).await, (StatusCode::OK, "15".into()));
@@ -190,7 +192,7 @@ mod tests {
         assert_eq!(send(unknown).await.0, StatusCode::PAYLOAD_TOO_LARGE);
         let huge = post_to(Body::empty(), Some("99999999999999999999999"));
         assert_eq!(send(huge).await.0, StatusCode::OK, "unparsable lengths are left to hyper");
-        let streamed = chunked(vec![Ok(vec![0; MAX_REQUEST_BODY_BYTES]), Ok(vec![0])]);
+        let streamed = chunked(vec![Ok(vec![0; MAX_BODY]), Ok(vec![0])]);
         assert_eq!(send(post_to(streamed, None)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
@@ -211,8 +213,12 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(Notify::new());
         let signal = stop.clone();
-        let task =
-            tokio::spawn(serve_with(listener, limit_bodies(echo()), async move { signal.notified().await }, idle));
+        let task = tokio::spawn(serve_with(
+            listener,
+            limit_bodies(echo(), MAX_BODY),
+            async move { signal.notified().await },
+            idle,
+        ));
         (address, stop, task)
     }
 
@@ -246,7 +252,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(Notify::new());
         let waiter = stop.clone();
-        let task = tokio::spawn(serve(listener, echo(), async move { waiter.notified().await }));
+        let task = tokio::spawn(serve(listener, echo(), MAX_BODY, async move { waiter.notified().await }));
         let request = |length: usize| {
             format!("POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n")
         };
@@ -255,7 +261,7 @@ mod tests {
         let output = read_all(&mut small).await;
         assert!(output.starts_with("HTTP/1.1 200") && output.ends_with('3'), "{output}");
         let mut large = tokio::net::TcpStream::connect(address).await.unwrap();
-        large.write_all(request(MAX_REQUEST_BODY_BYTES + 1).as_bytes()).await.unwrap();
+        large.write_all(request(MAX_BODY + 1).as_bytes()).await.unwrap();
         assert!(read_all(&mut large).await.starts_with("HTTP/1.1 413"));
         stop.notify_one();
         task.await.unwrap().unwrap();

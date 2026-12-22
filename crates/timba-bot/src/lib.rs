@@ -12,6 +12,7 @@ pub mod tasks;
 pub mod telegram;
 #[cfg(test)]
 pub mod testing;
+pub mod wrapped;
 
 pub use app::App;
 pub use error::UserError;

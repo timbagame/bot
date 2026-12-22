@@ -1,10 +1,28 @@
 //! Coinflips and giveaways on Solana, their setup menus and their lists.
 
+use std::sync::Arc;
+
 use super::not_ported;
+use crate::app::App;
 use crate::telegram::Ctx;
 
 #[derive(Default)]
 pub struct State {}
+
+/// A coinflip that paid its winner, as the oracle reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompletedGame {
+    pub game: String,
+    pub winner: String,
+    pub pot: f64,
+    pub signature: String,
+}
+
+/// Shows the result of a game to its players. The oracle asks again after an error.
+pub async fn game_completed(app: &Arc<App>, completed: CompletedGame) -> anyhow::Result<()> {
+    let _ = (app, completed);
+    not_ported("games::game_completed")
+}
 
 /// `/coinflip`
 pub async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {

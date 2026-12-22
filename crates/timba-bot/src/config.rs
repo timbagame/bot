@@ -12,6 +12,7 @@ use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::warn;
 
 use crate::telegram::api::OFFICIAL_API_ROOT;
+use crate::wrapped::TELEGRAM_KEY;
 
 /// Who runs the bot. `BOT_ADMIN_TELEGRAM_IDS` adds more admins, but only these see the finances.
 pub const FINANCE_ADMINS: &[u64] = &[5_162_530];
@@ -96,11 +97,13 @@ pub struct Lightning {
 }
 
 /// The Timba Wrapped mini app, whose server shares a key with the bot.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Wrapped {
     /// Without a key, every request of the mini app is refused.
     pub share_key: Option<String>,
     pub origin: Option<String>,
+    /// Checks who opened the mini app. Only tests use another key than Telegram's.
+    pub telegram_key: [u8; 32],
 }
 
 /// Turning the operator's fee tokens into SOL.
@@ -344,7 +347,11 @@ impl Env<'_> {
                 !host.is_empty() && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte))
             })
         };
-        Wrapped { share_key: share_key.filter(is_key), origin: self.text("WRAPPED_ORIGIN").filter(is_origin) }
+        Wrapped {
+            share_key: share_key.filter(is_key),
+            origin: self.text("WRAPPED_ORIGIN").filter(is_origin),
+            telegram_key: TELEGRAM_KEY,
+        }
     }
 }
 
@@ -397,7 +404,7 @@ mod tests {
         assert_eq!((config.price_url.as_str(), config.jupiter_key), ("https://api.jup.ag/price/v3", None));
         assert!(config.prices_enabled && !config.debug);
         assert_eq!((config.database_dir, config.internal_port), (PathBuf::from("."), 3002));
-        assert!(config.evm_file.is_none() && config.lightning.is_none() && config.wrapped == Wrapped::default());
+        assert!(config.evm_file.is_none() && config.lightning.is_none() && config.wrapped.share_key.is_none());
         assert_eq!(config.lightning_database, "lightning.sqlite");
         let sweep = FeeSweep {
             enabled: true,
