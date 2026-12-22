@@ -634,6 +634,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_wallet_without_sol_can_swap_its_tokens() {
+        let market = Market::open();
+        market.fund(0);
+        market.press("cmd_swap").await;
+        let buttons = market.buttons();
+        assert!(buttons.iter().any(|(text, _)| text.contains("USDC")), "{buttons:?}");
+        assert!(buttons.iter().all(|(_, data)| data != "swap_from_SOL" && data != "noop"), "{buttons:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_price_follows_its_new_message() {
+        let market = Market::open();
+        market.test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+        market.press("swap_amount_SOL_USDC_50%").await;
+        assert_eq!(market.test.tg.calls("sendMessage").len(), 1);
+        assert_eq!(market.shown()["message_id"], 1001);
+        market.button("✅ Confirm Swap");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn nobody_confirms_a_price_that_telegram_did_not_show() {
         let market = Market::open();
         // The first edit shows that the bot looks for a price.
