@@ -33,7 +33,8 @@ pub struct Progress {
     pub tip: Option<Tip>,
     /// Set before the transaction is sent.
     pub sent: Option<Sent>,
-    /// The user read that nobody knows the result yet.
+    /// The user read that nobody knows the result yet, or nobody knows what the menu shows. Once the
+    /// user presses something in the menu, the end comes in a new message.
     pub unclear: bool,
     /// Set before the user sees it.
     pub ending: Option<Ending>,
