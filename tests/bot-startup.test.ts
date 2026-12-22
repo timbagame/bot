@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { run } from "@grammyjs/runner";
 import { PublicKey } from "#solana";
 import {
   bot,
   botModule,
   callsTo,
   failApiMethod,
+  overrideApiMethod,
   resetCalls,
   restoreStubs,
   stub,
@@ -92,7 +94,7 @@ const createRuntime = (overrides: Record<string, unknown> = {}) => {
       served.push(options);
       return { stop: serverStop };
     },
-    runBot: () => ({ stop: handleStop, task: () => task }),
+    runBot: () => ({ stop: handleStop, task: () => task, size: () => 0 }),
     onSignal: (signal: string, handler: () => void) => signals.set(signal, handler),
     exit: (code: number) => exits.push(code),
     feeSweeperEnabled: true,
@@ -175,6 +177,165 @@ describe("startBot", () => {
     expect(env.handleStop).toHaveBeenCalledTimes(1);
     expect(env.serverStop).toHaveBeenCalledTimes(1);
     expect(env.exits).toEqual([0]);
+  });
+
+  test("a stop waits for updates in progress, also after a second signal", async () => {
+    // The real runner: its stop() ends the polling and does not wait for the handlers.
+    const { promise: paid, resolve: finishPayment } = Promise.withResolvers<void>();
+    const { promise: received, resolve: receive } = Promise.withResolvers<void>();
+    const batches = [[{ update_id: 1 }]];
+    const steps: string[] = [];
+    const env = createRuntime({
+      runBot: () =>
+        run({
+          api: {
+            getUpdates: async (_options: unknown, signal: AbortSignal) =>
+              batches.shift() ??
+              new Promise((_, reject) => signal.addEventListener("abort", () => reject("stopped"))),
+          },
+          handleUpdate: async () => {
+            receive();
+            await paid;
+            steps.push("payment finished");
+          },
+          errorHandler: () => {},
+        } as any),
+      exit: (code: number) => steps.push(`exit ${code}`),
+    });
+    const evmStop = mock(() => {
+      steps.push("services stopped");
+    });
+    botModule.__test_setEvmRuntime({ stop: evmStop } as any);
+    const waits: number[] = [];
+    botModule.__test_setSleepImplementation(async (ms) => {
+      if (ms === 70_000) return new Promise(() => {});
+      waits.push(ms);
+      env.signals.get("SIGINT")!();
+      if (waits.length === 3) finishPayment();
+      await Bun.sleep(0);
+    });
+    try {
+      await botModule.startBot(env.runtime);
+      await received;
+      env.signals.get("SIGTERM")!();
+      await Bun.sleep(20);
+      expect(steps).toEqual(["payment finished", "services stopped", "exit 0"]);
+      expect(waits).toEqual([100, 100, 100]);
+      expect(logged(logSpy, "Received SIGINT")).toBe(false);
+      expect(logged(errorSpy, "in progress")).toBe(false);
+    } finally {
+      botModule.__test_resetSleepImplementation();
+      botModule.__test_setEvmRuntime(undefined);
+    }
+  });
+
+  test("a stop confirms and finishes an update that arrives with it", async () => {
+    const { promise: fetched, resolve: deliver } = Promise.withResolvers<unknown[]>();
+    const { promise: paid, resolve: finishPayment } = Promise.withResolvers<void>();
+    const steps: string[] = [];
+    overrideApiMethod("getUpdates", (payload) => {
+      if (payload.timeout !== 0) return fetched;
+      steps.push(`asked for ${payload.limit} from ${payload.offset}`);
+      return [];
+    });
+    const env = createRuntime({
+      runBot: () =>
+        run({
+          api: bot.api,
+          handleUpdate: async (update: any) => {
+            steps.push(`started ${update.update_id}`);
+            await bot.handleUpdate(update);
+            await paid;
+            steps.push("payment finished");
+          },
+          errorHandler: () => {},
+        } as any),
+      exit: (code: number) => steps.push(`exit ${code}`),
+    });
+
+    await botModule.startBot(env.runtime);
+    deliver([{ update_id: 41 }]);
+    env.signals.get("SIGTERM")!();
+    await Bun.sleep(20);
+    expect(steps).toEqual(["started 41", "asked for 1 from 42"]);
+    finishPayment();
+    await Bun.sleep(150);
+    expect(steps.slice(2)).toEqual(["payment finished", "exit 0"]);
+  });
+
+  test("a stop waits for the confirmation, also when Telegram refuses it", async () => {
+    const { promise: answer, resolve: refuse } = Promise.withResolvers<unknown>();
+    overrideApiMethod("getUpdates", () => answer);
+    const env = createRuntime();
+    await botModule.startBot(env.runtime);
+    env.signals.get("SIGTERM")!();
+    await Bun.sleep(20);
+    expect(logged(logSpy, "Telling Telegram which updates arrived")).toBe(true);
+    expect(env.exits).toEqual([]);
+    refuse({ ok: false, error_code: 500, description: "Internal Server Error" });
+    await Bun.sleep(20);
+    expect(callsTo("getUpdates")).toHaveLength(1);
+    expect(logged(errorSpy, "Could not confirm the last updates with Telegram")).toBe(true);
+    expect(env.exits).toEqual([0]);
+  });
+
+  test("a stop leaves Telegram alone after another bot took over the polling", async () => {
+    const env = createRuntime({
+      runBot: () => ({ stop: async () => {}, task: () => undefined, size: () => 0 }),
+    });
+    await botModule.startBot(env.runtime);
+    env.signals.get("SIGTERM")!();
+    await Bun.sleep(20);
+    expect(callsTo("getUpdates")).toEqual([]);
+    expect(env.exits).toEqual([0]);
+  });
+
+  test.each([
+    ["updates that never finish", async () => {}, 2],
+    ["a runner that never stops", () => new Promise<void>(() => {}), 0],
+  ])("a stop gives up on %s, before Podman kills the bot", async (_name, stop, size) => {
+    const { promise: limit, resolve: reachLimit } = Promise.withResolvers<void>();
+    const limits: number[] = [];
+    let checks = 0;
+    botModule.__test_setSleepImplementation(async (ms) => {
+      if (ms !== 100) {
+        limits.push(ms);
+        return limit;
+      }
+      checks += 1;
+      await Bun.sleep(0);
+    });
+    const env = createRuntime({
+      runBot: () => ({ stop, task: () => undefined, size: () => size }),
+    });
+    try {
+      await botModule.startBot(env.runtime);
+      env.signals.get("SIGTERM")!();
+      await Bun.sleep(20);
+      expect(env.exits).toEqual([]);
+      reachLimit();
+      await Bun.sleep(20);
+      expect(limits).toEqual([70_000]);
+      expect(lines(errorSpy)).toContain(`⚠️ Stopping with ${size} update(s) in progress`);
+      expect(env.exits).toEqual([0]);
+      const checked = checks;
+      await Bun.sleep(20);
+      expect(checks).toBe(checked);
+    } finally {
+      botModule.__test_resetSleepImplementation();
+    }
+  });
+
+  test("a second signal still reaches the bot instead of ending it", () => {
+    const handler = mock(() => {});
+    botModule.__test_onSignal("SIGTERM", handler);
+    try {
+      process.emit("SIGTERM");
+      process.emit("SIGTERM");
+      expect(handler).toHaveBeenCalledTimes(2);
+    } finally {
+      process.off("SIGTERM", handler);
+    }
   });
 
   test("a failing shutdown exits with an error code, and a failed runner is logged", async () => {
@@ -845,7 +1006,7 @@ describe("startBot services", () => {
 
   test("a runner that is not running has no task to watch", async () => {
     const env = createRuntime({
-      runBot: () => ({ stop: async () => {}, task: () => undefined }),
+      runBot: () => ({ stop: async () => {}, task: () => undefined, size: () => 0 }),
     });
 
     await botModule.startBot(env.runtime);

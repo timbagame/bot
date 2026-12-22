@@ -7,9 +7,11 @@ tests
 coverage
 *.log
 *.sqlite
+data
 docs
 tmp
 scripts/smoke-image.sh
+scripts/smoke-databases.sh
 
 wrapped/node_modules
 
