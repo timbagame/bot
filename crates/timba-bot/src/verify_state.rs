@@ -252,7 +252,7 @@ fn check_values(copy: &Connection, table: &str, column: &str, definition: &str, 
     while let Some(row) = rows.next()? {
         let (kind, count, large): (String, u32, u32) = (row.get(0)?, row.get(1)?, row.get(2)?);
         if kind != "null" && !kind.eq_ignore_ascii_case(declared) {
-            report.note(format!("{table}.{column}: {count} {kind} value(s) in a {declared} column"));
+            report.note(format!("{table}.{column}: {count} {kind} value(s), but the column is {declared}"));
         }
         if large > 0 {
             report.note(format!("{table}.{column}: {large} {kind} value(s) from 2^53 up"));
@@ -405,9 +405,9 @@ mod tests {
             [
                 "games: 8 row(s)",
                 "games.amount: 2 integer value(s) from 2^53 up",
-                "games.amount: 2 real value(s) in a INTEGER column",
+                "games.amount: 2 real value(s), but the column is INTEGER",
                 "games.amount: 1 real value(s) from 2^53 up",
-                "games.amount: 2 text value(s) in a INTEGER column",
+                "games.amount: 2 text value(s), but the column is INTEGER",
                 "PROBLEM: games: 1 row(s) fail: unreadable games.amount: a number that is not whole",
                 "PROBLEM: games: 1 row(s) fail: unreadable games.amount: an amount out of range",
                 "PROBLEM: games: 2 row(s) fail: unreadable games.amount: text instead of a number",

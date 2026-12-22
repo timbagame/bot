@@ -67,9 +67,13 @@
 [1760008671000,"deleteMark",["wallet-8","MintA"],null],
 [1760008701000,"getPrice",["wallet-10","MintB"],3],
 [1760008701000,"deleteMark",["wallet-10","MintB"],null],
-[1760008731000,"listMints",["wallet-9"],["MintA"]]
+[1760008731000,"listMints",["wallet-9"],["MintA"]],
+[1760008761000,"setPrice",["wallet-10","MintA",1.234e-9],null],
+[1760008791000,"setPrice",["wallet-7","MintB",3],null],
+[1760009791000,"deleteMark",["wallet-9","MintA"],null],
+[1760009791000,"setPrice",["wallet-9","MintB",-1],null]
 ],
-"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.5e+300|1760002466000","'wallet-7'|'MintB'|1.5e+300|1760002034000","'wallet-9'|'MintA'|0.1|1760007640000"]}}},
+"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.5e+300|1760002466000","'wallet-7'|'MintB'|1.5e+300|1760002034000"]}}},
 {"steps": [
 [1760000030000,"setPrice",["wallet-8","MintB",1.5e+300],null],
 [1760000060000,"listMints",["wallet-8"],["MintB"]],
@@ -138,9 +142,13 @@
 [1760013009000,"deleteMark",["wallet-9","MintA"],null],
 [1760013009000,"getPrice",["wallet-8","MintA"],1.234e-9],
 [1760013039000,"getPrice",["wallet-7","MintA"],1.234e-9],
-[1760014039000,"setPrice",["wallet-10","MintA",-1],null]
+[1760014039000,"setPrice",["wallet-10","MintA",-1],null],
+[1760014039000,"setPrice",["wallet-8","MintA",0.1],null],
+[1760014039000,"deleteMark",["wallet-8","MintA"],null],
+[1760014040000,"deleteMark",["wallet-8","MintB"],null],
+[1760014440000,"listMints",["wallet-7"],["MintA","MintB"]]
 ],
-"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|3.0|1760013008000","'wallet-7'|'MintA'|1.234e-09|1760006646000","'wallet-7'|'MintB'|1.234e-09|1760006124000","'wallet-8'|'MintA'|1.234e-09|1760005292000","'wallet-8'|'MintB'|1.5e+300|1760000030000","'wallet-9'|'MintB'|1.234e-09|1760008049000"]}}},
+"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|3.0|1760013008000","'wallet-7'|'MintA'|1.234e-09|1760006646000","'wallet-7'|'MintB'|1.234e-09|1760006124000","'wallet-9'|'MintB'|1.234e-09|1760008049000"]}}},
 {"steps": [
 [1760000030000,"getPrice",["wallet-8","MintA"],null],
 [1760000060000,"listMints",["wallet-8"],[]],
@@ -209,9 +217,13 @@
 [1760010499000,"setPrice",["wallet-7","MintB",0.1],null],
 [1760010499000,"getPrice",["wallet-8","MintB"],3],
 [1760010500000,"listMints",["wallet-9"],["MintB"]],
-[1760010501000,"getPrice",["wallet-7","MintA"],null]
+[1760010501000,"getPrice",["wallet-7","MintA"],null],
+[1760010501000,"setPrice",["wallet-7","MintA",3],null],
+[1760010531000,"listMints",["wallet-9"],["MintB"]],
+[1760010532000,"setPrice",["wallet-10","MintB",1.234e-9],null],
+[1760010932000,"setPrice",["wallet-10","MintA",1.5e+300],null]
 ],
-"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.234e-09|1760000492000","'wallet-10'|'MintB'|3.0|1760004311000","'wallet-7'|'MintB'|0.1|1760010499000","'wallet-8'|'MintB'|3.0|1760007204000","'wallet-9'|'MintB'|1.5e+300|1760009098000"]}}},
+"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.234e-09|1760000492000","'wallet-10'|'MintB'|3.0|1760004311000","'wallet-7'|'MintA'|3.0|1760010501000","'wallet-7'|'MintB'|0.1|1760010499000","'wallet-8'|'MintB'|3.0|1760007204000","'wallet-9'|'MintB'|1.5e+300|1760009098000"]}}},
 {"steps": [
 [1760001000000,"setPrice",["wallet-7","MintA",0],null],
 [1760001001000,"getPrice",["wallet-10","MintB"],null],
@@ -280,9 +292,13 @@
 [1760017664000,"setPrice",["wallet-8","MintA",0],null],
 [1760017665000,"getPrice",["wallet-7","MintB"],1.234e-9],
 [1760017666000,"setPrice",["wallet-7","MintB",3],null],
-[1760017696000,"setPrice",["wallet-10","MintB",-1],null]
+[1760017696000,"setPrice",["wallet-10","MintB",-1],null],
+[1760018696000,"deleteMark",["wallet-10","MintA"],null],
+[1760019696000,"listMints",["wallet-9"],["MintA","MintB"]],
+[1760020696000,"setPrice",["wallet-9","MintA",3],null],
+[1760020726000,"setPrice",["wallet-9","MintB",-1],null]
 ],
-"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|0.1|1760005987000","'wallet-7'|'MintA'|0.1|1760002956000","'wallet-7'|'MintB'|1.234e-09|1760011371000","'wallet-8'|'MintA'|1.234e-09|1760001032000","'wallet-9'|'MintA'|3.0|1760002033000","'wallet-9'|'MintB'|1.234e-09|1760013202000"]}}},
+"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-7'|'MintA'|0.1|1760002956000","'wallet-7'|'MintB'|1.234e-09|1760011371000","'wallet-8'|'MintA'|1.234e-09|1760001032000","'wallet-9'|'MintA'|3.0|1760002033000","'wallet-9'|'MintB'|1.234e-09|1760013202000"]}}},
 {"steps": [
 [1760000030000,"setPrice",["wallet-7","MintB",-1],null],
 [1760000060000,"setPrice",["wallet-8","MintB",0],null],
@@ -351,9 +367,13 @@
 [1760006248000,"deleteMark",["wallet-8","MintA"],null],
 [1760006249000,"listMints",["wallet-7"],["MintB"]],
 [1760006250000,"listMints",["wallet-10"],["MintA","MintB"]],
-[1760006251000,"setPrice",["wallet-7","MintB",0],null]
+[1760006251000,"setPrice",["wallet-7","MintB",0],null],
+[1760006651000,"listMints",["wallet-7"],["MintB"]],
+[1760006681000,"setPrice",["wallet-7","MintB",0.1],null],
+[1760006711000,"deleteMark",["wallet-8","MintB"],null],
+[1760006712000,"setPrice",["wallet-7","MintA",0],null]
 ],
-"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.5e+300|1760000898000","'wallet-10'|'MintB'|1.234e-09|1760000865000","'wallet-7'|'MintB'|3.0|1760006218000","'wallet-8'|'MintB'|1.5e+300|1760004784000","'wallet-9'|'MintA'|1.234e-09|1760003321000"]}}},
+"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.5e+300|1760000898000","'wallet-10'|'MintB'|1.234e-09|1760000865000","'wallet-7'|'MintB'|3.0|1760006218000","'wallet-9'|'MintA'|1.234e-09|1760003321000"]}}},
 {"steps": [
 [1760000001000,"getPrice",["wallet-9","MintA"],null],
 [1760000002000,"getPrice",["wallet-7","MintB"],null],
@@ -422,9 +442,13 @@
 [1760007498000,"listMints",["wallet-8"],["MintB"]],
 [1760007499000,"setPrice",["wallet-8","MintB",1.5e+300],null],
 [1760007529000,"getPrice",["wallet-7","MintA"],null],
-[1760007529000,"setPrice",["wallet-9","MintB",-1],null]
+[1760007529000,"setPrice",["wallet-9","MintB",-1],null],
+[1760007530000,"setPrice",["wallet-7","MintA",1.5e+300],null],
+[1760007531000,"listMints",["wallet-9"],["MintA","MintB"]],
+[1760008531000,"setPrice",["wallet-7","MintB",3],null],
+[1760008531000,"getPrice",["wallet-9","MintB"],1.234e-9]
 ],
-"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.234e-09|1760006434000","'wallet-10'|'MintB'|3.0|1760002989000","'wallet-8'|'MintB'|3.0|1760007434000","'wallet-9'|'MintA'|1.5e+300|1760006433000","'wallet-9'|'MintB'|1.234e-09|1760007466000"]}}}
+"dump": {"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet-10'|'MintA'|1.234e-09|1760006434000","'wallet-10'|'MintB'|3.0|1760002989000","'wallet-7'|'MintA'|1.5e+300|1760007530000","'wallet-7'|'MintB'|3.0|1760008531000","'wallet-8'|'MintB'|3.0|1760007434000","'wallet-9'|'MintA'|1.5e+300|1760006433000","'wallet-9'|'MintB'|1.234e-09|1760007466000"]}}}
 ],
 "upgrades": [
 {"commit":"8014841","sql":["CREATE TABLE hold_marks ( wallet TEXT NOT NULL, mint TEXT NOT NULL, price_usd REAL NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (wallet, mint) )","INSERT INTO \"hold_marks\" VALUES ('wallet1', 'mint1', 2001, 3001)","INSERT INTO \"hold_marks\" VALUES ('wallet2', 'mint2', 2002, 3002)"],"dump":{"hold_marks":{"columns":["wallet TEXT 1 null 1","mint TEXT 1 null 2","price_usd REAL 1 null 0","seen_at INTEGER 1 null 0"],"indexes":[],"rows":["'wallet1'|'mint1'|2001.0|3001","'wallet2'|'mint2'|2002.0|3002"]}}}

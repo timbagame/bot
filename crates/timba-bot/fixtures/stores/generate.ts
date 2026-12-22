@@ -87,6 +87,9 @@ const games = ["gameA", "gameB", "gameC", "gameD"];
 const wallet = (user: string) => `wallet-${user}`;
 const creation = (random: Random, state: State) =>
   state.names.length === 0 || random.chance(0.03) ? "missing" : random.pick(state.names.slice(-2));
+/** The arguments of the last call of a method, so that a question about them has an answer. */
+const lastCall = (state: State, method: string) =>
+  state.steps.findLast((step) => step[1] === method)?.[2] ?? [];
 /** The signature a creation has now, or an old one. */
 const signature = (random: Random, name: string) =>
   random.chance(0.85) ? `sig-${name}` : random.pick([`sig2-${name}`, "sig-other"]);
@@ -95,7 +98,14 @@ const some = <T>(random: Random, options: readonly T[]) =>
 
 const gameStore: Store = {
   file: "games.sqlite",
-  often: ["saveGame", "saveGameParticipant"],
+  often: [
+    "saveGame",
+    "saveGameParticipant",
+    "saveGameParticipantAddresses",
+    "getGameParticipantAddresses",
+    "saveMembershipCacheBatch",
+    "getCachedMemberships",
+  ],
   open: () => new (GameDatabase as unknown as new () => object)(),
   answer: (method, result) =>
     Array.isArray(result) && /^get(All|Active|Recent|Pending|Games)/.test(method)
@@ -123,7 +133,10 @@ const gameStore: Store = {
     getActiveGamesByChat: (random) => [random.pick(CHATS)],
     getAllActivePublicGames: () => [],
     countActiveGamesByCreator: (random) => [random.pick(USERS)],
-    countRecentGamesByCreator: (random, { now }) => [random.pick(USERS), now - 3_600_000],
+    countRecentGamesByCreator: (random, state) => [
+      lastCall(state, "saveGame")[1] ?? random.pick(USERS),
+      state.now - 3_600_000,
+    ],
     // Without a wallet the TypeScript bot omits joined games. A player without one has none.
     getRecentGames: (random, { names }) =>
       names.length > 0 ? [random.pick(names), random.pick([1, 10])] : null,
@@ -153,10 +166,14 @@ const gameStore: Store = {
       random.pick(["100", "101"]),
       random.pick([now, now - 1000, START]),
     ],
-    getGameLastSlotWithTimestamp: (random) => [random.pick([...games, "missing"])],
+    getGameLastSlotWithTimestamp: (random, state) => [
+      lastCall(state, "updateGameLastSlotWithTimestamp")[0] ?? random.pick([...games, "missing"]),
+    ],
     getCreatorTelegramId: (random) => [random.pick([...games, "missing"])],
     getCreatorInfo: (random) => [random.pick([...games, "missing"])],
-    getGameParticipantAddresses: (random) => [random.pick([...games, "missing"])],
+    getGameParticipantAddresses: (random, state) => [
+      lastCall(state, "saveGameParticipantAddresses")[0] ?? random.pick([...games, "missing"]),
+    ],
     saveGameParticipantAddresses: (random) => [
       random.pick(games),
       random.pick([[], ["a", "b", "a", " ", "c"], USERS.map(wallet)]),
@@ -242,8 +259,8 @@ const gameStore: Store = {
       random.pick(CHATS),
       some(random, USERS).map((telegramId) => ({ telegramId, isMember: random.chance(0.5) })),
     ],
-    getCachedMemberships: (random) => [
-      random.pick(CHATS),
+    getCachedMemberships: (random, state) => [
+      lastCall(state, "saveMembershipCacheBatch")[0] ?? random.pick(CHATS),
       some(random, USERS),
       random.pick([1000, 1_800_000]),
     ],
@@ -297,7 +314,12 @@ const creationStore: Store = {
         },
       ];
     },
-    hasGameCreationRequest: (random) => [random.pick(USERS), random.pick(CHATS), random.int(3) + 1],
+    hasGameCreationRequest: (random, state) => {
+      const [saved] = lastCall(state, "savePendingGameCreation") as [Record<string, Json>?];
+      return saved && random.chance(0.7)
+        ? [saved["creatorTelegramId"]!, saved["chatId"]!, saved["replyToMessageId"] ?? 1]
+        : [random.pick(USERS), random.pick(CHATS), random.int(3) + 1];
+    },
     getPendingGameCreation: (random, state) => [creation(random, state)],
     getPendingGameCreations: (random, { now }) => [now, random.pick([1, 25])],
     getPendingGameCreationAuditRecords: () => [],
@@ -486,12 +508,12 @@ const faucetStore: Store = {
     getFaucet: (random, state) => [random.pick([faucet(random, state), 999])],
     getClaim: claim,
     getProgress: (random, state) => [random.pick([faucet(random, state), 999])],
-    getReservedAmount: (random, { now }) => [
-      random.pick(CLAIMANTS),
-      random.pick(["MintA", "MintB"]),
-      random.chance(0.3),
-      now,
-    ],
+    getReservedAmount: (random, state) => {
+      const [saved] = lastCall(state, "createFaucet") as [Record<string, Json>?];
+      return saved
+        ? [saved["creatorId"]!, saved["tokenMint"]!, saved["isSol"]!, state.now]
+        : [random.pick(CLAIMANTS), "MintA", false, state.now];
+    },
     expireDue: (_random, { now }) => [now],
     reserveClaim: (random, state) => {
       const key = random.chance(0.3)
@@ -530,10 +552,12 @@ const faucetStore: Store = {
     ],
     markFaucetEmpty: (random, state) => (random.chance(0.3) ? [faucet(random, state)] : null),
     migrateChatId: (random) => [random.pick(CHATS), random.pick([-100, -200])],
-    cancelFaucet: (random, state) => [
-      random.chance(0.1) ? 999 : faucet(random, state),
-      random.pick(CLAIMANTS),
-    ],
+    cancelFaucet: (random, state) => {
+      const [saved] = lastCall(state, "createFaucet") as [Record<string, Json>?];
+      return saved && random.chance(0.6)
+        ? [state.ids, saved["creatorId"]!]
+        : [random.chance(0.1) ? 999 : faucet(random, state), random.pick(CLAIMANTS)];
+    },
   },
 };
 
@@ -960,6 +984,14 @@ const record = (store: Store, seed: number, length: number) =>
     return { steps: state.steps, dump: dump(join(directory, store.file)) };
   });
 
+/** Whether every method that answers gave more than one answer. */
+const isVaried = (traces: ReadonlyArray<ReturnType<typeof record>>) => {
+  const answers = new Map<string, Set<string>>();
+  for (const [, method, , answer] of traces.flatMap((trace) => trace.steps))
+    answers.set(method, (answers.get(method) ?? new Set()).add(JSON.stringify(answer)));
+  return [...answers.values()].every((given) => given.size > 1 || given.has("null"));
+};
+
 type OldSchemas = {
   statements: string[];
   files: Record<string, Array<{ commit: string; statements: number[] }>>;
@@ -1045,9 +1077,11 @@ if (mode === "play") {
 } else {
   const count = Number(rest[0] ?? 6);
   for (const [name, store] of Object.entries(stores)) {
-    const length = 60 + 2 * Object.keys(store.calls).length;
-    const seed = mode ? 1000 : 1;
-    const traces = Array.from({ length: count }, (_, i) => record(store, seed + i, length));
+    const length = 60 + 3 * Object.keys(store.calls).length;
+    let seed = mode ? 1000 : 1;
+    const next = () => Array.from({ length: count }, () => record(store, seed++, length));
+    let traces = next();
+    while (!isVaried(traces)) traces = next();
     const recorded = { traces, upgrades: mode || store.onlyTraces ? [] : await upgrades(store) };
     await Bun.write(join(mode ?? here, `${name}.json`), text(recorded));
   }
