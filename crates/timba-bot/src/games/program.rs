@@ -9,12 +9,11 @@ use std::time::Duration;
 
 use timba_protocol::address::{ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID};
 use timba_protocol::contracts::{
-    self, ata, discriminators, find_game_token_pda, find_game_vault_pda, find_oracle_pda, ContractVersion,
-    CreateGameAccounts, CreateGameArgs, GameAccount, GameTokenAccount, GameType, JoinGameAccounts, OracleAccount,
-    PROGRAM_ID,
+    self, ata, discriminators, find_game_token_pda, find_game_vault_pda, find_oracle_pda, CloseGameAccounts,
+    ContractVersion, CreateGameAccounts, CreateGameArgs, GameAccount, GameTokenAccount, GameType, JoinGameAccounts,
+    OracleAccount, RefundPlayerAccounts, PROGRAM_ID,
 };
-use timba_protocol::plans::{create_associated_token_account_idempotent_instruction, ContractAdapter};
-use timba_protocol::plans::{GameInstructionInput, PlanError};
+use timba_protocol::plans::create_associated_token_account_idempotent_instruction;
 use timba_protocol::{AccountMeta, Address, Instruction};
 use timba_runtime::solana::pool::RpcPool;
 use timba_runtime::solana::rpc::{AccountInfo, RpcError};
@@ -162,25 +161,15 @@ impl Program {
 
     // -- instructions ---------------------------------------------------------
 
-    fn adapter(&self) -> ContractAdapter {
-        ContractAdapter::new(self.version, PROGRAM_ID)
-    }
-
-    /// Creates a game. The creator of a coinflip joins it in the same transaction. The oracle
-    /// signs too.
-    pub fn create(
-        &self,
-        creator: &Address,
-        terms: &GameTerms,
-        commitment: &Commitment,
-    ) -> Result<Vec<Instruction>, PlanError> {
-        let (mint, vault) = (terms.mint, find_game_vault_pda(&terms.mint, &PROGRAM_ID));
+    /// Creates a game. The oracle signs too. Contract 0.2.0 has a vault for each token that it
+    /// takes, and newer ones need [`open_vault`](Self::open_vault) first.
+    pub fn create(&self, creator: &Address, terms: &GameTerms, commitment: &Commitment) -> Instruction {
         let accounts = CreateGameAccounts {
             game: commitment.game,
             creator: *creator,
             oracle_operator: commitment.operator,
-            token_mint: mint,
-            creator_token_account: ata(creator, &mint),
+            token_mint: terms.mint,
+            creator_token_account: ata(creator, &terms.mint),
         };
         let args = CreateGameArgs {
             game_type: terms.kind,
@@ -191,75 +180,59 @@ impl Program {
             is_private: terms.is_private,
             random_hash: commitment.random_hash,
         };
-        let mut instructions = Vec::new();
-        if !self.version.capabilities().game_token_account {
-            // Contract 0.2.0 has a vault for each token that it takes. Newer ones need it here.
-            instructions.push(create_associated_token_account_idempotent_instruction(
-                creator,
-                &ata(&vault, &mint),
+        contracts::create_game_instruction(self.version, &accounts, &args, &PROGRAM_ID)
+    }
+
+    /// Opens the account that holds the stakes of a token, when the contract does not have one
+    /// for each token already.
+    pub fn open_vault(&self, payer: &Address, mint: &Address) -> Option<Instruction> {
+        let vault = find_game_vault_pda(mint, &PROGRAM_ID);
+        let open = || {
+            create_associated_token_account_idempotent_instruction(
+                payer,
+                &ata(&vault, mint),
                 &vault,
-                &mint,
+                mint,
                 &TOKEN_PROGRAM_ID,
-            ));
-        }
-        instructions.push(contracts::create_game_instruction(self.version, &accounts, &args, &PROGRAM_ID));
-        if terms.kind == GameType::Coinflip {
-            let operator = terms.is_private.then_some(commitment.operator);
-            instructions.extend(self.join(&commitment.game, creator, &mint, operator));
-        }
-        Ok(instructions)
+            )
+        };
+        (!self.version.capabilities().game_token_account).then(open)
     }
 
     /// Joins a game. A private game also needs the signature of the operator.
-    pub fn join(
-        &self,
-        game: &Address,
-        player: &Address,
-        mint: &Address,
-        operator: Option<Address>,
-    ) -> [Instruction; 2] {
-        let player_token_account = ata(player, mint);
+    pub fn join(&self, game: &Address, player: &Address, mint: &Address, operator: Option<Address>) -> Instruction {
         let accounts = JoinGameAccounts {
             game: *game,
             player: *player,
             oracle_operator: operator,
             token_mint: *mint,
-            player_token_account,
+            player_token_account: ata(player, mint),
         };
-        [
-            create_associated_token_account_idempotent_instruction(
-                player,
-                &player_token_account,
-                player,
-                mint,
-                &TOKEN_PROGRAM_ID,
-            ),
-            contracts::join_game_instruction(self.version, &accounts, &PROGRAM_ID),
-        ]
+        contracts::join_game_instruction(self.version, &accounts, &PROGRAM_ID)
     }
 
     /// Gives a player the stake back. The player or the creator of the game approves it.
-    pub fn refund(
-        &self,
-        game: &Address,
-        player: &Address,
-        mint: &Address,
-        authority: &Address,
-    ) -> Result<Vec<Instruction>, PlanError> {
-        let input = GameInstructionInput {
+    pub fn refund(&self, game: &Address, player: &Address, mint: &Address, authority: &Address) -> Instruction {
+        let accounts = RefundPlayerAccounts {
             game: *game,
             player: *player,
+            authority: *authority,
             token_mint: *mint,
-            token_amount: None,
-            authority: Some(*authority),
+            player_token_account: ata(player, mint),
         };
-        Ok(self.adapter().build_refund_plan(&input)?.instructions)
+        contracts::refund_player_instruction(self.version, &accounts, &PROGRAM_ID)
     }
 
-    /// Ends a game without players, and a giveaway without a winner. The creator gets the prize
+    /// Ends a coinflip without players or a giveaway without a winner. The creator gets the prize
     /// of the giveaway and the deposit back.
-    pub fn close(&self, game: &Address, creator: &Address, mint: &Address) -> Result<Vec<Instruction>, PlanError> {
-        Ok(self.adapter().build_close_plan(game, creator, mint)?.instructions)
+    pub fn close(&self, game: &Address, creator: &Address, mint: &Address) -> Instruction {
+        let accounts = CloseGameAccounts {
+            game: *game,
+            creator: *creator,
+            token_mint: *mint,
+            creator_token_account: ata(creator, mint),
+        };
+        contracts::close_game_instruction(self.version, &accounts, &PROGRAM_ID)
     }
 
     /// Moves the collected fees of a token to an account of the operator. Only for contract
@@ -281,5 +254,165 @@ impl Program {
             ],
             data: WITHDRAW_TOKEN_FEE.to_vec(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use timba_runtime::solana::Keypair;
+
+    use super::super::testing::{table_with, Table, BUFFER, ONE, SOL, TIMBA};
+    use super::*;
+    use crate::wallet::{GameTransaction, Payment, WalletError};
+
+    const BOTH: [ContractVersion; 2] = [ContractVersion::V0_2_0, ContractVersion::V0_3_0];
+
+    fn terms(kind: GameType) -> GameTerms {
+        GameTerms {
+            kind,
+            mint: TIMBA,
+            amount: 5 * ONE,
+            min_players: 2,
+            max_players: 3,
+            timeout_seconds: 600,
+            is_private: false,
+        }
+    }
+
+    /// Creates a game that the oracle signs, with the wallet of user 7.
+    async fn create(table: &Table, terms: GameTerms) -> Address {
+        let app = &table.test.app;
+        let (games, creator) = (&app.games, app.wallet.signer(7).unwrap());
+        let commitment = games.oracle.commit().await.unwrap();
+        let mut instructions: Vec<_> = games.program.open_vault(&creator.address(), &TIMBA).into_iter().collect();
+        instructions.push(games.program.create(&creator.address(), &terms, &commitment));
+        let lifetime = app.wallet.blockhash().await.unwrap();
+        let unsigned = GameTransaction::new(&creator, &instructions, lifetime).unwrap();
+        let signed = games.oracle.sign_creation(&unsigned.wire()).await.unwrap();
+        app.wallet.submit(&unsigned.finalize(&creator, &signed).unwrap()).await.unwrap();
+        commitment.game
+    }
+
+    async fn pay(table: &Table, payer: &Arc<Keypair>, instruction: Instruction) -> Result<String, WalletError> {
+        table.test.app.wallet.pay(&Payment::new("test", payer, vec![instruction])).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_goes_from_its_creation_to_a_refund_in_both_versions() {
+        for version in BOTH {
+            let table = table_with(version, |_| ());
+            let (app, program) = (&table.test.app, &table.test.app.games.program);
+            assert_eq!(program.version(), version);
+            let (creator, player) = (table.user(7, SOL, 9 * ONE), table.user(8, SOL, 9 * ONE));
+            assert_eq!(program.open_vault(&creator, &TIMBA).is_none(), version == ContractVersion::V0_2_0);
+            let address = create(&table, terms(GameType::Coinflip)).await;
+            let game = program.game(&address).await.unwrap().unwrap();
+            assert_eq!((game.creator, game.ticket_amount, game.token_mint), (creator, 5 * ONE, TIMBA));
+            assert_eq!((game.min_tickets, game.max_tickets, game.timeout, game.is_private), (2, 3, 600, false));
+            assert_eq!(program.game_deposit(3).await.unwrap(), table.sol(&address));
+
+            let (owner, other) = (app.wallet.signer(7).unwrap(), app.wallet.signer(8).unwrap());
+            pay(&table, &other, program.join(&address, &player, &TIMBA, None)).await.unwrap();
+            assert_eq!(table.tokens(&player, &TIMBA), 4 * ONE);
+            assert_eq!(program.game(&address).await.unwrap().unwrap().participants, [player]);
+
+            table.wait(Duration::from_secs(600)).await;
+            // The creator approves the refund of somebody else.
+            pay(&table, &owner, program.refund(&address, &player, &TIMBA, &creator)).await.unwrap();
+            assert_eq!(table.tokens(&player, &TIMBA), 9 * ONE);
+            pay(&table, &owner, program.close(&address, &creator, &TIMBA)).await.unwrap();
+            assert_eq!(program.game(&address).await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_private_game_needs_the_operator_and_a_giveaway_closes_with_players() {
+        for version in BOTH {
+            let table = table_with(version, |_| ());
+            let (app, program) = (&table.test.app, &table.test.app.games.program);
+            let (creator, player) = (table.user(7, SOL, 9 * ONE), table.user(8, SOL, 0));
+            let address = create(&table, GameTerms { is_private: true, ..terms(GameType::Giveaway) }).await;
+            assert_eq!(table.tokens(&creator, &TIMBA), 4 * ONE, "the prize is in the game");
+
+            let signer = app.wallet.signer(8).unwrap();
+            let alone = pay(&table, &signer, program.join(&address, &player, &TIMBA, None)).await.unwrap_err();
+            assert_eq!(alone.program_error(), Some(1205));
+            let operator = app.wallet.oracle_operator().unwrap();
+            let join = program.join(&address, &player, &TIMBA, Some(operator.address()));
+            let join = Payment::new("test", &signer, vec![join]).cosigned_by(&operator);
+            app.wallet.pay(&join).await.unwrap();
+            assert_eq!(program.game(&address).await.unwrap().unwrap().participants, [player]);
+
+            table.wait(Duration::from_secs(600)).await;
+            let owner = app.wallet.signer(7).unwrap();
+            pay(&table, &owner, program.close(&address, &creator, &TIMBA)).await.unwrap();
+            assert_eq!(table.tokens(&creator, &TIMBA), 9 * ONE);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_collects_the_fee_of_the_first_version() {
+        let table = table_with(ContractVersion::V0_2_0, |_| ());
+        let (app, program) = (&table.test.app, &table.test.app.games.program);
+        table.user(7, SOL, 9 * ONE);
+        let address = create(&table, GameTerms { min_players: 2, max_players: 2, ..terms(GameType::Coinflip) }).await;
+        for id in [8, 9] {
+            let player = table.user(id, SOL, 9 * ONE);
+            pay(&table, &app.wallet.signer(id).unwrap(), program.join(&address, &player, &TIMBA, None)).await.unwrap();
+        }
+        table.chain().settle(&address).unwrap();
+        let token = program.game_token(&TIMBA).await.unwrap().unwrap();
+        assert_eq!((token.min_amount, token.fee_amount, token.enabled), (ONE, ONE / 5, true));
+        let operator = app.wallet.oracle_operator().unwrap();
+        let seat = ata(&operator.address(), &TIMBA);
+        pay(&table, &operator, program.withdraw_fee(&TIMBA, &operator.address(), &seat)).await.unwrap();
+        assert_eq!(table.tokens(&operator.address(), &TIMBA), ONE / 5);
+        assert_eq!(program.game_tokens().await.unwrap().len(), 2);
+        assert_eq!(program.game_token(&Address([9; 32])).await.unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lists_every_game_that_it_can_read() {
+        let table = table_with(ContractVersion::V0_2_0, |_| ());
+        let program = &table.test.app.games.program;
+        table.user(7, SOL, 90 * ONE);
+        let (first, second) =
+            (create(&table, terms(GameType::Coinflip)).await, create(&table, terms(GameType::Giveaway)).await);
+        let missing = Address([9; 32]);
+        // Lamports at the address of a game that ended.
+        table.chain().ledger.put_wallet(missing, 5);
+        assert_eq!(program.game(&missing).await.unwrap(), None);
+        table.chain().ledger.accounts.get_mut(&second).unwrap().data.truncate(60);
+
+        let games = program.all_games().await.unwrap();
+        assert_eq!(games.iter().map(|(address, _)| *address).collect::<Vec<_>>(), [first]);
+        let games = program.games(&[first, missing, second]).await.unwrap();
+        assert_eq!(games[0].as_ref().unwrap().as_ref().unwrap().game_type, GameType::Coinflip);
+        assert_eq!(games[1], Ok(None));
+        assert!(games[2].is_err(), "a broken account is not a missing one");
+        assert!(program.game(&second).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remembers_the_rules_of_the_oracle() {
+        let table = table_with(ContractVersion::V0_2_0, |_| ());
+        let program = &table.test.app.games.program;
+        assert_eq!((program.max_players(), program.buffer_seconds()), (100, 86_400), "before the first read");
+        assert_eq!(program.rules().await.unwrap().max_tickets, 40);
+        assert_eq!((program.max_players(), program.buffer_seconds()), (40, BUFFER));
+
+        let changed = OracleAccount { max_tickets: 0, fee_percentage: 3, ..table.chain().settings.clone() };
+        table.chain().ledger.put_oracle(&changed);
+        assert_eq!(program.rules().await.unwrap().fee_percentage, 2);
+        assert_eq!(program.oracle().await.unwrap().fee_percentage, 3);
+        assert_eq!(program.rules().await.unwrap().fee_percentage, 3);
+        assert_eq!(program.max_players(), 100, "0 is no limit");
+        table.chain().ledger.accounts.remove(&program.oracle_address());
+        assert!(program.oracle().await.is_err());
+        table.wait(RULES_LIFE).await;
+        assert!(program.rules().await.is_err());
+        assert_eq!(program.buffer_seconds(), BUFFER, "the last known value");
     }
 }

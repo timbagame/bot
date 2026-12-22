@@ -102,6 +102,15 @@ impl WalletError {
         matches!(self, Self::OutcomeUnknown { .. })
     }
 
+    /// The error number of the program that stopped the transaction.
+    pub fn program_error(&self) -> Option<u32> {
+        match self {
+            Self::Refused { reason, .. } => reason.transaction_failure()?.custom_program_error(),
+            Self::Failed { failure, .. } => failure.custom_program_error(),
+            _ => None,
+        }
+    }
+
     /// What to tell the user.
     pub fn problem(&self) -> PaymentProblem {
         PaymentProblem::from_wallet(self)

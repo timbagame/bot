@@ -193,6 +193,12 @@ impl Wallet {
     pub fn oracle_operator(&self) -> Result<Arc<Keypair>, WalletError> {
         self.operators.oracle_operator()
     }
+
+    /// Uses this operator key instead of the one in the file.
+    #[cfg(test)]
+    pub fn set_operator(&self, keypair: Keypair) {
+        self.operators.set(keypair);
+    }
 }
 
 #[cfg(test)]
