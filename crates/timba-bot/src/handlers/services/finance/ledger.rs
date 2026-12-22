@@ -1,5 +1,6 @@
 //! The fees on the chain: the history of the program and of the accounts with the fees of swaps.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -338,12 +339,12 @@ impl<'a> Ledger<'a> {
         account: &str,
     ) -> anyhow::Result<Option<FinanceEvent>> {
         let Some((mint, before, after)) = balance_change(transaction, account) else { return Ok(None) };
-        let (kind, network_fee_lamports) = if after > before {
-            (FinanceKind::Earned, None)
-        } else {
-            (FinanceKind::Claimed, self.network_fee(transaction)?)
+        let (kind, network_fee_lamports) = match after.cmp(&before) {
+            Ordering::Equal => return Ok(None),
+            Ordering::Greater => (FinanceKind::Earned, None),
+            Ordering::Less => (FinanceKind::Claimed, self.network_fee(transaction)?),
         };
-        Ok((after != before).then(|| FinanceEvent {
+        Ok(Some(FinanceEvent {
             event_id: format!("jupiter:{}:{account}:{}", entry.signature, kind.as_str()),
             source: FinanceSource::Jupiter,
             category: FinanceCategory::SwapFee,

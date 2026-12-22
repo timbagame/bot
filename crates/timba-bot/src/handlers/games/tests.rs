@@ -441,6 +441,9 @@ async fn the_refresh_button_shows_what_the_bot_missed() {
         toasts(&table).pop().unwrap()
     };
     assert_eq!(press().await, "Game status refreshed!");
+    let before = told(&table).len();
+    press().await;
+    assert_eq!(told(&table).len(), before + 1, "less time is left, also without news");
     table.join_outside(&game, &stranger);
     press().await;
     assert!(told(&table).pop().unwrap().contains("2/2 players"));

@@ -1,11 +1,14 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use timba_protocol::Address;
+use timba_runtime::solana::token::TOKEN_PROGRAM_ID;
 
 use super::*;
 use crate::error::PromptRefused;
 use crate::prompts::Filling;
 use crate::testing::{message, section, test_app, test_app_with, TestApp};
+use crate::wallet::testing::{mint_data, OWN_RPC};
 
 const GROUP: i64 = -100;
 const AT: MessageRef = MessageRef { chat_id: GROUP, message_id: 5 };
@@ -382,12 +385,29 @@ async fn newer_media_replaces_a_reply_in_work() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_token_that_is_found_too_late_is_not_stored() {
+async fn a_reply_to_a_closed_prompt_does_nothing_more() {
     let test = test_app();
-    let ctx = test.message("", true);
-    let chat = Chat { ctx: &ctx, id: GROUP, user: 7 };
-    assert_eq!(chat.choose_token("USDC", || false).await.unwrap(), None);
-    assert_eq!(test.app.stores.chats.default_token(GROUP).unwrap(), None);
+    let mint = Address([9; 32]);
+    test.chain.set_account(&mint, &TOKEN_PROGRAM_ID, 1, &mint_data(6));
+    let close = async || {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        test.app.prompts.close(AT);
+    };
+    let token = || test.app.stores.chats.default_token(GROUP).unwrap().map(|token| token.token_mint);
+    let named = json!({ "text": mint.to_base58() });
+    test.chain.rpc.delay(OWN_RPC, Duration::from_secs(1));
+    let (changed, ()) = tokio::join!(change(&test, ChatSetting::Token, named.clone()), close());
+    changed.unwrap();
+    assert_eq!((token(), test.tg.methods()), (None, vec!["getChatMember".to_string()]));
+
+    test.chain.rpc.delay(OWN_RPC, Duration::ZERO);
+    test.tg.delay("sendMessage", Duration::from_secs(1));
+    let video = json!({ "video": file("video") });
+    let (changed, ()) = tokio::join!(change(&test, ChatSetting::BuyAlertMedia, video), close());
+    changed.unwrap();
+    assert_eq!(texts(&test, "sendMessage"), ["✅ Buy alert video set."], "without the menu");
+    change(&test, ChatSetting::Token, named).await.unwrap();
+    assert_eq!(token(), Some(mint.to_base58()));
 }
 
 #[tokio::test(start_paused = true)]

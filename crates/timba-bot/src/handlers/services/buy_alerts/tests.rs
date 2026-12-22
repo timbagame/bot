@@ -356,6 +356,17 @@ async fn a_chat_gets_a_buy_once_from_both_sources() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_buy_is_known_for_an_hour() {
+    let world = world();
+    world.alerts(CHAT, |alerts| alerts.enabled = true);
+    for wait in [59 * 60, 60] {
+        post(&world.app, &swap("signature", None)).await.unwrap();
+        tokio::time::sleep(wait * SECOND).await;
+    }
+    assert_eq!(world.posted(CHAT).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_chat_gets_only_big_buys_and_few_of_them() {
     let world = world();
     world.alerts(CHAT, |alerts| (alerts.enabled, alerts.min_sol_lamports) = (true, Some(50_000_000)));
@@ -541,10 +552,12 @@ async fn the_feed_slows_down_after_failures() {
     assert_eq!(pause(limited(None)).await, 480);
     assert_eq!(pause(limited(None)).await, 900);
     assert_eq!(pause(limited(Some("99999999999"))).await, 86_400);
-    for _ in 0..31 {
-        assert_eq!(pause(None).await, 10);
+    for (answers, wait) in [(30, 900), (31, 60)] {
+        for _ in 0..answers {
+            assert_eq!(pause(None).await, 10);
+        }
+        assert_eq!(pause(limited(None)).await, wait, "all was well for {answers} answers");
     }
-    assert_eq!(pause(limited(None)).await, 60, "all was well for five minutes");
 }
 
 #[test]

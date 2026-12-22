@@ -296,6 +296,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_people_without_a_username_are_two_people() {
+        let test = test_app();
+        let person = |id: u64, name: &str| json!({ "id": id, "is_bot": false, "first_name": name });
+        let (dave, erin) = (person(10, "Dave"), person(11, "Erin"));
+        member(&test, dave.clone());
+        member(&test, erin.clone());
+        let named = invited(&test, "/cf 10 Dave Erin", picked(&[(7, 4, dave), (12, 4, erin)])).await;
+        assert_eq!(named.unwrap().players, [challenged(10, "Dave"), challenged(11, "Erin")]);
+    }
+
+    #[tokio::test]
     async fn a_challenge_needs_a_group_an_amount_and_few_people() {
         let test = test_app();
         let ctx = test.message("/cf 10 @bob", false);

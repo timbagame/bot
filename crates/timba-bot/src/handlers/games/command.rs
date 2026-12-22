@@ -157,7 +157,9 @@ fn usage(game: GameType) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::{app, challenged};
     use super::*;
+    use crate::store::chats::{GameSettings, Privacy};
 
     #[test]
     fn an_amount_creates_a_game_at_once() {
@@ -177,5 +179,31 @@ mod tests {
         }
         assert_eq!(wish("/cf TIMBA 5"), None, "the reply explains the order");
         assert_eq!(asks_for(&[]), Wish::Menu { token: None });
+    }
+
+    /// The lowest number of players, the highest one, and whether the game is private.
+    async fn players(is_group: bool, challenge: &[ChallengedPlayer]) -> (u32, u32, bool) {
+        let test = app();
+        let ctx = test.message("/cf 5 TIMBA 4", is_group);
+        let chat_id = ctx.at().unwrap().chat_id;
+        let private = |settings: &mut GameSettings| settings.coinflip_default_privacy = Some(Privacy::Private);
+        if challenge.is_empty() {
+            test.app.stores.chats.update_game_settings(chat_id, 1, private).unwrap();
+        }
+        let words = ["/cf", "5", "TIMBA", "4"].map(String::from);
+        let order = read_order(&ctx, chat_id, GameType::Coinflip, &words, challenge.to_vec()).await.unwrap().unwrap();
+        (order.options.min_players, order.max_players, order.options.is_private)
+    }
+
+    #[tokio::test]
+    async fn a_challenge_is_private_and_waits_for_everybody() {
+        let challenge = [challenged(8, "@bob"), challenged(9, "@carol")];
+        assert_eq!(players(true, &challenge).await, (3, 3, true));
+    }
+
+    #[tokio::test]
+    async fn only_a_group_can_make_its_games_private() {
+        assert_eq!(players(true, &[]).await, (2, 4, true));
+        assert_eq!(players(false, &[]).await, (2, 4, false));
     }
 }

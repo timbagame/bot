@@ -438,6 +438,20 @@ async fn a_claim_that_cannot_be_saved_is_not_paid() {
     assert!(test.chain.sent().is_empty());
 }
 
+#[tokio::test]
+async fn the_message_of_a_faucet_shows_its_state() {
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 1").await;
+    test.tg.refuse("editMessageText", 400, "Bad Request: message is not modified");
+    show(&test.app, id).await.unwrap();
+    test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+    assert!(show(&test.app, id).await.is_err());
+    edit(&test, "DROP TABLE faucets");
+    assert!(show(&test.app, id).await.is_err());
+    render(&test.app, id).await;
+    assert_eq!(test.tg.calls("editMessageText").len(), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_faucet_ends_after_a_day() {
     let test = world();
@@ -520,6 +534,11 @@ async fn an_old_payment_that_no_node_has_frees_its_claim() {
     test.app.stores.faucets.reserve_claim(id, 8, None, now_ms() - 3_600_001).unwrap().unwrap();
     edit(&test, "UPDATE faucet_claims SET status = 'submitted', transaction_signature = 'sig'");
     test.app.stores.faucets.mark_empty(id).unwrap();
+    let submitted = test.app.stores.faucets.claim(id, 8).unwrap().unwrap();
+    for (age, is_free) in [(3_600_000, false), (3_600_001, true)] {
+        let found = look_up(&test.app, &submitted, "sig", submitted.updated_at + age).await.unwrap();
+        assert_eq!(!found.unwrap_err().is_outcome_unknown(), is_free, "after {age} ms");
+    }
     job(&test).await;
     assert_eq!(claim_state(&test, id, 8).0, ClaimStatus::Failed);
 }

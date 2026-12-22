@@ -77,7 +77,7 @@ pub async fn obstacle(app: &Arc<App>, creator: u64, order: &Order) -> anyhow::Re
 /// Creates a game, which shows itself in its chat. Returns why there is none, as HTML for that chat.
 pub async fn create(ctx: &Ctx, creator: u64, order: Order, place: Place, asked_at: i64) -> Option<String> {
     let Order { game, token, amount, max_players, options, challenge } = order;
-    let token = Token { ticker: card::ticker(&token), native: false, ..token };
+    let token = Token { ticker: card::ticker(&token), ..token };
     let new = NewGame {
         kind: match game {
             GameType::Coinflip => contracts::GameType::Coinflip,
