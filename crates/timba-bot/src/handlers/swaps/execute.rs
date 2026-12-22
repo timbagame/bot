@@ -63,6 +63,7 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
     };
     if quote.is_expired() {
         ctx.show(texts::expired(&quote.ask)).await?;
+        ctx.answer("").await;
         return Ok(());
     }
     // A task, so that nothing cuts off a payment halfway.
@@ -418,7 +419,9 @@ mod tests {
 
         let button = quoted(&market, "SOL_USDC_50%").await;
         advance(Duration::from_secs(121)).await;
+        let answers = market.toasts().len();
         market.press(&button).await;
+        assert_eq!(market.toasts().len(), answers + 1, "the spinner of the button stops");
         assert_eq!(market.text(), "⌛ This quote expired. Pick the amount again.");
         assert_eq!(market.buttons(), [("← Change Amount".to_string(), "swap_to_SOL_USDC".to_string())]);
         assert_eq!(market.executions(), 1);
