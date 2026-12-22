@@ -4,8 +4,6 @@
 //! explains the differences between two sets of transcripts, and `parity check` does both.
 
 mod bot;
-mod cast;
-mod chain;
 mod clock;
 mod coverage;
 mod fakes;
@@ -25,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
+use parity::{cast, chain};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 

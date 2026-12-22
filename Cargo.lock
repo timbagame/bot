@@ -4245,6 +4245,7 @@ dependencies = [
  "icu_collator",
  "indexmap 2.15.0",
  "k256 0.14.0",
+ "parity",
  "proptest",
  "rand 0.10.5",
  "regex",
