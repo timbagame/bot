@@ -190,6 +190,7 @@ impl Ctx {
 mod tests {
     use super::*;
     use crate::testing::{alice, message, test_app};
+    use frankenstein::types::InaccessibleMessage;
     use serde_json::{json, Value};
 
     fn update(mut message: Value, fields: Value) -> Value {
@@ -230,6 +231,15 @@ mod tests {
         assert_eq!(ctx.at(), Some(MessageRef { chat_id: -100, message_id: 5 }));
         ctx.reply("hi").await.unwrap();
         assert_eq!(test.tg.calls("sendMessage")[0]["reply_parameters"], json!({ "message_id": 5 }));
+
+        // The other form of the same thing.
+        let mut update = (*ctx.update).clone();
+        let UpdateContent::CallbackQuery(callback) = &mut update.content else { panic!("not a press") };
+        let hidden = InaccessibleMessage { chat: ctx.chat().unwrap().clone(), message_id: 6, date: 0 };
+        callback.message = Some(MaybeInaccessibleMessage::InaccessibleMessage(hidden));
+        let ctx = Ctx::new(test.app.clone(), update);
+        assert!(ctx.menu_message().is_none() && ctx.is_group());
+        assert_eq!(ctx.at(), Some(MessageRef { chat_id: -100, message_id: 6 }));
     }
 
     #[tokio::test]
@@ -297,5 +307,13 @@ mod tests {
         assert_eq!(test.tg.calls("sendMessage").len(), 5, "nobody else sees it when Telegram is busy");
         test.press("join_x", false).reply_to_press("late").await.unwrap();
         assert_eq!(test.tg.calls("sendMessage")[5].get("ephemeral_message_parameters"), None);
+    }
+
+    #[tokio::test]
+    async fn an_unwanted_reply_is_not_sent() {
+        let test = test_app();
+        let error = test.message("hi", true).while_wanted(|| false).reply("late").await.unwrap_err();
+        assert!(matches!(error, TgError::Unwanted { .. }));
+        assert!(test.tg.methods().is_empty());
     }
 }

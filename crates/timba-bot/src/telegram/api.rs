@@ -386,6 +386,8 @@ mod tests {
         tg.send_photo(&photo("file".to_string().into())).await.unwrap();
         assert_eq!(fake.calls("sendPhoto")[0]["caption"], crate::error::GENERIC_ERROR);
         assert!(tg.send_photo(&photo(PathBuf::from("/x.png").into())).await.is_err());
+        assert!(matches!(tg.get_me().await, Err(TgError::Decode { .. })), "a call without parameters");
+        assert_eq!(fake.calls("getMe"), [json!({})]);
     }
 
     #[tokio::test]

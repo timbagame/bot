@@ -212,10 +212,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_busy_chat_gets_no_answers_for_a_while() {
         let test = test_app();
-        let limited = json!({
-            "ok": false, "error_code": 429, "description": "Too Many Requests", "parameters": { "retry_after": 90 },
-        });
-        test.tg.answer("answerCallbackQuery", Ok(limited));
+        test.tg.limit("answerCallbackQuery", 90);
         test.press("noop", true).answer("a").await;
         sleep(Duration::from_secs(89)).await;
         test.press("noop", true).answer("b").await;
@@ -223,6 +220,13 @@ mod tests {
         sleep(Duration::from_secs(1)).await;
         test.press("noop", true).answer("c").await;
         assert_eq!(texts(&test, "answerCallbackQuery"), ["a", "other chat", "c"]);
+        // Nobody knows the chat of an inline message, and no clock counts this long.
+        test.tg.limit("answerCallbackQuery", 90);
+        let inline = json!({ "id": "cb1", "from": crate::testing::alice(), "chat_instance": "1", "data": "noop" });
+        test.ctx(json!({ "update_id": 1, "callback_query": inline })).answer("d").await;
+        test.app.busy_chats.block(-100, Duration::MAX);
+        test.press("noop", true).answer("e").await;
+        assert_eq!(texts(&test, "answerCallbackQuery")[3..], ["d", "e"]);
     }
 
     #[tokio::test]

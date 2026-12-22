@@ -15,6 +15,7 @@ use timba_runtime::error;
 use timba_runtime::time::now_secs;
 
 use super::auth::{verify, Visitor};
+use super::Identity;
 use crate::app::App;
 use crate::handlers::services;
 use crate::telegram::TgError;
@@ -55,7 +56,11 @@ pub async fn identity(app: Arc<App>, headers: HeaderMap, body: Bytes) -> Respons
         return bad_request();
     }
     let Some(visitor) = visitor(&app, &request.init_data, IDENTITY_AGE) else { return bad_request() };
-    match services::wrapped_identity(&app, visitor.id, request.cutoff) {
+    identity_answer(services::wrapped_identity(&app, visitor.id, request.cutoff))
+}
+
+fn identity_answer(identity: anyhow::Result<Option<Identity>>) -> Response {
+    match identity {
         Ok(identity) => Json(json!({ "identity": identity })).into_response(),
         Err(error) => {
             error!("Could not read a Wrapped identity: {error:#}");
@@ -164,7 +169,7 @@ mod tests {
     use super::*;
     use crate::testing::{test_app_with, TestApp};
     use crate::wrapped::auth::tests::{key, launch};
-    use crate::wrapped::{Identity, Tips};
+    use crate::wrapped::Tips;
 
     const SHARE_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const CUTOFF: i64 = YEAR_START + 1;
@@ -271,16 +276,17 @@ mod tests {
         assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
     }
 
-    #[test]
-    fn an_identity_has_the_fields_that_the_server_reads() {
+    #[tokio::test]
+    async fn an_identity_has_the_fields_that_the_server_reads() {
         let identity = Identity {
             wallet: "w".into(),
             tips: Tips { sent: 1, received: 2 },
             tokens: [("mint".to_string(), ("TIMBA".to_string(), 6))].into(),
         };
-        let expected =
-            json!({ "wallet": "w", "tips": { "sent": 1, "received": 2 }, "tokens": { "mint": ["TIMBA", 6] } });
-        assert_eq!(json!(identity), expected);
+        let fields = r#"{"wallet":"w","tips":{"sent":1,"received":2},"tokens":{"mint":["TIMBA",6]}}"#;
+        let answer = read(identity_answer(Ok(Some(identity)))).await;
+        assert_eq!(answer, (200, format!(r#"{{"identity":{fields}}}"#)));
+        assert_eq!(read(identity_answer(Ok(None))).await, (200, r#"{"identity":null}"#.into()));
     }
 
     #[tokio::test]

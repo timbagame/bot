@@ -27,29 +27,27 @@ enum Command {
 
 fn main() -> ExitCode {
     timba_runtime::time::mark_process_start();
-    let cli = Cli::parse();
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("Could not start the runtime: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let result = runtime.block_on(async {
-        match cli.command.unwrap_or(Command::Serve) {
-            Command::Serve => serve().await,
-            Command::Healthcheck => healthcheck().await,
-            Command::Admin(command) => admin::run(&app()?, command).await,
-        }
-    });
-    runtime.shutdown_timeout(Duration::from_millis(100));
-    match result {
+    match run(Cli::parse().command.unwrap_or(Command::Serve)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!("{error:#}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn run(command: Command) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let result = runtime.block_on(async {
+        match command {
+            Command::Serve => serve().await,
+            Command::Healthcheck => healthcheck().await,
+            Command::Admin(command) => admin::run(&app()?, command).await,
+        }
+    });
+    // A blocked thread, for example a slow name lookup, must not hold up the end.
+    runtime.shutdown_timeout(Duration::from_millis(100));
+    result
 }
 
 fn app() -> anyhow::Result<Arc<App>> {

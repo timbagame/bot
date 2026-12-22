@@ -32,8 +32,7 @@ pub fn router(app: Arc<App>) -> Router {
 
 /// The oracle paid the winner of a coinflip.
 async fn completed(State(app): State<Arc<App>>, body: Bytes) -> Response {
-    let failed = || (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal server error" })));
-    let Ok(body) = serde_json::from_slice::<Value>(&body) else { return failed().into_response() };
+    let Ok(body) = serde_json::from_slice::<Value>(&body) else { return internal_error() };
     let Some(completed) = completed_game(&body) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid completion notification" }))).into_response();
     };
@@ -42,15 +41,23 @@ async fn completed(State(app): State<Arc<App>>, body: Bytes) -> Response {
         let app = app.clone();
         async move { games::game_completed(&app, completed).await }
     });
-    match work.await {
-        Ok(Some(Ok(()))) => Json(json!({ "success": true })).into_response(),
-        Ok(Some(Err(error))) => {
+    // The task itself logs that it panicked.
+    let result = work.await.ok().flatten().unwrap_or_else(|| Err(anyhow::anyhow!("no result")));
+    completion_answer(result)
+}
+
+fn completion_answer(result: anyhow::Result<()>) -> Response {
+    match result {
+        Ok(()) => Json(json!({ "success": true })).into_response(),
+        Err(error) => {
             error!("Error handling /internal/completed: {error:#}");
-            failed().into_response()
+            internal_error()
         }
-        // The task already logged that it panicked.
-        Ok(None) | Err(_) => failed().into_response(),
     }
+}
+
+fn internal_error() -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Internal server error" }))).into_response()
 }
 
 fn completed_game(body: &Value) -> Option<CompletedGame> {
@@ -86,7 +93,10 @@ mod tests {
 
     async fn ask(method: &str, path: &str, body: &str) -> (u16, String) {
         let request = Request::builder().method(method).uri(path).body(Body::from(body.to_string())).unwrap();
-        let response = router(test_app().app).oneshot(request).await.unwrap();
+        read(router(test_app().app).oneshot(request).await.unwrap()).await
+    }
+
+    async fn read(response: Response) -> (u16, String) {
         let status = response.status().as_u16();
         let body = axum::body::to_bytes(response.into_body(), 10_000).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -128,5 +138,6 @@ mod tests {
         assert_eq!(ask("POST", "/internal/completed", "{").await, failed);
         let invalid = (400, r#"{"error":"Invalid completion notification"}"#.to_string());
         assert_eq!(ask("POST", "/internal/completed", "{}").await, invalid);
+        assert_eq!(read(completion_answer(Ok(()))).await, (200, r#"{"success":true}"#.into()));
     }
 }

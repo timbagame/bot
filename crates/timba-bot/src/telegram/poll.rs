@@ -113,6 +113,7 @@ mod tests {
             json!([
                 { "update_id": 10, "message": { "message_id": "not a number" } },
                 { "update_id": 11, "message": message(5, "/help", false) },
+                { "message": message(5, "no ID", false) },
             ]),
         );
         test.tg.refuse("getUpdates", 409, "Conflict");

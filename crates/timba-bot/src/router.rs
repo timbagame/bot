@@ -59,14 +59,18 @@ pub async fn route(ctx: &Ctx) {
         press(ctx).await;
     } else if let Some(message) = ctx.message() {
         if let Err(error) = take_message(ctx, message).await {
-            error!("Error handling message {} in chat {}: {error:#}", message.message_id, message.chat.id);
-            if error.downcast_ref::<Reported>().is_none() {
-                let text = user_text(&error);
-                if let Err(error) = ctx.reply_to_sender(text).await {
-                    warn!("Could not tell the user about an error: {error}");
-                }
-            }
+            explain_message_error(ctx, message, &error).await;
         }
+    }
+}
+
+async fn explain_message_error(ctx: &Ctx, message: &Message, error: &anyhow::Error) {
+    error!("Error handling message {} in chat {}: {error:#}", message.message_id, message.chat.id);
+    if error.downcast_ref::<Reported>().is_some() {
+        return;
+    }
+    if let Err(error) = ctx.reply_to_sender(user_text(error)).await {
+        warn!("Could not tell the user about an error: {error}");
     }
 }
 
@@ -244,10 +248,16 @@ async fn fill(ctx: &Ctx, message: &Message, prompt: Prompt) -> anyhow::Result<()
         ctx.reply_to_sender(Outgoing::html(SEND_DIRECTLY)).await?;
         return Ok(());
     }
-    let Err(error) = use_reply(ctx, &prompt, &filling, text.unwrap_or_default()).await else {
-        filling.finish();
-        return Ok(());
-    };
+    match use_reply(ctx, &prompt, &filling, text.unwrap_or_default()).await {
+        Ok(()) => {
+            filling.finish();
+            Ok(())
+        }
+        Err(error) => explain_reply_error(ctx, filling, text.is_some(), error).await,
+    }
+}
+
+async fn explain_reply_error(ctx: &Ctx, filling: Filling, is_text: bool, error: anyhow::Error) -> anyhow::Result<()> {
     if !filling.is_current() {
         info!("A newer action replaced a reply to a prompt: {error:#}");
         return Ok(());
@@ -263,7 +273,7 @@ async fn fill(ctx: &Ctx, message: &Message, prompt: Prompt) -> anyhow::Result<()
     }
     filling.finish();
     error!("Error handling a reply to a prompt: {error:#}");
-    if text.is_some() {
+    if is_text {
         ctx.reply(Outgoing::text(GENERIC_ERROR).keyboard(back_to_wallet())).await?;
     } else {
         ctx.reply_to_sender(GENERIC_ERROR).await?;
@@ -301,12 +311,17 @@ async fn press(ctx: &Ctx) {
     if !button.ignores_age() && is_too_old(ctx) {
         return ctx.answer(EXPIRED).await;
     }
-    let Err(error) = run_button(ctx, button).await else { return };
+    if let Err(error) = run_button(ctx, button).await {
+        explain_button_error(ctx, button, &error).await;
+    }
+}
+
+async fn explain_button_error(ctx: &Ctx, button: Button<'_>, error: &anyhow::Error) {
     error!("Error handling button {button:?}: {error:#}");
     if error.downcast_ref::<Reported>().is_some() {
         return ctx.answer("").await;
     }
-    let text = written_text(&error).unwrap_or(button.failure());
+    let text = written_text(error).unwrap_or(button.failure());
     ctx.refuse(text).await;
 }
 
@@ -374,6 +389,7 @@ async fn say(ctx: &Ctx, text: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::UserError;
     use crate::prompts::ChatSetting;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
@@ -618,6 +634,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_reported_error_is_not_shown_twice() {
+        let test = test_app();
+        let reported = || anyhow::anyhow!("no funds").context(Reported);
+        let ctx = test.message("/tip 5", true);
+        explain_message_error(&ctx, ctx.message().unwrap(), &reported()).await;
+        assert!(test.tg.methods().is_empty());
+        explain_button_error(&test.press("cmd_swap", true), Button::SwapMenu, &reported()).await;
+        assert_eq!(texts(&test, "answerCallbackQuery"), [""], "the spinner still stops");
+        let written = UserError::err("Not enough SOL");
+        explain_button_error(&test.press("cmd_swap", true), Button::SwapMenu, &written).await;
+        assert_eq!(texts(&test, "answerCallbackQuery")[1], "Not enough SOL");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_reply_can_be_corrected() {
+        let test = test_app();
+        let refused = || PromptRefused::err("❌ <b>Too much</b>");
+        for (n, telegram) in ["works", "refuses", "hangs"].into_iter().enumerate() {
+            let prompt = open(&test, at(GROUP, 5), 7, PromptKind::ChatSetting(ChatSetting::CoinflipMedia));
+            match telegram {
+                "refuses" => (0..2).for_each(|_| test.tg.refuse("sendMessage", 403, "Forbidden")),
+                "hangs" => test.tg.hang("sendMessage"),
+                _ => {}
+            }
+            let filling = test.app.prompts.fill(prompt.at).unwrap();
+            let started = tokio::time::Instant::now();
+            explain_reply_error(&test.message("5", true), filling, true, refused()).await.unwrap();
+            assert_eq!(texts(&test, "sendMessage").last().unwrap(), "❌ <b>Too much</b>", "{n}");
+            assert!(started.elapsed() <= REFUSAL_LIMIT);
+            assert!(test.app.prompts.at(prompt.at).is_some(), "the prompt stays open when Telegram {telegram}");
+            assert_eq!(step(&media(&test, json!({ "photo": photo() }))), Step::Nothing, "only a direct reply now");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_error_of_a_replaced_prompt_is_not_shown() {
+        let test = test_app();
+        let prompt = open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
+        let filling = test.app.prompts.fill(prompt.at).unwrap();
+        open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
+        explain_reply_error(&test.message("5", true), filling, true, anyhow::anyhow!("late")).await.unwrap();
+        assert!(test.tg.methods().is_empty());
+        assert!(test.app.prompts.at(prompt.at).is_some(), "the new prompt stays open");
+    }
+
+    #[tokio::test]
+    async fn an_update_without_a_sender_or_a_message_is_nothing() {
+        let test = test_app();
+        let chat = json!({ "id": -5, "type": "supergroup" });
+        let message = json!({ "message_id": 5, "date": timba_runtime::time::now_secs(), "chat": chat, "text": "hi" });
+        route(&test.ctx(json!({ "update_id": 1, "message": message }))).await;
+        let vote = json!({ "poll_id": "1", "option_ids": [], "option_persistent_ids": [] });
+        route(&test.ctx(json!({ "update_id": 2, "poll_answer": vote }))).await;
+        assert!(test.tg.methods().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_group_that_became_a_supergroup_gets_no_answer() {
         let test = test_app();
         route(&media(&test, json!({ "migrate_to_chat_id": -200 }))).await;
@@ -668,29 +741,115 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn every_command_and_button_has_a_handler() {
-        let test = test_app();
-        for name in [
-            "balance",
-            "deposit",
-            "withdraw",
-            "tip",
-            "coinflip",
-            "giveaway",
-            "faucet",
-            "active",
-            "public",
-            "games",
-            "leaderboard",
-            "globalboard",
-            "settings",
-            "finance",
-            "status",
-            "oracle",
-        ] {
-            route(&test.message(&format!("/{name}"), true)).await;
+    /// Which handler an update must reach. A handler that is ported no longer names itself, so its
+    /// row then only shows that nothing else took the update.
+    fn assert_reached(handler: &str, result: anyhow::Result<()>) {
+        let error = result.err().map(|error| error.to_string()).unwrap_or_default();
+        if error.ends_with("is not ported yet") {
+            assert_eq!(error, format!("{handler} is not ported yet"));
         }
-        assert_eq!(test.tg.calls("sendMessage").len(), 16);
+    }
+
+    #[tokio::test]
+    async fn every_command_reaches_its_handler() {
+        let test = test_app();
+        for (command, handler) in [
+            (Command::Balance, "wallet::open"),
+            (Command::Wallet, "wallet::open"),
+            (Command::Deposit, "services::deposit"),
+            (Command::Withdraw, "wallet::withdraw"),
+            (Command::Tip, "wallet::tip"),
+            (Command::Coinflip, "games::coinflip"),
+            (Command::Giveaway, "games::giveaway"),
+            (Command::Faucet, "services::faucet"),
+            (Command::Active, "games::active"),
+            (Command::Public, "games::public"),
+            (Command::Games, "games::my_games"),
+            (Command::Leaderboard, "games::leaderboard"),
+            (Command::Globalboard, "games::globalboard"),
+            (Command::Settings, "services::settings"),
+            (Command::Help, "help"),
+            (Command::WrappedLaunch, "launch"),
+            (Command::Finance, "services::finance"),
+            (Command::Status, "services::status"),
+            (Command::Oracle, "services::oracle"),
+        ] {
+            assert_reached(handler, run_command(&test.message("", true), command).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn every_button_reaches_its_handler() {
+        let test = test_app();
+        for (button, handler) in [
+            (Button::DepositMenu, "services::show_deposit_menu"),
+            (Button::LightningDeposit, "services::show_lightning_deposit"),
+            (Button::SolanaDeposit, "services::show_solana_deposit"),
+            (Button::CustomLightningAmount, "services::ask_lightning_amount"),
+            (Button::LightningUsd("5"), "services::choose_lightning_amount"),
+            (Button::LightningSats, "services::refuse_lightning_sats"),
+            (Button::Wallet, "wallet::show"),
+            (Button::WalletRefresh, "wallet::refresh"),
+            (Button::WalletPage(1), "wallet::show"),
+            (Button::WalletSettings, "wallet::show_settings"),
+            (Button::Positions, "wallet::show_positions"),
+            (Button::SendMenu, "wallet::show_send_menu"),
+            (Button::WrapMenu, "wallet::show_wrap_menu"),
+            (Button::UnwrapMenu, "wallet::show_unwrap_menu"),
+            (Button::ExportKey, "wallet::warn_about_key"),
+            (Button::ConfirmExportKey, "wallet::show_key"),
+            (Button::JoinGame("abc"), "games::join"),
+            (Button::RefreshGame("abc"), "games::refresh"),
+            (Button::GameSetup("cg|abc"), "games::setup_press"),
+            (Button::RetiredGameSetup, "say"),
+            (Button::ActiveListHeader, "say"),
+            (Button::ActivePage(2), "games::show_active_page"),
+            (Button::PublicPage("0"), "games::show_public_page"),
+            (Button::GamesTab("won:0:7"), "games::show_games_tab"),
+            (Button::GamesRefresh("7"), "games::refresh_games"),
+            (Button::SwapMenu, "swaps::show_menu"),
+            (Button::SwapFrom("SOL"), "swaps::choose_from"),
+            (Button::SwapTo { from: "SOL", to: "x" }, "swaps::choose_to"),
+            (Button::SwapAmount { from: "SOL", to: "x", amount: "25%" }, "swaps::choose_amount"),
+            (Button::ConfirmSwap("x"), "swaps::confirm"),
+            (Button::RetrySwap("x"), "swaps::retry"),
+            (Button::BuyAlertSwap("mint"), "swaps::open_from_alert"),
+            (Button::FaucetClaim(4), "services::claim_faucet"),
+            (Button::FaucetCancel(4), "services::cancel_faucet"),
+            (Button::Finance("7d"), "services::show_finance"),
+            (Button::Evm("evm:x"), "evm::press"),
+            (Button::Noop, "say"),
+            (Button::Unknown, "say"),
+            (Button::LightningOrder(buttons::OrderAction::Status, "x"), "services::lightning_order"),
+            (Button::PositionPage { page: 1, refresh: true }, "wallet::show_positions"),
+            (Button::CustomWrapAmount, "wallet::ask_wrap_amount"),
+            (Button::WrapAmount("1"), "wallet::choose_wrap_amount"),
+            (Button::ConfirmUnwrap("x"), "wallet::confirm_unwrap"),
+            (Button::ConfirmWrap("x"), "wallet::confirm_wrap"),
+            (Button::SendToken("SOL"), "wallet::choose_send_token"),
+            (Button::CancelSend("x"), "wallet::cancel_send"),
+            (Button::SendAmount("max"), "wallet::choose_send_amount"),
+            (Button::ConfirmSend("x"), "wallet::confirm_send"),
+            (Button::ChatSettings("x"), "services::settings_press"),
+            (Button::WrappedPost("x"), "launch"),
+            (Button::WrappedCancel("x"), "launch"),
+        ] {
+            assert_reached(handler, run_button(&test.press("", true), button).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn messages_reach_the_part_that_waits_for_them() {
+        let test = test_app();
+        let take = |ctx: Ctx| async move { take_message(&ctx, ctx.message().unwrap()).await };
+        open(&test, at(PRIVATE, 5), 7, PromptKind::DepositUsd);
+        assert_reached("services::deposit_amount", take(test.message("10", false)).await);
+        assert!(test.app.prompts.at(at(PRIVATE, 5)).is_some(), "the amount was not accepted");
+        let busy = test.app.prompts.fill(at(PRIVATE, 5));
+        take(test.message("10", false)).await.unwrap();
+        drop(busy);
+        let shared = json!({ "chat_shared": { "request_id": 1, "chat_id": -5 } });
+        take(media(&test, shared)).await.unwrap();
+        take(with(&test, old(message(6, "/tip", true), 3600), json!({}))).await.unwrap();
     }
 }

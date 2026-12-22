@@ -137,24 +137,25 @@ pub async fn post(ctx: &Ctx, key: &str) -> anyhow::Result<()> {
     }
     // Reserved before the request: after a lost answer nobody knows whether the group has the post,
     // so it is never sent again.
-    if !services::reserve_wrapped_post(&ctx.app, group.id)? {
+    let is_reserved = services::reserve_wrapped_post(&ctx.app, group.id)?;
+    publish(ctx, &group, is_reserved).await
+}
+
+/// Sends the post to a group that is reserved for this one, and tells the admin what happened.
+async fn publish(ctx: &Ctx, group: &Group, is_reserved: bool) -> anyhow::Result<()> {
+    if !is_reserved {
         ctx.show("Already submitted. Check the group before taking any action.".into()).await?;
         return Ok(());
     }
-    let result = publish(ctx, &group).await;
-    ctx.show(result.into()).await?;
-    Ok(())
-}
-
-/// Sends the post to the group, and returns what to tell the admin.
-async fn publish(ctx: &Ctx, group: &Group) -> String {
-    match ctx.app.tg.while_wanted(|| true).send(group.id, announcement(ctx)).await {
+    let result = match ctx.app.tg.while_wanted(|| true).send(group.id, announcement(ctx)).await {
         Ok(_) => format!("Published to {}. No private invitations were sent.", group.title),
         Err(error) => {
             warn!("Could not confirm the Wrapped post: {error}");
             "Could not confirm delivery. Check the group. Automatic retries are disabled.".into()
         }
-    }
+    };
+    ctx.show(result.into()).await?;
+    Ok(())
 }
 
 pub async fn cancel(ctx: &Ctx, key: &str) -> anyhow::Result<()> {
@@ -438,11 +439,19 @@ mod tests {
         let test = admin_app().await;
         let group = Group { id: -555, title: "Test".into() };
         let ctx = test.press("", false);
-        assert_eq!(publish(&ctx, &group).await, "Published to Test. No private invitations were sent.");
+        publish(&ctx, &group, true).await.unwrap();
+        publish(&ctx, &group, false).await.unwrap();
         let lost = TgError::NoAnswer { method: "sendPhoto".into(), reason: "connection reset".into() };
         test.tg.answer("sendPhoto", Err(lost));
-        let unknown = "Could not confirm delivery. Check the group. Automatic retries are disabled.";
-        assert_eq!(publish(&ctx, &group).await, unknown);
+        publish(&ctx, &group, true).await.unwrap();
+        assert_eq!(
+            texts(&test, "editMessageText"),
+            [
+                "Published to Test. No private invitations were sent.",
+                "Already submitted. Check the group before taking any action.",
+                "Could not confirm delivery. Check the group. Automatic retries are disabled.",
+            ]
+        );
         let sent = test.tg.calls("sendPhoto");
         assert_eq!((sent.len(), &sent[0]["chat_id"], &sent[0]["caption"]), (2, &json!(-555), &json!(CAPTION)));
     }
