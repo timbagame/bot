@@ -270,7 +270,7 @@ mod tests {
     use crate::handlers::wallet::{menu_used, open, refresh, show};
     use crate::testing::{alice, message, test_app, test_app_with, TestApp};
     use crate::tokens::registry::{LISTED, USDC_MINT};
-    use crate::wallet::testing::OWN_RPC;
+    use crate::wallet::testing::{child_log, OWN_RPC};
 
     /// A press under the wallet video, by update number `id`.
     fn press(test: &TestApp, id: u32, data: &str) -> Ctx {
@@ -555,6 +555,33 @@ mod tests {
             open(&test.message("/balance", true)).await.unwrap();
         }
         assert_eq!((test.tg.calls("sendVideo").len(), test.tg.calls("sendMessage").len()), (3, 3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_unexpected_refusals_of_a_menu_are_logged() {
+        let test = "handlers::wallet::menu::tests::only_unexpected_refusals_of_a_menu_are_logged";
+        let Some(log) = child_log(test, tempfile::tempdir().unwrap().path(), &[]) else {
+            let test = test_app();
+            usual(&test);
+            for description in ["Bad Request: BOT_NOT_ADMIN", "Bad Request: other copy"] {
+                test.tg.refuse("sendMessage", 400, description);
+                open(&test.message("/balance", true)).await.unwrap();
+            }
+            let at = MessageRef { chat_id: 7, message_id: 1 };
+            for (code, description) in [
+                (400, "Bad Request: message is not modified"),
+                (429, "Too Many Requests"),
+                (400, "Bad Request: other edit"),
+            ] {
+                test.tg.refuse("editMessageCaption", code, description);
+                replace(&test.app.tg, at, "menu".into()).await;
+            }
+            assert_eq!(test.tg.calls("editMessageCaption").len(), 3);
+            return;
+        };
+        assert_eq!(log.matches("Could not show the balances in the group").count(), 1, "{log}");
+        assert_eq!(log.matches("Could not refresh a wallet menu").count(), 1, "{log}");
+        assert!(log.contains("other copy") && log.contains("other edit"), "{log}");
     }
 
     #[tokio::test(start_paused = true)]
