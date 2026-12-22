@@ -109,3 +109,30 @@ async fn a_database_that_does_not_answer_does_not_hide_the_new_id() {
     press_join(&table, 8, GROUP, FIRST + 1, &game).await;
     assert_eq!(missing(&table), [SUPERGROUP]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_supergroup_keeps_its_settings_when_a_message_uses_the_old_id() {
+    let table = table();
+    let chats = &table.test.app.stores.chats;
+    follow_public_games(&table, FEED);
+    let token = |chat_id| crate::store::chats::ChatToken {
+        chat_id,
+        token_mint: "mint".into(),
+        token_ticker: "ABC".into(),
+        set_by_telegram_id: "7".into(),
+        set_at: 1,
+    };
+    chats.set_default_token(&token(FEED)).unwrap();
+    // The supergroup has settings of its own, but no token.
+    let change = |settings: &mut crate::store::chats::GameSettings| settings.global_public_game_feed = Some(false);
+    chats.update_game_settings(SUPERGROUP, 1, change).unwrap();
+    placeholder_works(&table);
+    let sent = json!({ "message_id": FIRST + 1, "date": 1, "chat": { "id": GROUP, "type": "supergroup" } });
+    table.test.tg.answer("sendVideo", Ok(json!({ "ok": true, "result": sent })));
+    refuse_old_id(&table, &["sendVideo", "sendMessage"]);
+    open_game(&table).await;
+    let feed = |chat_id| chats.game_settings(chat_id).unwrap()?.global_public_game_feed;
+    assert_eq!((feed(FEED), feed(SUPERGROUP)), (None, Some(false)));
+    let tokens = [FEED, SUPERGROUP].map(|chat_id| chats.default_token(chat_id).unwrap());
+    assert_eq!(tokens, [None, Some(token(SUPERGROUP))]);
+}

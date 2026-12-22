@@ -26,7 +26,7 @@ pub(super) async fn terms(
     to: &Token,
     amount: u64,
 ) -> Result<Terms, SwapError> {
-    let own = Terms { fee_bps: BASE_FEE_BPS, payer: *taker };
+    let own = Terms { fee_bps: BASE_FEE_BPS, payer: *taker, all_routers: true };
     let limits = &app.config.limits;
     if !to.native || app.wallet.sol_balance(taker).await? >= limits.sol_max_buffer.max(limits.swap_min_lamports) {
         return Ok(own);
@@ -42,7 +42,8 @@ pub(super) async fn terms(
         deficit_lamports: limits.swap_min_lamports,
         sol_price_usd: price(sol),
     };
-    Ok(Terms { fee_bps: trade.fee_bps(BASE_FEE_BPS), payer: operator })
+    // The operator gives its signature only to Jupiter itself.
+    Ok(Terms { fee_bps: trade.fee_bps(BASE_FEE_BPS), payer: operator, all_routers: false })
 }
 
 /// Checks that the operator can pay `cost` lamports for a swap and keeps its reserve.
@@ -86,8 +87,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_operator_pays_only_for_swaps_to_sol_without_sol() {
         let market = Market::open();
-        let own = Terms { fee_bps: 100, payer: market.owner() };
-        let sponsored = |fee_bps: u16| Terms { fee_bps, payer: market.operator };
+        let own = Terms { fee_bps: 100, payer: market.owner(), all_routers: true };
+        let sponsored = |fee_bps: u16| Terms { fee_bps, payer: market.operator, all_routers: false };
         assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await, Ok(own));
         market.fund(10_000_000);
         assert_eq!(terms_of(&market, "USDC", "SOL", 5_000_000).await, Ok(own));

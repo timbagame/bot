@@ -6,10 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
 use serde_json::{json, Value};
-use timba_protocol::address::{COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
+use timba_protocol::address::{SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT};
 use timba_protocol::transaction::Transaction;
 use timba_protocol::{AccountMeta, Address, Instruction};
-use timba_runtime::solana::instructions::{set_compute_unit_limit, set_compute_unit_price};
+use timba_runtime::solana::instructions::{
+    create_token_account, set_compute_unit_limit, set_compute_unit_price, sync_native,
+};
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::rpc::RpcError;
 use timba_runtime::solana::token::TokenProgram;
@@ -22,7 +24,8 @@ use crate::router::route;
 use crate::store::history::Swap;
 use crate::store::swaps::OpenSwap;
 use crate::testing::{message, test_app_with, TestApp};
-use crate::tokens::registry::{JUPITER_PROGRAM, REFERRAL_ACCOUNT, REFERRAL_WSOL_ACCOUNT, USDC_MINT};
+use crate::tokens::registry::{REFERRAL_ACCOUNT, REFERRAL_WSOL_ACCOUNT, USDC_MINT};
+use crate::wallet::route as route_v2;
 use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
 
 pub const RENT: u64 = 2_039_280;
@@ -33,6 +36,9 @@ const JUPITER_WALLET: Address = Address([77; 32]);
 const LITTLE_SOL: u64 = 10_000_000;
 /// An account that a pool needs, and that does not exist before the swap.
 const POOL_ACCOUNT: Address = Address([78; 32]);
+
+/// A token between the input and the output. User 7 has no account for it.
+pub const WAY_MINT: Address = Address([79; 32]);
 
 /// How Jupiter answers.
 pub struct Jupiter {
@@ -56,6 +62,10 @@ pub struct Jupiter {
     pub claim: Option<&'static str>,
     /// So many orders have the same bytes as the one before them.
     pub repeats: u8,
+    /// The program of another router that swaps, unless the question leaves the routers out.
+    pub router: Option<Address>,
+    /// What an order gives, and at least, when the question leaves the other routers out.
+    pub later: Option<(u64, u64)>,
     pub lamports: u64,
     tokens: HashMap<Address, u64>,
     orders: u8,
@@ -70,6 +80,10 @@ pub struct Market {
 
 pub fn account_of(owner: &Address, mint: &Address) -> Address {
     TokenProgram::Token.account_of(owner, mint)
+}
+
+fn open(payer: &Address, owner: &Address, mint: &Address) -> Instruction {
+    create_token_account(payer, &account_of(owner, mint), owner, mint, &TOKEN_PROGRAM_ID)
 }
 
 fn parameters(query: &str) -> HashMap<&str, &str> {
@@ -88,19 +102,26 @@ impl Jupiter {
             self.amount_out = amount * gets / pays;
             self.least_out = self.amount_out * 99 / 100;
         }
+        let is_only_jupiter = query["excludeRouters"].split(',').any(|router| router == "dflow");
+        if let Some(later) = self.later.filter(|_| is_only_jupiter) {
+            (self.amount_out, self.least_out) = later;
+        }
         match self.repeats {
             0 => self.orders += 1,
             _ => self.repeats -= 1,
         }
 
-        let mut accounts = vec![AccountMeta::writable_signer(taker)];
-        accounts.extend([input, output].map(|mint| AccountMeta::writable(account_of(&taker, &mint))));
+        let mut swap = route_v2(&taker, (input, output), amount, self.least_out);
         if self.opens > 0 {
-            accounts.push(AccountMeta::writable(POOL_ACCOUNT));
+            swap.accounts.push(AccountMeta::writable(POOL_ACCOUNT));
             chain.simulate_account(&POOL_ACCOUNT, Some((&TOKEN_PROGRAM_ID, self.opens, &[])));
         }
-        let swap = Instruction { program_id: JUPITER_PROGRAM, accounts, data: vec![self.orders] };
-        let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &[swap], &[]).unwrap();
+        if let Some(program) = self.router.filter(|_| !is_only_jupiter) {
+            swap.program_id = program;
+        }
+        let opens = (payer != taker).then(|| open(&payer, &taker, &WRAPPED_SOL_MINT));
+        let instructions: Vec<Instruction> = opens.into_iter().chain([swap]).collect();
+        let compiled = MessageV0::compile(&payer, &Address([self.orders; 32]), &instructions, &[]).unwrap();
         let fee: Option<u64> = query.get("referralFee").map(|fee| fee.parse().unwrap());
         self.simulate(chain, (input, output), amount, taker, payer);
         if let Some(fee) = fee.filter(|_| payer != taker) {
@@ -192,6 +213,8 @@ impl Market {
             execution: (200, Some(status("confirmed", Value::Null))),
             claim: None,
             repeats: 0,
+            router: None,
+            later: None,
             lamports: 0,
             tokens: HashMap::new(),
             orders: 0,
@@ -271,28 +294,24 @@ impl Market {
     }
 
     /// Lets Jupiter answer with the instructions of a swap of 5 USDC, for 200,000 compute units.
+    /// They go through [`WAY_MINT`].
     pub fn offer_build(&self, taker: Address, payer: Address, (amount_out, least_out): (u64, u64)) {
-        let meta = |address: Address, signs: bool| json!({ "pubkey": address.to_base58(), "isSigner": signs, "isWritable": true });
-        let instruction = |program: Address, accounts: Value, data: &[u8]| {
-            let data = base64::engine::general_purpose::STANDARD.encode(data);
-            json!({ "programId": program.to_base58(), "accounts": accounts, "data": data })
+        let meta = |meta: &AccountMeta| json!({ "pubkey": meta.address.to_base58(), "isSigner": meta.signer, "isWritable": meta.writable });
+        let written = |instruction: &Instruction| {
+            let data = base64::engine::general_purpose::STANDARD.encode(&instruction.data);
+            let accounts: Vec<Value> = instruction.accounts.iter().map(meta).collect();
+            json!({ "programId": instruction.program_id.to_base58(), "accounts": accounts, "data": data })
         };
-        let accounts = json!([
-            meta(taker, true),
-            meta(payer, true),
-            meta(account_of(&taker, &USDC_MINT), false),
-            meta(account_of(&taker, &WRAPPED_SOL_MINT), false),
-        ]);
-        let price = set_compute_unit_price(1_000);
+        let mut swap = route_v2(&taker, (USDC_MINT, WRAPPED_SOL_MINT), 5_000_000, least_out);
+        swap.accounts.push(AccountMeta::writable_signer(payer));
+        let opens = [WRAPPED_SOL_MINT, WAY_MINT].map(|mint| written(&open(&payer, &taker, &mint)));
         let build = json!({
             "inputMint": USDC_MINT.to_base58(), "outputMint": WRAPPED_SOL_MINT.to_base58(), "swapMode": "ExactIn",
             "inAmount": "5000000", "outAmount": amount_out, "otherAmountThreshold": least_out,
-            "computeBudgetInstructions": [
-                instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &price.data),
-                instruction(COMPUTE_BUDGET_PROGRAM_ID, json!([]), &set_compute_unit_limit(77).data),
-            ],
-            "setupInstructions": [], "swapInstruction": instruction(JUPITER_PROGRAM, accounts, &[1]),
-            "cleanupInstruction": null, "otherInstructions": [instruction(Address([9; 32]), json!([]), &[2])],
+            "computeBudgetInstructions": [written(&set_compute_unit_price(1_000)), written(&set_compute_unit_limit(77))],
+            "setupInstructions": opens,
+            "swapInstruction": written(&swap), "cleanupInstruction": null,
+            "otherInstructions": [written(&sync_native(&account_of(&taker, &WRAPPED_SOL_MINT)))],
         });
         self.test.http.json("/swap/v2/build?", 200, build);
         self.test.chain.change(|settings| settings.units = Some(200_000));

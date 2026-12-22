@@ -86,9 +86,21 @@ pub struct OpenSwap {
     pub plan: SwapPlan,
     /// The transaction, saved before it is sent. Without one, nothing was sent.
     pub signed: Option<Prepared>,
-    /// The user read that the result is not known yet.
+    /// The user may use the message for something else: it said that the result is not known yet, or
+    /// Telegram did not say whether it shows the swap.
     pub told: bool,
     pub created_at: i64,
+}
+
+/// Enough of a swap to find out whether it is over, also when nobody can read the rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trace {
+    pub signature: Option<String>,
+    pub created_at: i64,
+}
+
+fn read_trace(row: &Record) -> Result<Trace> {
+    Ok(Trace { signature: row.opt_text("signature")?, created_at: row.int("created_at")? })
 }
 
 fn read(row: &Record) -> Result<OpenSwap> {
@@ -155,6 +167,10 @@ impl Swaps {
 
     pub fn get(&self, id: &str) -> Result<Option<OpenSwap>> {
         self.0.one("open_swaps", "SELECT * FROM open_swaps WHERE id = ?", [id], read)
+    }
+
+    pub fn trace(&self, id: &str) -> Result<Option<Trace>> {
+        self.0.one("open_swaps", "SELECT * FROM open_swaps WHERE id = ?", [id], read_trace)
     }
 
     pub fn finish(&self, id: &str) -> Result<()> {
@@ -227,5 +243,9 @@ mod tests {
         assert_eq!(swaps.get("b").unwrap(), Some(swap("b", 2)));
         assert_eq!(swaps.get("c").unwrap(), None);
         assert!(matches!(swaps.get("a"), Err(StoreError::Unreadable { table: "open_swaps", column: "plan", .. })));
+        assert_eq!(swaps.trace("a").unwrap(), Some(Trace { signature: None, created_at: 1 }));
+        swaps.0.run("UPDATE open_swaps SET signature = 'sig' WHERE id = 'a'", []).unwrap();
+        assert_eq!(swaps.trace("a").unwrap(), Some(Trace { signature: Some("sig".into()), created_at: 1 }));
+        assert_eq!(swaps.trace("c").unwrap(), None);
     }
 }

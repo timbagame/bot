@@ -267,6 +267,39 @@ pub(crate) fn count(conn: &Connection, sql: &str, params: impl Params) -> Result
     Ok(conn.prepare_cached(sql)?.query_row(params, |row| row.get(0))?)
 }
 
+/// Which settings a group keeps when both of its IDs have some.
+#[derive(Debug, Clone, Copy)]
+pub enum Keep {
+    /// Those of the old ID, because the group gets its new one now.
+    Old,
+    /// Those of the new ID, because the group can have it for a long time.
+    New,
+}
+
+impl Keep {
+    /// Moves a group to its new ID in tables with one row for each chat.
+    pub(crate) fn move_rows<T: ToSql>(
+        self,
+        conn: &Connection,
+        tables: &[&str],
+        column: &str,
+        old: T,
+        new: T,
+    ) -> Result<()> {
+        let conflict = match self {
+            Self::Old => "REPLACE",
+            Self::New => "IGNORE",
+        };
+        for table in tables {
+            let moved = format!("UPDATE OR {conflict} {table} SET {column} = ?1 WHERE {column} = ?2");
+            run(conn, &moved, [&new, &old])?;
+            let rest = format!("DELETE FROM {table} WHERE {column} = ?2 AND {column} != ?1");
+            run(conn, &rest, [&new, &old])?;
+        }
+        Ok(())
+    }
+}
+
 /// Adds the columns that a file from an older version lacks.
 pub(crate) fn add_columns(conn: &Connection, table: &str, columns: &[&str]) -> Result<()> {
     let mut statement = conn.prepare("SELECT name FROM pragma_table_info(?)")?;

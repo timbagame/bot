@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use rusqlite::{named_params, params, Connection};
+use rusqlite::{params, Connection};
 
-use super::{add_columns, one, readable, reader, run, Amount, Db, Durability, Layout, Record, Result};
+use super::{add_columns, one, readable, reader, run, Amount, Db, Durability, Keep, Layout, Record, Result};
 use crate::format::own_ticker;
 
 /// Stands in a media column of a chat that wants text only.
@@ -335,14 +335,9 @@ impl Chats {
     }
 
     /// Moves everything to the new ID that Telegram gives a group when it becomes a supergroup.
-    pub fn migrate_chat(&self, old: i64, new: i64) -> Result<()> {
-        self.0.write(|tx| {
-            for table in ["chat_token_configs", "chat_settings", "chat_game_settings", "chat_buy_alerts"] {
-                let sql = format!("UPDATE OR REPLACE {table} SET chat_id = :new WHERE chat_id = :old");
-                run(tx, &sql, named_params! { ":new": new, ":old": old })?;
-            }
-            Ok(())
-        })
+    pub fn migrate_chat(&self, old: i64, new: i64, keep: Keep) -> Result<()> {
+        let tables = ["chat_token_configs", "chat_settings", "chat_game_settings", "chat_buy_alerts"];
+        self.0.write(|tx| keep.move_rows(tx, &tables, "chat_id", old, new))
     }
 }
 

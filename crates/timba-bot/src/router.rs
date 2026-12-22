@@ -15,6 +15,7 @@ use self::commands::{command, Command};
 use crate::error::{user_text, written_text, PromptRefused, Reported, GENERIC_ERROR};
 use crate::handlers::{evm, games, help, services, swaps, wallet};
 use crate::prompts::{Filling, Prompt, PromptKind};
+use crate::store::Keep;
 use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
 use crate::wrapped::launch;
 
@@ -50,7 +51,7 @@ pub fn order_key(ctx: &Ctx) -> Option<String> {
 pub async fn route(ctx: &Ctx) {
     if let Some((old, new)) = ctx.message().and_then(|message| Some((message.chat.id, message.migrate_to_chat_id?))) {
         // One update moves everything, so the chat never appears twice in between.
-        match services::migrate_chat(&ctx.app, old, new, ctx.received_at) {
+        match services::migrate_chat(&ctx.app, old, new, ctx.received_at, Keep::Old) {
             Ok(()) => info!("🔁 Migrated Telegram chat state {old} → {new}"),
             Err(error) => error!("Failed to migrate Telegram chat state {old} → {new}: {error:#}"),
         }

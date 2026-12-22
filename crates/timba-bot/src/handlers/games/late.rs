@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::games::{self, parse_address, Place, Stage};
 use crate::handlers::services;
 use crate::store::games::LateChat;
-use crate::store::StoreError;
+use crate::store::{Keep, StoreError};
 use crate::telegram::{patience, TgError};
 
 /// After a day, nobody waits for the state of a game any more.
@@ -27,14 +27,15 @@ const PATIENCE_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Takes what an error says about its chat: how long nobody can write to it, or its new ID as a
 /// supergroup, also when the update about that is not here yet or came before this message was
-/// saved. Returns the ID that the chat has now.
+/// saved. The move can be long ago, so the settings of the new ID stay. Returns the ID that the
+/// chat has now.
 pub fn learn(app: &App, chat_id: i64, error: &anyhow::Error) -> i64 {
     let Some(TgError::Refused { migrate_to_chat_id, retry_after, .. }) = error.downcast_ref() else { return chat_id };
     if let Some(seconds) = retry_after {
         app.states.games.limited.put(chat_id, (), Duration::from_secs(*seconds));
     }
     let Some(new) = *migrate_to_chat_id else { return chat_id };
-    if let Err(error) = services::migrate_chat(app, chat_id, new, now_ms()) {
+    if let Err(error) = services::migrate_chat(app, chat_id, new, now_ms(), Keep::New) {
         error!("Could not move all of chat {chat_id} to {new}: {error:#}");
     }
     new
@@ -146,6 +147,10 @@ async fn show_again(app: &Arc<App>, late: &LateChat) -> anyhow::Result<bool> {
         return introduce(app, &view, *chat_id, *request).await.map(|()| true);
     }
     let version = app.states.games.board.newest_or(view);
+    if is_over(&version.game) {
+        // It ended while the bot read it.
+        return End::read(app, &version.game).await.show(app, *chat_id).await.map(|()| true);
+    }
     let card = Card::draw(app, &version.game).await;
     edit_current(app, &version, &card, *chat_id).await.map(|()| true)
 }
