@@ -362,21 +362,31 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_rpc_can_show_the_wrapped_sol_late() {
-        let table = table();
-        let owner = table.user(7, SOL, 0);
-        let seat = timba_protocol::contracts::ata(&owner, &WRAPPED_SOL_MINT).to_base58();
-        let sent = std::sync::Mutex::new(None);
-        table.test.chain.rpc.on(move |_, method, params| {
-            let mut sent = sent.lock().unwrap();
-            if method == "sendTransaction" {
-                *sent = Some(tokio::time::Instant::now());
+        use super::super::testing::Fate;
+        for is_unclear in [false, true] {
+            let table = table();
+            let owner = table.user(7, SOL, 0);
+            if is_unclear {
+                table.chain().fates.push_back(Fate::Late(Duration::from_secs(50)));
+                let checked = check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await;
+                assert!(matches!(checked, Err(Shortage::Wrapping(_))), "{checked:?}");
+                table.wait(Duration::from_secs(20)).await;
             }
-            let is_late = sent.is_none_or(|sent| sent.elapsed() < Duration::from_secs(2));
-            let is_seat = method == "getAccountInfo" && params[0] == seat;
-            (is_seat && is_late).then(|| Ok(serde_json::json!({ "context": { "slot": 1 }, "value": null })))
-        });
-        assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await, Ok(()));
-        assert_eq!((table.tokens(&owner, &WRAPPED_SOL_MINT), table.payments().len()), (SOL / 10, 1));
+            // An RPC that shows the account 2 seconds after the wrap landed or the bot sent it.
+            let seat = timba_protocol::contracts::ata(&owner, &WRAPPED_SOL_MINT).to_base58();
+            let start = std::sync::Mutex::new(is_unclear.then(tokio::time::Instant::now));
+            table.test.chain.rpc.on(move |_, method, params| {
+                let mut start = start.lock().unwrap();
+                if method == "sendTransaction" {
+                    *start = Some(tokio::time::Instant::now());
+                }
+                let is_late = start.is_none_or(|start| start.elapsed() < Duration::from_secs(2));
+                let is_seat = method == "getAccountInfo" && params[0] == seat;
+                (is_seat && is_late).then(|| Ok(serde_json::json!({ "context": { "slot": 1 }, "value": null })))
+            });
+            assert_eq!(check(&table, WRAPPED_SOL_MINT, SOL / 10, 0).await, Ok(()));
+            assert_eq!((table.tokens(&owner, &WRAPPED_SOL_MINT), table.payments().len()), (SOL / 10, 1));
+        }
     }
 
     #[test]
