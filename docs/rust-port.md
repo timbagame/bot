@@ -101,6 +101,8 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
 - `/faucet`: when a group becomes a supergroup, its open faucets get a new message there within a minute.
 - `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
+- `/faucet`: after a day the bot only looks for such a payment and never sends it again. While the faucet is open, a missing transaction proves nothing, because nodes delete their history, so the claim stays reserved.
+- `/faucet`: when the wallet of the person who collects cannot take the payment, only that claim ends. The faucet stays open.
 - `/faucet`: a payment without a result stays reserved after the end of its faucet.
 - Lightning deposits: a payment is complete when its finalized transaction raised the balance of the wallet by the amount of the order. A deposit that waits only for this does not need an answer of FixedFloat.
 - Lightning deposits: dollars become sats with whole numbers, always rounded up.
