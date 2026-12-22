@@ -227,6 +227,13 @@ impl Games {
         Ok(super::count(&self.0.conn(), sql, params![creator, chat_id, message_id])? == 1)
     }
 
+    /// Whether this message shows the progress of a creation that is not finished.
+    pub fn shows_creation(&self, creator: &str, chat_id: i64, message_id: i32) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM pending_game_creations
+            WHERE creator_telegram_id = ? AND chat_id = ? AND creation_message_id = ?)";
+        Ok(super::count(&self.0.conn(), sql, params![creator, chat_id, message_id])? == 1)
+    }
+
     /// Saves a creation before its first broadcast. Refuses a second game for the same message,
     /// and a second creation of the same game.
     pub fn prepare_creation(&self, creation: &NewCreation, now: i64) -> Result<()> {
