@@ -48,7 +48,8 @@ pub struct TestEvm {
     chain: Arc<Mutex<FakeEvm>>,
     /// The token of 6 decimals with the symbol TEST and a minimum of 0.1.
     pub token: Address,
-    /// The methods of nodes and the paths of the oracle that fail now, with their answers.
+    /// The methods of nodes and the paths of the oracle that fail now, with their answers. The path
+    /// of a node before a method means only this node.
     trouble: Arc<Mutex<BTreeMap<String, Trouble>>>,
 }
 
@@ -105,7 +106,8 @@ pub fn before_start(change: impl FnOnce(&mut Value)) -> TestEvm {
         }
         let body: Value = request.body.as_deref().map_or(Value::Null, |body| serde_json::from_slice(body).unwrap());
         let name = name_of(request, &body);
-        let problem = problems.lock().unwrap().get(&name).cloned();
+        let node_name = format!("{} {name}", request.url.strip_prefix(NODE).unwrap_or_default());
+        let problem = [&node_name, &name].iter().find_map(|name| problems.lock().unwrap().get(*name).cloned());
         let (status, answer) = match problem {
             Some(Trouble::Silence) => return Some(Err(HttpError::Timeout { host: "node.invalid".into() })),
             Some(Trouble::Answer(status, answer)) => (status, answer),

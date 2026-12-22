@@ -147,6 +147,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 
 ### Joining and lists of games
 
+- **The message of a game has every digit of the stake**, for example `1,299.99`, because it is what **Join** takes. It is short only when that hides nothing: `1k`, `1.5k`. This is so on both chains. The prize pool and the lists stay short.
 - Two presses of one person on **Join** join once. A press within 7 seconds after the join does not replace the first answer.
 - A player who joins from a list gets the message of the game in this chat first. A private game shows itself only in its own chat.
 - **Refresh** and **Join** on a finished game redraw the message in this chat and tell nobody again who won.
@@ -231,7 +232,10 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 
 The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_CONFIG_FILE`. Both versions read and finish the actions of each other.
 
-- **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits.
+- **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits. The database keeps the last nonce, so this is also true after a restart.
+- **A wallet does not wait for ever.** When all nodes say for ten minutes that a block has another transaction with the same nonce, and none has a receipt, the action ends as failed. The bot never signs that action again.
+- A transaction pays at most twice the base fee and the priority fee, so that it still gets into a block when the base fee doubles. The network returns the rest. A chain without a base fee has a reserve of a fifth, as in TypeScript.
+- The buttons of a game work as long as the game does, however old its message is. The button of a withdrawal works for five minutes.
 - Transactions and messages have a job each, so a pause of Telegram does not hold up a transaction.
 - An action has two minutes for each transaction that it signs. For a withdrawal they start with its confirmation.
 - `/withdraw` without a token uses the network of the chat.
@@ -240,6 +244,7 @@ The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_C
 - `/invite` takes the ID of a game in upper or lower case. The bot saves an invitation only with the end that it asked for.
 - The network and the token of a group move with it when it becomes a supergroup.
 - The answer to a command points to it, also after the user chose the chain of its token.
+- A command stays on the chain where it ran first. A later answer to the question for its token does not change that.
 - An edit that Telegram refuses for good is not tried again. The answer to a confirmed withdrawal does not depend on the edit of its buttons.
 - A menu that could not be drawn after a typed answer keeps the answer.
 - The bot looks at a game with an unknown token again after 30 seconds. It asks for the tokens only when it has a message to show.

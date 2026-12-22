@@ -1,6 +1,6 @@
 //! Lines of game messages, in HTML.
 
-use crate::format::{compact, copyable, duration, escape_html, short_mint};
+use crate::format::{compact, copyable, duration, escape_html, exact, short_mint};
 
 /// How a message names a player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +28,7 @@ impl Player<'_> {
 /// An amount of a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Money<'a> {
-    /// A formatted number.
+    /// Digits with at most one point.
     pub amount: &'a str,
     pub ticker: &'a str,
     /// The value in dollars, for example `$1.50`.
@@ -40,18 +40,19 @@ impl Money<'_> {
         self.usd.map(|usd| format!(" ({})", escape_html(usd))).unwrap_or_default()
     }
 
-    fn html(&self) -> String {
-        format!("{} {}{}", escape_html(&compact(self.amount)), escape_html(self.ticker), self.dollars())
+    fn html(&self, amount: &str) -> String {
+        format!("{} {}{}", escape_html(amount), escape_html(self.ticker), self.dollars())
     }
 }
 
-/// `label` is the type of the game with its emoji. `url` shows the game on an explorer.
+/// `label` is the type of the game with its emoji. `url` shows the game on an explorer. The stake is
+/// what the next player pays, so it has every digit.
 fn title(label: &str, stake: Money, url: Option<&str>) -> String {
     let icon = match url {
         Some(url) => format!("<a href=\"{}\">🔎</a>", escape_html(url)),
         None => "🔎".into(),
     };
-    format!("<b>{} {icon} • {}</b>", escape_html(label), stake.html())
+    format!("<b>{} {icon} • {}</b>", escape_html(label), stake.html(&exact(stake.amount)))
 }
 
 pub fn header(label: &str, stake: Money, url: Option<&str>, creator: Player, joined: u64, max: u64) -> String {
@@ -107,7 +108,7 @@ pub fn challenge_status(waiting: &[String]) -> String {
 }
 
 pub fn prize_pool(prize: Money) -> String {
-    format!("\nPrize pool: {}\n", prize.html())
+    format!("\nPrize pool: {}\n", prize.html(&compact(prize.amount)))
 }
 
 /// The end of the message for the winner. A tap copies the amount.
@@ -189,23 +190,36 @@ mod tests {
         }
     }
 
+    /// TypeScript shortens the stake.
+    fn with_exact_stake(header: &Value, amount: &str) -> String {
+        let stake = |amount: String| format!(" • {amount} ");
+        header.as_str().unwrap().replacen(&stake(compact(amount)), &stake(exact(amount)), 1)
+    }
+
     #[test]
-    fn headers_match_typescript() {
+    fn headers_match_typescript_with_an_exact_stake() {
         for row in rows("headers") {
             let input = &row[0];
             let text = |index: usize| input[index].as_str().unwrap();
             let number = |index: usize| input[index].as_u64().unwrap();
-            let money = |ticker| Money { amount: text(1), ticker, usd: input[3].as_str() };
+            let amount = text(1).replace(',', "");
+            let money = |ticker| Money { amount: &amount, ticker, usd: input[3].as_str() };
             let creator = match input[6].as_str() {
                 Some(address) => Player::Wallet { address, label: None },
                 None => Player::Name(text(5)),
             };
             let (url, others) = (input[4].as_str(), strings(&input[9]));
             let accepted = input[10].as_bool().unwrap();
-            assert_eq!(header(text(0), money(text(2)), url, creator, number(7), number(8)), row[1]);
-            assert_eq!(challenge_header(money(text(2)), url, creator, &others, accepted), row[2]);
+            assert_eq!(
+                header(text(0), money(text(2)), url, creator, number(7), number(8)),
+                with_exact_stake(&row[1], &amount)
+            );
+            assert_eq!(
+                challenge_header(money(text(2)), url, creator, &others, accepted),
+                with_exact_stake(&row[2], &amount)
+            );
             assert_eq!(prize_pool(money(text(2))), row[3]);
-            assert_eq!(winner_prize(money(text(11))), row[4]);
+            assert_eq!(winner_prize(Money { amount: text(1), ..money(text(11)) }), row[4]);
             assert_eq!(challenge_status(if accepted { &[] } else { &others }), row[5]);
         }
     }

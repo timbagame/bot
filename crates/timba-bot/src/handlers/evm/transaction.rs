@@ -1,7 +1,7 @@
 //! The bytes of a signed transaction.
 
 use alloy_primitives::{hex, keccak256, Address, U256};
-use alloy_rlp::{encode_list, Encodable};
+use alloy_rlp::{encode_list, Decodable, Encodable, Header};
 use timba_protocol::evm::client::ContractTransaction;
 
 use crate::wallet::EvmSigner;
@@ -31,6 +31,18 @@ fn list(kind: Option<u8>, fields: &[&dyn Encodable]) -> Vec<u8> {
     bytes
 }
 
+/// The nonce in the bytes of a signed transaction. `None` when they are something else.
+pub fn nonce(raw: &str) -> Option<u64> {
+    let bytes = hex::decode(raw).ok()?;
+    let market = bytes.strip_prefix(&[MARKET_TYPE]);
+    let mut fields = Header::decode_bytes(&mut market.unwrap_or(&bytes), true).ok()?;
+    if market.is_some() {
+        // The chain comes first.
+        u64::decode(&mut fields).ok()?;
+    }
+    u64::decode(&mut fields).ok()
+}
+
 pub fn sign(signer: &EvmSigner, nonce: u64, gas: u64, fees: &Fees, call: &ContractTransaction) -> Signed {
     let ContractTransaction { chain_id, to, data, value } = call;
     let raw = match fees {
@@ -51,4 +63,31 @@ pub fn sign(signer: &EvmSigner, nonce: u64, gas: u64, fees: &Fees, call: &Contra
         }
     };
     Signed { hash: keccak256(&raw).to_string(), raw: hex::encode_prefixed(raw) }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy_primitives::Bytes;
+
+    use super::*;
+    use crate::handlers::evm::testing::evm;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_signed_bytes_have_the_nonce() {
+        let test = evm();
+        let signer = test.app.wallet.evm_signer(7).unwrap();
+        let to = signer.address();
+        let call = ContractTransaction { chain_id: 31_337, to, data: Bytes::new(), value: U256::from(1) };
+        let (most, priority) = (U256::from(21), U256::from(1));
+        for nonce in [0, 5, 200, u64::MAX] {
+            for fees in [Fees::Legacy { price: most }, Fees::Market { most, priority }] {
+                let raw = sign(&signer, nonce, 21_000, &fees, &call).raw;
+                assert_eq!(super::nonce(&raw), Some(nonce), "{fees:?}");
+                assert_eq!(super::nonce(&raw[..raw.len() - 2]), None, "the end is missing");
+            }
+        }
+        for raw in ["", "0x", "0x02", "0xc0", "0x02c0", "0x02c101", "0x05", "bytes"] {
+            assert_eq!(super::nonce(raw), None, "{raw}");
+        }
+    }
 }

@@ -391,6 +391,25 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_stake_is_exact_and_the_prize_pool_is_short() {
+        let test = app();
+        let two = coinflip(&[player(7, "@alice"), player(8, "Bob")]);
+        for (amount, stake, pool) in [
+            (1_299_990_000, "1,299.99", "2.5k"),
+            (1_500_000_000, "1.5k", "3k"),
+            (1_250_000_000_001, "1,250,000.000001", "2.5M"),
+        ] {
+            let game = GameView { amount, pot: 2 * amount, ..two.clone() };
+            let shown = text(&test, &game).await;
+            assert!(shown.contains(&format!("• {stake} TIMBA</b>")), "{shown}");
+            assert!(shown.contains(&format!("Prize pool: {pool} TIMBA\n")), "{shown}");
+            let challenge =
+                text(&test, &GameView { amount, challenge: vec![challenged(8, "Bob")], ..two.clone() }).await;
+            assert!(challenge.contains(&format!("• {stake} TIMBA</b>")), "{challenge}");
+        }
+    }
+
     #[test]
     fn a_ticker_is_short_and_sol_is_wrapped() {
         let token = |mint, ticker: &str| Token { mint, ticker: ticker.into(), decimals: 9, native: false };

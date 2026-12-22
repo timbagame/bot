@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use alloy_primitives::{Address, Bytes, U256};
 use alloy_sol_types::{sol, SolCall};
-use anyhow::{bail, Context};
-use serde::Deserialize;
+use anyhow::{anyhow, bail, Context};
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use timba_protocol::evm::client::ContractTransaction;
 use url::Url;
@@ -17,6 +17,7 @@ use crate::http::{Http, Request};
 const TIMEOUT: Duration = Duration::from_secs(3);
 /// The codes for a call that the contract reverts, and for a transaction that no node takes.
 const FINAL_CODES: [i64; 2] = [3, -32003];
+const OTHER_CHAIN: &str = "the node belongs to another chain";
 
 sol! {
     function balanceOf(address owner) returns (uint256);
@@ -51,9 +52,14 @@ pub struct Receipt {
 
 #[derive(Deserialize)]
 struct Answer {
-    #[serde(default)]
-    result: Value,
+    /// `null` is a result, too: no block has the transaction.
+    #[serde(default, deserialize_with = "present")]
+    result: Option<Value>,
     error: Option<Refusal>,
+}
+
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -72,6 +78,14 @@ impl Refusal {
     }
 }
 
+/// Why a node gives no result. The text names the host at most, because the URLs can hold API keys
+/// and the message of a node can repeat them.
+struct Problem {
+    text: String,
+    /// Every other node says the same.
+    is_final: bool,
+}
+
 fn number(value: &Value) -> anyhow::Result<U256> {
     let digits = value.as_str().and_then(|text| text.strip_prefix("0x")).context("a number is not hexadecimal")?;
     U256::from_str_radix(digits, 16).context("a number is not hexadecimal")
@@ -82,31 +96,55 @@ fn small_number(value: &Value) -> anyhow::Result<u64> {
 }
 
 impl Chain {
-    /// Asks the nodes in their order. The error names the host at most, because the URLs can hold
-    /// API keys and the message of a node can repeat them.
-    async fn request(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+    async fn ask(&self, node: &Url, method: &str, params: &Value) -> Result<Value, Problem> {
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let problem = |text, is_final| Problem { text, is_final };
+        let response = self.http.send(Request::post_json(node.as_str(), &body, TIMEOUT)).await;
+        let response = response.map_err(|error| problem(error.to_string(), false))?;
+        match response.json() {
+            Ok(Answer { error: Some(error), .. }) => Err(problem(format!("code {}", error.code), error.is_final())),
+            Ok(Answer { result: Some(result), .. }) if response.is_success() => Ok(result),
+            _ => Err(problem(format!("status {}", response.status), false)),
+        }
+    }
+
+    /// Asks the nodes in their order.
+    async fn request(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         let mut problem = String::new();
         for node in &self.nodes {
-            problem = match self.http.send(Request::post_json(node.as_str(), &body, TIMEOUT)).await {
-                Ok(response) => match response.json() {
-                    Ok(Answer { error: Some(error), .. }) if error.is_final() => {
-                        bail!("{method} is refused with code {}", error.code)
-                    }
-                    Ok(Answer { error: Some(error), .. }) => format!("code {}", error.code),
-                    Ok(Answer { result, .. }) if response.is_success() => return Ok(result),
-                    _ => format!("status {}", response.status),
-                },
-                Err(error) => error.to_string(),
+            problem = match self.ask(node, method, &params).await {
+                Ok(result) => return Ok(result),
+                Err(Problem { text, is_final: true }) => bail!("{method} is refused with {text}"),
+                Err(Problem { text, .. }) => text,
             };
         }
         bail!("no node answers {method}: {problem}")
     }
 
+    /// Whether every node has another transaction with the nonce of this one in a block, and no
+    /// receipt of this one. A node that does not answer is an error.
+    pub async fn is_replaced(&self, owner: Address, nonce: u64, hash: &str) -> anyhow::Result<bool> {
+        for node in &self.nodes {
+            let ask = async |method, params| {
+                self.ask(node, method, &params).await.map_err(|problem| anyhow!("{method}: {}", problem.text))
+            };
+            if small_number(&ask("eth_chainId", json!([])).await?)? != self.id {
+                bail!(OTHER_CHAIN);
+            }
+            // The receipt comes after the count, so that the node knows at least the same blocks.
+            if small_number(&ask("eth_getTransactionCount", json!([owner, "latest"])).await?)? <= nonce
+                || !ask("eth_getTransactionReceipt", json!([hash])).await?.is_null()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Refuses nodes of another chain. Their nonces and balances would be wrong here.
     pub async fn check(&self) -> anyhow::Result<()> {
         if small_number(&self.request("eth_chainId", json!([])).await?)? != self.id {
-            bail!("the node belongs to another chain");
+            bail!(OTHER_CHAIN);
         }
         Ok(())
     }
@@ -154,18 +192,19 @@ impl Chain {
         small_number(&self.request("eth_getTransactionCount", json!([owner, "pending"])).await?)
     }
 
-    /// Fees that still pay for a block when the base fee rises by a fifth.
+    /// Fees that still pay for a block when the base fee doubles. The network returns what a block
+    /// does not take. A chain without a base fee takes the whole price, so its reserve is a fifth.
     pub async fn fees(&self) -> anyhow::Result<Fees> {
-        let with_reserve = |fee: U256| fee.saturating_mul(U256::from(12)) / U256::from(10);
         let Some(base) = self.latest_block().await?.base_fee else {
-            return Ok(Fees::Legacy { price: with_reserve(self.gas_price().await?) });
+            let price = self.gas_price().await?.saturating_mul(U256::from(12)) / U256::from(10);
+            return Ok(Fees::Legacy { price });
         };
         let priority = match self.request("eth_maxPriorityFeePerGas", json!([])).await {
             Ok(fee) => number(&fee)?,
             // Not every node knows this method.
             Err(_) => self.gas_price().await?.saturating_sub(base),
         };
-        Ok(Fees::Market { most: with_reserve(base).saturating_add(priority), priority })
+        Ok(Fees::Market { most: base.saturating_mul(U256::from(2)).saturating_add(priority), priority })
     }
 
     async fn gas_price(&self) -> anyhow::Result<U256> {

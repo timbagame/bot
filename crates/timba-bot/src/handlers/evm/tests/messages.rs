@@ -143,6 +143,17 @@ async fn a_message_that_telegram_does_not_change_is_left_alone() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_message_has_the_exact_stake() {
+    let test = evm();
+    let (token, owner) = (test.token, test.wallet_of(7));
+    test.chain().state.give(token, owner, U256::from(1_300 * ONE));
+    test.say(1, 7, GROUP, "/ecf 1299.99 TEST 3").await;
+    test.settle().await;
+    let text = test.last("editMessageText");
+    assert!(text.contains("• 1,299.99 TEST</b>") && text.contains("\nPrize pool: 1.2k TEST\n"), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_message_names_ten_players() {
     let test = game().await;
     let id = test.game_id();

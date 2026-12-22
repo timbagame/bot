@@ -5,7 +5,9 @@ mod number;
 mod text;
 mod time;
 
-pub use amount::{amount, amount_number, compact, compact_amount, rate, signed_percent, token_amount, trim_zeros, usd};
+pub use amount::{
+    amount, amount_number, compact, compact_amount, exact, rate, signed_percent, token_amount, trim_zeros, usd,
+};
 pub use number::{grouped, localized, number, to_fixed};
 pub use text::{
     address_ticker, compare, copyable, escape_html, has_ticker_of_sol, own_ticker, short_mint, symbol, symbols,

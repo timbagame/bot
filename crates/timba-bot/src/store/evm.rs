@@ -268,6 +268,11 @@ impl Evm {
         self.0.rows("actions", sql, [], read_action)
     }
 
+    /// Every action of a user, also the finished ones.
+    pub fn of_user(&self, user: u64) -> Result<Rows<Action>> {
+        self.0.rows("actions", "SELECT * FROM actions WHERE user = ?", [user.to_string()], read_action)
+    }
+
     /// Whether a user has a pending action. A second one would use the same nonce.
     pub fn is_busy(&self, user: u64) -> Result<bool> {
         is_busy(&self.0.conn(), user)

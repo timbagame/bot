@@ -768,6 +768,7 @@ mod tests {
             (press("noop", now - 86_410), EXPIRED),
             (press("noop", 0), ""),
             (press("cmd_wrap", now - 86_410), "🔧 Select wrap amount"),
+            (press("evm:r:7ffpUMSAxLQE3qXDW6LwlvxnMIu4B1UuKBqlUkdKMQ4", now - 86_410), ""),
             (
                 json!({ "id": "cb1", "from": alice(), "chat_instance": "1", "data": "noop", "inline_message_id": "i" }),
                 EXPIRED,
