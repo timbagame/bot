@@ -98,15 +98,21 @@ pub(super) async fn choose_token(ctx: &Ctx, name: &str) -> anyhow::Result<()> {
 async fn show_amounts(ctx: &Ctx, name: &str) -> anyhow::Result<()> {
     let balances = balances::load(&ctx.app, ctx.require_user()?).await?;
     let mut keyboard = Keyboard::new();
+    // A payment uses one account of a token, and the wallet can have more.
+    let mut part = None;
     let balance = match find(&balances, name) {
         Some(asset) => {
             let (name, data) = (asset.name(), |value: &str| format!("send_amount_{}_{value}", asset.name()));
-            keyboard = keyboard.quick_amounts(data, format!("send_amount_{name}_CUSTOM"));
-            let units = match asset {
-                Asset::Sol => balances.lamports,
-                Asset::Token(token) => token.amount,
+            let text = |units: u64| format!("{} {}", amount(units, asset.decimals()), asset.symbol());
+            let (total, spendable) = match asset {
+                Asset::Sol => (balances.lamports, None),
+                Asset::Token(token) => (token.amount, Some(token.spendable).filter(|part| *part < token.amount)),
             };
-            format!("{} {}", amount(units, asset.decimals()), asset.symbol())
+            if spendable != Some(0) {
+                keyboard = keyboard.quick_amounts(data, format!("send_amount_{name}_CUSTOM"));
+            }
+            part = spendable.map(|units| format!("\n<b>Can be sent:</b> {}", escape_html(&text(units))));
+            text(total)
         }
         // The wallet no longer has it.
         None if Address::parse(name).is_ok() => format!("0 {}", symbol("", name)),
@@ -114,9 +120,10 @@ async fn show_amounts(ctx: &Ctx, name: &str) -> anyhow::Result<()> {
     };
     let keyboard = keyboard.text("← Back", "cmd_withdraw").row().text("← Back to Wallet", "main_wallet");
     let text = format!(
-        "📤 <b>Send</b>\n\n<b>From:</b> {}\n<b>Balance:</b> {}\n\n<b>Quick Send Amounts:</b>",
+        "📤 <b>Send</b>\n\n<b>From:</b> {}\n<b>Balance:</b> {}{}\n\n<b>Quick Send Amounts:</b>",
         copyable(&balances.owner.to_base58()),
-        escape_html(&balance)
+        escape_html(&balance),
+        part.unwrap_or_default()
     );
     ctx.show(Outgoing::html(text).keyboard(keyboard.build())).await?;
     Ok(())
@@ -166,7 +173,9 @@ impl Chosen {
         let keep = Keep { fees, reserve: 0, nothing_left: &nothing_left, too_much };
         let source = match asset {
             Asset::Sol => Source::Sol { balance: balances.lamports, keep },
-            Asset::Token(token) => Source::Token { balance: token.amount, decimals: token.decimals, ticker: &symbol },
+            Asset::Token(token) => {
+                Source::Token { balance: token.spendable, decimals: token.decimals, ticker: &symbol }
+            }
         };
         let units = spend(typed, &source)?;
         let exact = format!("{} {symbol}", amount(units, asset.decimals()));
@@ -249,8 +258,8 @@ impl Card {
         if let Some(reason) = review.blocked {
             return Err(PromptRefused::err(format!("❌ {reason}")));
         }
-        let units = amount.unwrap_or(held.amount);
-        if units > held.amount {
+        let units = amount.unwrap_or(held.spendable);
+        if units > held.spendable {
             return Err(PromptRefused::err(format!("❌ {}", AmountError::NotEnoughTokens)));
         }
         let notes: Vec<String> = review.warnings.iter().map(|text| format!("\n⚠️ {}", escape_html(text))).collect();
@@ -329,7 +338,8 @@ mod tests {
     use timba_runtime::solana::rpc::RpcError;
 
     use super::super::testing::{
-        card, data_of, fund, fund_extended, owner, press, reply, said, unnamed, usual, SOL, TIMBA,
+        card, data_of, fund, fund_apart, fund_extended, fund_frozen, owner, press, reply, said, unnamed, usual, SOL,
+        TIMBA,
     };
     use super::*;
     use crate::error::GENERIC_ERROR;
@@ -379,9 +389,46 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_amount_is_a_part_of_what_a_payment_can_use() {
+        let test = test_app();
+        usual(&test);
+        fund_apart(&test, USDC_MINT, 3_000_000);
+        press(&test, &format!("send_select_{USDC_MINT}")).await;
+        let text = card(&test).0;
+        assert!(text.contains("<b>Balance:</b> 8 USDC\n<b>Can be sent:</b> 5 USDC\n\n"), "{text}");
+        for (choice, amount) in [("25%", "25% (~1.25 USDC)"), ("MAX", "MAX (~5 USDC)")] {
+            press(&test, &format!("send_amount_{USDC_MINT}_{choice}")).await;
+            assert!(card(&test).0.starts_with(&format!("📤 <b>Send {amount}</b>")), "{}", card(&test).0);
+        }
+        reply(&test, &unnamed(9).to_base58()).await;
+        assert!(card(&test).0.contains("<b>Amount:</b> 5 USDC\n"), "{}", card(&test).0);
+        press(&test, &format!("send_amount_{USDC_MINT}_CUSTOM")).await;
+        reply(&test, "5.1").await;
+        assert!(said(&test).starts_with(&format!("❌ {}", AmountError::NotEnoughTokens)), "{}", said(&test));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn frozen_tokens_cannot_be_sent() {
+        let test = test_app();
+        usual(&test);
+        fund_frozen(&test, unnamed(9), 3_000_000);
+        press(&test, &format!("send_select_{}", unnamed(9))).await;
+        let (text, rows) = card(&test);
+        assert!(text.contains("<b>Balance:</b> 3 cGfH…izuN\n<b>Can be sent:</b> 0 cGfH…izuN\n"), "{text}");
+        assert_eq!(rows.len(), 2, "there is nothing to send");
+        let toast = press(&test, &format!("send_amount_{}_MAX", unnamed(9))).await;
+        assert_eq!(toast, format!("❌ {}", AmountError::NoTokens("cGfH…izuN".into())));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn old_buttons_name_a_token_only_when_it_is_clear() {
-        let held =
-            |number, ticker: &str| HeldToken { mint: unnamed(number), ticker: ticker.into(), amount: 1, decimals: 6 };
+        let held = |number, ticker: &str| HeldToken {
+            mint: unnamed(number),
+            ticker: ticker.into(),
+            amount: 1,
+            spendable: 1,
+            decimals: 6,
+        };
         let balances = |tokens: &[HeldToken]| Balances { owner: unnamed(1), lamports: 5, tokens: tokens.to_vec() };
         let clear = balances(&[held(2, "CAT"), held(3, "DOG"), held(4, "DOG")]);
         let name = |balances: &Balances, name: &str| find(balances, name).map(|asset| asset.name());

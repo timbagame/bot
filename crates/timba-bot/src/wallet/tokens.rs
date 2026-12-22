@@ -207,7 +207,8 @@ impl Wallet {
         };
         let account = facts.program.account_of(owner, mint);
         let account = self.read_token_account(owner, &account).await?;
-        Ok(account.filter(|(account, _)| account.owner == *owner).map_or(0, |(account, _)| account.amount))
+        let is_usable = |account: &TokenAccount| account.owner == *owner && account.state != AccountState::Frozen;
+        Ok(account.filter(|(account, _)| is_usable(account)).map_or(0, |(account, _)| account.amount))
     }
 
     /// A token account and its lamports. Anyone can send lamports to an address where the
@@ -266,7 +267,7 @@ mod tests {
     use timba_runtime::solana::rpc::RpcError;
     use timba_runtime::solana::token::{MintExtensions, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID};
 
-    use super::super::testing::{mint_data, token_data, FakeChain};
+    use super::super::testing::{frozen, mint_data, token_data, FakeChain};
     use super::*;
     use crate::http::{HttpError, HttpTransport, Response};
 
@@ -499,6 +500,8 @@ mod tests {
         let account = TokenProgram::Token2022.account_of(&OWNER, &MINT);
         chain.set_account(&account, &TOKEN_2022_PROGRAM_ID, 1, &token_data(&MINT, &OWNER, 77, None));
         assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(77));
+        chain.set_account(&account, &TOKEN_2022_PROGRAM_ID, 1, &frozen(token_data(&MINT, &OWNER, 77, None)));
+        assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(0), "its issuer froze it");
         chain.set_account(&account, &TOKEN_2022_PROGRAM_ID, 1, &token_data(&MINT, &Address([5; 32]), 77, None));
         assert_eq!(wallet.token_balance(&OWNER, &MINT).await, Ok(0), "somebody else owns it");
         chain.rpc.push("getAccountInfo", Err(RpcError::json_rpc(-32602, "broken")));

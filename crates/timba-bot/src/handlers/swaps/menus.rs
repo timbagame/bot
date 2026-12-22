@@ -105,7 +105,7 @@ pub async fn amounts(app: &App, user: u64, from: &Side, to: &Side) -> anyhow::Re
     let balances = balances::load(app, user).await?;
     let balance = match from.token.native {
         true => balances.lamports,
-        false => balances.token(&from.token.mint).map_or(0, |held| held.amount),
+        false => balances.token(&from.token.mint).map_or(0, |held| held.spendable),
     };
     let choice = |amount: &str| format!("swap_amount_{}_{}_{amount}", from.id, to.id);
     let keyboard = if balance > 0 {
@@ -298,7 +298,7 @@ mod tests {
 
     use super::*;
     use crate::handlers::swaps::testing::Market;
-    use crate::handlers::wallet::testing::{unnamed, SOL, TIMBA};
+    use crate::handlers::wallet::testing::{fund_apart, unnamed, SOL, TIMBA};
     use crate::telegram::timed::INPUT_TIME;
     use crate::telegram::MessageRef;
 
@@ -400,6 +400,15 @@ mod tests {
         market.press("swap_to_WSOL_SOL").await;
         assert_eq!(labels(&market), ["❌ Insufficient balance", "← Back"]);
         assert!(market.text().contains("<b>From:</b> WSOL (0)"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_amount_is_a_part_of_what_a_swap_can_use() {
+        let market = Market::open();
+        fund_apart(&market.test, USDC_MINT, 3_000_000);
+        let usdc = id_of(&market, "USDC").await;
+        market.press(&format!("swap_to_{usdc}_SOL")).await;
+        assert!(market.text().contains("<b>From:</b> USDC (5)\n<b>To:</b> SOL"), "{}", market.text());
     }
 
     #[tokio::test(start_paused = true)]

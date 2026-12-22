@@ -16,6 +16,7 @@ use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::pool::testing::FakeTransport;
 use timba_runtime::solana::pool::{RpcPool, MAINNET_GENESIS_HASH};
 use timba_runtime::solana::rpc::RpcError;
+use timba_runtime::solana::token::TokenProgram;
 use tokio::time::Instant;
 
 use super::{FeePolicy, Mnemonic, Wallet, WalletSettings};
@@ -255,11 +256,25 @@ impl FakeChain {
         self.set_account(address, &SYSTEM_PROGRAM_ID, lamports, &[]);
     }
 
-    /// Adds a token account to the list of its owner.
+    /// Adds the token account that payments use to the list of its owner.
     pub fn hold(&self, owner: &Address, program: &Address, mint: &Address, amount: u64, decimals: u8) {
+        let account = TokenProgram::of(program).unwrap().account_of(owner, mint);
+        self.hold_in(&account, "initialized", owner, program, mint, (amount, decimals));
+    }
+
+    /// Adds a token account in this state (`initialized` or `frozen`) to the list of its owner.
+    pub fn hold_in(
+        &self,
+        account: &Address,
+        state: &str,
+        owner: &Address,
+        program: &Address,
+        mint: &Address,
+        (amount, decimals): (u64, u8),
+    ) {
         let amount = json!({ "amount": amount.to_string(), "decimals": decimals });
-        let info = json!({ "mint": mint.to_base58(), "tokenAmount": amount });
-        let account = json!({ "pubkey": mint.to_base58(), "account": { "data": { "parsed": { "info": info } } } });
+        let info = json!({ "mint": mint.to_base58(), "tokenAmount": amount, "state": state });
+        let account = json!({ "pubkey": account.to_base58(), "account": { "data": { "parsed": { "info": info } } } });
         let key = (owner.to_base58(), program.to_base58());
         self.chain().holdings.entry(key).or_default().push(account);
     }
@@ -312,6 +327,12 @@ pub fn token_data(mint: &Address, owner: &Address, amount: u64, rent: Option<u64
     data.extend(rent.unwrap_or_default().to_le_bytes());
     data.extend([0; 44]);
     data
+}
+
+/// The same account after its issuer froze it.
+pub fn frozen(mut token_account: Vec<u8>) -> Vec<u8> {
+    token_account[108] = 2;
+    token_account
 }
 
 /// A mint without extensions.
