@@ -55,6 +55,7 @@ pub mod games;
 pub mod history;
 pub mod hold_marks;
 pub mod lightning;
+pub mod payments;
 pub mod tokens;
 
 #[cfg(test)]
@@ -104,6 +105,7 @@ pub struct Stores {
     pub faucets: faucets::Faucets,
     pub chats: chats::Chats,
     pub history: history::History,
+    pub payments: payments::Payments,
     pub hold_marks: hold_marks::HoldMarks,
     /// `None` without Lightning deposits.
     pub lightning: Option<lightning::Journal>,
@@ -123,6 +125,7 @@ impl Stores {
             faucets: open(config, "faucets.sqlite", faucets::Faucets::open)?,
             chats: open(config, "chat-settings.sqlite", chats::Chats::open)?,
             history: open(config, "transaction-history.sqlite", history::History::open)?,
+            payments: open(config, "transaction-history.sqlite", payments::Payments::open)?,
             hold_marks: open(config, "hold-marks.sqlite", hold_marks::HoldMarks::open)?,
             lightning: lightning.transpose()?,
         };

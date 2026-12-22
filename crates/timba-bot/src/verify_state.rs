@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags};
 use timba_protocol::Address;
 use url::Url;
 
-use crate::store::{chats, count, evm, faucets, games, history, hold_marks, lightning, rows, tokens};
+use crate::store::{chats, count, evm, faucets, games, hold_marks, lightning, payments, rows, tokens};
 use crate::store::{Layout, Record, Result, StoreError};
 
 #[derive(Debug, clap::Args)]
@@ -71,7 +71,7 @@ fn verify(
         ("faucets.sqlite", faucets::layout()),
         ("chat-settings.sqlite", chats::layout()),
         ("tokens.sqlite", tokens::layout()),
-        ("transaction-history.sqlite", history::layout()),
+        ("transaction-history.sqlite", payments::layout()),
         ("hold-marks.sqlite", hold_marks::layout()),
     ];
     if let Some(games) = check(&files.databases.join("games.sqlite"), &games::layout(), true, &mut report) {
@@ -301,6 +301,7 @@ pub(crate) fn problems(path: &Path, layout: &Layout) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::store::games::Games;
+    use crate::store::history;
     use crate::testing::section;
 
     const SECRET: &str = "test-secret";
@@ -324,6 +325,7 @@ mod tests {
         drop(chats::Chats::open(&path("chat-settings.sqlite")).unwrap());
         drop(tokens::Tokens::open(&path("tokens.sqlite")).unwrap());
         drop(history::History::open(&path("transaction-history.sqlite")).unwrap());
+        drop(payments::Payments::open(&path("transaction-history.sqlite")).unwrap());
         drop(hold_marks::HoldMarks::open(&path("hold-marks.sqlite")).unwrap());
         drop(lightning::Journal::open(&path("lightning.sqlite"), SECRET).unwrap());
         drop(evm::Evm::open(&path("evm-bot.sqlite"), "31337:proxy").unwrap());

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use timba_protocol::address::COMPUTE_BUDGET_PROGRAM_ID;
 use timba_protocol::transaction::Transaction;
 use timba_protocol::{Address, Instruction};
@@ -63,7 +64,7 @@ impl Payment {
 
 /// A signed transaction. Save it before sending it: these fields are enough to resend it, to
 /// confirm it, and to prove that it was dropped, also after a restart.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prepared {
     pub signature: String,
     /// The signed bytes in base64.
