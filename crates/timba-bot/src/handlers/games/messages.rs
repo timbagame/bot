@@ -35,11 +35,20 @@ pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Opt
     Ok(messages.into_iter().find(|message| message.chat_id == chat_id))
 }
 
+fn place_to_send(game: &Address, chat_id: i64) -> String {
+    format!("{game} {chat_id}")
+}
+
 /// Waits until nobody else sends the message of this game to this chat.
 async fn turn_to_send(app: &App, game: &Address, chat_id: i64) -> Turn {
-    let turn = app.states.games.sends.enqueue(format!("{game} {chat_id}"));
+    let turn = app.states.games.sends.enqueue(place_to_send(game, chat_id));
     turn.ready().await;
     turn
+}
+
+/// Whether a message of this game is on its way to this chat, or waits for Telegram.
+pub fn is_sending(app: &App, game: &Address, chat_id: i64) -> bool {
+    app.states.games.sends.length(&place_to_send(game, chat_id)) > 0
 }
 
 /// Sends the message of a game to a chat, unless the chat has it.
@@ -76,17 +85,35 @@ pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: 
         return Ok(());
     }
     let delivered = deliver(app, game, chat_id, reply_to).await;
-    note(app, &game.address, chat_id, &delivered);
-    delivered?;
     // While the message was on its way, other edits did not know about it.
-    let Some(after) = newest().filter(|after| before.is_none_or(|before| before.number != after.number)) else {
-        return Ok(());
+    let after = newest().filter(|after| before.as_ref().is_none_or(|before| before.number != after.number));
+    let Some(after) = after.filter(|_| delivered.is_ok()) else {
+        note(app, &game.address, chat_id, &delivered);
+        return delivered;
     };
+    // Until the chat has the newer state, it misses it.
+    app.stores.games.save_late_chat(&game.address.to_base58(), chat_id, now_ms())?;
     if is_over(&after.game) {
         return End::read(app, &after.game).await.show(app, chat_id).await;
     }
     let card = Card::draw(app, &after.game).await;
     edit_current(app, &after, &card, chat_id).await
+}
+
+/// Shows a new game in the chat where somebody made it, which sees it also after its end. An error
+/// means that the chat gets it later.
+pub async fn show_new(app: &Arc<App>, game: &GameView, chat_id: i64, request: Option<i32>) -> anyhow::Result<()> {
+    let newest = app.states.games.board.newest(&game.address);
+    let game = newest.as_ref().map_or(game, |version| &version.game);
+    if !is_over(game) {
+        return introduce(app, game, chat_id, request).await;
+    }
+    let delivered = deliver(app, game, chat_id, request).await;
+    if delivered.is_err() {
+        note(app, &game.address, chat_id, &delivered);
+        return delivered;
+    }
+    End::read(app, game).await.show(app, chat_id).await
 }
 
 async fn send(
@@ -268,6 +295,7 @@ impl<'a> End<'a> {
     async fn tell(&self, app: &App, chat_id: i64) -> anyhow::Result<()> {
         let (games, address) = (&app.stores.games, self.game.address.to_base58());
         let Some(result) = &self.result else { return Ok(()) };
+        let _turn = turn_to_send(app, &self.game.address, chat_id).await;
         // Without a message, the edit before this has the error.
         let message = message_in(app, &self.game.address, chat_id)?.filter(|message| !message.is_lost());
         let Some(message) = message else { return Ok(()) };

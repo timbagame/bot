@@ -9,7 +9,8 @@ use timba_runtime::time::now_ms;
 use timba_runtime::warn;
 
 use super::card::is_over;
-use super::messages::{deliver, finish, introduce, is_final, update, CHATS_AT_ONCE};
+use super::late::learn;
+use super::messages::{finish, introduce, is_final, show_new, update, CHATS_AT_ONCE};
 use super::names::Named;
 use crate::app::App;
 use crate::games::{self, GameEvent, GameView, Place, Player, Stage};
@@ -23,12 +24,12 @@ const LOOKS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(5), Du
 /// Shows something that happened to a game in its chats. Only one event of a game runs at a time,
 /// and players wait for it: start pauses between edits in a task.
 ///
-/// An error means that a chat still misses the message. The same event then comes again, also
-/// after a restart, and changes nothing where the message arrived. A game that is open never waits
-/// for Telegram: its chats get what they miss with [`catch_up`](super::catch_up).
+/// No game waits for Telegram: its chats get what they miss with [`catch_up`](super::catch_up), also
+/// after a restart. An error is for the log, or for a caller that repeats the event. That changes
+/// nothing where the message arrived.
 pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
     match event {
-        GameEvent::Created { game, place } => created(app, game, place).await,
+        GameEvent::Created { game, place } => created(app, game, place),
         GameEvent::CreationFailed { place, .. } => creation_failed(app, place).await,
         GameEvent::CreationDelayed { place, .. } => {
             delete_placeholder(app, place);
@@ -53,21 +54,21 @@ pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
     }
 }
 
-async fn created(app: &Arc<App>, game: &GameView, place: &Place) -> anyhow::Result<()> {
-    match deliver(app, game, place.chat_id, place.request).await {
-        Err(error) if is_final(&error) => warn!("Chat {} cannot show game {}: {error}", place.chat_id, game.address),
-        Err(error) => {
-            warn!("Chat {} gets the message of game {} later: {error:#}", place.chat_id, game.address);
-            let Place { chat_id, request, placeholder } = *place;
-            let late = LateChat { game_address: game.address.to_base58(), chat_id, is_new: true, request, placeholder };
-            return Ok(app.stores.games.save_late_game(&late, now_ms())?);
+/// Shows a new game in its chat, also when the bot stops before that.
+fn created(app: &Arc<App>, game: &GameView, place: &Place) -> anyhow::Result<()> {
+    let Place { chat_id, request, placeholder } = *place;
+    let late = LateChat { game_address: game.address.to_base58(), chat_id, is_new: true, request, placeholder };
+    app.stores.games.save_late_game(&late, now_ms())?;
+    let (bot, game) = (app.clone(), game.clone());
+    let work = async move {
+        if let Err(error) = show_new(&bot, &game, chat_id, request).await {
+            warn!("Chat {chat_id} does not have the message of game {}: {error:#}", game.address);
         }
-        Ok(()) => {}
-    }
-    if game.stage == Stage::Unknown {
-        drop(app.tasks.spawn("state of a new game", look_again(app.clone(), game.address)));
-    }
-    delete_placeholder(app, place);
+        if game.stage == Stage::Unknown {
+            look_again(bot, game.address).await;
+        }
+    };
+    drop(app.tasks.spawn("message of a new game", work));
     Ok(())
 }
 
@@ -117,6 +118,10 @@ async fn creation_failed(app: &App, place: &Place) -> anyhow::Result<()> {
         Err(error) if is_final(&error) => {
             warn!("Chat {} does not know that a creation failed: {error}", place.chat_id);
             Ok(())
+        }
+        Err(error) => {
+            learn(app, place.chat_id, &error);
+            Err(error)
         }
         told => told,
     }

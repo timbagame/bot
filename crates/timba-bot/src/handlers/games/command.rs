@@ -106,12 +106,13 @@ async fn open(
     let asked_at = i64::try_from(message.date)?.saturating_mul(1000);
     let Some(reason) = create(ctx, creator, order, place, asked_at).await else { return Ok(()) };
     let told = refuse(ctx, Refusal::Html(reason)).await;
-    delete_placeholder(&ctx.app, &place);
-    ctx.app.stores.games.forget_creating_message(placeholder)?;
     if told.is_ok() {
+        delete_placeholder(&ctx.app, &place);
+        ctx.app.stores.games.forget_creating_message(placeholder)?;
         games::refusal_told(&ctx.app, creator, at.chat_id, at.message_id)?;
-    } else {
-        games::refusal_untold(&ctx.app, creator, at.chat_id, at.message_id)?;
+    } else if !games::refusal_untold(&ctx.app, creator, at.chat_id, at.message_id)? {
+        // Recovery knows nothing about it, so the message changes later like after a stop.
+        ctx.app.states.games.comebacks.insert(placeholder, None);
     }
     told
 }

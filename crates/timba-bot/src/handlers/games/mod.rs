@@ -63,12 +63,16 @@ pub struct State {
     /// The open menus for new games.
     setups: Timed<MessageRef, Setup>,
     comebacks: Comebacks,
+    /// The chats that Telegram limits now.
+    limited: Cache<i64, ()>,
     /// Who just joined a game.
     joined: Cache<(Address, u64), ()>,
 }
 
 /// More than the people who join within a few seconds.
 const JOINED: usize = 1_000;
+/// More than the chats that Telegram limits at the same time.
+const LIMITED: usize = 1_000;
 
 impl Default for State {
     fn default() -> Self {
@@ -80,6 +84,7 @@ impl Default for State {
             join_notices: RateLimiter::new(Duration::from_secs(60)),
             setups: Timed::default(),
             comebacks: Comebacks::default(),
+            limited: Cache::new(LIMITED),
             joined: Cache::new(JOINED),
         }
     }
