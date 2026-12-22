@@ -1,4 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -24,8 +25,10 @@ fn token(mint: Address, ticker: &str, decimals: u8) -> Token {
     Token { mint, ticker: ticker.into(), decimals, native: false }
 }
 
-fn verify(http: &FakeHttp, mints: &[Address]) {
-    let list: Vec<Value> = mints.iter().map(|mint| json!({ "id": mint, "symbol": "x", "isVerified": true })).collect();
+/// Jupiter's list from now on.
+fn verify(http: &FakeHttp, tokens: &[(Address, &str)]) {
+    let entry = |(mint, symbol): &(Address, &str)| json!({ "id": mint, "symbol": symbol, "isVerified": true });
+    let list: Vec<Value> = tokens.iter().map(entry).collect();
     http.json("https://jupiter.example/tokens/v2/tag?query=verified", 200, json!(list));
 }
 
@@ -67,25 +70,70 @@ async fn a_ticker_of_the_registry_always_means_its_token() {
 
 #[tokio::test]
 async fn an_address_is_never_a_ticker() {
-    let world = tokens(chain(&[(WIF, 6, "wif")]));
-    world.saw(TWIN, &WIF.to_base58().to_uppercase());
-    assert_eq!(world.tokens.find(&WIF.to_base58()).await, Ok(token(WIF, "WIF", 6)));
+    let world = tokens(chain(&[(WIF, 6, "wif"), (OTHER, 6, "other")]));
+    let address = WIF.to_base58();
+    world.saw(TWIN, &address);
+    world.saw(Address([4; 32]), &address.to_uppercase());
+    verify(&world.http, &[(OTHER, &address)]);
+    assert_eq!(world.tokens.find(&format!(" {address} ")).await, Ok(token(WIF, "WIF", 6)));
+    assert!(world.http.requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_ticker_means_the_verified_token_or_the_only_one() {
+async fn a_ticker_can_have_a_dollar_sign() {
+    let world = tokens(Chain::default());
+    for (byte, ticker) in [(10, "$TIMBA"), (11, "$BONK"), (12, "$SOL")] {
+        world.saw(Address([byte; 32]), ticker);
+    }
+    for text in ["$timba", "$$TIMBA"] {
+        assert_eq!(world.tokens.find(text).await, Ok(token(TIMBA, "TIMBA", 6)));
+    }
+    assert_eq!(world.tokens.find("$BONK").await, Ok(token(BONK, "BONK", 5)));
+    assert!(world.tokens.find("$SOL").await.unwrap().native);
+
+    world.saw(WIF, "$WIF");
+    for text in ["wif", "$WIF"] {
+        assert_eq!(world.tokens.find(text).await, Ok(token(WIF, "$WIF", 6)));
+    }
+    assert_eq!(world.tokens.find("$cat").await, Err(TokenProblem::Unknown("$CAT".into())));
+    world.saw(TWIN, "WIF");
+    for text in ["wif", "$WIF"] {
+        assert_eq!(world.tokens.find(text).await, Err(TokenProblem::Ambiguous(text.to_uppercase())));
+    }
+}
+
+#[tokio::test]
+async fn without_a_verified_token_a_ticker_means_the_only_one() {
     let world = tokens(Chain::default());
     assert_eq!(world.tokens.find("wif").await, Err(TokenProblem::Unknown("WIF".into())));
     world.saw(WIF, "WIF");
     assert_eq!(world.tokens.find("wif").await, Ok(token(WIF, "WIF", 6)));
     world.saw(TWIN, "WIF");
     assert_eq!(world.tokens.find("wif").await, Err(TokenProblem::Ambiguous("WIF".into())));
-    verify(&world.http, &[WIF]);
-    world.tokens.verified.refresh().await.unwrap();
-    assert_eq!(world.tokens.find("wif").await, Ok(token(WIF, "WIF", 6)));
-    verify(&world.http, &[WIF, TWIN]);
-    world.tokens.verified.refresh().await.unwrap();
-    assert_eq!(world.tokens.find("wif").await, Err(TokenProblem::Ambiguous("WIF".into())));
+}
+
+#[tokio::test]
+async fn a_verified_token_wins_also_when_nobody_had_it() {
+    let world = tokens(chain(&[(WIF, 9, "$wif")]));
+    world.saw(TWIN, "WIF");
+    verify(&world.http, &[(WIF, " $Wif "), (OTHER, "HAT")]);
+    for text in ["wif", "$WIF"] {
+        assert_eq!(world.tokens.find(text).await, Ok(token(WIF, "$WIF", 9)));
+    }
+}
+
+#[tokio::test]
+async fn one_of_several_verified_tokens_must_be_known() {
+    let world = tokens(Chain::default());
+    verify(&world.http, &[(WIF, "META"), (OTHER, "$META")]);
+    let ambiguous = Err(TokenProblem::Ambiguous("META".into()));
+    assert_eq!(world.tokens.find("meta").await, ambiguous);
+    world.saw(TWIN, "META");
+    assert_eq!(world.tokens.find("meta").await, ambiguous);
+    world.saw(OTHER, "META");
+    assert_eq!(world.tokens.find("meta").await, Ok(token(OTHER, "META", 6)));
+    world.saw(WIF, "META");
+    assert_eq!(world.tokens.find("meta").await, ambiguous);
 }
 
 #[tokio::test]
@@ -221,27 +269,32 @@ async fn lists_start_with_the_trusted_tokens() {
         TokenSettings { default_mint: OTHER, default_ticker: "ZED".into(), ..settings() },
         tempfile::tempdir().unwrap(),
     );
-    verify(&world.http, &[WIF]);
-    world.tokens.verified.refresh().await.unwrap();
+    verify(&world.http, &[(WIF, "wif")]);
+    world.tokens.verified.refresh().await;
     let (a, b) = (Address([20; 32]), Address([21; 32]));
     let mut list = [(b, "aaa"), (a, "AAA"), (a, "aaa"), (OTHER, "zed"), (WIF, "wif"), (BONK, "Bonk")];
     world.tokens.sort(&mut list, |(mint, ticker)| (*mint, ticker));
     assert_eq!(list, [(BONK, "Bonk"), (WIF, "wif"), (OTHER, "zed"), (a, "aaa"), (b, "aaa"), (a, "AAA")]);
 }
 
+const SIX_HOURS: Duration = Duration::from_secs(6 * 3600);
+
 #[tokio::test(start_paused = true)]
 async fn the_verified_list_stays_after_a_restart_and_an_error() {
     let world = tokens(Chain::default());
-    assert!(!world.tokens.verified.contains(&WIF));
-    verify(&world.http, &[WIF, BONK]);
-    world.tokens.verified.refresh().await.unwrap();
-    let request = world.http.requests.lock().unwrap()[0].clone();
-    assert_eq!(request.url, "https://jupiter.example/tokens/v2/tag?query=verified");
-    assert_eq!((request.headers, request.timeout), (vec![("x-api-key".into(), "key".into())], Duration::from_secs(3)));
+    let verified = &world.tokens.verified;
+    assert!(!verified.contains(&WIF));
+    let list = json!([{ "id": WIF, "symbol": "Wif" }, { "id": BONK, "symbol": null }, { "id": OTHER }]);
+    world.http.json("verified", 200, list);
+    verified.refresh().await;
+    assert!(verified.contains(&WIF) && verified.contains(&BONK));
+    assert_eq!((verified.with_ticker("WIF").await, verified.with_ticker("").await), (vec![WIF], vec![]));
 
     let path = world.dir.path().join(SNAPSHOT);
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["mints"], json!([WIF.to_base58(), BONK.to_base58()]), "in the order of the text");
+    let mints = [WIF, OTHER, BONK].map(|mint| mint.to_base58());
+    assert_eq!(saved["mints"], json!(mints), "in the order of the text");
+    assert_eq!(saved["mintsByTicker"], json!({ "WIF": [WIF] }));
     assert!(saved["savedAt"].as_i64().unwrap() > 1_700_000_000_000);
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
@@ -251,50 +304,86 @@ async fn the_verified_list_stays_after_a_restart_and_an_error() {
         |http| http.json("verified", 200, json!([{ "id": "broken" }])),
         |http| http.on(|_| Some(Err(HttpError::Timeout { host: "jupiter.example".into() }))),
     ];
-    for fail in failures {
+    for (count, fail) in failures.into_iter().enumerate() {
+        tokio::time::sleep(SIX_HOURS).await;
         fail(&world.http);
-        assert!(world.tokens.verified.refresh().await.is_err());
-        assert!(world.tokens.verified.contains(&WIF));
+        verified.refresh().await;
+        assert_eq!(world.http.requests.lock().unwrap().len(), count + 2);
+        assert_eq!(verified.with_ticker("WIF").await, [WIF]);
     }
     let world = tokens_with(Chain::default(), settings(), world.dir);
-    assert!(world.tokens.verified.contains(&WIF), "from the file");
+    assert_eq!(world.tokens.verified.with_ticker("WIF").await, [WIF]);
+    assert!(world.tokens.verified.contains(&BONK));
+    assert!(world.http.requests.lock().unwrap().is_empty(), "the file has the list");
 }
 
 #[tokio::test]
-async fn the_verified_list_works_without_a_file_and_without_a_key() {
+async fn an_old_file_has_no_tickers() {
     let dir = tempfile::tempdir().unwrap();
-    let http = Arc::new(FakeHttp::default());
-    let source = |key: Option<&str>| Source {
-        http: http.clone(),
-        jupiter: "https://j.example".into(),
-        key: key.map(Into::into),
-    };
-    let without_key = Verified::new(source(None), dir.path().join(SNAPSHOT));
-    without_key.refresh().await.unwrap();
-    assert!(http.requests.lock().unwrap().is_empty());
-    let nowhere = Verified::new(source(Some("key")), dir.path().join("missing").join(SNAPSHOT));
-    http.json("https://j.example", 200, json!([{ "id": WIF }]));
-    nowhere.refresh().await.unwrap();
-    assert!(nowhere.contains(&WIF));
+    std::fs::write(dir.path().join(SNAPSHOT), json!({ "savedAt": 1, "mints": [BONK] }).to_string()).unwrap();
+    let world = tokens_with(Chain::default(), settings(), dir);
+    assert!(world.tokens.verified.contains(&BONK));
+    verify(&world.http, &[(WIF, "WIF")]);
+    assert_eq!(world.tokens.verified.with_ticker("WIF").await, [WIF]);
+}
+
+#[tokio::test]
+async fn jupiter_gets_the_key_only_when_there_is_one() {
+    for (key, headers) in [(None, vec![]), (Some("key"), vec![("x-api-key".to_string(), "key".to_string())])] {
+        let http = Arc::new(FakeHttp::default());
+        http.json("verified", 200, json!([{ "id": WIF }]));
+        let source = Source { http: http.clone(), jupiter: "https://j.example".into(), key: key.map(str::to_string) };
+        // The list also works when it cannot be saved.
+        let verified = Verified::new(source, "/missing/directory/verified-tokens.json".into());
+        verified.refresh().await;
+        assert!(verified.contains(&WIF));
+        let request = http.requests.lock().unwrap()[0].clone();
+        assert_eq!(request.url, "https://j.example/tokens/v2/tag?query=verified");
+        assert_eq!((request.headers, request.timeout), (headers, Duration::from_secs(3)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_commands_wait_for_one_list_and_ask_again_after_a_minute() {
+    let world = tokens(Chain::default());
+    world.saw(WIF, "WIF");
+    world.http.json("verified", 500, json!([]));
+    let asked = || world.http.requests.lock().unwrap().len();
+    let (a, b) = tokio::join!(world.tokens.find("wif"), world.tokens.find("wif"));
+    assert_eq!((a, b, asked()), (Ok(token(WIF, "WIF", 6)), Ok(token(WIF, "WIF", 6)), 1));
+    verify(&world.http, &[(WIF, "WIF")]);
+    tokio::time::sleep(Duration::from_millis(59_999)).await;
+    world.tokens.find("wif").await.unwrap();
+    assert_eq!(asked(), 1);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    world.tokens.find("wif").await.unwrap();
+    assert_eq!(asked(), 2);
+    tokio::time::sleep(2 * SIX_HOURS).await;
+    world.tokens.find("wif").await.unwrap();
+    assert_eq!(asked(), 2, "with a list, only the job asks");
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_verified_list_is_read_every_six_hours_and_sooner_after_an_error() {
     let world = tokens(Chain::default());
-    world.http.json("verified", 500, json!([]));
     let asked = || world.http.requests.lock().unwrap().len();
+    let asks_after = async |seconds: u64| {
+        let before = asked();
+        tokio::time::sleep(Duration::from_millis(seconds * 1000 - 2)).await;
+        assert_eq!(asked(), before, "before {seconds}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        assert_eq!(asked(), before + 1, "after {seconds}");
+    };
     let check = async {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        world.http.json("verified", 500, json!([]));
+        tokio::time::sleep(Duration::from_millis(1)).await;
         assert_eq!(asked(), 1);
-        verify(&world.http, &[WIF]);
-        tokio::time::sleep(Duration::from_secs(598)).await;
-        assert_eq!(asked(), 1);
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert_eq!(asked(), 2);
-        tokio::time::sleep(Duration::from_secs(6 * 3600 - 3)).await;
-        assert_eq!(asked(), 2);
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        assert_eq!(asked(), 3);
+        asks_after(60).await;
+        verify(&world.http, &[(WIF, "WIF")]);
+        asks_after(60).await;
+        world.http.json("verified", 500, json!([]));
+        asks_after(6 * 3600).await;
+        asks_after(600).await;
     };
     tokio::select! {
         () = world.tokens.keep_current() => unreachable!(),

@@ -1,8 +1,9 @@
 //! Which token a user means.
 //!
-//! A ticker means, in this order: a token of the [`registry`], the default token, a remembered
-//! token that Jupiter verified, or the only remembered token with this ticker. An address always
-//! means the token with this address.
+//! An address always means the token with this address, and is never read as a ticker. A ticker
+//! means, in this order: SOL, the default token, a token of the [`registry`], a token that Jupiter
+//! verified, or the only remembered token with this ticker. When several verified tokens have it,
+//! the bot must remember exactly one of them. In all other cases the user must give the address.
 
 mod amount;
 pub mod registry;
@@ -11,7 +12,6 @@ mod verified;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::future::BoxFuture;
 use timba_protocol::address::WRAPPED_SOL_MINT;
@@ -27,12 +27,10 @@ use crate::store::chats::ChatToken;
 use crate::store::tokens::{KnownToken, Tokens as Store};
 use crate::store::StoreError;
 use registry::{Listed, LISTED};
-use verified::Verified;
+use verified::{key, Verified};
 
 /// Base units of a token with more decimals do not fit the numbers of the bot.
 const MAX_DECIMALS: u8 = 18;
-const REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
-const RETRY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
@@ -59,7 +57,7 @@ pub enum Purpose {
 pub enum TokenProblem {
     Unknown(String),
     Unsupported(String),
-    /// Several tokens use this ticker, and none of them is verified.
+    /// Several tokens use this ticker, and nothing shows which one the user means.
     Ambiguous(String),
 }
 
@@ -132,14 +130,7 @@ impl Tokens {
     /// Keeps the list of verified tokens current. Never ends.
     pub async fn keep_current(&self) {
         loop {
-            let pause = match self.verified.refresh().await {
-                Ok(()) => REFRESH,
-                Err(reason) => {
-                    warn!("No list of verified tokens from Jupiter: {reason}");
-                    RETRY
-                }
-            };
-            tokio::time::sleep(pause).await;
+            tokio::time::sleep_until(self.verified.refresh().await).await;
         }
     }
 
@@ -192,26 +183,43 @@ impl Tokens {
 
     async fn look_up(&self, text: &str, remember: bool) -> Result<Token, TokenProblem> {
         let named = text.to_uppercase();
-        if named == "SOL" {
-            return Ok(sol());
-        }
-        if let Some(listed) = LISTED.iter().find(|listed| listed.ticker == named) {
-            return Ok(from_registry(listed));
-        }
-        // An address is never a ticker.
         if let Ok(mint) = Address::parse(text) {
             return self.by_mint(&mint, &named, remember).await;
         }
-        if named == self.settings.default_ticker.to_uppercase() {
+        let ticker = key(text);
+        if ticker == "SOL" {
+            return Ok(sol());
+        }
+        if ticker == key(&self.settings.default_ticker) {
             return self.by_mint(&self.settings.default_mint, &named, remember).await;
         }
-        let same = remembered(self.store.by_ticker(&named)).into_iter().filter_map(from_store);
-        let (verified, others): (Vec<Token>, Vec<Token>) = same.partition(|token| self.verified.contains(&token.mint));
-        let mut candidates = if verified.is_empty() { others } else { verified };
-        match (candidates.pop(), candidates.is_empty()) {
-            (Some(token), true) => Ok(token),
-            (Some(_), false) => Err(TokenProblem::Ambiguous(named)),
-            (None, _) => Err(TokenProblem::Unknown(named)),
+        if let Some(listed) = LISTED.iter().find(|listed| listed.ticker == ticker) {
+            return Ok(from_registry(listed));
+        }
+        match self.with_ticker(&ticker).await[..] {
+            [] => Err(TokenProblem::Unknown(named)),
+            [mint] => self.by_mint(&mint, &named, remember).await,
+            _ => Err(TokenProblem::Ambiguous(named)),
+        }
+    }
+
+    /// The tokens that a ticker of somebody else can mean.
+    async fn with_ticker(&self, ticker: &str) -> Vec<Address> {
+        let verified = self.verified.with_ticker(ticker).await;
+        match verified.len() {
+            0 => {
+                let stored = |ticker: &str| remembered(self.store.by_ticker(ticker)).into_iter().filter_map(from_store);
+                stored(ticker).chain(stored(&format!("${ticker}"))).map(|token| token.mint).collect()
+            }
+            1 => verified,
+            _ => {
+                let stored: Vec<_> = verified.iter().copied().filter(|mint| self.stored(mint).is_some()).collect();
+                if stored.is_empty() {
+                    verified
+                } else {
+                    stored
+                }
+            }
         }
     }
 
@@ -310,7 +318,7 @@ impl Tokens {
 pub mod testing {
     use std::sync::Mutex;
 
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::testing::FakeHttp;
@@ -365,7 +373,8 @@ pub mod testing {
     pub fn tokens_with(chain: Chain, settings: TokenSettings, dir: tempfile::TempDir) -> World {
         let (chain, http) = (Arc::new(chain), Arc::new(FakeHttp::default()));
         let store = Store::open(&dir.path().join("tokens.sqlite")).unwrap();
-        let source = Source { http: http.clone(), jupiter: "https://jupiter.example".into(), key: Some("key".into()) };
+        http.json("https://jupiter.example/tokens/v2/tag?query=verified", 200, json!([{ "id": Address([99; 32]) }]));
+        let source = Source { http: http.clone(), jupiter: "https://jupiter.example".into(), key: None };
         World { tokens: Tokens::new(store, chain.clone(), source, dir.path(), settings), chain, http, dir }
     }
 
