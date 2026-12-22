@@ -211,6 +211,23 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - The answer that a challenge is for others comes at once, without a read of the chain.
 - The bot follows the RPC that it uses now: after a change it listens there, and looks at all open games again.
 
+### Games on the EVM chain
+
+The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_CONFIG_FILE`. Both versions read and finish the actions of each other.
+
+- **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits.
+- Transactions and messages have a job each, so a pause of Telegram does not hold up a transaction.
+- An action has two minutes for each transaction that it signs. For a withdrawal they start with its confirmation.
+- `/withdraw` without a token uses the network of the chat.
+- `/withdraw` refuses an address whose upper and lower case do not match its checksum.
+- A command that arrives twice makes one proposal. The second time, the proposal gets its buttons again.
+- `/invite` takes the ID of a game in upper or lower case. The bot saves an invitation only with the end that it asked for.
+- The network and the token of a group move with it when it becomes a supergroup.
+- The answer to a command points to it, also after the user chose the chain of its token.
+- An edit that Telegram refuses for good is not tried again. The answer to a confirmed withdrawal does not depend on the edit of its buttons.
+- A menu that could not be drawn after a typed answer keeps the answer.
+- The bot looks at a game with an unknown token again after 30 seconds. It asks for the tokens only when it has a message to show.
+
 ### Swaps and the fee sweeper
 
 The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part of `src/bot.ts`, `src/utils/swap-manager.ts`, `jupiter.ts`, `swap/` and `src/services/fee-sweeper.ts`.
