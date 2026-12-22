@@ -16,6 +16,8 @@ use super::{Payment, Wallet, WalletError};
 
 /// The fee of a transaction with one signature.
 const BASE_FEE: u64 = 5_000;
+/// The size of a token account of the first token program.
+const TOKEN_ACCOUNT_BYTES: usize = 165;
 
 /// How much wrapped SOL to convert back.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,17 +36,11 @@ pub struct Unwrapped {
 }
 
 /// A payment that converts wrapped SOL to SOL.
+#[derive(Clone)]
 pub struct UnwrapPayment {
     pub payment: Payment,
     pub lamports: u64,
-    /// What stays wrapped.
     pub remaining: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Withdrawal {
-    pub signature: String,
-    pub lamports: u64,
 }
 
 struct UnwrapPlan {
@@ -110,8 +106,8 @@ impl Wallet {
         Ok(Payment::new("Token transfer", from, instructions.collect()))
     }
 
-    /// Sends all SOL of a wallet, minus the network fee.
-    pub async fn withdraw_all_sol(&self, from: &Arc<Keypair>, to: &Address) -> Result<Withdrawal, WalletError> {
+    /// A payment that sends all SOL of a wallet, minus the network fee, and its lamports.
+    pub async fn all_sol_transfer(&self, from: &Arc<Keypair>, to: &Address) -> Result<(Payment, u64), WalletError> {
         let sender = from.address();
         let balance = self.fresh_sol_balance(&sender).await?;
         if balance == 0 {
@@ -126,10 +122,8 @@ impl Wallet {
             }
         };
         let lamports = balance.checked_sub(fee).filter(|rest| *rest > 0).ok_or(WalletError::NotEnoughForFee)?;
-        let transfer = transfer_sol(&sender, to, lamports);
-        let signature = self.pay(&Payment::new("Withdraw SOL", from, vec![transfer])).await?;
-        info!("[Withdraw SOL] Sent {lamports} of {balance} lamports, fee {fee}: {signature}");
-        Ok(Withdrawal { signature, lamports })
+        info!("[Withdraw SOL] Sending {lamports} of {balance} lamports, fee {fee}");
+        Ok((Payment::new("Withdraw SOL", from, vec![transfer_sol(&sender, to, lamports)]), lamports))
     }
 
     /// The exact fee of a transaction with these instructions.
@@ -159,6 +153,17 @@ impl Wallet {
             .into_iter()
             .chain([transfer_sol(&address, &seat.address, lamports), sync_native(&seat.address)]);
         Ok(Payment::new("Wrap SOL", owner, instructions.collect()))
+    }
+
+    /// The lamports that a wallet cannot wrap, on top of the fees: the least that the network lets
+    /// it keep, and the rent of the wrapped SOL account when that does not exist yet.
+    pub async fn wrap_reserve(&self, owner: &Address) -> Result<u64, WalletError> {
+        let least = self.rpc.get_minimum_balance_for_rent_exemption(0).await?;
+        let rent = match self.read_wrapped_sol(owner).await? {
+            Some(_) => 0,
+            None => self.rpc.get_minimum_balance_for_rent_exemption(TOKEN_ACCOUNT_BYTES).await?,
+        };
+        Ok(least.saturating_add(rent))
     }
 
     /// The wrapped SOL that a wallet can convert, in lamports. It counts SOL that somebody
@@ -218,20 +223,9 @@ impl Wallet {
         Ok(self.fee_of(owner, &plan.instructions).await?.saturating_sub(balance))
     }
 
-    /// Converts wrapped SOL to SOL. A `sponsor` pays the network fee and the rent of the new
-    /// account, and gets both back in the same transaction.
-    pub async fn unwrap_sol(
-        &self,
-        owner: &Arc<Keypair>,
-        unwrap: Unwrap,
-        sponsor: Option<&Arc<Keypair>>,
-    ) -> Result<Unwrapped, WalletError> {
-        let planned = self.unwrap_payment(owner, unwrap, sponsor).await?;
-        let signature = self.pay(&planned.payment).await?;
-        Ok(Unwrapped { signature, lamports: planned.lamports, remaining: planned.remaining })
-    }
-
-    async fn unwrap_payment(
+    /// A payment that converts wrapped SOL to SOL. A `sponsor` pays the network fee and the rent
+    /// of the new account, and gets both back in the same transaction.
+    pub async fn unwrap_payment(
         &self,
         owner: &Arc<Keypair>,
         unwrap: Unwrap,
@@ -259,16 +253,8 @@ impl Wallet {
         Ok(UnwrapPayment { payment, lamports: plan.lamports, remaining: plan.remaining })
     }
 
-    /// Converts wrapped SOL of a user. The operator sponsors it when the user has too little
-    /// SOL for the fee.
-    pub async fn unwrap_user_sol(&self, owner: &Arc<Keypair>, unwrap: Unwrap) -> Result<Unwrapped, WalletError> {
-        let planned = self.user_unwrap_payment(owner, unwrap).await?;
-        let signature = self.pay(&planned.payment).await?;
-        Ok(Unwrapped { signature, lamports: planned.lamports, remaining: planned.remaining })
-    }
-
-    /// The payment of [`unwrap_user_sol`](Self::unwrap_user_sol), for a caller that saves its
-    /// signature.
+    /// A payment that converts wrapped SOL of a user. The operator sponsors it when the user has
+    /// too little SOL for the fee.
     pub async fn user_unwrap_payment(
         &self,
         owner: &Arc<Keypair>,
@@ -277,6 +263,12 @@ impl Wallet {
         let shortfall = self.unwrap_shortfall(&owner.address(), unwrap).await?;
         let sponsor = if shortfall > 0 { Some(self.operator()?) } else { None };
         self.unwrap_payment(owner, unwrap, sponsor.as_ref()).await
+    }
+
+    /// Converts wrapped SOL of a user, with [`Wallet::user_unwrap_payment`].
+    pub async fn unwrap_user_sol(&self, owner: &Arc<Keypair>, unwrap: Unwrap) -> Result<Unwrapped, WalletError> {
+        let UnwrapPayment { payment, lamports, remaining } = self.user_unwrap_payment(owner, unwrap).await?;
+        Ok(Unwrapped { signature: self.pay(&payment).await?, lamports, remaining })
     }
 }
 
@@ -319,6 +311,13 @@ mod tests {
         u64::from_le_bytes(instruction.data[4..].try_into().unwrap())
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn wrapping_leaves_the_rent_of_the_accounts() {
+        let (_chain, wallet, owner, _) = chain_with_wrapped(5);
+        assert_eq!(wallet.wrap_reserve(&owner.address()).await.unwrap(), 890_880);
+        assert_eq!(wallet.wrap_reserve(&FRIEND).await.unwrap(), 890_880 + RENT);
+    }
+
     /// The payments in `fixtures/wallet/payments.json` are what the TypeScript wallet sent.
     #[tokio::test(start_paused = true)]
     async fn sends_the_bytes_of_the_typescript_bot() {
@@ -348,9 +347,10 @@ mod tests {
                 let payment = wallet.sol_transfer(&user, &address(&call["to"]), number(&call["lamports"])).unwrap();
                 wallet.pay(&payment.with_priority_fee()).await.unwrap();
             } else if let Some(call) = call.get("withdrawAll") {
-                let sent = wallet.withdraw_all_sol(&user, &address(&call["to"])).await.unwrap();
+                let (payment, lamports) = wallet.all_sol_transfer(&user, &address(&call["to"])).await.unwrap();
                 let balance = number(&state["accounts"][user.address().to_base58()]["lamports"]);
-                assert_eq!(sent.lamports, balance - number(&state["fee"]));
+                assert_eq!(lamports, balance - number(&state["fee"]));
+                wallet.pay(&payment).await.unwrap();
             } else if let Some(call) = call.get("tokenTransfer") {
                 let decimals = number(&call["decimals"]).try_into().unwrap();
                 let (to, mint, amount) = (address(&call["to"]), address(&call["mint"]), number(&call["amount"]));
@@ -362,7 +362,8 @@ mod tests {
                 let call = &call["unwrap"];
                 let unwrap = Unwrap { amount: call["amount"].as_u64(), expected_balance: Some(900_000) };
                 let sponsor = call["sponsored"].as_bool().unwrap().then_some(&operator);
-                let done = wallet.unwrap_sol(&user, unwrap, sponsor).await.unwrap();
+                let done = wallet.unwrap_payment(&user, unwrap, sponsor).await.unwrap();
+                wallet.pay(&done.payment).await.unwrap();
                 assert_eq!(done.lamports, unwrap.amount.unwrap_or(900_000));
                 assert_eq!(done.remaining, 900_000 - done.lamports);
                 partial = done.remaining > 0;
@@ -389,7 +390,7 @@ mod tests {
         assert!(matches!(wallet.token_transfer(&owner, &FRIEND, &MINT, 0, 6).await, Err(WalletError::ZeroAmount)));
         assert!(matches!(wallet.wrap_sol(&owner, 0).await, Err(WalletError::ZeroAmount)));
         let unwrap = Unwrap { amount: Some(0), expected_balance: None };
-        assert!(matches!(wallet.unwrap_sol(&owner, unwrap, None).await, Err(WalletError::ZeroAmount)));
+        assert!(matches!(wallet.unwrap_payment(&owner, unwrap, None).await, Err(WalletError::ZeroAmount)));
         assert!(chain.sent().is_empty());
     }
 
@@ -432,18 +433,17 @@ mod tests {
         let chain = FakeChain::default();
         let wallet = chain.wallet();
         let owner = wallet.signer(7).unwrap();
-        let withdraw = || wallet.withdraw_all_sol(&owner, &FRIEND);
+        let withdraw = || wallet.all_sol_transfer(&owner, &FRIEND);
         assert!(matches!(withdraw().await, Err(WalletError::NothingToWithdraw)));
         for balance in [1, 5_000] {
             chain.fund(&owner.address(), balance);
             assert!(matches!(withdraw().await, Err(WalletError::NotEnoughForFee)));
         }
-        assert!(chain.sent().is_empty());
         // Without an answer about the fee, it leaves the fee of one signature.
         chain.fund(&owner.address(), 5_001);
         chain.change(|settings| settings.fee = None);
-        assert_eq!(withdraw().await.unwrap().lamports, 1);
-        assert_eq!(lamports_of(&message(&chain.sent()[0]).instructions(&[]).unwrap()[0]), 1);
+        let (payment, lamports) = withdraw().await.unwrap();
+        assert_eq!((lamports, lamports_of(&payment.instructions[0])), (1, 1));
     }
 
     #[tokio::test(start_paused = true)]
@@ -505,14 +505,13 @@ mod tests {
             let (chain, wallet, owner, _) = chain_with_wrapped(available);
             chain.fund(&owner.address(), funds);
             let unwrap = Unwrap { amount, expected_balance: None };
-            let result = wallet.unwrap_sol(&owner, unwrap, Some(&sponsor)).await;
+            let result = wallet.unwrap_payment(&owner, unwrap, Some(&sponsor)).await;
             assert_eq!(chain.rpc.calls_for("getBalance").len(), balance_reads);
             let Some(repaid) = repaid else {
                 assert!(matches!(result, Err(WalletError::UnwrapCannotRepaySponsor)));
-                assert!(chain.sent().is_empty());
                 continue;
             };
-            result.unwrap();
+            wallet.pay(&result.unwrap().payment).await.unwrap();
             let message = message(&chain.payments()[0]);
             assert_eq!(message.static_keys[0], sponsor.address(), "the sponsor pays the fee");
             assert_eq!(message.header.num_required_signatures, 2);
@@ -528,7 +527,7 @@ mod tests {
         let (chain, wallet, owner, _) = chain_with_wrapped(100);
         chain.change(|settings| settings.fee = None);
         let sponsor = Arc::new(Keypair::generate());
-        let result = wallet.unwrap_sol(&owner, Unwrap::default(), Some(&sponsor)).await;
+        let result = wallet.unwrap_payment(&owner, Unwrap::default(), Some(&sponsor)).await;
         assert!(matches!(result, Err(WalletError::FeeUnknown)));
         assert!(matches!(
             wallet.unwrap_shortfall(&owner.address(), Unwrap::default()).await,

@@ -1,24 +1,37 @@
 //! The wallet: balances, transfers, tips and the private key.
 
+pub mod approvals;
 pub mod balances;
+pub mod convert;
 pub mod picker;
 pub mod receipt;
 
+pub use pay::follow_payments;
+
+mod command;
+mod key;
 mod marks;
 mod menu;
+mod pay;
+mod positions;
+mod referral;
 mod send;
+mod tip;
+mod withdraw;
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use timba_protocol::Address;
 
-use super::{not_ported, swaps};
+use super::swaps;
 use crate::app::App;
 use crate::cache::Cache;
 use crate::keyboards;
 use crate::limits::RateLimiter;
-use crate::prompts::{Filling, Prompt};
+use crate::prices::Quote;
+use crate::prompts::{Filling, Prompt, PromptKind};
 use crate::telegram::{Ctx, MessageRef, Outgoing};
 
 /// The most wallet pages and pressed menus to remember.
@@ -31,11 +44,24 @@ pub struct State {
     pages: Cache<(u64, u32), menu::Page>,
     /// The update of the last press on each menu.
     presses: Cache<MessageRef, u32>,
+    running: pay::Running,
+    approvals: approvals::Approvals,
+    /// The prices behind the last positions menu of each user.
+    position_prices: Cache<u64, HashMap<Address, Quote>>,
+    exports: key::Exports,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { reads: OnceLock::new(), pages: Cache::new(KEPT), presses: Cache::new(KEPT) }
+        Self {
+            reads: OnceLock::new(),
+            pages: Cache::new(KEPT),
+            presses: Cache::new(KEPT),
+            running: pay::Running::default(),
+            approvals: approvals::Approvals::default(),
+            position_prices: Cache::new(KEPT),
+            exports: key::Exports::default(),
+        }
     }
 }
 
@@ -68,14 +94,12 @@ fn alert_payload(ctx: &Ctx) -> Option<&str> {
 
 /// `/withdraw`
 pub async fn withdraw(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::withdraw")
+    withdraw::command(ctx).await
 }
 
 /// `/tip`
 pub async fn tip(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::tip")
+    tip::command(ctx).await
 }
 
 /// Shows one page of the wallet in place of the pressed menu.
@@ -93,15 +117,15 @@ pub async fn refresh(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub async fn show_settings(ctx: &Ctx) -> anyhow::Result<()> {
-    let menu = Outgoing::text("⚙️ Settings\n\nChoose an option:").keyboard(keyboards::wallet_settings());
+    ctx.app.states.wallet.approvals.cancel_conversions(ctx);
+    let menu = Outgoing::html("⚙️ Settings\n\nChoose an option:").keyboard(keyboards::wallet_settings());
     ctx.show(menu).await?;
     ctx.answer("⚙️ Settings").await;
     Ok(())
 }
 
 pub async fn show_positions(ctx: &Ctx, page: u32, refresh: bool) -> anyhow::Result<()> {
-    let _ = (ctx, page, refresh);
-    not_ported("wallet::show_positions")
+    ctx.with_grace("", positions::show(ctx, page, refresh)).await
 }
 
 pub async fn show_send_menu(ctx: &Ctx) -> anyhow::Result<()> {
@@ -109,72 +133,64 @@ pub async fn show_send_menu(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub async fn show_wrap_menu(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::show_wrap_menu")
+    convert::show_wrap_menu(ctx).await
 }
 
 pub async fn show_unwrap_menu(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::show_unwrap_menu")
+    convert::show_unwrap_menu(ctx).await
 }
 
 pub async fn ask_wrap_amount(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::ask_wrap_amount")
+    convert::ask_amount(ctx).await
 }
 
 /// A preset amount to wrap, from `wrap_amount_<amount>`.
 pub async fn choose_wrap_amount(ctx: &Ctx, amount: &str) -> anyhow::Result<()> {
-    let _ = (ctx, amount);
-    not_ported("wallet::choose_wrap_amount")
+    convert::choose_amount(ctx, amount).await
 }
 
 /// The ID is empty on buttons from before unwraps had one.
 pub async fn confirm_unwrap(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("wallet::confirm_unwrap")
+    convert::confirm_unwrap(ctx, id).await
 }
 
 pub async fn confirm_wrap(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("wallet::confirm_wrap")
+    convert::confirm_wrap(ctx, id).await
 }
 
 pub async fn choose_send_token(ctx: &Ctx, token: &str) -> anyhow::Result<()> {
-    let _ = (ctx, token);
-    not_ported("wallet::choose_send_token")
+    send::choose_token(ctx, token).await
 }
 
 pub async fn choose_send_amount(ctx: &Ctx, choice: &str) -> anyhow::Result<()> {
-    let _ = (ctx, choice);
-    not_ported("wallet::choose_send_amount")
+    send::choose_amount(ctx, choice).await
 }
 
 pub async fn confirm_send(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("wallet::confirm_send")
+    send::confirm(ctx, id).await
 }
 
 pub async fn cancel_send(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("wallet::cancel_send")
+    send::cancel(ctx, id).await
 }
 
 /// Asks before the private key is shown.
 pub async fn warn_about_key(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::warn_about_key")
+    key::warn(ctx).await
 }
 
+/// Shows the private key for a minute, after [`warn_about_key`].
 pub async fn show_key(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::show_key")
+    key::show(ctx).await
 }
 
 /// A reply to a prompt for an amount or an address. The prompt closes after `Ok`.
 pub async fn fill_prompt(ctx: &Ctx, prompt: &Prompt, filling: &Filling, text: &str) -> anyhow::Result<()> {
-    let _ = (ctx, prompt, filling, text);
-    not_ported("wallet::fill_prompt")
+    let ctx = &ctx.while_wanted(filling.current_check());
+    match &prompt.kind {
+        PromptKind::WrapAmount => convert::use_amount(ctx, prompt, text).await,
+        kind => send::use_reply(ctx, prompt.at, kind, text).await,
+    }
 }
 
 /// Someone pressed a button of this message. Balances that are still on their way to it no longer
@@ -183,10 +199,9 @@ pub fn menu_used(ctx: &Ctx, at: MessageRef) {
     ctx.app.states.wallet.presses.put(at, ctx.update.update_id, Duration::MAX);
 }
 
-/// `initialize-referral-token-accounts`
+/// `initialize-referral-token-accounts`: creates the accounts that receive the fees of swaps.
 pub async fn open_referral_accounts(app: &Arc<App>, mints: &[String]) -> anyhow::Result<()> {
-    let _ = (app, mints);
-    not_ported("wallet::open_referral_accounts")
+    referral::open(app, mints).await
 }
 
 #[cfg(test)]
@@ -194,9 +209,13 @@ pub(in crate::handlers) mod testing {
     use serde_json::{json, Map};
     use timba_protocol::address::TOKEN_PROGRAM_ID;
     use timba_protocol::Address;
+    use timba_runtime::solana::token::TokenProgram;
 
-    use crate::testing::TestApp;
+    use crate::keyboards::buttons;
+    use crate::router;
+    use crate::testing::{message, TestApp};
     use crate::tokens::registry::USDC_MINT;
+    use crate::wallet::testing::{mint_data, token_data};
 
     pub const SOL: u64 = 1_000_000_000;
     pub const TIMBA: Address = Address::from_static("F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump");
@@ -212,7 +231,24 @@ pub(in crate::handlers) mod testing {
         test.chain.fund(&owner, lamports);
         for (mint, amount) in tokens {
             test.chain.hold(&owner, &TOKEN_PROGRAM_ID, mint, *amount, 6);
+            test.chain.set_account(mint, &TOKEN_PROGRAM_ID, 1, &mint_data(6));
+            let account = TokenProgram::Token.account_of(&owner, mint);
+            test.chain.set_account(&account, &TOKEN_PROGRAM_ID, 2_039_280, &token_data(mint, &owner, *amount, None));
         }
+    }
+
+    /// Gives user 7 some of a Token-2022 token with 6 decimals and this extension.
+    pub fn fund_extended(test: &TestApp, mint: Address, amount: u64, extension: u16, value: &[u8]) {
+        let (owner, program) = (owner(test), TokenProgram::Token2022.id());
+        let mut data = mint_data(6);
+        // Every account with extensions has them after the length of a token account.
+        data.resize(165, 0);
+        let length = u16::try_from(value.len()).unwrap();
+        data.extend([&[1][..], &extension.to_le_bytes(), &length.to_le_bytes(), value].concat());
+        test.chain.set_account(&mint, &program, 1, &data);
+        test.chain.hold(&owner, &program, &mint, amount, 6);
+        let account = token_data(&mint, &owner, amount, None);
+        test.chain.set_account(&TokenProgram::Token2022.account_of(&owner, &mint), &program, 1, &account);
     }
 
     /// Jupiter gives these prices.
@@ -220,6 +256,41 @@ pub(in crate::handlers) mod testing {
         let prices: Map<_, _> =
             prices.iter().map(|(mint, usd)| (mint.to_base58(), json!({ "usdPrice": usd }))).collect();
         test.http.json("/price/v3", 200, prices.into());
+    }
+
+    /// Presses a button of user 7 under message 5, and returns the toast.
+    pub async fn press(test: &TestApp, data: &str) -> String {
+        router::route(&test.press(data, false)).await;
+        let answers = test.tg.calls("answerCallbackQuery");
+        answers.last().and_then(|answer| answer["text"].as_str()).unwrap_or_default().into()
+    }
+
+    /// Sends a message of user 7 that answers message 5.
+    pub async fn reply(test: &TestApp, text: &str) {
+        let mut reply = message(6, text, false);
+        reply["reply_to_message"] = message(5, "a prompt", false);
+        router::route(&test.ctx(json!({ "update_id": 1, "message": reply }))).await;
+    }
+
+    /// What message 5 shows, and its buttons.
+    pub fn card(test: &TestApp) -> (String, Vec<Vec<(String, String)>>) {
+        let shows = |method: &str| matches!(method, "editMessageText" | "editMessageCaption");
+        let method = test.tg.methods().into_iter().rfind(|method| shows(method)).unwrap();
+        let card = test.tg.calls(&method).pop().unwrap();
+        assert_eq!((&card["message_id"], &card["parse_mode"]), (&json!(5), &json!("HTML")));
+        let text = card["text"].as_str().or(card["caption"].as_str()).unwrap().into();
+        (text, buttons(&serde_json::from_value(card["reply_markup"].clone()).unwrap()))
+    }
+
+    /// The data of a button of the card in message 5.
+    pub fn data_of(test: &TestApp, label: &str) -> String {
+        let (_, rows) = card(test);
+        rows.concat().into_iter().find(|(text, _)| text == label).unwrap().1
+    }
+
+    /// The last message that the bot sent.
+    pub fn said(test: &TestApp) -> String {
+        test.tg.calls("sendMessage").pop().unwrap()["text"].as_str().unwrap().into()
     }
 
     /// Different mints without a name.

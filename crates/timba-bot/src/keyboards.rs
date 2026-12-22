@@ -37,6 +37,19 @@ impl Keyboard {
     }
 
     /// The keyboard without its empty rows.
+    /// The usual shares of a balance, and a button to type another amount. `data` gets `25%`,
+    /// `50%`, `75%` or `MAX`.
+    pub fn quick_amounts(self, data: impl Fn(&str) -> String, custom: impl Into<String>) -> Self {
+        self.text("25%", data("25%"))
+            .text("50%", data("50%"))
+            .row()
+            .text("75%", data("75%"))
+            .text("MAX", data("MAX"))
+            .row()
+            .text("✏️ Custom Amount", custom)
+            .row()
+    }
+
     pub fn build(self) -> InlineKeyboardMarkup {
         let rows = self.rows.into_iter().filter(|row| !row.is_empty()).collect();
         InlineKeyboardMarkup::builder().inline_keyboard(rows).build()

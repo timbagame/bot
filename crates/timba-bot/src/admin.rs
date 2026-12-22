@@ -96,10 +96,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_command_runs_its_part() {
-        for (line, part) in [
-            ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
-            ("bot sweep-to-sol", "services::sweep_everything"),
-        ] {
+        for (line, part) in [("bot sweep-to-sol", "services::sweep_everything")] {
             let command = parse(line).expect(line);
             let error = run(&test_app().app, command).await.unwrap_err();
             assert_eq!(error.to_string(), format!("{part} is not ported yet"));
@@ -130,6 +127,14 @@ mod tests {
         let line = "bot resolve-pending-game-creation game --state unknown --confirm --reason seen";
         let error = run(&table.test.app, parse(line).unwrap()).await.unwrap_err();
         assert_eq!(error.to_string(), "No game creation intent found for game");
+    }
+
+    #[tokio::test]
+    async fn the_accounts_for_swap_fees_need_real_mints() {
+        let command = parse("bot initialize-referral-token-accounts a b").unwrap();
+        let error = run(&test_app().app, command).await.unwrap_err();
+        assert_eq!(error.to_string(), "a is not the address of a mint");
+        assert_eq!(parse("bot initialize-referral-token-accounts"), None);
     }
 
     #[test]
