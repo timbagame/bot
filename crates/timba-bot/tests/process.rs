@@ -110,7 +110,10 @@ async fn a_bot_that_cannot_work_ends_with_an_error() {
     let (code, log) = output(bot(directory.path(), &["serve"], &[])).await;
     assert!(code == Some(1) && log.contains("TELEGRAM_TOKEN is required"), "{code:?} {log}");
 
-    let (code, log) = output(bot(directory.path(), &[], &settings(telegram().await, "2:x"))).await;
+    let mut settings = settings(telegram().await, "2:x");
+    // Another program can have the default port.
+    settings.push(("BOT_INTERNAL_PORT", free_port().await.to_string()));
+    let (code, log) = output(bot(directory.path(), &[], &settings)).await;
     assert!(code == Some(1) && log.contains("Unauthorized"), "{code:?} {log}");
     assert!(!log.contains("2:x"), "the token is in the log");
 }
