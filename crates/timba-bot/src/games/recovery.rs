@@ -702,6 +702,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_failure_is_no_news_after_two_days() {
+        for (age, expected) in [(47, 1), (49, 0)] {
+            let table = table_for(ContractVersion::V0_2_0);
+            let refused = super::super::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
+            assert!(create(&table.test.app, refused).await.is_err());
+            table.sql("UPDATE pending_game_creations SET creation_message_id = NULL");
+            assert_eq!(round(&table, age * 60 * 60).await.len(), expected);
+            assert_eq!(table.test.app.stores.games.all_creations().unwrap().len(), 1 - expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_creation_without_a_usable_address_changes_nothing() {
         let table = table_for(ContractVersion::V0_2_0);
         prepare(&table.test.app, &table.wish(GameType::Coinflip)).await.unwrap();

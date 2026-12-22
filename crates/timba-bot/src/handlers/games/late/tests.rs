@@ -218,6 +218,23 @@ async fn a_stop_after_the_message_of_a_game_loses_no_end() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stop_during_the_end_of_a_game_loses_it_in_no_chat() {
+    let mut table = table();
+    let game = open_game(&table).await;
+    recover(&table);
+    table.test.tg.hang("editMessageMedia");
+    let ended = tokio::time::timeout(Duration::from_secs(60), finish(&table, &game)).await;
+    assert!(ended.is_err(), "the process ends before the chat sees the end");
+    recover(&table);
+    table.test.restart();
+    start(&table.test.app).unwrap();
+    round(&table).await;
+    let shown: Vec<_> = calls(&table).into_iter().map(|(method, chat_id, _)| (method, chat_id)).collect();
+    assert_eq!(shown, ["editMessageMedia", "sendMessage"].map(|method| (method.to_string(), GROUP)));
+    assert!(missing(&table).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn no_chat_waits_for_the_end_in_another_one() {
     let table = table();
     follow_public_games(&table, FEED);
@@ -527,6 +544,7 @@ async fn recovery_tells_at_once_what_the_answer_to_a_command_could_not() {
     games::recover(table.test.app.clone()).await.unwrap();
     table.idle().await;
     assert_eq!(only_call(&table, CREATION_FAILED).0, "editMessageText");
+    round(&table).await;
     assert!(calls_are_over(&table) && table.test.app.stores.games.all_creations().unwrap().is_empty());
 }
 
