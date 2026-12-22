@@ -2852,6 +2852,9 @@ name = "parity"
 version = "1.0.0"
 dependencies = [
  "aes-gcm",
+ "alloy-primitives",
+ "alloy-rlp",
+ "alloy-sol-types",
  "anyhow",
  "axum",
  "base64",
@@ -2864,6 +2867,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "indexmap 2.15.0",
+ "k256 0.14.0",
  "png",
  "rcgen",
  "regex",
@@ -4234,6 +4238,8 @@ version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "alloy-primitives",
+ "alloy-rlp",
+ "alloy-sol-types",
  "anyhow",
  "async-trait",
  "axum",

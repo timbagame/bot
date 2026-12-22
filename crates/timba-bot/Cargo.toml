@@ -12,6 +12,8 @@ timba-protocol = { workspace = true, features = ["evm"] }
 timba-runtime.workspace = true
 aes-gcm.workspace = true
 alloy-primitives.workspace = true
+alloy-rlp.workspace = true
+alloy-sol-types.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
