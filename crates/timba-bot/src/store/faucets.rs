@@ -565,6 +565,26 @@ mod tests {
     }
 
     #[test]
+    fn a_message_about_a_payment_is_tried_again_until_the_bot_gives_up() {
+        let (faucets, conn, _directory) = store();
+        let id = faucets.create(&new_faucet(7, 10, 2)).unwrap().id;
+        faucets.reserve_claim(id, 9, None, NOW).unwrap().unwrap();
+        faucets.record_signature(id, 9, "sig", NOW).unwrap();
+        assert!(faucets.complete_claim(id, 9, "sig", NOW).unwrap());
+        let attempts = |now| {
+            let claims = faucets.pending_notifications(now).unwrap();
+            claims.iter().map(|claim| claim.notification_attempts).collect::<Vec<_>>()
+        };
+        assert_eq!(attempts(NOW), [0]);
+        faucets.record_notification_failure(id, 9, &"x".repeat(501), Some(NOW + 5)).unwrap();
+        assert_eq!((attempts(NOW + 4), attempts(NOW + 5)), (vec![], vec![1]));
+        faucets.record_notification_failure(id, 9, "last", None).unwrap();
+        assert!(attempts(i64::MAX).is_empty());
+        let sql = "SELECT notification_status || notification_error || notification_attempts FROM faucet_claims";
+        assert_eq!(conn.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "failedlast2");
+    }
+
+    #[test]
     fn an_unreadable_payment_reaches_the_caller() {
         let (faucets, conn, _directory) = store();
         let faucet = faucets.create(&new_faucet(7, 10, 3)).unwrap();
