@@ -2,8 +2,13 @@
 
 mod board;
 mod card;
+mod challenge;
+mod command;
+mod create;
+mod menus;
 mod messages;
 mod names;
+mod setup;
 mod show;
 #[cfg(test)]
 mod testing;
@@ -12,14 +17,17 @@ use std::time::Duration;
 
 use timba_protocol::Address;
 
+pub use command::{coinflip, giveaway};
+pub use setup::{expects_reply, press as setup_press, reply as setup_reply};
 pub use show::show;
 
 use super::not_ported;
 use crate::app::App;
 use crate::limits::RateLimiter;
 use crate::telegram::timed::Timed;
-use crate::telegram::{Ctx, EditQueue};
+use crate::telegram::{Ctx, EditQueue, MessageRef};
 use board::Board;
+use setup::Setup;
 
 pub struct State {
     board: Board,
@@ -29,6 +37,8 @@ pub struct State {
     asked_names: Timed<u64, ()>,
     /// The messages about new players in each chat.
     join_notices: RateLimiter<i64>,
+    /// The open menus for new games.
+    setups: Timed<MessageRef, Setup>,
 }
 
 impl Default for State {
@@ -38,6 +48,7 @@ impl Default for State {
             edits: EditQueue::default(),
             asked_names: Timed::default(),
             join_notices: RateLimiter::new(Duration::from_secs(60)),
+            setups: Timed::default(),
         }
     }
 }
@@ -51,18 +62,6 @@ pub fn start(app: &App) -> anyhow::Result<()> {
 /// The most players that a game can have.
 pub fn player_limit(app: &App) -> u32 {
     app.games.program.max_players()
-}
-
-/// `/coinflip`
-pub async fn coinflip(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::coinflip")
-}
-
-/// `/giveaway`
-pub async fn giveaway(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::giveaway")
 }
 
 /// `/active`
@@ -95,18 +94,6 @@ pub async fn globalboard(ctx: &Ctx) -> anyhow::Result<()> {
     not_ported("games::globalboard")
 }
 
-/// A reply that [`expects_reply`] announced: a custom amount or number of players.
-pub async fn setup_reply(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("games::setup_reply")
-}
-
-/// A press on a button of a game setup, with its whole data.
-pub async fn setup_press(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
-    let _ = (ctx, data);
-    not_ported("games::setup_press")
-}
-
 pub async fn join(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
     let _ = (ctx, address);
     not_ported("games::join")
@@ -137,10 +124,4 @@ pub async fn show_games_tab(ctx: &Ctx, tab: &str) -> anyhow::Result<()> {
 pub async fn refresh_games(ctx: &Ctx, owner: &str) -> anyhow::Result<()> {
     let _ = (ctx, owner);
     not_ported("games::refresh_games")
-}
-
-/// Whether this message replies to a game setup that waits for a text.
-pub fn expects_reply(ctx: &Ctx) -> bool {
-    let _ = ctx;
-    false
 }

@@ -270,7 +270,8 @@ mod tests {
 
     #[test]
     fn a_reply_can_be_in_dollars() {
-        for (text, number) in [("$5", "5"), (" $ 5.5 ", "5.5"), ("5$", "5"), ("5 USD", "5"), ("5usd", "5"), ("usd", "")] {
+        for (text, number) in [("$5", "5"), (" $ 5.5 ", "5.5"), ("5$", "5"), ("5 USD", "5"), ("5usd", "5"), ("usd", "")]
+        {
             assert_eq!(in_dollars(text), Some(number), "{text}");
         }
         for text in ["5", "", "5 USDC", "é€", "us", "5 EUR"] {
