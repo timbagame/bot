@@ -268,8 +268,9 @@ impl Env<'_> {
         let Some(number) = self.number(key, default) else { return default };
         if number < 0.0 {
             warn!("[Config] {key} must be >= 0. Received {number}, using 0.");
+            return 0.0;
         }
-        number.max(0.0)
+        number
     }
 
     fn number(&self, key: &str, default: f64) -> Option<f64> {
