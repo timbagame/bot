@@ -77,6 +77,7 @@ mod tests {
 
     #[test]
     fn the_fee_covers_the_deficit() {
+        assert_eq!(MAX_EXTRA_FEE_BPS, 155);
         assert_eq!(referral_fee_bps(100, 100.0, 0.5, 155), Ok(150));
         assert_eq!(referral_fee_bps(100, 100.0, 0.501, 155), Ok(151), "rounded up");
         assert_eq!(referral_fee_bps(100, 100.0, 1.55, 155), Ok(255));

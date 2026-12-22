@@ -61,11 +61,13 @@ mod tests {
             bytes[..8].copy_from_slice(&index.to_le_bytes());
             Address(bytes)
         };
-        for index in 0..MAX_KEYS {
+        for index in 1..MAX_KEYS {
             pace.next_turn(&key(index));
         }
         tokio::time::advance(SPACING).await;
         pace.next_turn(&key(MAX_KEYS));
-        assert_eq!(pace.0.lock().unwrap().len(), 1);
+        assert_eq!(pace.0.lock().unwrap().len(), MAX_KEYS);
+        pace.next_turn(&key(0));
+        assert_eq!(pace.0.lock().unwrap().len(), 2, "the key that still has to wait stays");
     }
 }

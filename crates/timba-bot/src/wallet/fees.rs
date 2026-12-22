@@ -204,6 +204,13 @@ mod tests {
         assert_eq!(json!([budget.single_transaction, budget.wrap, budget.swap, budget.game]), fixture["default"]);
     }
 
+    #[test]
+    fn blocks_without_a_priority_fee_do_not_count() {
+        let samples = [vec![0; 9], vec![1_000_000]].concat();
+        assert_eq!(FeePolicy::default().priority_fee(samples), 200_000);
+        assert_eq!(FeePolicy::default().priority_fee(vec![0; 9]), 0);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_budget_is_kept_for_30_seconds() {
         let chain = FakeChain::default();

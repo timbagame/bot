@@ -438,6 +438,8 @@ mod tests {
         assert_eq!(callback_text(&long_word), format!("{} {}...", "a".repeat(120), "b".repeat(56)));
         let shorter_word = format!("{} {}", "a".repeat(127), "b".repeat(100));
         assert_eq!(callback_text(&shorter_word), format!("{}...", "a".repeat(127)));
+        let short_words = format!("{} {}", "a".repeat(126), "b".repeat(100));
+        assert_eq!(callback_text(&short_words), format!("{} {}...", "a".repeat(126), "b".repeat(50)));
         // A warning keeps its first sentence.
         let rest = "b".repeat(200);
         for start in ["❌ No", "⚠️ Hm", "Error: x", "Failed: x", "Invalid: x"] {
@@ -446,6 +448,8 @@ mod tests {
         assert_eq!(callback_text(&format!("Info. {rest}")), format!("Info. {}...", "b".repeat(171)));
         let long_sentence = format!("❌ {}. {rest}", "c".repeat(180));
         assert_eq!(callback_text(&long_sentence), format!("❌ {}...", "c".repeat(175)));
+        let full_sentence = format!("Error: {}", "c".repeat(170));
+        assert_eq!(callback_text(&format!("{full_sentence}. {rest}")), format!("{full_sentence}..."));
         let no_sentence = format!("❌ {}", "c".repeat(200));
         assert_eq!(callback_text(&no_sentence), callback_text(&long_sentence));
     }
