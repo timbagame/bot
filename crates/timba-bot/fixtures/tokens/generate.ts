@@ -51,7 +51,10 @@ const manager = TokenManager.getInstance(wallet as never, TIMBA, "TIMBA");
 
 let price: number | null = null;
 globalThis.fetch = (async (input: string | URL | Request) => {
-  const mint = new URL(String(input)).searchParams.get("ids") ?? "";
+  const url = new URL(String(input));
+  // Jupiter verified a token that no command names.
+  if (url.pathname === "/tokens/v2/tag") return Response.json([{ id: NAMELESS, symbol: "OTHER" }]);
+  const mint = url.searchParams.get("ids") ?? "";
   return Response.json(price === null ? {} : { [mint]: { usdPrice: price } });
 }) as typeof fetch;
 
@@ -98,7 +101,7 @@ const AMOUNTS = [
 ];
 const TOKENS = [
   undefined,
-  ...["", "SOL", "sol", "wSol", "timba", "USDC", "ponke", "BONK", "ETH", "RAY", "nope", "<b>"],
+  ...["", "SOL", "sol", "wSol", "timba", "USDC", "ponke", "BONK", "ETH", "popcat", "nope", "<b>"],
   ...[RAY, ` ${POPCAT} `, DEEP, NAMELESS, ODD, WIDE, WSOL, TIMBA],
   ...["USD", "usd", "$", "us$", "3", "3.5", "3x", "@bob", "11111111111111111111111111111112"],
   ...["1234567890.12345678", "1234567890.123456789"],

@@ -80,6 +80,20 @@ async fn an_address_is_never_a_ticker() {
 }
 
 #[tokio::test]
+async fn text_as_long_as_an_address_is_never_a_ticker() {
+    let world = tokens(Chain::default());
+    let (long, short) = ("0".repeat(32), "0".repeat(31));
+    world.saw(WIF, &long);
+    world.saw(TWIN, &short);
+    verify(&world.http, &[(WIF, &long)]);
+    assert_eq!(world.tokens.find(&long).await, Err(TokenProblem::Unknown(long.clone())));
+    let chat = chat_token(&WIF.to_base58(), &long);
+    let named = world.tokens.choose(Purpose::Transfer, Some(&chat), Some(&long)).await;
+    assert_eq!(named, Err(TokenProblem::Unknown(long)));
+    assert_eq!(world.tokens.find(&short).await, Ok(token(TWIN, &short, 6)));
+}
+
+#[tokio::test]
 async fn a_ticker_can_have_a_dollar_sign() {
     let world = tokens(Chain::default());
     for (byte, ticker) in [(10, "$TIMBA"), (11, "$BONK"), (12, "$SOL")] {
@@ -96,6 +110,8 @@ async fn a_ticker_can_have_a_dollar_sign() {
         assert_eq!(world.tokens.find(text).await, Ok(token(WIF, "$WIF", 6)));
     }
     assert_eq!(world.tokens.find("$cat").await, Err(TokenProblem::Unknown("$CAT".into())));
+    world.saw(OTHER, "$");
+    assert_eq!(world.tokens.find("$").await, Err(TokenProblem::Unknown("$".into())));
     world.saw(TWIN, "WIF");
     for text in ["wif", "$WIF"] {
         assert_eq!(world.tokens.find(text).await, Err(TokenProblem::Ambiguous(text.to_uppercase())));
@@ -123,17 +139,70 @@ async fn a_verified_token_wins_also_when_nobody_had_it() {
 }
 
 #[tokio::test]
-async fn one_of_several_verified_tokens_must_be_known() {
+async fn a_ticker_of_several_verified_tokens_needs_the_address() {
     let world = tokens(Chain::default());
-    verify(&world.http, &[(WIF, "META"), (OTHER, "$META")]);
+    verify(&world.http, &[(WIF, "META"), (OTHER, "$META"), (TWIN, "CAT"), (TWIN, "$cat")]);
+    world.saw(TWIN, "CAT");
+    assert_eq!(world.tokens.find("cat").await, Ok(token(TWIN, "CAT", 6)), "the same token twice counts once");
     let ambiguous = Err(TokenProblem::Ambiguous("META".into()));
     assert_eq!(world.tokens.find("meta").await, ambiguous);
-    world.saw(TWIN, "META");
-    assert_eq!(world.tokens.find("meta").await, ambiguous);
     world.saw(OTHER, "META");
-    assert_eq!(world.tokens.find("meta").await, Ok(token(OTHER, "META", 6)));
-    world.saw(WIF, "META");
     assert_eq!(world.tokens.find("meta").await, ambiguous);
+    assert_eq!(world.tokens.find(&OTHER.to_base58()).await, Ok(token(OTHER, "META", 6)));
+}
+
+#[tokio::test]
+async fn without_the_verified_list_only_the_tickers_of_the_bot_and_the_chat_are_known() {
+    let world = tokens(Chain::default());
+    world.http.json("verified", 500, json!([]));
+    world.saw(WIF, "WIF");
+    assert_eq!(world.tokens.find("wif").await, Err(TokenProblem::Unknown("WIF".into())));
+    assert_eq!(world.tokens.find("bonk").await, Ok(token(BONK, "BONK", 5)));
+    assert_eq!(world.tokens.find(&WIF.to_base58()).await, Ok(token(WIF, "WIF", 6)));
+    let chat = chat_token(&WIF.to_base58(), "WIF");
+    let named = world.tokens.choose(Purpose::Transfer, Some(&chat), Some("wif")).await;
+    assert_eq!(named, Ok(token(WIF, "WIF", 6)));
+}
+
+#[tokio::test]
+async fn the_ticker_of_the_chat_token_means_that_token_in_the_chat() {
+    let world = tokens(Chain::default());
+    verify(&world.http, &[(OTHER, "MOON")]);
+    for (mint, ticker) in [(WIF, "MOON"), (TWIN, "MOON"), (OTHER, "MOON")] {
+        world.saw(mint, ticker);
+    }
+    let named = async |mint: Address, ticker: &str, named: &'static str| {
+        let chat = chat_token(&mint.to_base58(), ticker);
+        world.tokens.choose(Purpose::Transfer, Some(&chat), Some(named)).await.unwrap().mint
+    };
+    for text in ["moon", "$Moon"] {
+        assert_eq!(named(WIF, "MOON", text).await, WIF);
+        assert_eq!(named(WIF, "$Moon", text).await, WIF);
+        assert_eq!(named(WIF, "SUN", text).await, OTHER, "another chat");
+    }
+    for (ticker, mint) in [("USDC", LISTED[2].mint), ("BONK", BONK), ("TIMBA", TIMBA), ("SOL", WRAPPED_SOL_MINT)] {
+        assert_eq!(named(WIF, ticker, ticker).await, mint, "the bot knows {ticker}");
+    }
+}
+
+#[tokio::test]
+async fn only_sol_has_the_tickers_of_sol() {
+    let names = ["SOL", " wsol ", "$Sol", "S\u{200b}OL", "ＳＯＬ", "$WSOL"];
+    let mints: Vec<Address> = (0..names.len()).map(|at| Address([at as u8 + 40; 32])).collect();
+    let world = tokens(chain(&mints.iter().zip(names).map(|(mint, name)| (*mint, 6, name)).collect::<Vec<_>>()));
+    let holdings: Vec<(Address, u8)> = mints.iter().map(|mint| (*mint, 6)).collect();
+    assert_eq!(world.tokens.tickers(&holdings).await, HashMap::new());
+    assert_eq!(world.stored(), []);
+    for mint in &mints {
+        let found = world.tokens.find(&mint.to_base58()).await;
+        assert_eq!(found, Ok(token(*mint, &nameless(mint), 6)));
+        // Also when an older version stored it.
+        world.saw(*mint, "SOL");
+        assert_eq!(world.tokens.find(&mint.to_base58()).await, found);
+    }
+    assert!(world.tokens.known()[LISTED.len()..].iter().all(|token| token.ticker.starts_with("TOKEN_")));
+    let solar = tokens(chain(&[(WIF, 6, "solar")]));
+    assert_eq!(solar.tokens.tickers(&[(WIF, 6)]).await, HashMap::from([(WIF, "SOLAR".into())]));
 }
 
 #[tokio::test]
@@ -198,7 +267,7 @@ async fn a_command_without_a_token_uses_the_default_of_the_chat() {
     assert_eq!(choose(chat(WIF, "WIFHAT"), Some("bonk")).await, Ok(token(BONK, "BONK", 5)));
     assert_eq!(choose(chat(WRAPPED_SOL_MINT, "SOL"), None).await, Ok(sol()));
     assert_eq!(choose(chat(WRAPPED_SOL_MINT, "WSOL"), None).await, Ok(token(WRAPPED_SOL_MINT, "WSOL", 9)));
-    assert_eq!(choose(chat(WIF, "SOL"), None).await, Ok(token(WIF, "SOL", 6)));
+    assert_eq!(choose(chat(WIF, "SOL"), None).await, Ok(token(WIF, "WIF", 6)), "only the mint makes it SOL");
 }
 
 #[tokio::test]
@@ -223,6 +292,15 @@ async fn the_default_token_can_be_any_token() {
     let world = tokens(Chain::default());
     let names: Vec<&str> = world.tokens.for_games().into_iter().map(|(_, ticker)| ticker).collect();
     assert_eq!(names, ["TIMBA", "WSOL", "USDC", "USDT", "MAGAIBA"]);
+}
+
+#[tokio::test]
+async fn the_default_token_can_take_the_tickers_of_timba_and_bonk() {
+    for (ticker, mint) in [("TIMBA", WIF), ("BONK", WIF), ("USDC", LISTED[2].mint), ("WSOL", WRAPPED_SOL_MINT)] {
+        let settings = TokenSettings { default_mint: WIF, default_ticker: ticker.into(), ..settings() };
+        let world = tokens_with(chain(&[(WIF, 6, "wif")]), settings, tempfile::tempdir().unwrap());
+        assert_eq!(world.tokens.find(ticker).await.unwrap().mint, mint, "{ticker}");
+    }
 }
 
 #[tokio::test]
@@ -274,6 +352,7 @@ async fn lists_start_with_the_trusted_tokens() {
     let (a, b) = (Address([20; 32]), Address([21; 32]));
     let mut list = [(b, "aaa"), (a, "AAA"), (a, "aaa"), (OTHER, "zed"), (WIF, "wif"), (BONK, "Bonk")];
     world.tokens.sort(&mut list, |(mint, ticker)| (*mint, ticker));
+    // A menu that shows three of them has the trusted ones.
     assert_eq!(list, [(BONK, "Bonk"), (WIF, "wif"), (OTHER, "zed"), (a, "aaa"), (b, "aaa"), (a, "AAA")]);
 }
 
@@ -284,11 +363,11 @@ async fn the_verified_list_stays_after_a_restart_and_an_error() {
     let world = tokens(Chain::default());
     let verified = &world.tokens.verified;
     assert!(!verified.contains(&WIF));
-    let list = json!([{ "id": WIF, "symbol": "Wif" }, { "id": BONK, "symbol": null }, { "id": OTHER }]);
+    let list = json!([{ "id": WIF, "symbol": "Wif" }, { "id": BONK, "symbol": null }, { "id": OTHER, "symbol": 7 }]);
     world.http.json("verified", 200, list);
     verified.refresh().await;
     assert!(verified.contains(&WIF) && verified.contains(&BONK));
-    assert_eq!((verified.with_ticker("WIF").await, verified.with_ticker("").await), (vec![WIF], vec![]));
+    assert_eq!((verified.with_ticker("WIF").await, verified.with_ticker("").await), (Some(vec![WIF]), Some(vec![])));
 
     let path = world.dir.path().join(SNAPSHOT);
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -309,10 +388,10 @@ async fn the_verified_list_stays_after_a_restart_and_an_error() {
         fail(&world.http);
         verified.refresh().await;
         assert_eq!(world.http.requests.lock().unwrap().len(), count + 2);
-        assert_eq!(verified.with_ticker("WIF").await, [WIF]);
+        assert_eq!(verified.with_ticker("WIF").await, Some(vec![WIF]));
     }
     let world = tokens_with(Chain::default(), settings(), world.dir);
-    assert_eq!(world.tokens.verified.with_ticker("WIF").await, [WIF]);
+    assert_eq!(world.tokens.verified.with_ticker("WIF").await, Some(vec![WIF]));
     assert!(world.tokens.verified.contains(&BONK));
     assert!(world.http.requests.lock().unwrap().is_empty(), "the file has the list");
 }
@@ -324,7 +403,7 @@ async fn an_old_file_has_no_tickers() {
     let world = tokens_with(Chain::default(), settings(), dir);
     assert!(world.tokens.verified.contains(&BONK));
     verify(&world.http, &[(WIF, "WIF")]);
-    assert_eq!(world.tokens.verified.with_ticker("WIF").await, [WIF]);
+    assert_eq!(world.tokens.verified.with_ticker("WIF").await, Some(vec![WIF]));
 }
 
 #[tokio::test]
@@ -350,10 +429,11 @@ async fn the_first_commands_wait_for_one_list_and_ask_again_after_a_minute() {
     world.http.json("verified", 500, json!([]));
     let asked = || world.http.requests.lock().unwrap().len();
     let (a, b) = tokio::join!(world.tokens.find("wif"), world.tokens.find("wif"));
-    assert_eq!((a, b, asked()), (Ok(token(WIF, "WIF", 6)), Ok(token(WIF, "WIF", 6)), 1));
+    let unknown = Err(TokenProblem::Unknown("WIF".into()));
+    assert_eq!((&a, &b, asked()), (&unknown, &unknown, 1));
     verify(&world.http, &[(WIF, "WIF")]);
     tokio::time::sleep(Duration::from_secs(59)).await;
-    world.tokens.find("wif").await.unwrap();
+    assert_eq!(world.tokens.find("wif").await, unknown);
     assert_eq!(asked(), 1);
     tokio::time::sleep(Duration::from_secs(1)).await;
     world.tokens.find("wif").await.unwrap();

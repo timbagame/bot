@@ -1,6 +1,6 @@
 //! The tokens that Jupiter has verified.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use timba_protocol::Address;
 use timba_runtime::env::js_trim;
 use timba_runtime::{time, warn};
@@ -39,8 +39,9 @@ struct List {
 #[derive(Deserialize)]
 struct Entry {
     id: Address,
+    /// Some tokens have none.
     #[serde(default)]
-    symbol: Option<String>,
+    symbol: Value,
 }
 
 /// Where the list comes from.
@@ -102,14 +103,13 @@ impl Verified {
         self.list().by_ticker.as_ref().map(|by_ticker| by_ticker.get(key).cloned().unwrap_or_default())
     }
 
-    /// The tokens with this [`key`]. Waits for the list when there is none yet, and finds nothing
-    /// when Jupiter does not answer.
-    pub async fn with_ticker(&self, key: &str) -> Vec<Address> {
+    /// The tokens with this [`key`], or `None` without a list. Waits for the first list.
+    pub async fn with_ticker(&self, key: &str) -> Option<Vec<Address>> {
         if let Some(mints) = self.known(key) {
-            return mints;
+            return Some(mints);
         }
         self.refresh().await;
-        self.known(key).unwrap_or_default()
+        self.known(key)
     }
 
     /// Reads the list when it is time to, and returns the next time.
@@ -121,7 +121,7 @@ impl Verified {
         let pause = match self.read().await {
             Ok(()) => REFRESH,
             Err(reason) => {
-                warn!("No list of verified tokens from Jupiter: {reason}");
+                warn!("No list of verified tokens from Jupiter: {reason:.200}");
                 if self.list().by_ticker.is_some() {
                     RETRY
                 } else {
@@ -146,10 +146,11 @@ impl Verified {
         if entries.is_empty() {
             return Err("the list is empty".into());
         }
-        let mints = entries.iter().map(|entry| entry.id).collect();
+        let symbols: HashMap<Address, Value> = entries.into_iter().map(|entry| (entry.id, entry.symbol)).collect();
+        let mints = symbols.keys().copied().collect();
         let mut by_ticker = ByTicker::new();
-        for entry in entries {
-            by_ticker.entry(key(&entry.symbol.unwrap_or_default())).or_default().push(entry.id);
+        for (mint, symbol) in symbols {
+            by_ticker.entry(key(symbol.as_str().unwrap_or_default())).or_default().push(mint);
         }
         by_ticker.remove("");
         if let Err(error) = save(&self.path, &mints, &by_ticker) {

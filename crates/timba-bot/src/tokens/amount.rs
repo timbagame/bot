@@ -191,6 +191,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_game_takes_amounts_up_to_the_largest_integer_of_javascript() {
+        let world = tokens(chain(&serde_json::json!({})));
+        let prices = fixed(&[]);
+        let read = async |purpose, amount: &str| {
+            let amount = world.tokens.amount(&prices, purpose, None, &["/cf", amount], 1).await;
+            amount.map(|amount| amount.units)
+        };
+        assert_eq!(read(Purpose::Game, "9007199254.740991").await, Ok((1 << 53) - 1));
+        assert_eq!(read(Purpose::Game, "9007199254.740992").await, Err(AmountProblem::TooLarge));
+        assert_eq!(read(Purpose::Transfer, "9007199254.740992").await, Ok(1 << 53));
+    }
+
+    #[tokio::test]
     async fn commands_mean_the_same_as_in_typescript() {
         let chats = section(FIXTURE, "chats");
         let fixture: Value = serde_json::from_str(FIXTURE).unwrap();

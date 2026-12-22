@@ -15,6 +15,13 @@ const fn listed(ticker: &'static str, mint: &str, decimals: u8, games: bool) -> 
     Listed { mint: Address::from_static(mint), ticker, decimals, games }
 }
 
+impl Listed {
+    /// The default token of the bot can take these tickers, for example TIMBA on a test network.
+    pub fn gives_way(&self) -> bool {
+        matches!(self.ticker, "TIMBA" | "BONK")
+    }
+}
+
 pub const LISTED: &[Listed] = &[
     listed("TIMBA", "F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump", 6, true),
     Listed { mint: WRAPPED_SOL_MINT, ticker: "WSOL", decimals: 9, games: true },

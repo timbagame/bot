@@ -1,9 +1,10 @@
 //! Which token a user means.
 //!
 //! An address always means the token with this address, and is never read as a ticker. A ticker
-//! means, in this order: SOL, the default token, a token of the [`registry`], a token that Jupiter
-//! verified, or the only remembered token with this ticker. When several verified tokens have it,
-//! the bot must remember exactly one of them. In all other cases the user must give the address.
+//! means, in this order: SOL or a token of the [`registry`], the default token of the bot, the
+//! default token of the chat, the only token with this ticker that Jupiter verified, or, when
+//! Jupiter verified none, the only one that the bot remembers. In all other cases, also without the
+//! list of Jupiter, the user must give the address.
 
 mod amount;
 pub mod registry;
@@ -22,7 +23,7 @@ use timba_runtime::{time, warn};
 pub use amount::{Amount, AmountProblem, MAX_GAME_AMOUNT};
 pub use verified::{Source, SNAPSHOT};
 
-use crate::format::compare;
+use crate::format::{compare, symbol};
 use crate::store::chats::ChatToken;
 use crate::store::tokens::{KnownToken, Tokens as Store};
 use crate::store::StoreError;
@@ -31,6 +32,8 @@ use verified::{key, Verified};
 
 /// Base units of a token with more decimals do not fit the numbers of the bot.
 const MAX_DECIMALS: u8 = 18;
+/// The shortest text of an address. Longer text is an address with a mistake, not a ticker.
+const SHORTEST_ADDRESS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
@@ -96,21 +99,27 @@ fn from_registry(listed: &Listed) -> Token {
 
 fn from_store(known: KnownToken) -> Option<Token> {
     let mint = Address::parse(&known.token_mint).ok()?;
-    Some(Token { mint, ticker: known.token_ticker, decimals: known.decimals, native: false })
+    let ticker = ticker_from(&known.token_ticker, &mint).unwrap_or_else(|| nameless(&mint));
+    Some(Token { mint, ticker, decimals: known.decimals, native: false })
 }
 
 fn listed(mint: &Address) -> Option<Token> {
     LISTED.iter().find(|listed| listed.mint == *mint).map(from_registry)
 }
 
-/// The ticker of a token without a symbol.
+/// The ticker of a token without a usable symbol.
 fn nameless(mint: &Address) -> String {
     format!("TOKEN_{}", mint.to_base58().to_uppercase())
 }
 
-fn ticker_from(symbol: &str) -> Option<String> {
+/// SOL and WSOL are only names of the mint of wrapped SOL, however another token writes them.
+fn has_name_of_sol(ticker: &str, mint: &Address) -> bool {
+    *mint != WRAPPED_SOL_MINT && matches!(key(&symbol(ticker, &mint.to_base58())).as_str(), "SOL" | "WSOL")
+}
+
+fn ticker_from(symbol: &str, mint: &Address) -> Option<String> {
     let ticker = js_trim(symbol).to_uppercase();
-    (!ticker.is_empty() && ticker != "UNKNOWN").then_some(ticker)
+    (!ticker.is_empty() && ticker != "UNKNOWN" && !has_name_of_sol(&ticker, mint)).then_some(ticker)
 }
 
 /// A database error only hides what the bot remembers: the chain still knows every token.
@@ -127,7 +136,7 @@ impl Tokens {
         Self { store, mints, verified: Verified::new(source, databases.join(SNAPSHOT)), settings }
     }
 
-    /// Keeps the list of verified tokens current. Never ends.
+    /// Reads the list of verified tokens at once and keeps it current. Runs as long as the bot.
     pub async fn keep_current(&self) {
         loop {
             tokio::time::sleep_until(self.verified.refresh().await).await;
@@ -138,7 +147,8 @@ impl Tokens {
         *mint == self.settings.default_mint || listed(mint).is_some() || self.verified.contains(mint)
     }
 
-    /// The order of token lists: trusted tokens first, then by ticker and mint.
+    /// The order of token lists: trusted tokens first, then by ticker and mint. A menu with a limit
+    /// sorts before it cuts.
     pub fn sort<T>(&self, tokens: &mut [T], name: impl Fn(&T) -> (Address, &str)) {
         tokens.sort_by(|left, right| {
             let ((left, left_ticker), (right, right_ticker)) = (name(left), name(right));
@@ -178,48 +188,43 @@ impl Tokens {
 
     /// The token that a user names with a ticker or an address. Remembers a new one.
     pub async fn find(&self, text: &str) -> Result<Token, TokenProblem> {
-        self.look_up(js_trim(text), true).await
+        self.look_up(js_trim(text), None, true).await
     }
 
-    async fn look_up(&self, text: &str, remember: bool) -> Result<Token, TokenProblem> {
+    async fn look_up(&self, text: &str, chat: Option<&ChatToken>, remember: bool) -> Result<Token, TokenProblem> {
         let named = text.to_uppercase();
         if let Ok(mint) = Address::parse(text) {
             return self.by_mint(&mint, &named, remember).await;
         }
         let ticker = key(text);
+        if ticker.is_empty() || text.chars().count() >= SHORTEST_ADDRESS {
+            return Err(TokenProblem::Unknown(named));
+        }
         if ticker == "SOL" {
             return Ok(sol());
         }
-        if ticker == key(&self.settings.default_ticker) {
-            return self.by_mint(&self.settings.default_mint, &named, remember).await;
-        }
-        if let Some(listed) = LISTED.iter().find(|listed| listed.ticker == ticker) {
+        let is_default = ticker == key(&self.settings.default_ticker);
+        let listed = LISTED.iter().find(|listed| listed.ticker == ticker);
+        if let Some(listed) = listed.filter(|listed| !(is_default && listed.gives_way())) {
             return Ok(from_registry(listed));
         }
-        match self.with_ticker(&ticker).await[..] {
+        if is_default {
+            return self.by_mint(&self.settings.default_mint, &named, remember).await;
+        }
+        if let Some(chat) = chat.filter(|chat| key(&chat.token_ticker) == ticker) {
+            return self.of_chat(chat, remember).await;
+        }
+        let Some(mut mints) = self.verified.with_ticker(&ticker).await else {
+            return Err(TokenProblem::Unknown(named));
+        };
+        if mints.is_empty() {
+            let stored = |ticker: &str| remembered(self.store.by_ticker(ticker)).into_iter().filter_map(from_store);
+            mints = stored(&ticker).chain(stored(&format!("${ticker}"))).map(|token| token.mint).collect();
+        }
+        match mints[..] {
             [] => Err(TokenProblem::Unknown(named)),
             [mint] => self.by_mint(&mint, &named, remember).await,
             _ => Err(TokenProblem::Ambiguous(named)),
-        }
-    }
-
-    /// The tokens that a ticker of somebody else can mean.
-    async fn with_ticker(&self, ticker: &str) -> Vec<Address> {
-        let verified = self.verified.with_ticker(ticker).await;
-        match verified.len() {
-            0 => {
-                let stored = |ticker: &str| remembered(self.store.by_ticker(ticker)).into_iter().filter_map(from_store);
-                stored(ticker).chain(stored(&format!("${ticker}"))).map(|token| token.mint).collect()
-            }
-            1 => verified,
-            _ => {
-                let stored: Vec<_> = verified.iter().copied().filter(|mint| self.stored(mint).is_some()).collect();
-                if stored.is_empty() {
-                    verified
-                } else {
-                    stored
-                }
-            }
         }
     }
 
@@ -233,7 +238,7 @@ impl Tokens {
                     TokenProblem::Unknown(named.into())
                 })?;
                 let symbols = self.mints.symbols(&[*mint]).await;
-                let ticker = symbols.get(mint).and_then(|symbol| ticker_from(symbol));
+                let ticker = symbols.get(mint).and_then(|symbol| ticker_from(symbol, mint));
                 let ticker = ticker.unwrap_or_else(|| nameless(mint));
                 let token = Token { mint: *mint, ticker, decimals, native: false };
                 if remember {
@@ -262,7 +267,7 @@ impl Tokens {
         let remember = purpose == Purpose::Transfer;
         let named = named.map(js_trim).filter(|text| !text.is_empty());
         let token = match (named, chat) {
-            (Some(text), _) => self.look_up(text, remember).await?,
+            (Some(text), _) => self.look_up(text, chat, remember).await?,
             (None, Some(chat)) => self.of_chat(chat, remember).await?,
             (None, None) => {
                 let TokenSettings { default_mint, default_ticker, .. } = &self.settings;
@@ -285,12 +290,15 @@ impl Tokens {
         if mint == WRAPPED_SOL_MINT && chat.token_ticker == "SOL" {
             return Ok(sol());
         }
-        let token = self.by_mint(&mint, &chat.token_ticker, remember).await?;
-        Ok(Token { ticker: chat.token_ticker.clone(), ..token })
+        let mut token = self.by_mint(&mint, &chat.token_ticker, remember).await?;
+        if !has_name_of_sol(&chat.token_ticker, &mint) {
+            token.ticker.clone_from(&chat.token_ticker);
+        }
+        Ok(token)
     }
 
     /// The tickers of the tokens in a wallet, given with their decimals. Remembers new tokens.
-    /// Tokens without a symbol are left out.
+    /// Tokens without a usable symbol are left out.
     pub async fn tickers(&self, holdings: &[(Address, u8)]) -> HashMap<Address, String> {
         let mut tickers = HashMap::new();
         let mut new = Vec::new();
@@ -305,7 +313,7 @@ impl Tokens {
         }
         let symbols = self.mints.symbols(&new).await;
         for (mint, decimals) in holdings {
-            if let Some(ticker) = symbols.get(mint).and_then(|symbol| ticker_from(symbol)) {
+            if let Some(ticker) = symbols.get(mint).and_then(|symbol| ticker_from(symbol, mint)) {
                 self.remember(&Token { mint: *mint, ticker: ticker.clone(), decimals: *decimals, native: false });
                 tickers.insert(*mint, ticker);
             }
