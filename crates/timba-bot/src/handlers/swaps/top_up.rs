@@ -270,12 +270,14 @@ mod tests {
             let market = market();
             market.fund(12_000_000);
             let wish = 9_000_000 + market.test.app.wallet.fee_budget().await.swap;
+            assert_eq!(wish % 10, 0);
             // The bot plans with 5% more than the last offer asks for, and the network costs 10,100.
             let gives = (wish + 10_100) / 10 * 21 + more;
             market.jupiter().rate = None;
             (market.jupiter().amount_out, market.jupiter().least_out) = (gives, gives);
-            assert_eq!(ask(&market, USDC_MINT, 5_000_000, 21_000_000).await, Ok(()));
-            assert_eq!(amounts(&market).len(), orders, "{more}");
+            // Fewer tokens than the prices ask for, so all of them are the first question.
+            assert_eq!(ask(&market, USDC_MINT, 1_260_000, 21_000_000).await, Ok(()));
+            assert_eq!((amounts(&market)[0], amounts(&market).len()), (1_260_000, orders), "{more}");
         }
     }
 

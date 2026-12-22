@@ -779,11 +779,17 @@ mod tests {
         assert_eq!(sign(3, 7_000).await, refused(6_999));
         world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &of_bot(7_500));
         assert_eq!(sign(3, 7_000).await, Ok(()));
+        // The bot can collect its fees at any time, so nobody looks when no fee has to arrive.
+        world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &of_bot(0));
+        assert_eq!(sign(4, 0).await, Ok(()));
         // Only wrapped SOL of the bot counts.
         for other in [fees(&STRANGER, &WRAPPED_SOL_MINT, 9_000), fees(&REFERRAL_ACCOUNT, &OTHER_MINT, 9_000)] {
             world.leaves_tokens(&REFERRAL_WSOL_ACCOUNT, &other);
-            assert_eq!(sign(4, 7_000).await, refused(-500));
+            assert_eq!(sign(5, 7_000).await, refused(-500));
         }
+        // The first 166 bytes tell whether an account holds tokens.
+        let (_, read) = world.chain.rpc.calls_for("getMultipleAccounts").pop().unwrap();
+        assert_eq!(read[1]["dataSlice"], json!({ "offset": 0, "length": 166 }));
     }
 
     #[tokio::test(start_paused = true)]
@@ -964,7 +970,8 @@ mod tests {
             fails(failure, logs);
             let error = world.sign(&world.sells_usdc()).await.unwrap_err();
             assert_eq!(error.problem(), problem);
-            assert!(error.to_string().contains("it would fail: The swap failed in a simulation"), "{error}");
+            // The code of a node that says the same.
+            assert!(error.to_string().ends_with("The swap failed in a simulation (code -32002)"), "{error}");
         }
     }
 
