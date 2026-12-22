@@ -41,3 +41,5 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - Updates of one user run one after another for every button. In TypeScript, wallet and deposit buttons are registered before the ordering middleware and can overlap.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
+- A stop confirms the last updates with Telegram. In TypeScript, a stop that cuts off this request makes Telegram send them again after the start, so a button can run twice.
+- Everything that a stop must wait for runs in `app.tasks`: updates and payments in background jobs. The TypeScript bot waits for updates only.
