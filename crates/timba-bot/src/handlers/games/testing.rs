@@ -49,8 +49,8 @@ pub fn coinflip(players: &[Player]) -> GameView {
         players: players.to_vec(),
         challenge: Vec::new(),
         created_at: now_ms(),
-        // Half a second more, so that a slow test does not change the text.
-        expires_at: now_ms() / 1000 * 1000 + 3_600_999,
+        // Half a minute more, so that a test that takes some time does not change the text.
+        expires_at: now_ms() + 3_630_000,
         chat_id: Some(GROUP),
         stage: Stage::Open,
     }
