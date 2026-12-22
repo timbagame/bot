@@ -6,7 +6,7 @@ use std::time::Duration;
 use timba_runtime::warn;
 
 use super::outgoing::{MessageRef, Outgoing};
-use super::{Ctx, TgError};
+use super::{Ctx, Telegram, TgError};
 
 /// Tries for a message that Telegram refuses because of a rate limit.
 const RATE_LIMIT_TRIES: u32 = 3;
@@ -63,7 +63,7 @@ impl Ctx {
             self.at().filter(|_| place.pressed && self.callback().is_some()).map(|at| (at, self.pressed_has_caption())),
         ];
         for (at, caption_first) in targets.into_iter().flatten() {
-            match self.edit_menu(at, caption_first, &menu).await {
+            match self.tg.edit_menu(at, caption_first, &menu).await {
                 Ok(()) => return Ok(Shown { at, is_new: false }),
                 Err(error) if error.is_rate_limited() && !place.required => {
                     warn!("Telegram is too busy to edit a menu, keeping the old one: {error}");
@@ -77,20 +77,6 @@ impl Ctx {
         Ok(Shown { at: (&sent).into(), is_new: true })
     }
 
-    async fn edit_menu(&self, at: MessageRef, caption_first: bool, menu: &Outgoing) -> Result<(), TgError> {
-        let unchanged_is_fine = |result: Result<(), TgError>| match result {
-            Err(error) if error.is_not_modified() => Ok(()),
-            result => result,
-        };
-        if caption_first {
-            match unchanged_is_fine(self.tg.edit_caption(at, menu).await) {
-                Err(error) if error.has_nothing_to_edit() => {}
-                result => return result,
-            }
-        }
-        unchanged_is_fine(self.tg.edit_text(at, menu).await)
-    }
-
     fn pressed_has_caption(&self) -> bool {
         self.menu_message().is_some_and(|message| {
             message.photo.is_some()
@@ -100,6 +86,23 @@ impl Ctx {
                 || message.audio.is_some()
                 || message.caption.is_some()
         })
+    }
+}
+
+impl Telegram {
+    /// Replaces the text or the caption of a message, when nobody knows which one it has.
+    pub async fn edit_menu(&self, at: MessageRef, caption_first: bool, menu: &Outgoing) -> Result<(), TgError> {
+        let unchanged_is_fine = |result: Result<(), TgError>| match result {
+            Err(error) if error.is_not_modified() => Ok(()),
+            result => result,
+        };
+        if caption_first {
+            match unchanged_is_fine(self.edit_caption(at, menu).await) {
+                Err(error) if error.has_nothing_to_edit() => {}
+                result => return result,
+            }
+        }
+        unchanged_is_fine(self.edit_text(at, menu).await)
     }
 }
 
