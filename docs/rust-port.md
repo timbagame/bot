@@ -123,7 +123,9 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 The code is in `crates/timba-bot/src/handlers/games`.
 
 - Each chat gets the message of a new game, its last state and its result once, also after a rate limit or a restart. `game_message_deliveries.status` is `finished` once a chat has the result.
-- A chat that could not get the last state of a game gets it later: the bot tries every 15 seconds for up to a day, also after a restart. It edits the message, and sends one only to a chat that has none. The table `late_game_messages` of `games.sqlite` has these chats.
+- A chat that could not get the last state of a game gets it later: the bot tries every 15 seconds for up to a day, also after a restart. It edits the message, and sends one only to a chat that has none. Each time, a chat gets one message, so that Telegram does not limit it. The table `late_game_messages` of `games.sqlite` has these chats.
+- A new game does not wait for Telegram: players can join it and get their stakes back. The chat where somebody made it gets its message when Telegram works again, without a time limit, and also when the game is over by then.
+- After each start, the bot draws the messages of all open games once more, because a process that ended at once may not have shown the last state.
 - An open game changes at most every 5 seconds in each chat, and a busy chat does not hold back the others.
 - A message lists as many players as Telegram accepts: 1024 characters below media, 4096 without media. Tags do not count.
 - A name has up to 64 characters. A name that the last check before Telegram would take for a technical error is a link to the wallet.
@@ -218,6 +220,7 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - Refunds wait about a minute after a start, until every payment from before it is on the chain or expired.
 - The creator of a game can approve the refunds of players who joined with another app.
 - A game that could not be settled is tried again after a pause, which grows from one minute to one hour.
+- An outage of Telegram ends no recovery. The limit of one hour in `docs/game-creation-recovery.md` is only for a confirmed creation whose game the bot cannot read or save. The chat hears about a failed creation without a time limit.
 - No refund and no recovery waits for a chat. The ends of games reach their chats in tasks of their own.
 - No refund, no close and no swap for their fees starts after the bot got a stop.
 - The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed. It needs a stopped bot, because only one process at a time can swap tokens for the fees of a refund.

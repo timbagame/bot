@@ -658,6 +658,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_chat_hears_about_a_failure_after_any_outage() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let app = &table.test.app;
+        let wish = super::super::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
+        assert!(create(app, wish).await.is_err());
+        resume_recovery(app).unwrap();
+        for hours in [0, 2, 48] {
+            table.answers(|answers| answers.refusals = 1);
+            assert!(round(&table, hours * 60 * 60 + 1).await.is_empty());
+        }
+        assert_eq!(round(&table, 49 * 60 * 60).await, ["failed in -100 Some(10) Some(11)"]);
+        assert_eq!(app.stores.games.all_creations().unwrap(), []);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_creation_without_a_usable_address_changes_nothing() {
         let table = table_for(ContractVersion::V0_2_0);
         prepare(&table.test.app, &table.wish(GameType::Coinflip)).await.unwrap();
