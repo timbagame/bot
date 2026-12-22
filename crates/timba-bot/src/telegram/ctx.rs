@@ -11,8 +11,12 @@ use super::{Telegram, TgError};
 use crate::app::App;
 use crate::error::UserError;
 
-const MISSING_IDENTITY: &str =
-    "❌ Unable to resolve your Telegram identity. Please open a direct chat with the bot and try again.";
+const MISSING_IDENTITY: &str = "❌ Telegram did not say who you are. Write as yourself, not as a group or a channel, or open a direct chat with the bot.";
+
+/// The person who wrote a message. One in the name of a group or a channel has none.
+pub fn author(message: &Message) -> Option<&User> {
+    message.from.as_deref().filter(|_| message.sender_chat.is_none())
+}
 
 /// Handle on one incoming update. Cheap to clone into a task.
 #[derive(Clone)]
@@ -93,11 +97,10 @@ impl Ctx {
         self.from().map(|user| user.id)
     }
 
-    /// The person who owns the wallet and the games of this update, or the error to show. A message
-    /// in the name of a group or a channel has none.
+    /// The person who owns the wallet and the games of this update, or the error to show.
     pub fn require_user(&self) -> anyhow::Result<u64> {
-        let from_chat = self.message().is_some_and(|message| message.sender_chat.is_some());
-        self.user_id().filter(|_| !from_chat).ok_or_else(|| UserError::err(MISSING_IDENTITY))
+        let user = self.message().map_or_else(|| self.from(), author);
+        user.map(|user| user.id).ok_or_else(|| UserError::err(MISSING_IDENTITY))
     }
 
     pub fn chat(&self) -> Option<&Chat> {
@@ -254,6 +257,17 @@ mod tests {
         let ctx = test.ctx(poll);
         assert!(ctx.at().is_none() && ctx.chat().is_none() && ctx.from().is_none() && ctx.message().is_none());
         assert_eq!(ctx.require_user().unwrap_err().to_string(), MISSING_IDENTITY);
+    }
+
+    #[tokio::test]
+    async fn a_wallet_belongs_to_a_person() {
+        let test = test_app();
+        assert_eq!(test.message("/tip", true).require_user().unwrap(), 7);
+        assert_eq!(test.press("noop", true).require_user().unwrap(), 7);
+        let group = json!({ "sender_chat": { "id": -100, "type": "supergroup", "title": "Group" } });
+        let ctx = test.ctx(update(message(5, "/tip", true), group));
+        assert_eq!(ctx.require_user().unwrap_err().to_string(), MISSING_IDENTITY);
+        assert!(author(ctx.message().unwrap()).is_none() && ctx.user_id() == Some(7));
     }
 
     #[tokio::test]

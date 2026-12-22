@@ -24,11 +24,12 @@ fn known_update(mut value: Value) -> Value {
     value
 }
 
-/// The fields of a message that parse, each tried alone.
+/// The fields of a message that parse, each tried alone. A message that names no chat, or that hides
+/// who it speaks for, is worth nothing.
 fn known_message(value: Value) -> Value {
     let Value::Object(fields) = value else { return value };
     let (required, optional): (Map<_, _>, Map<_, _>) =
-        fields.into_iter().partition(|(key, _)| matches!(key.as_str(), "message_id" | "date" | "chat"));
+        fields.into_iter().partition(|(key, _)| matches!(key.as_str(), "message_id" | "date" | "chat" | "sender_chat"));
     let mut known = required.clone();
     for (key, mut field) in optional {
         match (key.as_str(), &mut field) {
@@ -102,6 +103,10 @@ mod tests {
         assert!(update(json!({ "update_id": 1, "message": { "message_id": "x" } })).is_err());
         assert!(update(json!({ "update_id": 1, "message": 5 })).is_err());
         assert!(message(json!("text")).is_err());
+        let unknown = json!({ "sender_chat": { "id": -5, "type": "hologram" } });
+        assert!(message(with(testing::message(5, "hi", true), unknown.clone())).is_err());
+        let reply = json!({ "reply_to_message": with(testing::message(4, "hi", true), unknown) });
+        assert!(message(with(testing::message(5, "hi", true), reply)).unwrap().reply_to_message.is_none());
         assert_eq!(message(testing::message(5, "hi", false)).unwrap().message_id, 5);
     }
 }
