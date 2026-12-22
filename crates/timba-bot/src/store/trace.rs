@@ -495,7 +495,8 @@ fn tokens(tokens: &Tokens, now: i64, method: &str, args: &Args) -> Result<Value>
     match method {
         "addKnownToken" => answer(tokens.add(args.text(0), args.text(1), args.to(2), now)),
         "setTokenProgramId" => answer(tokens.set_program(args.text(0), args.opt_text(1))),
-        "getKnownTokenByTicker" => answer(tokens.by_ticker(args.text(0))),
+        // The recorded call returns one row.
+        "getKnownTokenByTicker" => answer(tokens.by_ticker(args.text(0)).map(|same| same.into_iter().next())),
         "getKnownTokenByMint" => answer(tokens.by_mint(args.text(0))),
         "getAllKnownTokens" => answer(tokens.all()),
         "removeKnownToken" => answer(tokens.remove(args.text(0))),

@@ -59,3 +59,9 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `setup`: suggested stakes have no more decimals than the token. In TypeScript the button of such a stake leads to an amount that the game refuses.
 - `setup`: the button of a minimum below 0.000001 works. TypeScript writes that amount with an exponent, which no handler reads.
 - `game_text`: token names of a running swap cannot add HTML.
+- `tokens`: an address is never read as a ticker, and a ticker prefers known and verified tokens.
+- `tokens`: when the default token of a chat is not readable, the command fails.
+- `tokens`: without the decimals from the chain there is no token.
+- `tokens`: a chat whose default token is SOL can start games without naming it. TypeScript refuses them.
+- `tokens`: the list of verified tokens is read again 10 minutes after an error. TypeScript waits 6 hours.
+- `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.

@@ -62,10 +62,10 @@ impl Tokens {
         Ok(())
     }
 
-    /// Ignores the case of ASCII letters only, as SQLite does.
-    pub fn by_ticker(&self, ticker: &str) -> Result<Option<KnownToken>> {
+    /// Every token with this ticker. Ignores the case of ASCII letters only, as SQLite does.
+    pub fn by_ticker(&self, ticker: &str) -> Result<Vec<KnownToken>> {
         let sql = "SELECT * FROM known_tokens WHERE UPPER(token_ticker) = UPPER(?)";
-        self.0.one("known_tokens", sql, [ticker], read_token)
+        self.0.rows("known_tokens", sql, [ticker], read_token).map(readable)
     }
 
     pub fn by_mint(&self, mint: &str) -> Result<Option<KnownToken>> {

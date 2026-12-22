@@ -12,6 +12,7 @@ pub mod http;
 pub mod keyboards;
 pub mod leaderboard;
 pub mod limits;
+pub mod prices;
 pub mod router;
 pub mod server;
 pub mod setup;
@@ -20,6 +21,7 @@ pub mod tasks;
 pub mod telegram;
 #[cfg(test)]
 pub mod testing;
+pub mod tokens;
 
 pub use app::App;
 pub use error::UserError;
