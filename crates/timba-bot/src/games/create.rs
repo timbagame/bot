@@ -151,7 +151,7 @@ pub(super) async fn prepare(app: &Arc<App>, game: &NewGame) -> anyhow::Result<(A
     let lamports = deposit?.saturating_add(reserve?).saturating_add(fees.game);
     let needs = Needs { key: &key, token: &game.token, stake: game.amount, lamports };
     funds::secure(app, &needs).await.map_err(|shortage| not_enough(shortage, game))?;
-    games.save_player(&creator.to_base58(), &owner, None)?;
+    games.save_player(&creator.to_base58(), &owner, game.creator.name.as_deref())?;
 
     if !oracle.is_healthy().await {
         return Err(refused("❌ Oracle service is unavailable. Please try again later.").into());
