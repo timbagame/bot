@@ -248,12 +248,14 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - A signed swap that Jupiter does not send is sent by the bot. The chain decides whether a swap worked, not the answer of Jupiter.
 - When the result is not known yet, the message says so and links to the transaction. It offers no new try until the chain has the result.
 - Before the bot signs a transaction of Jupiter, it checks the fee payer, the signers, the network fee and the blockhash. A simulation must show that each wallet of the bot loses at most what the quote named, and that the user gets at least the least amount. The payer may lose the network cost of the quote and 5,000 lamports more.
-- A swap may not name the program of the games or the referral program of Jupiter. The operator is only in instructions of the system program, the token programs and the swap program of Jupiter, and the other accounts that it controls stay as they are.
+- A quote does not name every new account that a swap opens for others, such as the fee account of a pool. A user who pays for the network also pays these deposits, when the simulation shows the accounts. All costs together stay within `JUPITER_MIN_SOL_BALANCE_LAMPORTS`.
+- A swap may not name the program of the games or the referral program of Jupiter. The operator is only in instructions of the system program, the token programs and the swap program of Jupiter, and the other accounts that it controls stay as they are. A user is only in instructions of these programs and of the swap programs of DFlow and OKX.
 - When the operator pays for the network, the simulation must show that the fee of the swap arrives in the token account of the bot and covers that cost.
 - The last valid block of Jupiter counts up to 300 blocks after the newest one.
 - Three swaps have no user who confirms the price: the ones of the fee sweeper, of `sweep-to-sol`, and for the SOL of a game. They must give at least 90% of the value of the tokens by the last prices. Tokens without a price are not swapped.
 - A confirm gets a new order. It runs only when the new order gives at least the least amount that the user saw.
 - Orders name `excludeRouters=jupiterz`, so the network fee always comes from a wallet of the bot and the signature is known before the swap is sent. The orders of the fee sweeper also exclude `dflow` and `okx`.
+- With less than 0.01 SOL, the operator still pays for the network of its own swaps. Jupiter would pay and sign last, so the bot asks for the instructions of the swap and puts the transaction together.
 - The same rule for the SOL that must stay in the wallet applies to swaps of every size. `JUPITER_GASLESS_MIN_TRADE_USD` has no effect.
 - A missing token account is part of the swap. There is no transaction for it before the swap.
 - A quote can be confirmed for 2 minutes. Later, the message says that it expired and has a button back to the amounts. The buttons of a pick work for 15 minutes.
