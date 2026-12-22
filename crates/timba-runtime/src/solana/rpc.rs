@@ -428,6 +428,20 @@ impl TransactionInfo {
         }
         keys
     }
+
+    /// How many base units a token account got, or lost when negative. `None` when the transaction
+    /// did not change its tokens.
+    pub fn token_change(&self, account: &Address) -> Option<i128> {
+        let index = self.account_keys().iter().position(|key| *key == account.to_base58())?;
+        let amount = |list: &str| {
+            let balances = self.raw["meta"][list].as_array()?;
+            let balance = balances.iter().find(|balance| balance["accountIndex"] == index)?;
+            balance["uiTokenAmount"]["amount"].as_str()?.parse::<i128>().ok()
+        };
+        // An account that the transaction creates or closes is in one list only.
+        let change = amount("postTokenBalances").unwrap_or(0) - amount("preTokenBalances").unwrap_or(0);
+        (change != 0).then_some(change)
+    }
 }
 
 /// `simulateTransaction` result.
@@ -461,6 +475,8 @@ pub struct OwnedTokenAccount {
     pub mint: Address,
     pub amount: u64,
     pub decimals: u8,
+    /// Nobody can move its tokens until the issuer allows it.
+    pub is_frozen: bool,
 }
 
 impl OwnedTokenAccount {
@@ -474,6 +490,7 @@ impl OwnedTokenAccount {
             mint: address(&info["mint"])?,
             amount: amount["amount"].as_str()?.parse().ok()?,
             decimals: amount["decimals"].as_u64()?.try_into().ok()?,
+            is_frozen: info["state"] == "frozen",
         })
     }
 }
@@ -756,6 +773,25 @@ mod tests {
     }
 
     #[test]
+    fn a_transaction_says_what_a_token_account_got() {
+        let account = |byte: u8| Address([byte; 32]);
+        let balance =
+            |index: usize, amount: &str| json!({ "accountIndex": index, "uiTokenAmount": { "amount": amount } });
+        let keys: Vec<String> = (1..=5).map(|byte| account(byte).to_base58()).collect();
+        let transaction = TransactionInfo::from_value(json!({
+            "transaction": { "message": { "accountKeys": keys } },
+            "meta": {
+                "loadedAddresses": { "writable": [account(6).to_base58()], "readonly": [] },
+                "preTokenBalances": [balance(0, "7"), balance(1, "9"), balance(3, "4"), balance(5, "18446744073709551615")],
+                "postTokenBalances": [balance(0, "10"), balance(1, "9"), balance(2, "5"), balance(5, "0")],
+            },
+        }));
+        let transaction = transaction.unwrap();
+        let changes: Vec<Option<i128>> = (1..=7).map(|byte| transaction.token_change(&account(byte))).collect();
+        assert_eq!(changes, [Some(3), None, Some(5), Some(-4), None, Some(-i128::from(u64::MAX)), None]);
+    }
+
+    #[test]
     fn reads_simulations() {
         let answer = json!({ "err": "AccountNotFound", "logs": ["a", null, "b"], "unitsConsumed": 150 });
         let expected = Simulation {
@@ -775,9 +811,17 @@ mod tests {
         let good = json!({ "pubkey": address.to_base58(), "account": { "data": { "parsed": { "info": {
             "mint": mint.to_base58(), "tokenAmount": { "amount": "18446744073709551615", "decimals": 9 },
         } } } } });
-        let expected = OwnedTokenAccount { address, mint, amount: u64::MAX, decimals: 9 };
-        assert_eq!(OwnedTokenAccount::from_value(&good), Some(expected));
+        let expected = OwnedTokenAccount { address, mint, amount: u64::MAX, decimals: 9, is_frozen: false };
+        assert_eq!(OwnedTokenAccount::from_value(&good), Some(expected.clone()));
         let info = "/account/data/parsed/info";
+        for (state, is_frozen) in [("initialized", false), ("frozen", true)] {
+            let mut account = good.clone();
+            account.pointer_mut(info).unwrap()["state"] = json!(state);
+            assert_eq!(
+                OwnedTokenAccount::from_value(&account),
+                Some(OwnedTokenAccount { is_frozen, ..expected.clone() })
+            );
+        }
         for (path, value) in [
             ("/pubkey".to_string(), json!("no")),
             ("/account/data".to_string(), json!(["AQI=", "base64"])),

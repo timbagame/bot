@@ -30,10 +30,15 @@ impl Side {
     }
 }
 
+/// A name for a button, whose data can have only 64 bytes. Nobody can guess it.
+pub(super) fn short_id() -> String {
+    (0..13).filter_map(|_| char::from_digit(rand::random_range(0..36), 36)).collect()
+}
+
 impl State {
     /// Gives a token a short ID for buttons.
     pub(super) fn pick(&self, token: Token) -> Side {
-        let side = Side { id: format!("{:016x}", rand::random::<u64>()), token };
+        let side = Side { id: short_id(), token };
         self.keep(&side);
         side
     }
@@ -71,7 +76,7 @@ mod tests {
         // The ticker of a listed token does not make it that token.
         let token = Token { mint: Address([5; 32]), ticker: "USDC".into(), decimals: 3, native: false };
         let side = test.app.states.swaps.pick(token.clone());
-        assert_eq!((side.id.len(), side.name()), (16, "USDC".to_string()));
+        assert_eq!((side.id.len(), side.name()), (13, "USDC".to_string()));
         assert_eq!(read(&test.app, &side.id).await, Some(side.clone()));
         assert_ne!(test.app.states.swaps.pick(token).id, side.id);
         for id in OFFERED {

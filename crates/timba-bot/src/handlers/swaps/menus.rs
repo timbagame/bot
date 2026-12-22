@@ -234,7 +234,7 @@ fn problem(app: &App, ask: Ask, error: &SwapError) -> Outgoing {
     if !error.is_busy() {
         return texts::no_quote(app, &ask, error);
     }
-    let id = format!("{:016x}", rand::random::<u64>());
+    let id = side::short_id();
     let menu = texts::busy(&ask, &id);
     app.states.swaps.retries.insert(id, ask);
     menu
@@ -328,7 +328,7 @@ mod tests {
     async fn a_swap_starts_with_the_tokens_of_the_wallet() {
         let market = Market::open();
         for ticker in ["USDC", "TIMBA"] {
-            assert_eq!(id_of(&market, ticker).await.len(), 16, "an ID, never the ticker");
+            assert_eq!(id_of(&market, ticker).await.len(), 13, "an ID, never the ticker");
         }
         let owner = market.owner();
         assert_eq!(
@@ -512,7 +512,7 @@ mod tests {
         );
         assert_eq!(market.button("← Change Amount"), "swap_to_SOL_USDC");
         let retry = market.button("🔄 Retry");
-        assert_eq!(retry.len(), "swap_retry_".len() + 16);
+        assert_eq!(retry.len(), "swap_retry_".len() + 13);
 
         let bob = json!({ "id": 8, "is_bot": false, "first_name": "Bob" });
         let message = crate::testing::message(5, "menu", false);

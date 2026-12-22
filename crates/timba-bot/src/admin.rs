@@ -70,7 +70,7 @@ pub async fn run(app: &Arc<App>, command: Command) -> anyhow::Result<()> {
         Command::ListPendingGameCreations { game_address } => games::print_creations(app, game_address.as_deref()),
         Command::ResolvePendingGameCreation(resolution) => games::resolve_creation(app, &resolution),
         Command::ShowSwapStats => swaps::print_stats(app),
-        Command::SweepToSol => services::sweep_everything(app).await,
+        Command::SweepToSol => swaps::sweep_everything(app).await,
         Command::Lightning(LightningCommand::List) => services::print_open_deposits(app),
         Command::Lightning(LightningCommand::Abandon { id, reason, .. }) => {
             services::abandon_deposit(app, &id, &reason)
@@ -96,15 +96,18 @@ mod tests {
 
     #[tokio::test]
     async fn every_command_runs_its_part() {
-        for (line, part) in [("bot sweep-to-sol", "services::sweep_everything")] {
-            let command = parse(line).expect(line);
-            let error = run(&test_app().app, command).await.unwrap_err();
-            assert_eq!(error.to_string(), format!("{part} is not ported yet"));
-        }
         for line in ["bot lightning list", "bot lightning abandon id --confirm --reason said"] {
             let error = run(&test_app().app, parse(line).expect(line)).await.unwrap_err();
             assert_eq!(error.to_string(), "FixedFloat must be configured to read its journal");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tokens_become_sol_with_the_key_of_the_operator() {
+        let error = run(&test_app().app, parse("bot sweep-to-sol").unwrap()).await.unwrap_err();
+        assert!(error.to_string().contains("Operator keypair"), "{error}");
+        let market = crate::handlers::swaps::testing::Market::open();
+        run(&market.test.app, parse("bot sweep-to-sol").unwrap()).await.unwrap();
     }
 
     #[tokio::test]

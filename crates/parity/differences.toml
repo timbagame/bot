@@ -241,3 +241,123 @@ reason = "A message that is gone is not edited a second time"
 scenario = "trouble-telegram"
 place = "step 12. Another program uses the token > *"
 reason = "The bot starts again and answers what came while another program used its token"
+
+# --- Swaps and the fee sweeper ---
+
+[[difference]]
+scenario = "*"
+place = "database > swaps.sqlite*"
+reason = "The swaps that are not finished, so that a restart can finish them"
+
+[[difference]]
+scenario = "*"
+place = "step * > jupiter: GET /swap/v2/order > query > excludeRouters"
+candidate = "jupiterz"
+reason = "The bot asks only for swaps whose network fee its own wallets pay"
+
+[[difference]]
+scenario = "*"
+place = "step * > button answers > * > answerCallbackQuery > text"
+reference = "⏳ Getting a quote…"
+reason = "The price came before the button needed this answer"
+
+[[difference]]
+scenario = "*"
+place = "step * > button answers > * > answerCallbackQuery > text"
+candidate = "⏳ Getting a quote…"
+reason = "The answer of the button did not wait for the price"
+
+[[difference]]
+scenario = "swap"
+place = "step 16. * > reply_markup > *"
+candidate = "swap_to_SOL_"
+reason = "Every button of a swap names the token that the user picked"
+
+[[difference]]
+scenario = "swap-restart"
+place = "step 7. bot: start > chat ana > 1 editMessageCaption"
+candidate = "Swap Completed"
+reason = "After a restart, the bot finishes a swap and shows its result"
+
+[[difference]]
+scenario = "swap-restart"
+place = "database > transaction-history.sqlite > swap_stats > 1"
+candidate = "signature"
+reason = "The finished swap is in the history"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "database > transaction-history.sqlite > swap_stats > *"
+candidate = "signature"
+reason = "The swaps that landed are in the history"
+
+# Jupiter fails twice in this scenario, and the swap still lands: what comes later starts from
+# other balances.
+[[difference]]
+scenario = "swap-trouble"
+place = "step 7. Jupiter refuses to execute > chat ana > 2 > editMessageCaption > caption > *"
+reason = "A signed swap that Jupiter does not send is sent by the bot"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 13. Jupiter swaps, but its answer is lost > chat ana > 2 > editMessageCaption > caption > *"
+reason = "The bot looks on the chain for the result of a swap"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step * > chat ana > * > sendVideo > caption > *"
+reason = "The balances after the two swaps"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step * > chat ana > * > editMessageCaption > caption > line *"
+reference = " SOL"
+candidate = " SOL"
+reason = "The amounts after the two swaps"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step * > chat ana > 2 > editMessageCaption > caption > line 4"
+reference = "You Receive"
+candidate = "You Receive"
+reason = "The amounts after the two swaps"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step * > chat ana > 1 > editMessageCaption > reply_markup > inline_keyboard > * > line 1"
+reference = "swap_from_"
+candidate = "swap_from_"
+reason = "The balances after the two swaps"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step * > jupiter: GET /swap/v2/order > query > amount"
+reason = "The amounts after the two swaps"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 19. The swap fails on the chain > chat ana > 2 > editMessageCaption > parse_mode"
+reference = "HTML"
+reason = "A text without tags is sent as plain text"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step * > button answers > 1 > answerCallbackQuery > text"
+reference = "✅ Swap submitted"
+reason = "After a swap that fails, the message has the reason"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 26. ana presses \"Confirm\" > chat ana > *"
+reason = "A quote can be confirmed for 2 minutes, and the message says so later"
+
+[[difference]]
+scenario = "fee-sweep*"
+place = "step 3. The operator has little SOL > *requestId"
+reason = "One order is enough for one swap"
+
+[[difference]]
+scenario = "buy-alerts"
+place = "step 16. * > button answers > 1 > answerCallbackQuery > show_alert"
+reference = "false"
+reason = "Telegram shows a toast by default"

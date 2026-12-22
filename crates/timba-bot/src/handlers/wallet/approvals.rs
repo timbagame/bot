@@ -215,6 +215,27 @@ mod tests {
         assert_eq!(approvals.take(&press(&test, 7), "a"), Err(EXPIRED), "another message");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_was_made_before_adds_nothing() {
+        let test = test_app();
+        super::super::testing::usual(&test);
+        let transfer = Transfer::Sol { to: timba_protocol::Address([9; 32]), lamports: 5_000_000 };
+        for toast in ["paid", ""] {
+            let toasts = Toasts { paid: "paid", unclear: "unclear", failed: "failed" };
+            pay(&press(&test, 7), "a", transfer, "⏳".into(), Box::new(|_, _| "✅".into()), toasts).await.unwrap();
+            assert_eq!(test.tg.calls("answerCallbackQuery").pop().unwrap()["text"].as_str().unwrap_or_default(), toast);
+        }
+        assert_eq!(test.chain.payments().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_card_that_telegram_refuses_is_not_a_busy_chat() {
+        let test = test_app();
+        test.tg.refuse("sendMessage", 403, "Forbidden: bot was kicked from the supergroup chat");
+        let error = show_card(&test.message("5", true), None, Outgoing::text("a card")).await.unwrap_err();
+        assert!(!error.is::<PromptRefused>(), "{error:#}");
+    }
+
     #[tokio::test]
     async fn a_new_conversion_ends_the_others_of_the_user_in_the_chat() {
         let test = test_app();

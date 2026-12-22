@@ -14,11 +14,10 @@ use super::problem::SwapError;
 use super::quote::{Deal, Quote};
 use super::texts;
 use crate::app::App;
-use crate::handlers::services::{announce_swap, Swapped};
+use crate::handlers::services::announce_swap;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
 use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, Place, TgError};
-use crate::tokens::Token;
 use crate::wallet::{Payment, PaymentProblem, Prepared, Unwrap, WalletError};
 
 /// The IDs of the swaps that a task works on.
@@ -64,6 +63,7 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
     };
     if quote.is_expired() {
         ctx.show(texts::expired(&quote.ask)).await?;
+        ctx.answer("").await;
         return Ok(());
     }
     // A task, so that nothing cuts off a payment halfway.
@@ -103,7 +103,7 @@ async fn run(ctx: Ctx, id: String, quote: Quote) -> anyhow::Result<&'static str>
     let result = perform(app, &quote, &key, &mut swap).await;
     let toast = toast(swap.plan.kind, &result);
     if result.is_ok() {
-        announce(app, &swap);
+        announce_swap(app, &swap);
     }
     conclude(app, swap, &result, !shown.is_new && ctx.pressed_has_caption()).await;
     Ok(toast)
@@ -229,19 +229,6 @@ async fn tell(app: &App, at: MessageRef, caption_first: bool, message: &Outgoing
         }
         result => result,
     }
-}
-
-/// Tells the chats that follow the token about a swap through Jupiter.
-fn announce(app: &Arc<App>, swap: &OpenSwap) {
-    let plan = &swap.plan;
-    if let Some(signed) = swap.signed.as_ref().filter(|_| plan.kind == SwapKind::Swap) {
-        let (paid, got) = (side(&plan.from, plan.amount), side(&plan.to, plan.amount_out));
-        announce_swap(app, &signed.signature, swap.owner, paid, got);
-    }
-}
-
-fn side(token: &Token, units: u64) -> Swapped<'_> {
-    Swapped { mint: token.mint, units, decimals: token.decimals, ticker: &token.ticker }
 }
 
 /// Adds a swap through Jupiter to the history of the wallet.
@@ -432,7 +419,9 @@ mod tests {
 
         let button = quoted(&market, "SOL_USDC_50%").await;
         advance(Duration::from_secs(121)).await;
+        let answers = market.toasts().len();
         market.press(&button).await;
+        assert_eq!(market.toasts().len(), answers + 1, "the spinner of the button stops");
         assert_eq!(market.text(), "⌛ This quote expired. Pick the amount again.");
         assert_eq!(market.buttons(), [("← Change Amount".to_string(), "swap_to_SOL_USDC".to_string())]);
         assert_eq!(market.executions(), 1);
