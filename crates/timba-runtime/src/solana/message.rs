@@ -97,6 +97,8 @@ fn count(keys: &[Key], matches: impl Fn(&&Key) -> bool) -> Result<u8, MessageErr
     u8::try_from(keys.iter().filter(matches).count()).map_err(|_| MessageError::TooManyAccounts)
 }
 
+/// Fails for the first account after the 256th. Instructions use every account but the fee
+/// payer, which is the first one, so no message with too many accounts gets through.
 fn index_of(accounts: &[Address], address: &Address) -> Result<u8, MessageError> {
     let position = accounts.iter().position(|account| account == address);
     position.and_then(|position| u8::try_from(position).ok()).ok_or(MessageError::TooManyAccounts)
@@ -159,9 +161,6 @@ impl MessageV0 {
         let static_keys: Vec<Address> = keys.iter().map(|key| key.address).collect();
         let accounts: Vec<Address> =
             static_keys.iter().chain(&loaded_writable).chain(&loaded_readonly).copied().collect();
-        if accounts.len() > MAX_ACCOUNTS {
-            return Err(MessageError::TooManyAccounts);
-        }
         let instructions = instructions
             .iter()
             .map(|instruction| {
@@ -505,6 +504,10 @@ mod tests {
             assert_eq!(MessageV0::decode(&full.encode()).unwrap(), full);
             assert_eq!(compile(255, tables), Err(MessageError::TooManyAccounts));
         }
+        // The header does not count writable accounts, so here the program is one too many.
+        let writable = addresses(256).into_iter().map(AccountMeta::writable).collect();
+        let message = MessageV0::compile(&payer, &HASH, &[call(writable, Vec::new())], &[]);
+        assert_eq!(message, Err(MessageError::TooManyAccounts));
     }
 
     #[test]

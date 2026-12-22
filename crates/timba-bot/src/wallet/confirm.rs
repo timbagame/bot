@@ -304,6 +304,9 @@ impl Watch<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
     use serde_json::{json, Value};
     use timba_protocol::Address;
 
@@ -355,6 +358,18 @@ mod tests {
         assert_eq!(chain.sent().len(), 1, "sent again after 2 seconds");
         let searched = chain.rpc.calls_for("getSignatureStatuses");
         assert!(searched.iter().all(|(_, params)| params.get(1).is_none()), "recent statuses need no search");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quick_confirmation_does_not_ask_for_the_block_height() {
+        for (landing, checks) in [(700, 0), (1_300, 1)] {
+            let chain = FakeChain::default();
+            chain.land(Duration::from_millis(landing), status("confirmed", Value::Null));
+            let wallet = chain.wallet();
+            let payment = wallet.sol_transfer(&wallet.signer(7).unwrap(), &Address([8; 32]), 5).unwrap();
+            wallet.submit(&wallet.prepare(&payment).await.unwrap()).await.unwrap();
+            assert_eq!(chain.rpc.calls_for("getEpochInfo").len(), checks, "{landing}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -480,6 +495,9 @@ mod tests {
             report(&chain, OTHER_RPC, other.0.clone(), other.1);
             let result = wallet.confirm(&prepared).await;
             assert!(is_unknown(&result), "{own:?} {other:?} {result:?}");
+            // Every 1.2 seconds until the chain is past the deadline, after 9.6 seconds.
+            let checks = if own.0.is_null() { 8 } else { 0 };
+            assert_eq!(chain.rpc.calls_for("getEpochInfo").len(), checks, "{own:?} {other:?}");
         }
         for (endpoint, method) in [
             (OWN_RPC, "getSignatureStatuses"),
@@ -503,11 +521,11 @@ mod tests {
         let wallet = chain.wallet();
         let prepared = lost(&chain, &wallet).await;
         // The other provider does not answer the second read of the first proof.
-        let reads = std::sync::atomic::AtomicU32::new(0);
+        let reads = AtomicU32::new(0);
         chain.rpc.on(move |endpoint, method, params| {
             let proof = endpoint == OTHER_RPC && method == "getSignatureStatuses" && params.get(1).is_some();
             let slot = params[0][0].as_str().map(|_| 9_000);
-            proof.then(|| match reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            proof.then(|| match reads.fetch_add(1, Ordering::Relaxed) {
                 3 => Err(RpcError::timed_out()),
                 _ => Ok(json!({ "context": { "slot": slot }, "value": [null] })),
             })
@@ -635,15 +653,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_time_limit_leaves_one_last_poll() {
+        // With the second delay, the loop looks at the clock exactly at the limit.
+        for delay in [0, 764].map(Duration::from_millis) {
+            let chain = FakeChain::default();
+            let wallet = chain.wallet();
+            let prepared = slow(&chain, &wallet).await;
+            chain.rpc.delay(OWN_RPC, delay);
+            let (started, late_polls) = (Instant::now(), Arc::new(AtomicU32::new(0)));
+            let count = late_polls.clone();
+            chain.rpc.on(move |endpoint, method, _| {
+                let late = (45_000..46_900).contains(&started.elapsed().as_millis());
+                if late && endpoint == OWN_RPC && method == "getSignatureStatuses" {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }
+                None
+            });
+            assert!(is_unknown(&wallet.confirm(&prepared).await));
+            assert_eq!(late_polls.load(Ordering::Relaxed), 1, "{delay:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_last_look_asks_for_the_transaction_itself() {
         let transaction = |failure: Value| json!({ "slot": 5_000, "meta": { "err": failure } });
-        for (answers, confirmed) in [
-            (vec![Ok(transaction(Value::Null))], Some(true)),
-            (vec![Ok(transaction(json!("AccountInUse")))], Some(false)),
-            // A failed read is tried again, twice.
-            (vec![Err(()), Err(()), Ok(transaction(Value::Null))], Some(true)),
-            (vec![Err(()), Err(()), Err(()), Ok(transaction(Value::Null))], None),
-            (vec![Ok(Value::Null), Ok(transaction(Value::Null))], None),
+        for (answers, confirmed, end) in [
+            (vec![Ok(transaction(Value::Null))], Some(true), 47_200),
+            (vec![Ok(transaction(json!("AccountInUse")))], Some(false), 47_200),
+            // A failed read is tried again, twice, after 250 milliseconds.
+            (vec![Err(()), Err(()), Ok(transaction(Value::Null))], Some(true), 47_700),
+            (vec![Err(()), Err(()), Err(()), Ok(transaction(Value::Null))], None, 47_700),
+            (vec![Ok(Value::Null), Ok(transaction(Value::Null))], None, 47_200),
         ] {
             let chain = FakeChain::default();
             let wallet = chain.wallet();
@@ -658,7 +698,7 @@ mod tests {
                 Some(false) => assert!(matches!(result, Err(WalletError::Failed { .. }))),
                 None => assert!(is_unknown(&result), "{result:?}"),
             }
-            assert!((47..50).contains(&started.elapsed().as_secs()));
+            assert_eq!(started.elapsed().as_millis(), end);
         }
     }
 

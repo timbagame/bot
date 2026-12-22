@@ -67,7 +67,7 @@ impl OperatorKeys {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
@@ -118,10 +118,7 @@ mod tests {
     fn refuses_files_that_are_not_a_protected_key() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("key.json");
-        let load = || match load(path.to_str().unwrap(), "Operator keypair") {
-            Err(WalletError::OperatorKey(reason)) => reason,
-            other => panic!("{other:?}"),
-        };
+        let load = || load(path.to_str().unwrap(), "Operator keypair").unwrap_err().to_string();
         assert!(load().contains("could not be read"));
         write_key(&path);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();

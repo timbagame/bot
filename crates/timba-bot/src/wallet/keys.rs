@@ -239,4 +239,13 @@ mod tests {
             assert_eq!(error, "MNEMONIC_FILE is required (MNEMONIC is supported for development)");
         }
     }
+    #[tokio::test(start_paused = true)]
+    async fn a_key_stays_in_memory_for_30_minutes() {
+        let keys = keys(PHRASE);
+        let first = keys.solana(7).unwrap();
+        tokio::time::advance(Duration::from_secs(1_799)).await;
+        assert!(Arc::ptr_eq(&first, &keys.solana(7).unwrap()));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(!Arc::ptr_eq(&first, &keys.solana(7).unwrap()));
+    }
 }
