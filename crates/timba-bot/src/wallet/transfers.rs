@@ -459,18 +459,19 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_sponsor_gets_everything_back() {
         let sponsor = Arc::new(Keypair::generate());
-        for (available, amount, funds, repaid) in [
+        for (available, amount, funds, repaid, balance_reads) in [
             // The rent of the closed account pays the fee when the balance does not.
-            (10, None, 0, Some(5_000)),
+            (10, None, 0, Some(5_000), 0),
             // A partial unwrap spends that rent on the new account.
-            (10_000, Some(5_000), 0, Some(5_000 + RENT)),
-            (10_000, Some(4_999), 1, Some(5_000 + RENT)),
-            (10_000, Some(4_999), 0, None),
+            (10_000, Some(5_000), 0, Some(5_000 + RENT), 0),
+            (10_000, Some(4_999), 1, Some(5_000 + RENT), 1),
+            (10_000, Some(4_999), 0, None, 1),
         ] {
             let (chain, wallet, owner, _) = chain_with_wrapped(available);
             chain.fund(&owner.address(), funds);
             let unwrap = Unwrap { amount, expected_balance: None };
             let result = wallet.unwrap_sol(&owner, unwrap, Some(&sponsor)).await;
+            assert_eq!(chain.rpc.calls_for("getBalance").len(), balance_reads);
             let Some(repaid) = repaid else {
                 assert!(matches!(result, Err(WalletError::UnwrapCannotRepaySponsor)));
                 assert!(chain.sent().is_empty());
