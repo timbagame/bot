@@ -282,6 +282,8 @@ impl Wallet {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::super::testing::{FakeChain, OTHER_RPC, OWN_RPC};
     use super::*;
     use timba_runtime::solana::pool::MAINNET_GENESIS_HASH;
@@ -425,16 +427,38 @@ mod tests {
         }
     }
 
+    /// A chain without missed slots, where block `i` has slot 10,000 + `i`. The blockhash of the
+    /// transaction is in none of the blocks.
+    fn with_blocks(first_height: u64, count: u64) -> Value {
+        let mut state = recorded("dropped, just past the deadline");
+        let block = |i: u64| json!([10_000 + i, format!("h{i}"), 9_999 + i, first_height + i, "x"]);
+        state["blocks"] = (0..count).map(block).collect();
+        state["head"] = json!(10_000 + count - 1);
+        state
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_block_and_its_parent_have_different_slots() {
+        let (chain, wallet) = serve(with_blocks(760, 400));
+        let reads = AtomicU32::new(0);
+        chain.rpc.on(move |endpoint, method, params| {
+            if (endpoint, method, &params[0]) != (OWN_RPC, "getBlock", &json!(10_398)) {
+                return None;
+            }
+            // Two blocks that follow each other, both in slot 10,398.
+            let block = |hash: &str, before: &str, parent: u64, height: u64| {
+                json!({ "blockhash": hash, "previousBlockhash": before, "parentSlot": parent, "blockHeight": height, "signatures": [] })
+            };
+            Some(Ok(match reads.fetch_add(1, Ordering::Relaxed) {
+                0 => block("h398", "h397", 10_398, 1_158),
+                _ => block("h397", "h396", 10_396, 1_157),
+            }))
+        });
+        assert_eq!(wallet.prove_absent(&creation(), None).await, Absence::NotProven);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn gives_up_after_256_blocks() {
-        // The blockhash of the transaction is in none of these blocks.
-        let with_blocks = |first_height: u64, count: u64| {
-            let mut state = recorded("dropped, just past the deadline");
-            let block = |i: u64| json!([10_000 + i, format!("h{i}"), 9_999 + i, first_height + i, "x"]);
-            state["blocks"] = (0..count).map(block).collect();
-            state["head"] = json!(10_000 + count - 1);
-            state
-        };
         let (_, wallet) = serve(with_blocks(1_000, 161));
         let (absence, checkpoints) = run(&wallet).await;
         assert_eq!((absence, checkpoints.len()), (Absence::NotProven, 8), "the node has no older blocks");
@@ -442,6 +466,11 @@ mod tests {
         let (_, wallet) = serve(with_blocks(760, 400));
         let (absence, checkpoints) = run(&wallet).await;
         assert_eq!((absence, checkpoints.len()), (Absence::NotProven, 12));
+        for (block, absence) in [(144, Absence::Proven), (143, Absence::NotProven)] {
+            let mut state = with_blocks(760, 400);
+            state["blocks"][block][1] = json!("hash-1000");
+            assert_eq!(run(&serve(state).1).await.0, absence, "block 399 is the first one, so {block} is the last one");
+        }
         assert!(checkpoints[11].ends_with("\"checkedBlocks\":240}"));
         // A run that was cut short can end exactly at the last block.
         let mut late: Checkpoint = serde_json::from_str(&checkpoints[11]).unwrap();
