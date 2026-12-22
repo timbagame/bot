@@ -10,6 +10,11 @@ use crate::telegram::Ctx;
 #[derive(Default)]
 pub struct State {}
 
+/// The most players that a game can have.
+pub fn player_limit(app: &App) -> u32 {
+    app.games.program.max_players()
+}
+
 /// Shows something that happened to a game in its chats. Only one event of a game runs at a time,
 /// and players wait for it: start pauses between edits in a task.
 ///
