@@ -42,12 +42,11 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - Updates of one user run one after another, for every button.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
 - A stop confirms the last updates with Telegram. In TypeScript, a stop that cuts off this request makes Telegram send them again after the start, so a button can run twice.
-- Everything that a stop must wait for runs in `app.tasks`: updates and payments in background jobs. The TypeScript bot waits for updates only.
+- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The TypeScript bot waits for neither: `stop()` of `@grammyjs/runner` ends with the polling, and then `src/bot.ts` exits, so a payment can stop halfway.
 
 ### Updates and answers
 
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
-- A stop waits for the handlers that still run, up to 70 seconds. In TypeScript, `src/bot.ts` exits without waiting, so a payment can stop halfway.
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
 - An unknown detail in an update no longer costs the whole update. Only the parts that the bot uses must have the right type.
 - A menu names a topic only in a forum. `src/utils/menu-response.ts` also names one for replies in a normal group, which have a thread ID but no topic.
