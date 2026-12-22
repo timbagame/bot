@@ -361,6 +361,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mention_that_ends_or_starts_with_a_space_keeps_the_words_beside_it() {
+        let picked =
+            |offset, length| json!([{ "type": "text_mention", "offset": offset, "length": length, "user": alice() }]);
+        for (offset, length, left) in [(5, 4, ["/tip", "Bob", "5"]), (8, 4, ["/tip", "Ana", "5"])] {
+            let command = command("/tip Ana Bob 5", picked(offset, length));
+            assert_eq!(named_user(&command).unwrap().1.args, left);
+            assert_eq!(named_users(&command).unwrap().1.args, left);
+        }
+    }
+
+    #[test]
+    fn the_command_itself_names_nobody() {
+        let odd = command("@ana 5", json!([]));
+        assert_eq!((named_user(&odd), named_users(&odd)), (None, None));
+    }
+
+    #[test]
     fn a_word_that_is_not_there_cannot_be_replaced() {
         assert!(replace_word(&command("/tip 5", json!([])), 2, "x").is_none());
         let far = command("/tip 5", json!([{ "type": "bold", "offset": 65535, "length": 1 }]));

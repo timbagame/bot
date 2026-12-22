@@ -3,33 +3,16 @@
 //! The types of the `frankenstein` crate refuse values they do not know, such as a text entity
 //! that Telegram added last week. Then only the unknown part is left out.
 
-use frankenstein::types::{MaybeInaccessibleMessage, Message, MessageEntity};
-use frankenstein::updates::{Update, UpdateContent};
+use frankenstein::types::{Message, MessageEntity};
+use frankenstein::updates::Update;
 use serde_json::{Map, Value};
 
 pub fn update(value: Value) -> Result<Update, serde_json::Error> {
-    match serde::Deserialize::deserialize(&value) {
-        Ok(update) if !hides_message(&update) => Ok(update),
-        _ => serde_json::from_value(known_update(value)),
-    }
+    serde_json::from_value(known_update(value))
 }
 
 pub fn message(value: Value) -> Result<Message, serde_json::Error> {
-    match serde::Deserialize::deserialize(&value) {
-        Ok(message) => Ok(message),
-        Err(_) => serde_json::from_value(known_message(value)),
-    }
-}
-
-/// A message that does not parse passes for an inaccessible one, but those have the date 0.
-fn hides_message(update: &Update) -> bool {
-    match &update.content {
-        UpdateContent::CallbackQuery(callback) => matches!(
-            &callback.message,
-            Some(MaybeInaccessibleMessage::InaccessibleMessage(message)) if message.date != 0
-        ),
-        _ => false,
-    }
+    serde_json::from_value(known_message(value))
 }
 
 fn known_update(mut value: Value) -> Value {
@@ -68,6 +51,8 @@ fn known_message(value: Value) -> Value {
 mod tests {
     use super::*;
     use crate::testing;
+    use frankenstein::types::MaybeInaccessibleMessage;
+    use frankenstein::updates::UpdateContent;
     use serde_json::json;
 
     fn with(mut message: Value, fields: Value) -> Value {

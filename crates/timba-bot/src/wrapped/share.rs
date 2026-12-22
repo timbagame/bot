@@ -51,17 +51,16 @@ pub async fn identity(app: Arc<App>, headers: HeaderMap, body: Bytes) -> Respons
     if let Err(refused) = authenticate(&app, &headers, &body) {
         return refused.into_response();
     }
-    let Ok(request) = serde_json::from_slice::<IdentityRequest>(&body) else { return bad_request() };
-    if !is_moment_of_the_year(request.cutoff) {
-        return bad_request();
-    }
-    let Some(visitor) = visitor(&app, &request.init_data, IDENTITY_AGE) else { return bad_request() };
-    identity_answer(services::wrapped_identity(&app, visitor.id, request.cutoff))
+    let Some((user, cutoff)) = identity_request(&app, &body) else { return bad_request() };
+    identity_answer(services::wrapped_identity(&app, user, cutoff))
 }
 
-/// The year ends with the first second of the next one.
-fn is_moment_of_the_year(time: i64) -> bool {
-    time > YEAR_START && time <= YEAR_END
+/// Who opened the mini app, and until when their tips count.
+fn identity_request(app: &App, body: &[u8]) -> Option<(u64, i64)> {
+    let request: IdentityRequest = serde_json::from_slice(body).ok()?;
+    let visitor = visitor(app, &request.init_data, IDENTITY_AGE)?;
+    // The year ends with the first second of the next one.
+    (request.cutoff > YEAR_START && request.cutoff <= YEAR_END).then_some((visitor.id, request.cutoff))
 }
 
 fn identity_answer(identity: anyhow::Result<Option<Identity>>) -> Response {
@@ -261,30 +260,20 @@ mod tests {
     #[tokio::test]
     async fn an_identity_needs_a_fresh_launch_and_a_moment_of_the_year() {
         let test = wrapped_app().await;
-        let request = |age: i64, cutoff: Value| {
-            let app = test.app.clone();
-            let body = json!({ "initData": init_data(age), "cutoff": cutoff }).to_string();
-            async move { read(identity(app, headers(body.as_bytes()), body.into()).await).await }
-        };
-        for (age, cutoff) in [
-            (310, json!(CUTOFF)),
-            (0, json!(YEAR_START)),
-            (0, json!(YEAR_END + 1)),
-            (0, json!("1")),
-            (0, json!(1.5)),
-            // The store is not ported yet.
-            (0, json!(CUTOFF)),
-            (0, json!(YEAR_END)),
-        ] {
-            assert_eq!(request(age, cutoff.clone()).await, (400, String::new()), "{age} {cutoff}");
+        let body = |age, cutoff| json!({ "initData": init_data(age), "cutoff": cutoff }).to_string();
+        let request = |age, cutoff| identity_request(&test.app, body(age, cutoff).as_bytes());
+        for cutoff in [YEAR_START + 1, CUTOFF, YEAR_END] {
+            assert_eq!(request(0, json!(cutoff)), Some((42, cutoff)));
         }
-        assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
-    }
+        for cutoff in [json!(YEAR_START), json!(YEAR_END + 1), json!("1"), json!(1.5)] {
+            assert_eq!(request(0, cutoff.clone()), None, "{cutoff}");
+        }
+        assert_eq!(request(310, json!(CUTOFF)), None);
 
-    #[test]
-    fn the_year_has_exact_ends() {
-        let ends = [YEAR_START, YEAR_START + 1, YEAR_END, YEAR_END + 1];
-        assert_eq!(ends.map(is_moment_of_the_year), [false, true, true, false]);
+        let old = body(310, json!(CUTOFF));
+        let answer = identity(test.app.clone(), headers(old.as_bytes()), old.into()).await;
+        assert_eq!(read(answer).await, (400, String::new()));
+        assert_eq!(read(identity(test.app.clone(), HeaderMap::new(), Bytes::new()).await).await.0, 403);
     }
 
     #[tokio::test]

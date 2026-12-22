@@ -5,7 +5,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use timba_bot::config::{internal_port, Config};
 use timba_bot::{admin, startup, App};
-use timba_runtime::signal::on_termination;
+use timba_runtime::signal::Termination;
 use timba_runtime::{error, http_client, info, Shutdown};
 
 #[derive(Parser)]
@@ -57,11 +57,16 @@ fn app() -> anyhow::Result<Arc<App>> {
 async fn serve() -> anyhow::Result<()> {
     // First of all: a stop during the start must end the bot, not be ignored.
     let shutdown = Shutdown::new();
-    on_termination({
+    let mut signals = Termination::listen();
+    tokio::spawn({
         let shutdown = shutdown.clone();
-        move |signal| {
-            info!("🛑 Received {signal}, shutting down gracefully...");
-            shutdown.trigger();
+        async move {
+            loop {
+                let signal = signals.recv().await;
+                info!("🛑 Received {signal}, shutting down gracefully...");
+                // Another signal must not cut off the payments that the first one waits for.
+                shutdown.trigger();
+            }
         }
     });
     startup::run(app()?, shutdown).await

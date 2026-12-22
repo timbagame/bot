@@ -12,15 +12,20 @@ use tokio::process::{Child, Command};
 
 /// Answers every bot like Telegram. The bot `2:x` has no valid token.
 async fn telegram() -> SocketAddr {
-    let answer = |Path((bot, method)): Path<(String, String)>| async move {
+    let answer = |Path((bot, method)): Path<(String, String)>, body: String| async move {
         if bot == "bot2:x" {
             return Json(json!({ "ok": false, "error_code": 401, "description": "Unauthorized" }));
         }
         let result: Value = match method.as_str() {
             "getMe" => json!({ "id": 99, "is_bot": true, "first_name": "Timba", "username": "timba_bot" }),
+            // Only the last request of a stop does not wait for updates. It takes a second here.
+            "getUpdates" if body.contains(r#""timeout":0"#) => {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                json!([])
+            }
             "getUpdates" => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                json!([])
+                json!([{ "update_id": 10 }])
             }
             _ => json!(true),
         };
@@ -72,9 +77,12 @@ async fn runs_answers_the_probe_and_stops() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(healthy, "the probe never succeeded");
-    assert!(Command::new("kill").args(["-TERM", &id]).status().await.unwrap().success());
+    let stop = || async { Command::new("kill").args(["-TERM", &id]).status().await.unwrap().success() };
+    assert!(stop().await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(stop().await, "it still talks to Telegram");
     let (code, log) = output(running).await;
-    assert_eq!(code, Some(0), "{log}");
+    assert_eq!(code, Some(0), "a second signal cuts nothing off: {log}");
     assert!(log.contains("🛑 Received SIGTERM") && log.contains("✅ Bot stopped successfully"), "{log}");
     assert!(!log.contains("1:x"), "the token is in the log");
 }

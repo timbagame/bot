@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(error.to_string(), "no connection");
 
         jobs.run("listener", async { Ok(()) });
-        shutdown.wait().await;
+        tokio::time::timeout(Duration::from_secs(1), shutdown.wait()).await.unwrap();
         let error = finish(&test.app, &jobs, Ok(())).await.unwrap_err();
         assert_eq!(error.to_string(), "The job 'listener' died");
     }
