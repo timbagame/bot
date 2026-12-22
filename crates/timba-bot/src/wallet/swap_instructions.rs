@@ -17,6 +17,9 @@ use crate::tokens::registry::{JUPITER_PROGRAM, OKX_PROGRAM};
 
 /// More lamports than a new token account needs.
 pub const ACCOUNT_DEPOSIT: u64 = 2_039_280;
+/// What the operator lends a user for one swap. It is enough for the wrapped SOL account and for
+/// the accounts that the exchanges open. A swap that needs more does not work.
+pub const LOAN: u64 = 5_000_000;
 
 const SYSTEM_TRANSFER: [u8; 4] = [2, 0, 0, 0];
 const CLOSE_ACCOUNT: u8 = 9;
@@ -71,22 +74,25 @@ const LAYOUTS: [Layout; 3] = [
     },
 ];
 
+/// The operator, when it pays for the network and lends the taker the SOL for new accounts.
+pub(super) struct Sponsor {
+    pub address: Address,
+    /// The most that the network takes, also when the swap fails.
+    pub network_fee: u64,
+}
+
 /// What the instructions of a swap may ask for.
 pub(super) struct Allowed {
     pub taker: Address,
-    pub sponsor: Option<Address>,
+    pub sponsor: Option<Sponsor>,
     /// Whether OKX may get the wallet too.
     pub all_routers: bool,
     pub input: Address,
     pub output: Address,
-    /// The token accounts of the taker that exist now.
-    pub existing: BTreeSet<Address>,
     /// The most that the taker sells.
     pub amount: u64,
     /// The least that the swap program must give, whatever happens on the chain.
     pub least_out: u64,
-    /// Lamports that the taker may give back to the sponsor.
-    pub repayment: u64,
     /// Lamports that the taker may pay for accounts of others.
     pub deposits: u64,
 }
@@ -95,7 +101,6 @@ pub(super) struct Allowed {
 #[derive(Default)]
 struct Spent {
     wrapped: u64,
-    repaid: u64,
     deposits: u64,
     swaps: usize,
 }
@@ -112,10 +117,42 @@ fn has_kind(instruction: &Instruction, program: Address, kind: [u8; 8]) -> bool 
     instruction.program_id == program && instruction.data.starts_with(&kind)
 }
 
-/// The token account that an instruction opens for the money of `payer`.
-pub(super) fn opened_account(instruction: &Instruction, payer: &Address) -> Option<Address> {
-    let pays = instruction.program_id == ASSOCIATED_TOKEN_PROGRAM_ID && account(instruction, 0) == Some(*payer);
-    account(instruction, 1).filter(|_| pays)
+/// The sender, the receiver and the lamports of a transfer.
+fn transfer(instruction: &Instruction) -> Option<(Address, Address, u64)> {
+    let [from, to] = &instruction.accounts[..] else { return None };
+    let lamports = instruction.data.strip_prefix(&SYSTEM_TRANSFER)?.try_into().ok()?;
+    (instruction.program_id == SYSTEM_PROGRAM_ID).then_some((from.address, to.address, u64::from_le_bytes(lamports)))
+}
+
+impl Sponsor {
+    fn is_in(&self, instruction: &Instruction) -> bool {
+        instruction.accounts.iter().any(|account| account.address == self.address)
+    }
+
+    /// The lamports that go from one wallet to another, when nothing else here names the sponsor.
+    fn only_transfer(&self, instructions: &[Instruction], way: (Address, Address)) -> Option<u64> {
+        let mut named = instructions.iter().filter(|instruction| self.is_in(instruction));
+        let (from, to, lamports) = transfer(named.next()?)?;
+        ((from, to) == way && named.next().is_none()).then_some(lamports)
+    }
+
+    /// Checks that the sponsor lends the taker SOL before the swap, and gets it back after it with
+    /// the network fee. All of it happens or nothing, so the sponsor can lose only the network fee
+    /// of a swap that fails. No other instruction names it, so no program can use its signature.
+    fn check(&self, taker: Address, instructions: &[Instruction]) -> Result<(), String> {
+        let swap = instructions.iter().position(|instruction| instruction.program_id == JUPITER_PROGRAM);
+        let (before, after) = swap.and_then(|swap| instructions.split_at_checked(swap)).ok_or("it has no swap")?;
+        let lent = self.only_transfer(before, (self.address, taker)).ok_or("it needs one loan before the swap")?;
+        let repaid = self.only_transfer(after, (taker, self.address)).ok_or("it needs one repayment after the swap")?;
+        if lent > LOAN {
+            return Err(format!("it lends {lent} lamports and may lend {LOAN}"));
+        }
+        let owed = self.network_fee.saturating_add(lent);
+        if repaid != owed {
+            return Err(format!("it repays {repaid} lamports and not {owed}"));
+        }
+        Ok(())
+    }
 }
 
 impl Allowed {
@@ -125,8 +162,13 @@ impl Allowed {
         let opens = |instruction: &&Instruction| has_kind(instruction, OKX_PROGRAM, CREATE_TOKEN_ACCOUNT);
         let opened: BTreeSet<Address> =
             instructions.iter().filter(opens).filter_map(|instruction| account(instruction, 2)).collect();
+        if let Some(sponsor) = &self.sponsor {
+            sponsor.check(self.taker, instructions)?;
+        }
+        let is_loan =
+            |instruction: &Instruction| self.sponsor.as_ref().is_some_and(|sponsor| sponsor.is_in(instruction));
         let mut spent = Spent::default();
-        for instruction in instructions {
+        for instruction in instructions.iter().filter(|instruction| !is_loan(instruction)) {
             let is_known = match instruction.program_id {
                 // The network fee has a limit of its own.
                 COMPUTE_BUDGET_PROGRAM_ID => true,
@@ -141,11 +183,9 @@ impl Allowed {
             }
         }
         let wrapped = if self.input == WRAPPED_SOL_MINT { self.amount } else { 0 };
-        for (what, lamports, most) in [
-            ("wraps", spent.wrapped, wrapped),
-            ("pays the sponsor", spent.repaid, self.repayment),
-            ("pays for accounts of others", spent.deposits, self.deposits),
-        ] {
+        for (what, lamports, most) in
+            [("wraps", spent.wrapped, wrapped), ("pays for accounts of others", spent.deposits, self.deposits)]
+        {
             if lamports > most {
                 return Err(format!("it {what} {lamports} lamports and may use {most}"));
             }
@@ -165,23 +205,18 @@ impl Allowed {
         TokenProgram::Token.account_of(&self.taker, &WRAPPED_SOL_MINT)
     }
 
-    /// SOL of the taker for its wrapped SOL, for the sponsor, or for an account of OKX.
+    /// SOL of the taker for its wrapped SOL, or for an account of OKX.
     fn is_transfer(&self, instruction: &Instruction, opened: &BTreeSet<Address>, spent: &mut Spent) -> bool {
-        let lamports = instruction.data.strip_prefix(&SYSTEM_TRANSFER).and_then(|rest| rest.try_into().ok());
-        let (Some(lamports), [from, to]) = (lamports.map(u64::from_le_bytes), &instruction.accounts[..]) else {
-            return false;
-        };
-        let sum = if to.address == self.wrapped_sol() {
+        let Some((from, to, lamports)) = transfer(instruction) else { return false };
+        let sum = if to == self.wrapped_sol() {
             &mut spent.wrapped
-        } else if Some(to.address) == self.sponsor {
-            &mut spent.repaid
-        } else if opened.contains(&to.address) {
+        } else if opened.contains(&to) {
             &mut spent.deposits
         } else {
             return false;
         };
         add(sum, lamports);
-        from.address == self.taker
+        from == self.taker
     }
 
     /// The end of an account whose SOL goes to the taker, or the new amount of wrapped SOL.
@@ -195,18 +230,13 @@ impl Allowed {
 
     /// A new token account, usually for the taker itself.
     fn is_new_account(&self, instruction: &Instruction, spent: &mut Spent) -> bool {
-        let ([] | [0 | 1], [payer, new, owner, _, ..]) = (&instruction.data[..], &instruction.accounts[..]) else {
+        let ([] | [0 | 1], [payer, _, owner, _, ..]) = (&instruction.data[..], &instruction.accounts[..]) else {
             return false;
         };
-        let is_own = owner.address == self.taker;
-        if payer.address != self.taker {
-            // The simulation shows the deposit of a new account, and who pays it in the end.
-            return Some(payer.address) == self.sponsor && is_own && !self.existing.contains(&new.address);
-        }
-        if !is_own {
+        if owner.address != self.taker {
             add(&mut spent.deposits, ACCOUNT_DEPOSIT);
         }
-        true
+        payer.address == self.taker
     }
 
     /// An instruction of a swap program.
@@ -308,10 +338,8 @@ mod tests {
             all_routers: true,
             input: USDC_MINT,
             output: WRAPPED_SOL_MINT,
-            existing: BTreeSet::from([own(&USDC_MINT)]),
             amount: 1_000,
             least_out: 995,
-            repayment: 0,
             deposits: 0,
         }
     }
@@ -320,8 +348,10 @@ mod tests {
         Allowed { input: WRAPPED_SOL_MINT, output: USDC_MINT, ..sells_usdc() }
     }
 
+    /// The same with a network fee of 10 lamports that the sponsor pays first.
     fn sponsored() -> Allowed {
-        Allowed { sponsor: Some(SPONSOR), all_routers: false, repayment: 10, ..sells_usdc() }
+        let sponsor = Some(Sponsor { address: SPONSOR, network_fee: 10 });
+        Allowed { sponsor, all_routers: false, ..sells_usdc() }
     }
 
     fn call(program: Address, accounts: &[Address], data: &[u8]) -> Instruction {
@@ -334,9 +364,21 @@ mod tests {
         route(&TAKER, (allowed.input, allowed.output), allowed.amount, allowed.least_out)
     }
 
-    /// Checks the allowed swap after some other instructions.
+    fn lend(lamports: u64) -> Instruction {
+        transfer_sol(&SPONSOR, &TAKER, lamports)
+    }
+
+    fn repay(lamports: u64) -> Instruction {
+        transfer_sol(&TAKER, &SPONSOR, lamports)
+    }
+
+    /// Checks the allowed swap after some other instructions, with the loan when there is a sponsor.
     fn check(allowed: &Allowed, others: &[Instruction]) -> Result<(), String> {
-        allowed.check(&[others, &[swap(allowed)]].concat())
+        let swap = [swap(allowed)];
+        match &allowed.sponsor {
+            None => allowed.check(&[others, &swap].concat()),
+            Some(_) => allowed.check(&[&[lend(LOAN)], others, &swap, &[repay(LOAN + 10)]].concat()),
+        }
     }
 
     fn unknown(instruction: &Instruction) -> Result<(), String> {
@@ -418,14 +460,8 @@ mod tests {
         assert_eq!(check(&buys_usdc(), &[wrap(u64::MAX), wrap(1)]), refused(u64::MAX, 1_000));
         assert_eq!(check(&sells_usdc(), &[wrap(1)]), refused(1, 0));
 
-        let repay = |lamports: u64| transfer_sol(&TAKER, &SPONSOR, lamports);
-        assert_eq!(check(&sponsored(), &[repay(3), repay(7)]), Ok(()));
-        let refused = Err("it pays the sponsor 11 lamports and may use 10".into());
-        assert_eq!(check(&sponsored(), &[repay(4), repay(7)]), refused);
-        assert_unknown(&Allowed { repayment: 10, ..buys_usdc() }, &repay(1));
-
-        for allowed in [sponsored(), Allowed { sponsor: Some(SPONSOR), ..buys_usdc() }] {
-            for (from, to) in [(TAKER, STRANGER), (SPONSOR, STRANGER), (SPONSOR, wrapped), (SPONSOR, SPONSOR)] {
+        for allowed in [sponsored(), buys_usdc()] {
+            for (from, to) in [(TAKER, STRANGER), (STRANGER, TAKER), (STRANGER, wrapped), (STRANGER, STRANGER)] {
                 assert_unknown(&allowed, &transfer_sol(&from, &to, 0));
             }
             let mut longer = wrap(0);
@@ -448,41 +484,109 @@ mod tests {
         let refused = "it pays for accounts of others 4078560 lamports and may use 4078559";
         assert_eq!(check(&with(2 * ACCOUNT_DEPOSIT - 1), &two), Err(refused.into()));
 
-        // A sponsor pays only for accounts of the taker.
-        let allowed = Allowed { deposits: u64::MAX, ..sponsored() };
-        assert_eq!(check(&allowed, &[open(SPONSOR, TAKER, WRAPPED_SOL_MINT)]), Ok(()));
-        for instruction in [
-            open(SPONSOR, STRANGER, WRAPPED_SOL_MINT),
-            open(SPONSOR, SPONSOR, WRAPPED_SOL_MINT),
-            open(STRANGER, TAKER, WRAPPED_SOL_MINT),
-        ] {
-            assert_unknown(&allowed, &instruction);
+        for payer in [STRANGER, SPONSOR] {
+            assert_unknown(&with(u64::MAX), &open(payer, TAKER, WRAPPED_SOL_MINT));
         }
-        assert_unknown(&with(u64::MAX), &open(SPONSOR, TAKER, WRAPPED_SOL_MINT));
     }
 
     #[test]
-    fn a_sponsor_opens_only_accounts_that_do_not_exist() {
-        let open = |payer: Address, mint: Address| {
-            call(ASSOCIATED_TOKEN_PROGRAM_ID, &[payer, own(&mint), TAKER, mint, SYSTEM_PROGRAM_ID], &[1])
+    fn a_sponsor_gets_its_loan_and_the_network_fee_back() {
+        let allowed = sponsored();
+        let check = |instructions: &[Instruction]| allowed.check(instructions);
+        let swap = || swap(&allowed);
+        for lent in [0, 1, LOAN] {
+            assert_eq!(check(&[lend(lent), swap(), repay(lent + 10)]), Ok(()));
+            for repaid in [0, lent, lent + 9, lent + 11, u64::MAX] {
+                let refused = Err(format!("it repays {repaid} lamports and not {}", lent + 10));
+                assert_eq!(check(&[lend(lent), swap(), repay(repaid)]), refused);
+            }
+        }
+        let refused = format!("it lends {} lamports and may lend {LOAN}", LOAN + 1);
+        assert_eq!(check(&[lend(LOAN + 1), swap(), repay(LOAN + 11)]), Err(refused));
+        // A fee that no wallet can pay.
+        let sponsor = Some(Sponsor { address: SPONSOR, network_fee: u64::MAX });
+        let allowed = Allowed { sponsor, ..sponsored() };
+        assert_eq!(allowed.check(&[lend(5), swap(), repay(u64::MAX)]), Ok(()));
+        assert!(allowed.check(&[lend(5), swap(), repay(4)]).is_err());
+    }
+
+    #[test]
+    fn there_is_one_loan_before_the_swap() {
+        let allowed = sponsored();
+        let (swap, stranger) = (swap(&allowed), transfer_sol(&SPONSOR, &STRANGER, 5));
+        for instructions in [
+            &[swap.clone(), repay(15)][..],
+            &[swap.clone(), lend(5), repay(15)],
+            &[lend(5), lend(5), swap.clone(), repay(15)],
+            &[lend(5), stranger.clone(), swap.clone(), repay(15)],
+            &[stranger, swap.clone(), repay(15)],
+            &[transfer_sol(&STRANGER, &TAKER, 5), swap.clone(), repay(15)],
+            &[transfer_sol(&SPONSOR, &SPONSOR, 5), swap.clone(), repay(15)],
+            &[repay(5), swap, repay(15)],
+        ] {
+            assert_eq!(
+                allowed.check(instructions),
+                Err("it needs one loan before the swap".into()),
+                "{instructions:?}"
+            );
+        }
+        assert_eq!(allowed.check(&[lend(5), repay(15)]), Err("it has no swap".into()));
+    }
+
+    #[test]
+    fn there_is_one_repayment_after_the_swap() {
+        let allowed = sponsored();
+        let (swap, stranger) = (swap(&allowed), transfer_sol(&TAKER, &STRANGER, 15));
+        // Before the swap, it is not the loan.
+        let early = allowed.check(&[lend(5), repay(15), swap.clone()]);
+        assert_eq!(early, Err("it needs one loan before the swap".into()));
+        for instructions in [
+            &[lend(5), swap.clone()][..],
+            &[lend(5), swap.clone(), stranger],
+            &[lend(5), swap.clone(), repay(5), repay(10)],
+            &[lend(5), swap.clone(), repay(15), lend(5)],
+            &[lend(5), swap, transfer_sol(&STRANGER, &SPONSOR, 15)],
+        ] {
+            assert_eq!(allowed.check(instructions), Err("it needs one repayment after the swap".into()));
+        }
+    }
+
+    #[test]
+    fn nothing_else_names_the_sponsor() {
+        let allowed = sponsored();
+        let refusal = |changed: &Instruction, index: usize| {
+            let mut all = vec![lend(5), swap(&allowed), repay(15)];
+            all.insert(index, changed.clone());
+            allowed.check(&all).unwrap_err()
         };
-        let (sol, usdc) = (open(SPONSOR, WRAPPED_SOL_MINT), open(SPONSOR, USDC_MINT));
-        let with = |mints: &[Address]| Allowed { existing: mints.iter().map(own).collect(), ..sponsored() };
-        assert_eq!(check(&with(&[STRANGER]), &[sol.clone(), usdc.clone()]), Ok(()));
-        assert_eq!(check(&with(&[USDC_MINT]), &[sol.clone(), usdc.clone()]), unknown(&usdc));
-        assert_unknown(&with(&[WRAPPED_SOL_MINT, USDC_MINT]), &sol);
-        // The taker itself may.
-        assert_eq!(check(&with(&[USDC_MINT]), &[sol, open(TAKER, USDC_MINT)]), Ok(()));
-    }
-
-    #[test]
-    fn an_opened_account_has_its_payer() {
-        let accounts = [SPONSOR, STRANGER, TAKER, USDC_MINT];
-        let open = call(ASSOCIATED_TOKEN_PROGRAM_ID, &accounts, &[1]);
-        assert_eq!(opened_account(&open, &SPONSOR), Some(STRANGER));
-        assert_eq!(opened_account(&open, &TAKER), None);
-        assert_eq!(opened_account(&call(TOKEN_PROGRAM_ID, &accounts, &[1]), &SPONSOR), None);
-        assert_eq!(opened_account(&call(ASSOCIATED_TOKEN_PROGRAM_ID, &[SPONSOR], &[1]), &SPONSOR), None);
+        let with_sponsor = |mut instruction: Instruction| {
+            instruction.accounts.push(AccountMeta::readonly(SPONSOR));
+            instruction
+        };
+        for instruction in [
+            set_compute_unit_price(5),
+            call(TOKEN_PROGRAM_ID, &[own(&WRAPPED_SOL_MINT)], &[SYNC_NATIVE]),
+            call(ASSOCIATED_TOKEN_PROGRAM_ID, &[TAKER, own(&USDC_MINT), TAKER, USDC_MINT], &[1]),
+            call(STRANGER, &[], &[]),
+        ] {
+            let named = with_sponsor(instruction);
+            assert_eq!(refusal(&named, 1), "it needs one loan before the swap");
+            assert_eq!(refusal(&named, 2), "it needs one repayment after the swap");
+        }
+        // The swap itself, for every place that an account can have in it.
+        for place in 0..=swap(&allowed).accounts.len() {
+            let mut swap = swap(&allowed);
+            swap.accounts.insert(place, AccountMeta::readonly(SPONSOR));
+            let refused = Err("it needs one repayment after the swap".to_string());
+            assert_eq!(allowed.check(&[lend(5), swap, repay(15)]), refused, "{place}");
+        }
+        // An instruction that looks like a loan, for another program.
+        let mut other = lend(5);
+        other.program_id = STRANGER;
+        assert_eq!(refusal(&other, 1), "it needs one loan before the swap");
+        other.accounts.push(AccountMeta::readonly(STRANGER));
+        other.program_id = SYSTEM_PROGRAM_ID;
+        assert_eq!(refusal(&other, 1), "it needs one loan before the swap");
     }
 
     #[test]

@@ -174,6 +174,9 @@ async fn trade(app: &App, confirmed: &Offer, key: &Arc<Keypair>, swap: &mut Open
 
 /// Saves a signed swap, sends it and waits for its result.
 pub(super) async fn send(app: &App, offer: &Offer, signed: Prepared, swap: &mut OpenSwap) -> Result<(), SwapError> {
+    if offer.is_sponsored() {
+        app.states.swaps.failures.begin(swap, &signed.signature)?;
+    }
     swap.plan = offer.update(swap.plan.clone());
     swap.signed = Some(signed.clone());
     app.stores
@@ -217,6 +220,10 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
         app.states.wallet.watch_menu(&at);
     }
     let signature = swap.signed.as_ref().map(|signed| signed.signature.clone()).unwrap_or_default();
+    if swap.plan.sponsor.is_some() {
+        let has_failed = matches!(result, Err(SwapError::Wallet(WalletError::Failed { .. })));
+        app.states.swaps.failures.end(&swap, &signature, has_failed);
+    }
     let message = match result {
         Ok(()) => {
             info!("The swap {signature} worked");
@@ -276,7 +283,7 @@ async fn record(app: &App, swap: &OpenSwap, signature: &str) {
             let paid = app.wallet.paid_fee(signature).await;
             Some(Sponsor {
                 cost: Some(paid.unwrap_or(sponsor.estimate)),
-                reimbursement: Some(sponsor.repayment).filter(|repayment| *repayment > 0),
+                reimbursement: Some(sponsor.repayment),
                 estimated: paid.is_none(),
             })
         }
@@ -566,7 +573,7 @@ mod tests {
             market.jupiter().execution = (answer, None);
             market.press(&button).await;
             assert_eq!(market.text(), done(&market.signature()), "sent again, and confirmed");
-            assert_eq!(market.executions(), 1);
+            assert_eq!(market.requests("/execute").len(), 1);
         }
         assert_eq!(market.history().len(), 2);
     }
@@ -623,6 +630,9 @@ mod tests {
         let button = quoted(&market, "SOL_USDC_50%").await;
         market.jupiter().execution = (503, None);
         market.hide_results();
+        market.test.chain.rpc.on(|_, method, _| {
+            (method == "sendTransaction").then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
         market.press(&button).await;
         let signature = market.signature();
         assert_eq!(
@@ -948,17 +958,70 @@ mod tests {
             market.press(&usdc).await;
             let usdc = usdc.strip_prefix("swap_from_").unwrap();
             let button = quoted(&market, &format!("{usdc}_SOL_MAX")).await;
-            assert!(market.text().contains("<b>Fee:</b> 2.55%"), "{}", market.text());
+            let cost = "<b>Fee:</b> 1.00%\n<b>Sponsored network cost:</b> 0.000010246 SOL (already deducted)";
+            assert!(market.text().contains(cost), "{}", market.text());
             if !fee_is_known {
                 market.test.chain.change(|settings| settings.fee = None);
             }
             market.press(&button).await;
-            assert!(market.text().starts_with("✅ <b>Swap Completed</b>\n\nSwapped 5 USDC\nReceived ~0.1 SOL"));
-            let order = market.requests("/order?").pop().unwrap();
-            assert!(order.url.contains(&format!("&payer={0}&closeAuthority={0}&", market.operator)));
-            let cost = if fee_is_known { 5_000 } else { 5_100 };
-            let sponsor = Sponsor { cost: Some(cost), reimbursement: None, estimated: !fee_is_known };
+            assert!(market.text().starts_with("✅ <b>Swap Completed</b>\n\nSwapped 5 USDC\nReceived ~0.099989754 SOL"));
+            assert!(market.requests("/order?").is_empty());
+            let [swap] = &market.swaps()[..] else { panic!("one swap") };
+            assert_eq!(crate::wallet::testing::message(swap).static_keys[0], market.operator);
+            let cost = if fee_is_known { 5_000 } else { 10_246 };
+            let sponsor = Sponsor { cost: Some(cost), reimbursement: Some(10_246), estimated: !fee_is_known };
             assert_eq!(market.test.app.stores.history.sponsored(0, i64::MAX).unwrap(), [sponsor]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_stops_paying_for_a_user_after_three_failures() {
+        let failure = json!({ "InstructionError": [2, { "Custom": 1 }] });
+        for (age_minutes, is_refused) in [(24 * 60 - 1, true), (24 * 60, false)] {
+            let market = Market::open();
+            // The bot finds the first one after a start.
+            let signed = signed(&market).await;
+            market.test.chain.set_status(&signed.signature, status("finalized", failure.clone()));
+            restart_with(&market, Some(signed), age_minutes).await;
+            market.fund(4_000_000);
+            market.test.chain.land(Duration::ZERO, status("confirmed", failure.clone()));
+            for executions in [1, 2] {
+                let button = quoted(&market, "USDC_SOL_MAX").await;
+                market.press(&button).await;
+                assert!(market.text().starts_with("❌"), "{}", market.text());
+                assert_eq!((market.executions(), market.open_swaps().len()), (executions, 0));
+            }
+            market.press("swap_amount_USDC_SOL_MAX").await;
+            assert_eq!(market.text().starts_with("💰 Not enough SOL for fees"), is_refused, "{}", market.text());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quote_from_before_the_last_failure_is_too_late() {
+        let market = Market::open();
+        market.fund(4_000_000);
+        let button = quoted(&market, "USDC_SOL_MAX").await;
+        let failures = &market.test.app.states.swaps.failures;
+        let signed = signed(&market).await;
+        market.hide_results();
+        restart_with(&market, Some(signed), 0).await;
+        let swap = market.open_swaps().remove(0);
+        ["a", "b", "c"].iter().for_each(|signature| failures.end(&swap, signature, true));
+        market.press(&button).await;
+        assert!(market.text().starts_with("💰 Not enough SOL for fees"), "{}", market.text());
+        assert_eq!(market.executions(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_chain_says_that_a_swap_failed() {
+        let market = Market::open();
+        market.fund(4_000_000);
+        market.test.chain.lose();
+        for executions in 1..=4 {
+            let button = quoted(&market, "USDC_SOL_MAX").await;
+            market.press(&button).await;
+            assert!(market.text().starts_with("⛔ Transaction dropped"), "{}", market.text());
+            assert_eq!(market.executions(), executions);
         }
     }
 

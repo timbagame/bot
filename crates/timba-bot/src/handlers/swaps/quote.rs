@@ -73,7 +73,7 @@ impl Ask {
         let deal = match (from.native, to.native) {
             _ if from.mint != to.mint => {
                 let trade = Trade { input: from.mint, output: to.mint, amount, taker: app.wallet.address(self.user)? };
-                let terms = sponsor::terms(app, &trade.taker, from, to, amount).await?;
+                let terms = sponsor::terms(app, &trade.taker, to).await?;
                 let offer = Offer::recent(app, &trade, &terms).await?;
                 if offer.is_sponsored() {
                     info!("The operator sponsors a swap of {} for user {}", self.from.name(), self.user);
@@ -163,8 +163,8 @@ mod tests {
         market.fund(0);
         app.wallet.forget(&market.owner());
         let quote = ask(&market, "USDC", "SOL", "max").await.quote(app, 5_000_000).await.unwrap();
-        assert_eq!(quote.plan().sponsor, Some(SwapSponsor { estimate: 5_100, repayment: 0 }));
-        assert_eq!(quote.plan().fee.bps, Some(255));
+        assert_eq!(quote.plan().sponsor, Some(SwapSponsor { estimate: 10_246, repayment: 10_246 }));
+        assert_eq!(quote.plan().fee.bps, Some(100));
 
         for (from, to, kind) in [("SOL", "WSOL", SwapKind::Wrap), ("WSOL", "SOL", SwapKind::Unwrap)] {
             let orders = market.requests("/order?").len();
