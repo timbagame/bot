@@ -19,6 +19,9 @@ pub use side::Side;
 
 use std::sync::Arc;
 
+use timba_runtime::error;
+use timba_runtime::solana::Keypair;
+
 use super::not_ported;
 use crate::app::App;
 use crate::cache::Cache;
@@ -54,6 +57,26 @@ impl Default for State {
             running: execute::Running::default(),
         }
     }
+}
+
+/// Tokens that the bot may swap for SOL, so that a wallet can pay the fees of a game.
+pub struct TopUp<'a> {
+    pub key: &'a Arc<Keypair>,
+    pub token: &'a Token,
+    /// The most tokens to swap, in base units. The stake of the game is not in it.
+    pub spare: u64,
+    /// The SOL that the wallet needs after the swap.
+    pub lamports: u64,
+}
+
+/// Swaps as few tokens as possible for the missing SOL, and waits for the confirmation. The
+/// caller reads the balances again. An error is a text for the user in HTML.
+pub async fn top_up(app: &App, order: TopUp<'_>) -> Result<(), String> {
+    let _ = (app, order.key, order.token, order.spare, order.lamports);
+    not_ported("swaps::top_up").map_err(|error| {
+        error!("❌ No swap for the fees of a game: {error}");
+        "Unable to top up SOL balance automatically. Add SOL manually and try again.".into()
+    })
 }
 
 pub async fn show_menu(ctx: &Ctx) -> anyhow::Result<()> {

@@ -9,6 +9,7 @@ pub mod config;
 pub mod error;
 pub mod format;
 pub mod game_text;
+pub mod games;
 pub mod handlers;
 pub mod http;
 pub mod jobs;

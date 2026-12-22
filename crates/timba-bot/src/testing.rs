@@ -151,7 +151,13 @@ pub struct TestApp {
 }
 
 pub fn test_config(database_dir: PathBuf) -> Config {
-    Config { database_dir, solana_endpoints: Some("http://rpc.invalid".into()), ..Config::for_tests() }
+    Config {
+        database_dir,
+        solana_endpoints: Some("http://rpc.invalid".into()),
+        // Nothing listens there, so the connection fails at once.
+        solana_websocket: Some("ws://127.0.0.1:1".into()),
+        ..Config::for_tests()
+    }
 }
 
 pub fn test_app() -> TestApp {

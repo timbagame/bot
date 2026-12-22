@@ -10,6 +10,7 @@ use timba_protocol::transaction::Transaction;
 use timba_protocol::{AccountMeta, Address, Instruction};
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::token::TokenProgram;
+use timba_runtime::solana::Keypair;
 
 use crate::config::Config;
 use crate::handlers::wallet::testing::{owner, price, SOL, TIMBA};
@@ -17,7 +18,7 @@ use crate::http::Request;
 use crate::router::route;
 use crate::testing::{message, test_app_with, TestApp};
 use crate::tokens::registry::USDC_MINT;
-use crate::wallet::testing::{mint_data, set_operator, status, token_data, FakeChain};
+use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
 
 pub const RENT: u64 = 2_039_280;
 /// What the fake Jupiter names as the network fee: one signature and the priority.
@@ -142,7 +143,9 @@ impl Market {
     /// With other settings of the bot.
     pub fn open_with(change: impl FnOnce(&mut Config)) -> Self {
         let test = test_app_with(change);
-        let operator = set_operator(&test.app.wallet);
+        let key = Keypair::from_seed(&[3; 32]);
+        let operator = key.address();
+        test.app.wallet.set_operator(key);
         test.chain.fund(&operator, 2 * SOL);
         price(&test, &[(WRAPPED_SOL_MINT, 150.0), (USDC_MINT, 1.0), (TIMBA, 0.002)]);
         test.chain.set_account(&WRAPPED_SOL_MINT, &TOKEN_PROGRAM_ID, SOL, &mint_data(9));

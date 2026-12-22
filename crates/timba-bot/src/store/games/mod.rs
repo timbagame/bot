@@ -57,6 +57,8 @@ pub struct Game {
     pub timeout_seconds: Option<i64>,
     pub expires_at: Option<i64>,
     pub total_amount: Option<u64>,
+    /// The part of the pot that the winner did not get. Old rows do not have it.
+    pub fee_amount_raw: Option<u64>,
     pub completion_signature: Option<String>,
 }
 
@@ -83,6 +85,7 @@ fn read_game(row: &Record) -> Result<Game> {
         timeout_seconds: row.opt_int("timeout_seconds")?,
         expires_at: row.opt_int("expires_at")?,
         total_amount: row.opt_amount("total_amount")?,
+        fee_amount_raw: row.opt_text("fee_amount_raw")?.and_then(|fee| fee.parse().ok()),
         completion_signature: row.opt_text("completion_signature")?,
     })
 }

@@ -43,13 +43,18 @@ impl Sequencer {
         Turn { sequencer: self.clone(), id, keys, waits_for, _finish: finish }
     }
 
-    #[cfg(test)]
-    fn keys(&self) -> usize {
-        self.last.lock().unwrap().len()
+    /// How many keys have work in progress or waiting.
+    pub fn keys(&self) -> usize {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 }
 
 impl Turn {
+    /// Whether no earlier work with the same keys is in progress or waiting.
+    pub fn is_first(&self) -> bool {
+        self.waits_for.is_empty()
+    }
+
     /// Waits until all earlier work with the same keys is done.
     pub async fn ready(&self) {
         join_all(self.waits_for.iter().cloned()).await;

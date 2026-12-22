@@ -68,7 +68,7 @@ impl OperatorKeys {
 
     #[cfg(test)]
     pub fn set(&self, keypair: Keypair) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).operator = Some(Arc::new(keypair));
+        self.0.lock().unwrap().operator = Some(Arc::new(keypair));
     }
 }
 

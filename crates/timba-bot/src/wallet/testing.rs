@@ -16,7 +16,6 @@ use timba_runtime::solana::message::{transaction_signature, MessageV0};
 use timba_runtime::solana::pool::testing::FakeTransport;
 use timba_runtime::solana::pool::{RpcPool, MAINNET_GENESIS_HASH};
 use timba_runtime::solana::rpc::RpcError;
-use timba_runtime::solana::Keypair;
 use tokio::time::Instant;
 
 use super::{FeePolicy, Mnemonic, Wallet, WalletSettings};
@@ -66,14 +65,6 @@ pub struct FakeChain {
     pub rpc: Arc<FakeTransport>,
     pub http: Arc<FakeHttp>,
     chain: Arc<Mutex<Chain>>,
-}
-
-/// The operator of a wallet after [`set_operator`].
-pub fn set_operator(wallet: &Wallet) -> Address {
-    let operator = Keypair::from_seed(&[3; 32]);
-    let address = operator.address();
-    wallet.operators.set(operator);
-    address
 }
 
 /// A status as the RPC reports it.

@@ -53,7 +53,7 @@ pub enum PaymentProblem {
 }
 
 /// SOL with up to 6 decimals, rounded up so that the shown amount is enough.
-fn sol_text(lamports: u64) -> String {
+pub fn sol_text(lamports: u64) -> String {
     let micros = lamports.div_ceil(1_000);
     let (whole, part) = (micros / (LAMPORTS_PER_SOL / 1_000), micros % (LAMPORTS_PER_SOL / 1_000));
     let text = format!("{whole}.{part:06}");

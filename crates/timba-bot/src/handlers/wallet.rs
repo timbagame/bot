@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use timba_protocol::Address;
 
-use super::{not_ported, not_running, swaps};
+use super::{not_ported, swaps};
 use crate::app::App;
 use crate::cache::Cache;
 use crate::keyboards;
@@ -46,13 +46,6 @@ impl State {
         let reads = self.reads.get_or_init(|| RateLimiter::new(limits.wallet_window));
         reads.call(user, limits.wallet_calls).map_err(|wait| wait.as_millis().div_ceil(1_000).max(1) as u64)
     }
-}
-
-/// Connects to Solana before anything else starts: the program, the approved tokens, the oracle
-/// and its token policy. The bot does not start after an error.
-pub async fn start(app: &Arc<App>) -> anyhow::Result<()> {
-    let _ = app;
-    not_running("wallet::start")
 }
 
 /// `/balance`, `/wallet` and `/start`, which opens a swap when it has the payload of a buy alert.
