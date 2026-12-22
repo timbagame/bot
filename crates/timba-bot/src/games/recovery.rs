@@ -565,6 +565,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_start_does_not_wait_for_the_pause_of_a_creation() {
+        let table = table_for(ContractVersion::V0_2_0);
+        let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
+        assert!(round(&table, 1).await.is_empty());
+        let app = &table.test.app;
+        let waiting = known(&table, &game);
+        assert!(waiting.next_attempt_at > now_ms());
+        recover(app.clone()).await.unwrap();
+        assert_eq!(known(&table, &game), waiting);
+        resume_recovery(app).unwrap();
+        assert!(known(&table, &game).next_attempt_at <= now_ms());
+        recover(app.clone()).await.unwrap();
+        assert_eq!(known(&table, &game).attempts, waiting.attempts + 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_unclear_creation_leaves_the_chat_after_3_minutes_and_stops_after_15() {
         let table = table_for(ContractVersion::V0_2_0);
         let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;
