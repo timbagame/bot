@@ -50,7 +50,7 @@ pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Swaps every token of the operator that is worth enough, however much SOL it has.
+/// `sweep-to-sol`: swaps every token of the operator that is worth enough, however much SOL it has.
 pub async fn sweep_everything(app: &App) -> anyhow::Result<()> {
     swap_all(app, &swept_mints(app).await).await
 }

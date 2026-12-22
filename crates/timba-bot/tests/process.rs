@@ -120,7 +120,7 @@ async fn operators_have_their_commands() {
     let directory = tempfile::tempdir().unwrap();
     let settings = settings(telegram().await, "1:x");
     let (code, log) = output(bot(directory.path(), &["show-swap-stats"], &settings)).await;
-    assert!(code == Some(1) && log.contains("not ported yet"), "{code:?} {log}");
+    assert!(code == Some(0) && log.contains("No successful Jupiter swaps recorded yet."), "{code:?} {log}");
     let databases = directory.path().to_str().unwrap();
     let (code, log) = output(bot(directory.path(), &["verify-state", "--databases", databases], &settings)).await;
     assert!(code == Some(0) && log.contains("games.sqlite"), "{code:?} {log}");

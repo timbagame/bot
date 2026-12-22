@@ -197,7 +197,7 @@ fn games(games: &Games, now: i64, method: &str, args: &Args) -> Result<Value> {
             answer(games.complete_delivery(args.text(0), message, args.int(3)))
         }
         "releaseGameMessageDelivery" => answer(games.release_delivery(args.text(0), args.int(1))),
-        "migrateChatId" => answer(games.migrate_chat(args.int(0), args.int(1), now)),
+        "migrateChatId" => answer(games.move_chat(args.int(0), args.int(1), now)),
 
         "savePendingGameCreation" => {
             let field = |name| args.field(0, name);

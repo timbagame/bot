@@ -85,7 +85,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     let sweep = &app.config.fee_sweep;
     if sweep.enabled {
         info!("🧹 Automated fee sweeper enabled (interval: {} min)", (sweep.interval.as_secs_f64() / 60.0).round());
-        jobs.every("fee sweep", sweep.interval, repeat(app, services::sweep_fees));
+        jobs.every("fee sweep", sweep.interval, repeat(app, swaps::sweep_fees));
     } else {
         info!("ℹ️ Automated fee sweeper disabled; skipping scheduled runs.");
     }

@@ -21,7 +21,6 @@ pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_
 pub use settings::{change_setting, settings, settings_press};
 pub use status::{oracle, status};
 
-pub use super::swaps::{sweep_everything, sweep_fees};
 use crate::telegram::{Ctx, MessageRef};
 
 #[derive(Default)]
