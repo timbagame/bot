@@ -135,6 +135,19 @@ CREATE TABLE IF NOT EXISTS chat_membership_cache (
 CREATE TABLE IF NOT EXISTS game_creation_requests (
     creator TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
     game_address TEXT NOT NULL, PRIMARY KEY (creator, chat_id, message_id));
+-- The chats that miss the last state of a game.
+CREATE TABLE IF NOT EXISTS late_game_messages (
+    game_address TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (game_address, chat_id)
+);
+-- The messages that say that a game is on its way, while pending_game_creations does not have it.
+CREATE TABLE IF NOT EXISTS creating_messages (
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+);
 ";
 
 const INDEXES: &str = "

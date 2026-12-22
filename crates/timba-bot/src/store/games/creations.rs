@@ -280,6 +280,9 @@ impl Games {
             if inserted == 0 {
                 return Err(StoreError::Refused("Pending game creation already exists"));
             }
+            // From now on, recovery changes the message.
+            let sql = "DELETE FROM creating_messages WHERE chat_id = ? AND message_id = ?";
+            run(tx, sql, params![creation.chat_id, creation.creation_message_id])?;
             Ok(())
         })
     }
@@ -400,6 +403,15 @@ impl Games {
             }
             Ok(creations > 0)
         })
+    }
+
+    /// Lets recovery report the refused creation of a request now.
+    pub fn report_refused_request(&self, creator: &str, chat_id: i64, message_id: i32, now: i64) -> Result<()> {
+        let sql = "UPDATE pending_game_creations SET next_attempt_at = ? WHERE state = 'failed'
+            AND game_address = (SELECT game_address FROM game_creation_requests
+                WHERE creator = ? AND chat_id = ? AND message_id = ?)";
+        self.0.run(sql, params![now, creator, chat_id, message_id])?;
+        Ok(())
     }
 
     /// Fails an expired creation that was never sent. Returns `false` when a sender was faster.

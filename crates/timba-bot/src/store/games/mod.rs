@@ -3,11 +3,13 @@
 //! Times are in milliseconds.
 
 mod creations;
+mod late;
 mod players;
 mod schema;
 mod stats;
 
 pub use creations::{Claim, CreationState, CreationUpdate, NewCreation, PendingCreation, Replacement};
+pub use late::LateChat;
 pub use players::{PendingParticipant, PlayerMapping, WrappedContext};
 pub use stats::PlayerStats;
 
@@ -107,6 +109,8 @@ pub(crate) fn layout() -> Layout {
         reader("game_challenge_extra_players", |row| Ok((row.text("telegram_id")?, row.text("display_name")?))),
         reader("username_mappings", |row| row.text("telegram_id")),
         reader("chat_membership_cache", players::read_membership),
+        reader("late_game_messages", late::read_late_chat),
+        reader("creating_messages", late::read_creating_message),
     ];
     Layout { upgrade: |conn| schema::upgrade(conn, 0), readers }
 }
@@ -506,6 +510,7 @@ impl Games {
                 "DELETE FROM game_message_deliveries WHERE chat_id = ? AND status != 'finished'",
                 "UPDATE pending_game_creations SET reply_to_message_id = NULL, creation_message_id = NULL
                 WHERE chat_id = ?",
+                "DELETE FROM creating_messages WHERE chat_id = ?",
             ] {
                 run(tx, sql, [old])?;
             }
@@ -572,6 +577,7 @@ fn move_chat(tx: &rusqlite::Connection, old: i64, new: i64, now: i64) -> Result<
         "UPDATE games SET chat_id = ? WHERE chat_id = ?",
         "UPDATE OR REPLACE game_messages SET chat_id = ? WHERE chat_id = ?",
         "UPDATE OR REPLACE game_message_deliveries SET chat_id = ? WHERE chat_id = ?",
+        "UPDATE OR REPLACE late_game_messages SET chat_id = ? WHERE chat_id = ?",
     ] {
         run(tx, sql, [new, old])?;
     }
@@ -1022,5 +1028,68 @@ mod tests {
         let pending = games.creation("new").unwrap().unwrap();
         let place = (pending.chat_id, pending.reply_to_message_id, pending.creation_message_id, pending.updated_at);
         assert_eq!(place, (-200, None, None, NOW + 1));
+    }
+
+    #[test]
+    fn a_late_chat_waits_until_it_has_the_game() {
+        let (games, _conn, _directory) = store();
+        let late = |oldest| -> Vec<(String, i64)> {
+            let late = games.late_chats(oldest).unwrap();
+            late.into_iter().map(|late| (late.game_address, late.chat_id)).collect()
+        };
+        let row = |game: &str, chat_id| (game.to_string(), chat_id);
+        assert!(games.save_late_chat("a", -100, NOW + 2).unwrap());
+        assert!(games.save_late_chat("b", -100, NOW + 1).unwrap());
+        assert!(games.save_late_chat("a", -300, NOW + 3).unwrap());
+        assert!(!games.save_late_chat("a", -100, NOW + 9).unwrap(), "the chat waits since the first time");
+        assert_eq!(late(NOW + 1), [row("a", -300), row("b", -100), row("a", -100)]);
+        assert_eq!(late(NOW + 2), [row("a", -300), row("a", -100)]);
+        games.forget_late_chat("a", -300).unwrap();
+        assert_eq!(late(0), [row("a", -100)]);
+        // The new chat can already miss the same game.
+        games.save_late_chat("a", -200, NOW + 5).unwrap();
+        games.migrate_chat(-100, -200, NOW + 9).unwrap();
+        assert_eq!(late(0), [row("a", -200)]);
+    }
+
+    #[test]
+    fn a_message_without_a_saved_creation_is_known() {
+        let (games, _conn, _directory) = store();
+        let [first, second, old] = [(-100, 4), (-100, 5), (-300, 4)]
+            .map(|(chat_id, message_id)| crate::telegram::MessageRef { chat_id, message_id });
+        for at in [first, first, second, old] {
+            games.save_creating_message(at).unwrap();
+        }
+        assert_eq!(games.creating_messages().unwrap().len(), 3);
+        // The messages of a group stay in the old chat.
+        games.migrate_chat(-300, -200, NOW).unwrap();
+        games.prepare_creation(&creation("game"), NOW).unwrap();
+        assert_eq!(games.creating_messages().unwrap(), [second], "recovery has the first message now");
+        games.forget_creating_message(second).unwrap();
+        assert!(games.creating_messages().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_the_refused_creation_of_a_request_is_reported_now() {
+        let (games, conn, _directory) = store();
+        for (address, signature, request) in [("a", "s1", 5), ("b", "s2", 6), ("c", "s3", 7)] {
+            let wish = NewCreation {
+                transaction_signature: signature,
+                reply_to_message_id: Some(request),
+                ..creation(address)
+            };
+            games.prepare_creation(&wish, NOW).unwrap();
+        }
+        conn.execute_batch(
+            "UPDATE pending_game_creations SET next_attempt_at = 99;
+             UPDATE pending_game_creations SET state = 'failed' WHERE game_address != 'c'",
+        )
+        .unwrap();
+        for request in [5, 7] {
+            games.report_refused_request("7", -100, request, NOW).unwrap();
+        }
+        games.report_refused_request("8", -100, 6, NOW).unwrap();
+        let next = |address| games.creation(address).unwrap().unwrap().next_attempt_at;
+        assert_eq!([next("a"), next("b"), next("c")], [NOW, 99, 99]);
     }
 }
