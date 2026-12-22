@@ -1,0 +1,21 @@
+title = "Tips: by answer, by name, tokens, dollars, and the people who cannot get one"
+covers = ["failure: wrong input", "failure: not enough money"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/tip", transactions = 0 },
+  { from = "ana", chat = "club", say = "/tip @[beto]", transactions = 0 },
+  { from = "beto", chat = "club", say = "hello" },
+  { title = "ana tips the author of a message", from = "ana", chat = "club", to = "hello", say = "/tip 3 USDC", transactions = 1 },
+  { from = "ana", chat = "club", say = "/tip @beto_parity $2 USDC", transactions = 1 },
+  { from = "ana", chat = "club", say = "/tip @[caro] 100 TIMBA", transactions = 1 },
+  { from = "ana", chat = "club", say = "/tip @[dino] 0.01 SOL", transactions = 1 },
+  { from = "ana", chat = "club", say = "/tip @[ana] 1 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/tip @ana_parity 1 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/tip @nobody_knows 1 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/tip @timba_parity_bot 1 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/tip @[beto] lots", transactions = 0 },
+  { from = "ana", chat = "club", say = "/tip @[beto] 5000 USDC", transactions = 0 },
+  { from = "dino", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 0 },
+  { from = "ana", say = "/tip @[beto] 0.5 USDC", transactions = 1 },
+  { from = "beto", say = "/balance" },
+]

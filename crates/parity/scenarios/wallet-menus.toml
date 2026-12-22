@@ -1,0 +1,27 @@
+title = "The menus of the wallet: refresh, settings, private key, deposit, positions and pages"
+covers = []
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Refresh" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Private Key" },
+  { from = "ana", press = "Cancel" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Settings" },
+  { from = "ana", press = "Private Key" },
+  { from = "ana", press = "Reveal private key" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Deposit" },
+  { from = "ana", press = "Solana" },
+  { from = "ana", say = "/deposit" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Positions" },
+  { from = "ana", press = "Refresh" },
+  { from = "ana", press = "Back to Wallet" },
+  { from = "ana", chat = "club", say = "/wallet" },
+  { from = "ana", chat = "club", say = "/balance" },
+  { from = "ana", chat = "club", say = "/deposit" },
+  { from = "dino", say = "/start" },
+  { from = "dino", press = "Withdraw" },
+]

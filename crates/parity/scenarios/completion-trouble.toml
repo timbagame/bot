@@ -1,0 +1,20 @@
+title = "The end of a game: the oracle is down, tells it twice, does not tell it, or tells nonsense"
+covers = ["job: completion", "failure: oracle down", "failure: duplicate completion", "failure: lost completion"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 1 USDC" },
+  { title = "The oracle does not answer when the game is full", from = "beto", chat = "club", press = "Join", fault = { service = "oracle", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
+  { clear_faults = true, advance = "1m" },
+  { title = "The oracle draws the game now", chain = { complete = "newest" } },
+  { title = "The oracle tells it again", http = { method = "POST", path = "/internal/completed", headers = { Authorization = "Bearer made-up" }, body = '{"gameAddress":"{game}","winnerAddress":"{ana}","winnerTxSignature":"{tx}","totalPot":2000000}' } },
+  { advance = "2m" },
+  { from = "ana", chat = "club", say = "/cf 2 USDC" },
+  { title = "The oracle does not answer again", from = "beto", chat = "club", press = "Join", fault = { service = "oracle", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
+  { clear_faults = true, title = "The oracle draws the game, and its call to the bot is lost", chain = { complete = "newest", silent = true } },
+  { advance = "2m" },
+  { title = "A completion without a winner", http = { method = "POST", path = "/internal/completed", body = '{"gameAddress":"{game}"}' } },
+  { title = "A completion of an unknown game", http = { method = "POST", path = "/internal/completed", body = '{"gameAddress":"{outside}","winnerAddress":"{ana}","winnerTxSignature":"{tx}","totalPot":2000000}' } },
+  { title = "A completion that is no JSON", http = { method = "POST", path = "/internal/completed", body = "nonsense" } },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+]

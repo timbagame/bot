@@ -1,0 +1,1019 @@
+{
+  "scenario": "completion-trouble",
+  "title": "The end of a game: the oracle is down, tells it twice, does not tell it, or tells nonsense",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/cf 1 USDC\" in club",
+      "transactions": [
+        {
+          "transaction": "{tx 1}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": [
+            "{ana's wallet}",
+            "{operator}"
+          ],
+          "instructions": [
+            {
+              "create game": {
+                "game": "{game 1}",
+                "creator": "{ana's wallet}",
+                "operator": "{operator}",
+                "mint": "{USDC mint}",
+                "type": "coinflip",
+                "amount": 1000000,
+                "max players": 2,
+                "min players": 2,
+                "timeout": 3600,
+                "private": false,
+                "creator account": "{ana's USDC account}"
+              }
+            },
+            {
+              "join game": {
+                "game": "{game 1}",
+                "player": "{ana's wallet}",
+                "operator": null,
+                "mint": "{USDC mint}",
+                "player account": "{ana's USDC account}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "GameCreated": {
+                "game": "{game 1}",
+                "creator": "{ana's wallet}",
+                "stake": 1000000,
+                "pot": 0,
+                "private": false
+              }
+            },
+            {
+              "PlayerJoined": {
+                "game": "{game 1}",
+                "player": "{ana's wallet}",
+                "pot": 1000000,
+                "players": 1,
+                "index": 0,
+                "moved": null
+              }
+            }
+          ],
+          "fee": 10000,
+          "balances": {
+            "{ana's wallet}": { "lamports": -2251120 },
+            "{ana's USDC account}": { "tokens": -1000000 },
+            "{game 1}": { "lamports": 2241120 },
+            "{USDC vault USDC account}": { "tokens": 1000000 }
+          }
+        }
+      ],
+      "chat club": [
+        { "sendMessage": { "reply_parameters": { "message_id": 1 }, "text": "⏳ Creating game…" } },
+        {
+          "sendVideo": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+              "Creator: @ana_parity • 1/2 players",
+              "Prize pool: 1 USDC ($1)",
+              "",
+              "1. @ana_parity",
+              "",
+              "Status: ▰▱ Needs 1 more player to start",
+              "⏰ Expires in: 1h"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        },
+        { "deleteMessage": { "message_id": 2 } },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+              "Creator: @ana_parity • 1/2 players",
+              "Prize pool: 1 USDC ($1)",
+              "",
+              "1. @ana_parity",
+              "",
+              "Status: ▰▱ Needs 1 more player to start",
+              "⏰ Expires in: 59m"
+            ],
+            "message_id": 3,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
+            }
+          }
+        }
+      ],
+      "writes": [
+        { "oracle: POST /generate-hash": { "body": {} } },
+        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 1}" } } }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{USDC mint}" } } }, { "oracle: GET /health": {} }]
+    },
+    {
+      "step": "2. The oracle does not answer when the game is full",
+      "presses": ["join_{game 1}"],
+      "transactions": [
+        {
+          "transaction": "{tx 2}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{beto's wallet}"],
+          "instructions": [
+            { "compute unit limit": 55000 },
+            { "compute unit price": 20000 },
+            {
+              "join game": {
+                "game": "{game 1}",
+                "player": "{beto's wallet}",
+                "operator": "{beto's wallet}",
+                "mint": "{USDC mint}",
+                "player account": "{beto's USDC account}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "PlayerJoined": {
+                "game": "{game 1}",
+                "player": "{beto's wallet}",
+                "pot": 2000000,
+                "players": 2,
+                "index": 1,
+                "moved": null
+              }
+            }
+          ],
+          "fee": 6100,
+          "balances": {
+            "{beto's wallet}": { "lamports": -6100 },
+            "{beto's USDC account}": { "tokens": -1000000 },
+            "{USDC vault USDC account}": { "tokens": 1000000 }
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+              "Creator: @ana_parity • 2/2 players",
+              "Prize pool: 2 USDC ($2)",
+              "",
+              "1. @ana_parity",
+              "2. @beto_parity",
+              "",
+              "Status: ▰▰ Full, drawing soon",
+              "⏰ Expires in: 59m"
+            ],
+            "message_id": 3,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
+            }
+          }
+        },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+              "Creator: @ana_parity • 2/2 players",
+              "Prize pool: 2 USDC ($2)",
+              "",
+              "1. @ana_parity",
+              "2. @beto_parity",
+              "",
+              "Status: ▰▰ Full, drawing soon",
+              "⏰ Expires in: 59m"
+            ],
+            "message_id": 3,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
+            }
+          },
+          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000001", "text": "⏳ Joining…" } }
+      ]
+    },
+    { "step": "3. 1m pass" },
+    {
+      "step": "4. The oracle draws the game now",
+      "transactions": [
+        {
+          "transaction": "{tx 3}",
+          "result": "landed",
+          "via": "oracle",
+          "signers": ["{operator}"],
+          "instructions": [
+            {
+              "create token account if missing": {
+                "payer": "{operator}",
+                "account": "{ana's USDC account}",
+                "owner": "{ana's wallet}",
+                "mint": "{USDC mint}"
+              }
+            },
+            {
+              "create token account if missing": {
+                "payer": "{operator}",
+                "account": "{operator USDC account}",
+                "owner": "{operator}",
+                "mint": "{USDC mint}"
+              }
+            },
+            {
+              "complete game": {
+                "game": "{game 1}",
+                "mint": "{USDC mint}",
+                "operator": "{operator}",
+                "winner": "{ana's wallet}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "GameCompleted": {
+                "game": "{game 1}",
+                "winner": "{ana's wallet}",
+                "players": 2,
+                "prize": 1960000,
+                "fee": 40000
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{operator}": { "lamports": -2044280 },
+            "{operator USDC account}": { "lamports": 2039280 },
+            "{ana's wallet}": { "lamports": 2241120 },
+            "{ana's USDC account}": { "tokens": 1960000 },
+            "{game 1}": { "lamports": -2241120 },
+            "{USDC vault USDC account}": { "tokens": -1960000 }
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
+              "caption": [
+                "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+                "Creator: @ana_parity • 2/2 players",
+                "Prize pool: 2 USDC ($2)",
+                "",
+                "1. @ana_parity",
+                "2. @beto_parity",
+                "",
+                "Winner: @ana_parity",
+                "",
+                "<a href=\"https://timba.cc/games/{tx 3}\">🔗 View game</a>"
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 3
+          }
+        },
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 3 },
+            "text": "🏆 <b>@ana_parity</b> won the coinflip! Prize: <code>2</code> USDC ($2)"
+          }
+        },
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
+              "caption": [
+                "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+                "Creator: @ana_parity • 2/2 players",
+                "Prize pool: 2 USDC ($2)",
+                "",
+                "1. @ana_parity",
+                "2. @beto_parity",
+                "",
+                "Winner: @ana_parity",
+                "",
+                "<a href=\"https://timba.cc/games/{tx 3}\">🔗 View game</a>"
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 3
+          },
+          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{USDC mint}" } } }],
+      "answers to the harness": [{ "status": 200, "body": { "success": true } }]
+    },
+    {
+      "step": "5. The oracle tells it again",
+      "chat club": [
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
+              "caption": [
+                "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
+                "Creator: @ana_parity • 2/2 players",
+                "Prize pool: 2 USDC ($2)",
+                "",
+                "1. @ana_parity",
+                "2. @beto_parity",
+                "",
+                "Winner: @ana_parity",
+                "",
+                "<a href=\"https://timba.cc/games/{tx 3}\">🔗 View game</a>"
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 3
+          },
+          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+        }
+      ],
+      "answers to the harness": [{ "status": 200, "body": { "success": true } }]
+    },
+    { "step": "6. 2m pass" },
+    {
+      "step": "7. ana says \"/cf 2 USDC\" in club",
+      "transactions": [
+        {
+          "transaction": "{tx 4}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": [
+            "{ana's wallet}",
+            "{operator}"
+          ],
+          "instructions": [
+            {
+              "create game": {
+                "game": "{game 2}",
+                "creator": "{ana's wallet}",
+                "operator": "{operator}",
+                "mint": "{USDC mint}",
+                "type": "coinflip",
+                "amount": 2000000,
+                "max players": 2,
+                "min players": 2,
+                "timeout": 3600,
+                "private": false,
+                "creator account": "{ana's USDC account}"
+              }
+            },
+            {
+              "join game": {
+                "game": "{game 2}",
+                "player": "{ana's wallet}",
+                "operator": null,
+                "mint": "{USDC mint}",
+                "player account": "{ana's USDC account}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "GameCreated": {
+                "game": "{game 2}",
+                "creator": "{ana's wallet}",
+                "stake": 2000000,
+                "pot": 0,
+                "private": false
+              }
+            },
+            {
+              "PlayerJoined": {
+                "game": "{game 2}",
+                "player": "{ana's wallet}",
+                "pot": 2000000,
+                "players": 1,
+                "index": 0,
+                "moved": null
+              }
+            }
+          ],
+          "fee": 10000,
+          "balances": {
+            "{ana's wallet}": { "lamports": -2251120 },
+            "{ana's USDC account}": { "tokens": -2000000 },
+            "{USDC vault USDC account}": { "tokens": 2000000 },
+            "{game 2}": { "lamports": 2241120 }
+          }
+        }
+      ],
+      "chat club": [
+        { "sendMessage": { "reply_parameters": { "message_id": 5 }, "text": "⏳ Creating game…" } },
+        {
+          "sendVideo": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
+              "Creator: @ana_parity • 1/2 players",
+              "Prize pool: 2 USDC ($2)",
+              "",
+              "1. @ana_parity",
+              "",
+              "Status: ▰▱ Needs 1 more player to start",
+              "⏰ Expires in: 1h"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
+            },
+            "reply_parameters": { "message_id": 5 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        },
+        { "deleteMessage": { "message_id": 6 } },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
+              "Creator: @ana_parity • 1/2 players",
+              "Prize pool: 2 USDC ($2)",
+              "",
+              "1. @ana_parity",
+              "",
+              "Status: ▰▱ Needs 1 more player to start",
+              "⏰ Expires in: 59m"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
+            }
+          }
+        }
+      ],
+      "writes": [
+        { "oracle: POST /generate-hash": { "body": {} } },
+        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 4}" } } }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{USDC mint}" } } }, { "oracle: GET /health": {} }]
+    },
+    {
+      "step": "8. The oracle does not answer again",
+      "presses": ["join_{game 2}"],
+      "transactions": [
+        {
+          "transaction": "{tx 5}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{beto's wallet}"],
+          "instructions": [
+            { "compute unit limit": 55000 },
+            { "compute unit price": 20000 },
+            {
+              "join game": {
+                "game": "{game 2}",
+                "player": "{beto's wallet}",
+                "operator": "{beto's wallet}",
+                "mint": "{USDC mint}",
+                "player account": "{beto's USDC account}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "PlayerJoined": {
+                "game": "{game 2}",
+                "player": "{beto's wallet}",
+                "pot": 4000000,
+                "players": 2,
+                "index": 1,
+                "moved": null
+              }
+            }
+          ],
+          "fee": 6100,
+          "balances": {
+            "{beto's wallet}": { "lamports": -6100 },
+            "{beto's USDC account}": { "tokens": -2000000 },
+            "{USDC vault USDC account}": { "tokens": 2000000 }
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
+              "Creator: @ana_parity • 2/2 players",
+              "Prize pool: 4 USDC ($4)",
+              "",
+              "1. @ana_parity",
+              "2. @beto_parity",
+              "",
+              "Status: ▰▰ Full, drawing soon",
+              "⏰ Expires in: 59m"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
+            }
+          }
+        },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
+              "Creator: @ana_parity • 2/2 players",
+              "Prize pool: 4 USDC ($4)",
+              "",
+              "1. @ana_parity",
+              "2. @beto_parity",
+              "",
+              "Status: ▰▰ Full, drawing soon",
+              "⏰ Expires in: 59m"
+            ],
+            "message_id": 7,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
+            }
+          },
+          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000002", "text": "⏳ Joining…" } }
+      ]
+    },
+    {
+      "step": "9. The oracle draws the game, and its call to the bot is lost",
+      "transactions": [
+        {
+          "transaction": "{tx 6}",
+          "result": "landed",
+          "via": "oracle",
+          "signers": ["{operator}"],
+          "instructions": [
+            {
+              "create token account if missing": {
+                "payer": "{operator}",
+                "account": "{beto's USDC account}",
+                "owner": "{beto's wallet}",
+                "mint": "{USDC mint}"
+              }
+            },
+            {
+              "create token account if missing": {
+                "payer": "{operator}",
+                "account": "{operator USDC account}",
+                "owner": "{operator}",
+                "mint": "{USDC mint}"
+              }
+            },
+            {
+              "complete game": {
+                "game": "{game 2}",
+                "mint": "{USDC mint}",
+                "operator": "{operator}",
+                "winner": "{beto's wallet}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "GameCompleted": {
+                "game": "{game 2}",
+                "winner": "{beto's wallet}",
+                "players": 2,
+                "prize": 3920000,
+                "fee": 80000
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{operator}": { "lamports": -5000 },
+            "{ana's wallet}": { "lamports": 2241120 },
+            "{beto's USDC account}": { "tokens": 3920000 },
+            "{USDC vault USDC account}": { "tokens": -3920000 },
+            "{game 2}": { "lamports": -2241120 }
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
+              "caption": [
+                "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
+                "Creator: @ana_parity • 2/2 players",
+                "Prize pool: 4 USDC ($4)",
+                "",
+                "1. @ana_parity",
+                "2. @beto_parity",
+                "",
+                "Winner: @beto_parity",
+                "",
+                "<a href=\"https://timba.cc/games/{tx 6}\">🔗 View game</a>"
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 7
+          }
+        },
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 7 },
+            "text": "🏆 <b>@beto_parity</b> won the coinflip! Prize: <code>3.92</code> USDC ($3.92)"
+          }
+        }
+      ]
+    },
+    { "step": "10. 2m pass" },
+    {
+      "step": "11. A completion without a winner",
+      "answers to the harness": [{ "status": 400, "body": { "error": "Invalid completion notification" } }]
+    },
+    {
+      "step": "12. A completion of an unknown game",
+      "answers to the harness": [{ "status": 200, "body": { "success": true } }]
+    },
+    {
+      "step": "13. A completion that is no JSON",
+      "answers to the harness": [{ "status": 500, "body": { "error": "Internal server error" } }]
+    },
+    {
+      "step": "14. ana says \"/balance\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>1.99998</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20)",
+              "USDC: <code>48.96</code> ($48.96)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+      ]
+    },
+    {
+      "step": "15. beto says \"/balance\"",
+      "chat beto": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{beto's wallet}\">🔎</a>",
+              "",
+              "<code>{beto's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>1.9999878</code> SOL ($300)",
+              "USDC: <code>50.92</code> ($50.92)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{USDC mint}" } } }]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [
+        { "creator": "700000001", "chat_id": -1007000000001, "message_id": 1, "game_address": "{game 1}" },
+        { "creator": "700000001", "chat_id": -1007000000001, "message_id": 5, "game_address": "{game 2}" }
+      ],
+      "game_message_deliveries": [
+        {
+          "game_address": "{game 1}",
+          "chat_id": -1007000000001,
+          "status": "sent",
+          "message_id": 3,
+          "created_at": "{ms: step 1}",
+          "updated_at": "{ms: step 1}"
+        },
+        {
+          "game_address": "{game 2}",
+          "chat_id": -1007000000001,
+          "status": "sent",
+          "message_id": 7,
+          "created_at": "{ms: step 7}",
+          "updated_at": "{ms: step 7}"
+        }
+      ],
+      "game_messages": [
+        { "game_address": "{game 1}", "chat_id": -1007000000001, "message_id": 3, "created_at": "{ms: step 1}" },
+        { "game_address": "{game 2}", "chat_id": -1007000000001, "message_id": 7, "created_at": "{ms: step 7}" }
+      ],
+      "game_participants": [
+        {
+          "game_address": "{game 1}",
+          "telegram_id": "700000001",
+          "public_key": "{ana's wallet}",
+          "joined_at": "{ms: step 1}",
+          "status": "confirmed",
+          "join_signature": "{tx 1}",
+          "last_verified_at": "{ms: step 1}"
+        },
+        {
+          "game_address": "{game 1}",
+          "telegram_id": "700000002",
+          "public_key": "{beto's wallet}",
+          "joined_at": "{ms: step 2}",
+          "status": "confirmed",
+          "join_signature": "{tx 2}",
+          "last_verified_at": "{ms: step 2}"
+        },
+        {
+          "game_address": "{game 2}",
+          "telegram_id": "700000001",
+          "public_key": "{ana's wallet}",
+          "joined_at": "{ms: step 7}",
+          "status": "confirmed",
+          "join_signature": "{tx 4}",
+          "last_verified_at": "{ms: step 7}"
+        },
+        {
+          "game_address": "{game 2}",
+          "telegram_id": "700000002",
+          "public_key": "{beto's wallet}",
+          "joined_at": "{ms: step 8}",
+          "status": "confirmed",
+          "join_signature": "{tx 5}",
+          "last_verified_at": "{ms: step 8}"
+        }
+      ],
+      "games": [
+        {
+          "game_address": "{game 1}",
+          "creator_telegram_id": "700000001",
+          "amount": 1000000,
+          "created_at": "{ms: step 0}",
+          "status": "completed",
+          "winner_address": "{ana's wallet}",
+          "completed_at": "{ms: step 3}",
+          "message_id": 3,
+          "chat_id": -1007000000001,
+          "game_type": "coinflip",
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "max_players": 2,
+          "min_players": 2,
+          "last_slot": "400000001",
+          "last_slot_timestamp": "{s: step 2}",
+          "total_amount": 2000000,
+          "participant_addresses": { "json": ["{ana's wallet}", "{beto's wallet}"] },
+          "fee_amount_raw": "40000",
+          "completion_signature": "{tx 3}",
+          "completion_network_fee_lamports": "5000",
+          "timeout_seconds": 3600,
+          "expires_at": "{ms: step 0 +1h}"
+        },
+        {
+          "game_address": "{game 2}",
+          "creator_telegram_id": "700000001",
+          "amount": 2000000,
+          "created_at": "{ms: step 6}",
+          "status": "completed",
+          "winner_address": "{beto's wallet}",
+          "completed_at": "{ms: step 8}",
+          "message_id": 7,
+          "chat_id": -1007000000001,
+          "game_type": "coinflip",
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "max_players": 2,
+          "min_players": 2,
+          "last_slot": "400000004",
+          "last_slot_timestamp": "{s: step 8}",
+          "total_amount": 4000000,
+          "participant_addresses": { "json": ["{ana's wallet}", "{beto's wallet}"] },
+          "fee_amount_raw": "80000",
+          "completion_signature": "{tx 6}",
+          "completion_network_fee_lamports": "5000",
+          "timeout_seconds": 3600,
+          "expires_at": "{ms: step 6 +1h}"
+        }
+      ],
+      "pending_game_creations": [],
+      "player_mappings": [
+        { "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": null },
+        { "public_key": "{beto's wallet}", "telegram_id": "700000002", "display_name": "@beto_parity" }
+      ],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 14}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "beto_parity",
+          "telegram_id": "700000002",
+          "display_name": "@beto_parity",
+          "updated_at": "{ms: step 15}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 14}" }
+      ]
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": "{tx 1}",
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 1,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

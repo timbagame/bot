@@ -1,0 +1,25 @@
+title = "A faucet lives through a restart, a lost answer and its end by time"
+covers = ["job: faucet expiry", "failure: restart in a claim", "failure: concurrent claims"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/faucet 3 USDC 3" },
+  { title = "The bot dies before the claim is on the chain", from = "beto", chat = "club", press = "Collect", fault = { service = "rpc", call = "sendTransaction", kill = "request" } },
+  { restart = "start" },
+  { from = "beto", chat = "club", press = "Collect" },
+  { title = "The transaction of beto can never land now", advance = "3m" },
+  { from = "beto", chat = "club", press = "Collect" },
+  { title = "The bot dies after the claim is on the chain", from = "caro", chat = "club", press = "Collect", fault = { service = "rpc", call = "sendTransaction", kill = "answer" } },
+  { restart = "start" },
+  { from = "caro", chat = "club", press = "Collect" },
+  { title = "The answer of the node is lost", from = "dino", chat = "club", press = "Collect", fault = { service = "rpc", call = "sendTransaction", lose = "answer" } },
+  { from = "ana", say = "/balance" },
+  { from = "ana", chat = "club", say = "/faucet 2 USDC 1" },
+  { title = "Two people want the last share", together = [
+    { from = "beto", chat = "club", press = "Collect" },
+    { from = "caro", chat = "club", press = "Collect" },
+  ] },
+  { from = "ana", chat = "club", say = "/faucet 1 USDC 2" },
+  { advance = "25h" },
+  { advance = "2m" },
+  { from = "ana", say = "/balance" },
+]

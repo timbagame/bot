@@ -1,0 +1,16 @@
+title = "Old games disappear from the database, and old questions time out"
+covers = ["job: database cleanup", "job: prompt timeout"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 1 USDC" },
+  { from = "beto", chat = "club", press = "Join" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "Custom Amount" },
+  { title = "The question is older than 15 minutes", advance = "16m" },
+  { from = "ana", to = "Reply to this message", say = "0.1", transactions = 0 },
+  { advance = "31d" },
+  { advance = "1d" },
+  { from = "ana", say = "/games" },
+]

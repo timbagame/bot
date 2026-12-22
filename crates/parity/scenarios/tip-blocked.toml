@@ -1,0 +1,11 @@
+title = "A tip arrives although the person blocked the bot, or the group refuses the message"
+covers = ["failure: blocked bot"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/tip @[dino] 1 USDC", transactions = 1 },
+  { from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 0, fault = { service = "telegram", call = "sendMessage", contains = "-1007000000001", times = 0, refuse = { status = 403, text = "Forbidden: bot was kicked from the supergroup chat" } } },
+  { clear_faults = true, from = "ana", say = "/balance" },
+]
+
+[users.dino]
+blocked = true

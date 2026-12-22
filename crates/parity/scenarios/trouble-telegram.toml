@@ -1,0 +1,20 @@
+title = "Telegram loses answers, asks to slow down, breaks, and refuses to edit"
+covers = [
+  "failure: lost telegram answer", "failure: lost telegram request", "failure: telegram rate limit",
+  "failure: telegram server error", "failure: deleted message", "failure: failed updates request",
+]
+
+steps = [
+  { title = "The answer to a sent message is lost", from = "ana", say = "/help", fault = { service = "telegram", call = "sendMessage", lose = "answer" } },
+  { title = "A message never gets to Telegram", from = "ana", say = "/help", fault = { service = "telegram", call = "sendMessage", lose = "request" } },
+  { title = "Telegram asks to wait 3 seconds", from = "ana", say = "/help", fault = { service = "telegram", call = "sendMessage", refuse = { status = 429, retry_after = 3 } } },
+  { title = "Telegram breaks once", from = "ana", say = "/help", fault = { service = "telegram", call = "sendMessage", refuse = { status = 502, text = "Bad Gateway" } } },
+  { title = "The answer to a tip message is lost", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", transactions = 1, fault = { service = "telegram", call = "sendMessage", lose = "answer" } },
+  { from = "ana", say = "/wallet" },
+  { title = "The menu message is gone", from = "ana", press = "Withdraw", fault = { service = "telegram", call = "editMessageCaption", refuse = { status = 400, text = "Bad Request: message to edit not found" } } },
+  { from = "ana", say = "/wallet" },
+  { title = "Telegram asks to wait before an edit", from = "ana", press = "Withdraw", fault = { service = "telegram", call = "editMessageCaption", refuse = { status = 429, retry_after = 2 } } },
+  { title = "A button was pressed too long ago", from = "ana", press = "SOL", fault = { service = "telegram", call = "answerCallbackQuery", refuse = { status = 400, text = "Bad Request: query is too old and response timeout expired or query ID is invalid" } } },
+  { clear_faults = true, fault = { service = "telegram", call = "getUpdates", times = 3, refuse = { status = 502, text = "Bad Gateway" } }, title = "Three requests for updates fail", from = "ana", say = "/help" },
+  { title = "Another program uses the token", from = "ana", say = "/help", fault = { service = "telegram", call = "getUpdates", refuse = { status = 409, text = "Conflict: terminated by other getUpdates request" } } },
+]

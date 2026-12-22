@@ -1,0 +1,17 @@
+title = "Help, words that are no command, commands of other bots, and commands in capital letters"
+covers = []
+
+steps = [
+  { from = "ana", say = "/help" },
+  { from = "ana", chat = "club", say = "/help" },
+  { from = "ana", chat = "club", say = "/HELP@timba_parity_bot" },
+  { from = "ana", chat = "club", say = "/help@another_bot" },
+  { from = "ana", say = "hello" },
+  { from = "ana", say = "/unknown" },
+  { from = "ana", chat = "club", say = "/balance" },
+  { from = "ana", chat = "club", say = "/wallet" },
+  { from = "ana", chat = "club", say = "/deposit" },
+  { from = "ana", chat = "club", say = "/configs" },
+  { from = "ana", say = "/start something" },
+  { from = "ana", media = "photo", say = "/balance" },
+]

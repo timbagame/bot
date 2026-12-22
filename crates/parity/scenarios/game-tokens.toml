@@ -1,0 +1,16 @@
+title = "Stakes as text: dollars, k, unknown tokens, too little, too much, private"
+covers = ["failure: not enough money", "failure: wrong input", "failure: disabled token"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip $2 USDC", transactions = 1 },
+  { from = "ana", chat = "club", say = "/coinflip 1000 TIMBA 4", transactions = 1 },
+  { from = "ana", chat = "club", say = "/coinflip 1k TIMBA", transactions = 0 },
+  { from = "ana", chat = "club", say = "/coinflip 1 USDT", transactions = 0 },
+  { from = "ana", chat = "club", say = "/coinflip 5 NOPE", transactions = 0 },
+  { from = "ana", chat = "club", say = "/coinflip 0.01 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/coinflip 5000 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/coinflip abc", transactions = 0 },
+  { from = "ana", chat = "club", say = "/coinflip -5 USDC", transactions = 0 },
+  { from = "dino", chat = "club", say = "/coinflip 0.1 SOL", transactions = 0 },
+  { from = "ana", say = "/coinflip 1 USDC", transactions = 1 },
+]

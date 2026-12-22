@@ -1,0 +1,20 @@
+title = "The operator turns fees into SOL on contract 0.3.0, where every finished game pays its fee at once"
+covers = ["job: fee sweep"]
+contract = "0.3.0"
+env = { ENABLE_FEE_SWEEPER = "true" }
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf 300 USDC", transactions = 1 },
+  { from = "beto", chat = "club", press = "Join" },
+  { title = "The operator has little SOL", advance = "61m" },
+  { title = "There is nothing left to collect", advance = "61m" },
+]
+
+[operator]
+sol = "0.05"
+
+[users.ana]
+tokens = { USDC = "400" }
+
+[users.beto]
+tokens = { USDC = "400" }

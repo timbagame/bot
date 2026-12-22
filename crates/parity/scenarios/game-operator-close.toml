@@ -1,0 +1,17 @@
+title = "Contract 0.3.0: while the bot is off, the players get their stakes back and the operator closes the game"
+contract = "0.3.0"
+covers = ["job: recovery"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip 5 USDC 3" },
+  { from = "beto", chat = "club", press = "Join" },
+  { restart = "stop" },
+  { advance = "27h" },
+  { title = "ana takes the stake back in another app", chain = { outside = { user = "ana", game = "newest", do = "refund" } } },
+  { title = "beto takes the stake back in another app", chain = { outside = { user = "beto", game = "newest", do = "refund" } } },
+  { title = "The operator closes the empty game", chain = { operator_close = "newest" } },
+  { restart = "start" },
+  { advance = "3m" },
+  { from = "ana", say = "/games" },
+  { from = "ana", say = "/balance", expect = ["USDC: 50"] },
+]

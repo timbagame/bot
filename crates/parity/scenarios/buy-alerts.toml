@@ -1,0 +1,27 @@
+title = "Alerts about buys of the token of a group, and the button that buys it"
+covers = ["job: buy alerts"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_token" },
+  { from = "ana", chat = "club", reply = "{mint:TIMBA}" },
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_buy_alerts" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_set_buy_alerts_on" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_set_buy_alerts_min_01" },
+  { advance = "1m" },
+  { title = "A stranger buys for 1 SOL", market = { buy = { token = "TIMBA", amount = 75000, sol = 1 } } },
+  { advance = "1m" },
+  { title = "A buy below the smallest amount", market = { buy = { token = "TIMBA", amount = 750, sol = 0.01 } } },
+  { advance = "1m" },
+  { title = "GeckoTerminal never answers, and the bot gives up after some seconds", advance = "1m", fault = { service = "geckoterminal", hang = true } },
+  { title = "ana buys for 2 SOL", market = { buy = { token = "TIMBA", amount = 150000, sol = 2, trader = "ana" } } },
+  { advance = "1m" },
+  { title = "beto presses the button of an old alert, from before the alerts had links", from = "beto", chat = "club", press = "raw:buy_alert_{mint:TIMBA}", to = "TIMBA" },
+  { from = "beto", say = "/start ba_{mint:TIMBA}" },
+  { from = "ana", chat = "club", say = "/settings" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_buy_alerts" },
+  { from = "ana", chat = "club", press = "data:chat_defaults_set_buy_alerts_off" },
+  { title = "Nobody hears about this buy", market = { buy = { token = "TIMBA", amount = 75000, sol = 1 } } },
+  { advance = "1m" },
+]

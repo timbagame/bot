@@ -1,0 +1,34 @@
+title = "The coinflip menu: every option, a typed stake, back and cancel"
+covers = ["prompt: game amount", "prompt: game players", "failure: foreign button", "failure: wrong input"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/cf" },
+  { from = "beto", chat = "club", press = "125", expect = ["Only the game creator"] },
+  { from = "ana", chat = "club", press = "250" },
+  { from = "ana", chat = "club", press = "👥 4" },
+  { from = "ana", chat = "club", press = "+50%" },
+  { from = "ana", chat = "club", press = "24h" },
+  { from = "ana", chat = "club", press = "data:cv|" },
+  { from = "ana", chat = "club", press = "data:cm|" },
+  { from = "ana", chat = "club", press = "data:noop" },
+  { from = "beto", chat = "club", press = "Create Game", transactions = 0 },
+  { from = "ana", chat = "club", press = "Create Game", transactions = 1 },
+
+  { from = "ana", chat = "club", say = "/coinflip" },
+  { from = "ana", chat = "club", press = "Custom Amount" },
+  { from = "ana", chat = "club", to = "Custom", say = "nothing", expect = ["Invalid amount"] },
+
+  { from = "ana", chat = "club", say = "/coinflip" },
+  { from = "ana", chat = "club", press = "Custom Amount" },
+  { from = "ana", chat = "club", to = "Custom", say = "777" },
+  { from = "ana", chat = "club", press = "Custom Players" },
+  { from = "ana", chat = "club", to = "Custom Players", say = "1000" },
+
+  { from = "ana", chat = "club", say = "/coinflip" },
+  { from = "ana", chat = "club", press = "500" },
+  { from = "ana", chat = "club", press = "Custom Players" },
+  { from = "ana", chat = "club", to = "Custom Players", say = "7" },
+  { from = "ana", chat = "club", press = "Back to Players" },
+  { from = "ana", chat = "club", press = "Back to Amount" },
+  { from = "ana", chat = "club", press = "Cancel" },
+]

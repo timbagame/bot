@@ -1,0 +1,59 @@
+title = "Tokens of the Token-2022 program: a fee on transfers, a hook, and one that nobody can move"
+covers = []
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "data:send_select_{mint:FEE}" },
+  { from = "ana", press = "25%" },
+  { from = "ana", reply = "{beto}" },
+  { from = "ana", press = "Confirm Send" },
+  { from = "ana", chat = "club", say = "/tip @[caro] 10 {mint:FEE}" },
+  { from = "ana", say = "/withdraw {outside} 10 {mint:HOOK}" },
+  { from = "ana", say = "/withdraw {outside} 10 {mint:FIXED}" },
+  { from = "ana", say = "/withdraw {outside} 10 {mint:OWNED}" },
+  { from = "ana", chat = "club", say = "/cf 5 {mint:PLAY}", transactions = 0 },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+]
+
+[users.ana]
+sol = "2"
+tokens = { FEE = "1000", HOOK = "1000", FIXED = "1000", OWNED = "1000", PLAY = "1000" }
+
+[users.beto]
+sol = "2"
+tokens = { PLAY = "1000" }
+
+[tokens.FEE]
+name = "Fee Coin"
+decimals = 6
+price = 0.5
+token_2022 = true
+transfer_fee_bps = 500
+
+[tokens.HOOK]
+name = "Hook Coin"
+decimals = 6
+token_2022 = true
+transfer_hook = true
+
+[tokens.FIXED]
+name = "Fixed Coin"
+decimals = 0
+token_2022 = true
+non_transferable = true
+
+[tokens.OWNED]
+name = "Owned Coin"
+decimals = 9
+token_2022 = true
+permanent_delegate = true
+
+[tokens.PLAY]
+name = "Play Coin"
+decimals = 9
+price = 0.1
+playable = true
+minimum = "1"
+token_2022 = true

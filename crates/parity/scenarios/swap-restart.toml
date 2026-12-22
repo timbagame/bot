@@ -1,0 +1,15 @@
+title = "The bot dies while it swaps"
+covers = ["failure: restart in a swap"]
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "25%" },
+  { title = "The bot dies after Jupiter swapped", from = "ana", press = "Confirm", fault = { service = "jupiter", call = "/swap/v2/execute", kill = "answer" } },
+  { restart = "start" },
+  { from = "ana", say = "/balance" },
+  { from = "ana", press = "Positions" },
+  { title = "ana presses the old button after the restart", from = "ana", to = "Swapping", press = "raw:confirm_swap_old" },
+]

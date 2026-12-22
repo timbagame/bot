@@ -1,0 +1,21 @@
+title = "The giveaway menu: players, more players, time and privacy"
+covers = ["prompt: game players"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/giveaway" },
+  { from = "ana", chat = "club", press = "500" },
+  { from = "ana", chat = "club", press = "👥 3" },
+  { from = "ana", chat = "club", press = "data:cm|" },
+  { from = "ana", chat = "club", press = "data:ct|" },
+  { from = "ana", chat = "club", press = "data:cv|" },
+  { from = "ana", chat = "club", press = "Create Game", transactions = 1 },
+  { from = "ana", chat = "club", press = "Join" },
+  { from = "beto", chat = "club", press = "Join", transactions = 1 },
+  { from = "caro", chat = "club", press = "Join", transactions = 1 },
+
+  { from = "ana", chat = "club", say = "/ga" },
+  { from = "ana", chat = "club", press = "125" },
+  { from = "ana", chat = "club", press = "Custom Players" },
+  { from = "ana", chat = "club", to = "Custom Players", say = "2" },
+  { from = "ana", chat = "club", press = "Create Game", transactions = 1 },
+]

@@ -1,0 +1,741 @@
+{
+  "scenario": "wallet-menus",
+  "title": "The menus of the wallet: refresh, settings, private key, deposit, positions and pages",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20)",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+      ]
+    },
+    {
+      "step": "2. ana presses \"Refresh\"",
+      "presses": ["wallet_refresh"],
+      "chat ana": [
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
+              "caption": [
+                "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+                "",
+                "<code>{ana's wallet}</code> (Tap to copy)",
+                "",
+                "SOL: <code>2</code> SOL ($300)",
+                "TIMBA: <code>10000</code> ($20) 0%",
+                "USDC: <code>50</code> ($50)"
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 2,
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000001" } }],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "3. ana presses \"Settings\"",
+      "presses": ["wallet_settings"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⚙️ Settings",
+              "",
+              "Choose an option:"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔧 Wrap SOL => cmd_wrap", "🧼 Unwrap WSOL => cmd_unwrap"],
+                ["🔐 Private Key => cmd_privatekey"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000002", "text": "⚙️ Settings" } }
+      ]
+    },
+    {
+      "step": "4. ana presses \"Private Key\"",
+      "presses": ["cmd_privatekey"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⚠️ <b>Reveal private key?</b>",
+              "",
+              "Anyone with this key controls the wallet. The key message will be deleted after one minute, but notifications, screenshots, and forwarded copies may remain."
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["Reveal private key => confirm_privatekey"], ["Cancel => settings"]]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000003", "text": "Confirmation required" } }
+      ]
+    },
+    { "step": "5. ana presses \"Cancel\"", "presses": ["settings"] },
+    {
+      "step": "6. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 3 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "7. ana presses \"Settings\"",
+      "presses": ["wallet_settings"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⚙️ Settings",
+              "",
+              "Choose an option:"
+            ],
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔧 Wrap SOL => cmd_wrap", "🧼 Unwrap WSOL => cmd_unwrap"],
+                ["🔐 Private Key => cmd_privatekey"],
+                ["← Back to Wallet => main_wallet"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000005", "text": "⚙️ Settings" } }
+      ]
+    },
+    {
+      "step": "8. ana presses \"Private Key\"",
+      "presses": ["cmd_privatekey"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "⚠️ <b>Reveal private key?</b>",
+              "",
+              "Anyone with this key controls the wallet. The key message will be deleted after one minute, but notifications, screenshots, and forwarded copies may remain."
+            ],
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["Reveal private key => confirm_privatekey"], ["Cancel => settings"]]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000006", "text": "Confirmation required" } }
+      ]
+    },
+    {
+      "step": "9. ana presses \"Reveal private key\"",
+      "presses": ["confirm_privatekey"],
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 4 },
+            "text": [
+              "🔐 <b>Private Key</b>",
+              "",
+              "⚠️ <b>Keep This Secret!</b>",
+              "Never share your private key with anyone.",
+              "Store it securely offline.",
+              "",
+              "Wallet Address: <code>{ana's wallet}</code>",
+              "",
+              "<b>Secret Key (Base64):</b>",
+              "<span class=\"tg-spoiler\"><code>{ana's private key}</code></span>",
+              "",
+              "You can import this key into Phantom, Solflare, or other Solana wallets."
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000007", "text": "🔐 Private key shown" } }
+      ]
+    },
+    {
+      "step": "10. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 6 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "11. ana presses \"Deposit\"",
+      "presses": ["wallet_deposit"],
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["◎ Solana => deposit_solana"], ["← Wallet => main_wallet"]] },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        },
+        { "deleteMessage": { "message_id": 7 } }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000008" } }]
+    },
+    {
+      "step": "12. ana presses \"Solana\"",
+      "presses": ["deposit_solana"],
+      "chat ana": [
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "photo",
+              "media": { "upload": "QR code", "says": "{ana's wallet}" },
+              "caption": [
+                "◎ <b>Deposit on Solana</b>",
+                "",
+                "Send SOL or Solana tokens to this address.",
+                "",
+                "<code>{ana's wallet}</code>",
+                "",
+                "Tap the address to copy, or scan the QR code."
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 8,
+            "reply_markup": { "inline_keyboard": [["← Deposit => wallet_deposit", "← Wallet => main_wallet"]] }
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000009" } }]
+    },
+    {
+      "step": "13. ana says \"/deposit\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["◎ Solana => deposit_solana"], ["← Wallet => main_wallet"]] },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        },
+        { "deleteMessage": { "message_id": 5 } }
+      ]
+    },
+    {
+      "step": "14. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 11 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "15. ana presses \"Positions\"",
+      "presses": ["wallet_positions"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📊 Positions",
+              "",
+              "No tracked positions yet.",
+              "Buy a token with Swap to start seeing PNL from your average entry."
+            ],
+            "message_id": 12,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🔁 Refresh => wallet_pos_r_0"], ["← Back to Wallet => main_wallet"]]
+            }
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000010" } }]
+    },
+    {
+      "step": "16. ana presses \"Refresh\"",
+      "presses": ["wallet_pos_r_0"],
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "📊 Positions",
+              "",
+              "No tracked positions yet.",
+              "Buy a token with Swap to start seeing PNL from your average entry."
+            ],
+            "message_id": 12,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🔁 Refresh => wallet_pos_r_0"], ["← Back to Wallet => main_wallet"]]
+            }
+          },
+          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }]
+    },
+    {
+      "step": "17. ana presses \"Back to Wallet\"",
+      "presses": ["main_wallet"],
+      "chat ana": [
+        {
+          "editMessageMedia": {
+            "media": {
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
+              "caption": [
+                "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+                "",
+                "<code>{ana's wallet}</code> (Tap to copy)",
+                "",
+                "SOL: <code>2</code> SOL ($300)",
+                "TIMBA: <code>10000</code> ($20) 0%",
+                "USDC: <code>50</code> ($50)"
+              ],
+              "parse_mode": "HTML"
+            },
+            "message_id": 12,
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            }
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000012" } }],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "18. ana says \"/wallet\" in club",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "19. ana says \"/balance\" in club",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "20. ana says \"/deposit\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "ephemeral_message_parameters": { "receiver_user_id": 700000001 },
+            "reply_parameters": { "message_id": 3 },
+            "text": "Open a private chat with the bot to deposit."
+          }
+        }
+      ]
+    },
+    {
+      "step": "21. dino says \"/start\"",
+      "chat dino": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{dino's wallet}\">🔎</a>",
+              "",
+              "<code>{dino's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>0</code> SOL ($0)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint}" } } }]
+    },
+    {
+      "step": "22. dino presses \"Withdraw\"",
+      "presses": ["cmd_withdraw"],
+      "chat dino": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "💸 <b>Withdraw</b>",
+              "",
+              "<b>From:</b> <code>{dino's wallet}</code>",
+              "",
+              "<b>Select token to withdraw:</b>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["SOL (0) => send_select_native-sol"], ["← Back to Wallet => main_wallet"]]
+            }
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000013",
+            "text": "💸 Select Token to Withdraw"
+          }
+        }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "dino_parity",
+          "telegram_id": "700000004",
+          "display_name": "@dino_parity",
+          "updated_at": "{ms: step 21}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
+      ]
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": "{address 1}"
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

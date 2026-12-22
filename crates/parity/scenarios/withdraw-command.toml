@@ -1,0 +1,22 @@
+title = "/withdraw and /wh with an address: SOL, dollars, tokens, everything, and the mistakes"
+covers = ["failure: wrong input", "failure: not enough money"]
+
+steps = [
+  { from = "ana", say = "/withdraw", transactions = 0 },
+  { from = "ana", say = "/wh nowhere 1", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} 0.1", transactions = 1 },
+  { from = "ana", say = "/wh {outside} $15", transactions = 1 },
+  { from = "ana", say = "/withdraw {outside} 5 USDC", transactions = 1 },
+  { from = "ana", say = "/withdraw {beto} $2 USDC", transactions = 1 },
+  { from = "ana", say = "/withdraw {outside} 1.23456789 USDC", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} 1 NOPE", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} all USDC", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} 0", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} -1", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} 100000", transactions = 0 },
+  { from = "ana", say = "/withdraw {outside} 1000 USDC", transactions = 0 },
+  { from = "ana", chat = "club", say = "/withdraw {outside} 0.01", transactions = 1 },
+  { from = "ana", say = "/WITHDRAW {outside} max", transactions = 1 },
+  { from = "ana", say = "/withdraw {outside} max", transactions = 0 },
+  { from = "ana", say = "/balance" },
+]

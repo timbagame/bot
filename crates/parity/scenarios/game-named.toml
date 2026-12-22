@@ -1,0 +1,17 @@
+title = "A coinflip and a giveaway for named people"
+covers = []
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip 1 USDC @[beto]", transactions = 1 },
+  { title = "caro is not on the list", from = "caro", chat = "club", press = "Accept", transactions = 0 },
+  { from = "beto", chat = "club", press = "Accept" },
+  { from = "ana", chat = "club", say = "/ga 2 USDC @[beto] @[caro]" },
+  { from = "dino", chat = "club", press = "Join", transactions = 0 },
+  { from = "caro", chat = "club", press = "Join" },
+  { from = "beto", chat = "club", press = "Join" },
+  { from = "ana", chat = "club", say = "/coinflip 1 USDC @[ana]" },
+  { from = "ana", chat = "club", say = "/coinflip 1 USDC @nobody_knows" },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+  { from = "caro", say = "/balance" },
+]
