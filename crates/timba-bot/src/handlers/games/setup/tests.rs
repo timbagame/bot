@@ -240,7 +240,9 @@ async fn a_menu_without_its_command_stays_while_its_game_is_on_its_way() {
     assert_eq!(press_data(&test, &data).await, None);
     assert_eq!(last(&test, "editMessageText")["text"], EXPIRED, "the game of another menu");
     created(&test, 4, Some(5));
-    assert_eq!(press_data(&test, &data).await, None);
+    for data in [data.as_str(), "cancel_game_setup_7"] {
+        assert_eq!(press_data(&test, data).await, None);
+    }
     assert_eq!(test.tg.calls("editMessageText").len(), 1);
 }
 
