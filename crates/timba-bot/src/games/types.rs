@@ -64,6 +64,7 @@ impl NewGame {
 }
 
 /// Why there is no new game. The texts are for the creator only, in HTML: some tell the balance.
+/// Call [`refusal_told`](super::refusal_told) when the creator read one.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CreateError {
     /// The creator has too many open games.

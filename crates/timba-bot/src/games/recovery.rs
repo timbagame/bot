@@ -565,6 +565,27 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn recovery_tells_a_refusal_that_nobody_told() {
+        for has_restart in [false, true] {
+            let table = table_for(ContractVersion::V0_2_0);
+            let app = &table.test.app;
+            let wish = super::super::NewGame { amount: 1, ..table.wish(GameType::Coinflip) };
+            assert!(create(app, wish).await.is_err());
+            assert!(round(&table, 299).await.is_empty(), "the menu has time to tell it");
+            let wait = if has_restart {
+                resume_recovery(app).unwrap();
+                0
+            } else {
+                300
+            };
+            assert_eq!(round(&table, wait).await, ["failed in -100 Some(10) Some(11)"]);
+            assert_eq!(app.stores.games.all_creations().unwrap(), []);
+            // The message that asked for the game got its answer.
+            assert!(app.stores.games.has_creation_request("7", -100, 10).unwrap());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_start_does_not_wait_for_the_pause_of_a_creation() {
         let table = table_for(ContractVersion::V0_2_0);
         let game = unclear(&table, table.wish(GameType::Coinflip), Fate::Lost).await;

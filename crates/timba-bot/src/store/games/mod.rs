@@ -801,6 +801,36 @@ mod tests {
     }
 
     #[test]
+    fn only_a_failed_creation_frees_its_request() {
+        let (games, conn, _directory) = store();
+        let mut request = 0;
+        for (state, columns, is_free) in [
+            ("prepared", "attempts = 0", false),
+            ("submitted", "attempts = 0", false),
+            ("unknown", "attempts = 0", false),
+            ("confirmed", "attempts = 0", false),
+            ("delivered", "attempts = 0", false),
+            ("failed", "resolved_at = 5", false),
+            ("failed", "attempts = 0", true),
+        ] {
+            request += 1;
+            let creation = NewCreation { reply_to_message_id: Some(request), ..creation("a") };
+            games.prepare_creation(&creation, NOW).unwrap();
+            conn.execute(&format!("UPDATE pending_game_creations SET {columns}, state = ?"), [state]).unwrap();
+            for (creator, chat_id, message_id) in [("8", -100, request), ("7", -200, request), ("7", -100, 99)] {
+                assert!(!games.forget_refused_request(creator, chat_id, message_id).unwrap());
+            }
+            assert_eq!(games.forget_refused_request("7", -100, request).unwrap(), is_free, "{state} {columns}");
+            assert_eq!(games.has_creation_request("7", -100, request).unwrap(), !is_free, "{state} {columns}");
+            assert_eq!(games.creation("a").unwrap().is_none(), is_free, "{state} {columns}");
+            games.clear_creation("a").unwrap();
+        }
+        // The creation is gone, so nobody knows whether there is a game.
+        assert!(!games.forget_refused_request("7", -100, 1).unwrap());
+        assert!(games.has_creation_request("7", -100, 1).unwrap());
+    }
+
+    #[test]
     fn a_lease_ends_at_its_time() {
         let (games, ..) = store();
         games.prepare_creation(&creation("a"), NOW).unwrap();
