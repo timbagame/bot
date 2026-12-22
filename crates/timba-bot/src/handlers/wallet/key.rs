@@ -6,6 +6,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use timba_runtime::{error, time, warn};
+use tokio::time::timeout;
 
 use crate::app::App;
 use crate::cache::Cache;
@@ -14,7 +15,7 @@ use crate::format::copyable;
 use crate::keyboards::Keyboard;
 use crate::limits::RateLimiter;
 use crate::store::key_messages::KeyMessage;
-use crate::telegram::{after_rate_limits, Ctx, MessageRef, Outgoing, TgError};
+use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
 
 /// How long the button under the warning works.
 const WARNING_LIFE: Duration = Duration::from_secs(60);
@@ -126,7 +127,8 @@ pub fn delete_shown_keys(app: &Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Deletes a message with a key after this time. A shutdown waits for it.
+/// Deletes a message with a key after this time. A stop waits for it once. When Telegram has a
+/// problem then, [`delete_shown_keys`] deletes the message after the next start.
 fn delete_after(app: &Arc<App>, at: MessageRef, wait: Duration) {
     let work = app.clone();
     drop(app.tasks.spawn("private key", async move {
@@ -137,7 +139,10 @@ fn delete_after(app: &Arc<App>, at: MessageRef, wait: Duration) {
                 // For example, the user blocked the bot. The next start tries it again.
                 return;
             }
-            tokio::time::sleep(DELETE_AGAIN).await;
+            let pause = error.retry_after().unwrap_or(DELETE_AGAIN);
+            if timeout(pause, work.shutdown.wait()).await.is_ok() {
+                return;
+            }
         }
         if let Err(error) = work.stores.key_messages.remove(at) {
             error!("Could not forget the message with a private key: {error}");
@@ -147,11 +152,10 @@ fn delete_after(app: &Arc<App>, at: MessageRef, wait: Duration) {
 
 /// Removes a key from the chat. A message that is gone has no key.
 async fn remove(app: &App, at: MessageRef) -> Result<(), TgError> {
-    let mut result = after_rate_limits(|| app.tg.delete(at)).await;
+    let mut result = app.tg.delete(at).await;
     if result.as_ref().is_err_and(|error| error.is_refused() && !error.is_message_missing()) {
         // Telegram deletes no message that is older than two days, but it still changes it.
-        let removed = Outgoing::text(REMOVED);
-        result = after_rate_limits(|| app.tg.edit_menu(at, false, &removed)).await;
+        result = app.tg.edit_menu(at, false, &Outgoing::text(REMOVED)).await;
     }
     match result {
         Err(error) if error.is_message_missing() => Ok(()),
@@ -348,6 +352,51 @@ mod tests {
         assert!(test.app.stores.key_messages.all().unwrap().is_empty());
     }
 
+    /// A bot that starts with an old key in a chat.
+    fn with_old_key() -> TestApp {
+        let test = test_app();
+        let at = MessageRef { chat_id: 7, message_id: 50 };
+        let shown_at = time::now_ms() - 60 * 60 * 1_000;
+        test.app.stores.key_messages.add(&KeyMessage { at, shown_at }).unwrap();
+        test
+    }
+
+    /// How often the bot tried to delete, and how many keys are left.
+    fn deletions(test: &TestApp) -> (usize, usize) {
+        (test.tg.calls("deleteMessage").len(), test.app.stores.key_messages.all().unwrap().len())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_deletion_goes_on_until_an_outage_is_over() {
+        let test = with_old_key();
+        (0..12).for_each(|_| test.tg.refuse("deleteMessage", 502, "Bad Gateway"));
+        delete_shown_keys(&test.app).unwrap();
+        // The client gives up after 21 seconds, and the pause after that is 10 seconds.
+        sleep(SECOND * 92).await;
+        assert_eq!(deletions(&test), (12, 1));
+        sleep(SECOND * 2).await;
+        assert_eq!(deletions(&test), (13, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_leaves_the_deletion_to_the_next_start() {
+        let test = with_old_key();
+        [100, 100, 50].into_iter().for_each(|wait| test.tg.limit("deleteMessage", wait));
+        delete_shown_keys(&test.app).unwrap();
+        sleep(SECOND * 99).await;
+        assert_eq!(deletions(&test), (1, 1));
+        sleep(SECOND * 2).await;
+        assert_eq!(deletions(&test), (2, 1), "as soon as Telegram allows it");
+        test.app.shutdown.trigger();
+        assert!(test.app.tasks.wait_idle(SECOND).await);
+        assert_eq!(deletions(&test), (2, 1));
+        for left in [(3, 1), (4, 0)] {
+            delete_shown_keys(&test.app).unwrap();
+            assert!(test.app.tasks.wait_idle(SECOND).await);
+            assert_eq!(deletions(&test), left, "one try during a stop");
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_key_leaves_a_message_that_cannot_be_deleted() {
         let test = test_app();
@@ -395,7 +444,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_busy_telegram_gets_the_deletion_again() {
         let test = test_app();
-        // The client does not wait this long, and one attempt asks 3 times.
+        // The client does not wait this long, so the pause between two attempts does.
         (0..3).for_each(|_| test.tg.limit("deleteMessage", 90));
         let at = MessageRef { chat_id: 7, message_id: 50 };
         test.app.stores.key_messages.add(&KeyMessage { at, shown_at: 0 }).unwrap();

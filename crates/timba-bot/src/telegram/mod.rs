@@ -4,6 +4,7 @@ pub mod api;
 pub mod display;
 pub mod mention;
 pub mod order;
+pub mod patience;
 pub mod poll;
 pub mod timed;
 
@@ -19,11 +20,11 @@ mod shared_accounts;
 
 pub use answer::BusyChats;
 pub use api::{Telegram, Upload};
-pub use ctx::{answered, author, Ctx};
+pub use ctx::{answered, author, Ctx, LINE_LIMIT};
 pub use error::TgError;
 pub use guard::contains_raw_error_details;
 pub use media::EditQueue;
-pub use menu::{after_rate_limits, Place, Shown};
+pub use menu::{Place, Shown};
 pub use outgoing::{one_button, Media, MessageRef, Outgoing};
 pub use parse::update as parse_update;
 pub use shared_accounts::is_shared_account;

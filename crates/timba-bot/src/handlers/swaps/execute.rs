@@ -19,7 +19,7 @@ use crate::handlers::services::announce_swap;
 use crate::handlers::wallet::FOLLOWED;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
-use crate::telegram::{after_rate_limits, Ctx, Outgoing, Place, TgError};
+use crate::telegram::{Ctx, Outgoing, Place, TgError};
 use crate::wallet::{Payment, PaymentProblem, Prepared, SwapRefusal, Unwrap, WalletError};
 
 /// The IDs of the swaps that a task works on.
@@ -69,9 +69,9 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     // A task, so that nothing cuts off a payment halfway.
-    let task = ctx.app.tasks.spawn("swap", run(ctx.clone(), id, quote));
+    let task = ctx.app.tasks.run("swap", run(ctx.clone(), id, quote));
     ctx.with_grace("", async {
-        let toast = task.await.ok().flatten().context("the task of a swap stopped")??;
+        let toast = task.await.context("the task of a swap stopped")??;
         ctx.answer(toast).await;
         Ok(())
     })
@@ -254,14 +254,14 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
 async fn tell(app: &App, swap: &OpenSwap, caption_first: bool, message: &Outgoing) -> Result<(), TgError> {
     let Some(at) = swap.at else { return Ok(()) };
     if !(swap.told && app.states.wallet.is_menu_used(&at)) {
-        match after_rate_limits(|| app.tg.edit_menu(at, caption_first, message)).await {
+        match app.tg.edit_menu(at, caption_first, message).await {
             Err(error) if error.is_refused() => {
                 warn!("Could not edit the message of a swap, sending a new one: {error}");
             }
             result => return result,
         }
     }
-    after_rate_limits(|| app.tg.send(at.chat_id, message.clone())).await.map(drop)
+    app.tg.send(at.chat_id, message.clone()).await.map(drop)
 }
 
 /// Adds a swap through Jupiter to the history of the wallet.
@@ -355,7 +355,7 @@ mod tests {
     use crate::router::route;
     use crate::store::history::Sponsor;
     use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
-    use crate::telegram::MessageRef;
+    use crate::telegram::{patience, MessageRef};
     use crate::tokens::registry::{DFLOW_PROGRAM, USDC_MINT};
     use crate::wallet::testing::status;
 
@@ -683,7 +683,7 @@ mod tests {
         let signed = signed(&market).await;
         // The blockhash is too old for the swap to arrive now.
         advance(Duration::from_secs(3_600)).await;
-        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this swap in a day, so it stopped looking. Check the transaction and your balance before you swap again.\n\n<a href=\"https://solscan.io/tx/{}\">🔗 View transaction</a>", signed.signature);
+        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this transaction in a day, so it stopped looking. Check the transaction and your balance before you try again.\n\n<a href=\"https://solscan.io/tx/{}\">🔗 View transaction</a>", signed.signature);
         restart_with(&market, Some(signed.clone()), DAY + 1).await;
         assert_told(&market, &nobody_knows);
         assert_eq!(market.buttons()[0].1, "main_wallet");
@@ -882,8 +882,8 @@ mod tests {
         let market = Market::open();
         let button = quoted(&market, "SOL_USDC_50%").await;
         market.test.tg.answer("editMessageText", Ok(json!({ "ok": true, "result": true })));
-        (0..3).for_each(|_| market.test.tg.limit("editMessageText", 100));
-        market.press(&button).await;
+        (0..2).for_each(|_| market.test.tg.limit("editMessageText", 40));
+        patience::limited(market.press(&button)).await;
         assert_eq!(market.open_swaps().len(), 1, "the user did not read the result");
         recover(market.test.app.clone()).await.unwrap();
         assert_eq!(market.text(), done(&market.signature()));

@@ -64,8 +64,8 @@ pub async fn create(app: &Arc<App>, game: NewGame) -> Result<GameView, CreateErr
         turn.ready().await;
         create_now(&bot, &game).await
     };
-    let result = app.tasks.spawn("create a game", work).await;
-    result.ok().flatten().unwrap_or_else(|| Err(CreateError::Refused(GENERIC_ERROR.into())))
+    let result = app.tasks.run("create a game", work).await;
+    result.unwrap_or_else(|| Err(CreateError::Refused(GENERIC_ERROR.into())))
 }
 
 /// The creator read why [`create`] made no game. Now the same message can ask for a game again,

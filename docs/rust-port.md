@@ -17,7 +17,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - A feature is a module with its own `State` struct in `App`. Other features call its functions, never its fields.
 - `router.rs` decides who handles an update. The order equals the TypeScript registration order.
 - One thread runs everything, so code between two `await` points is atomic. Re-check state after every `await`.
-- **Payments never stop halfway.** Start them with `app.tasks.spawn`, and never put them inside `select!` or `timeout`: dropping a future stops it. A timeout may only stop the waiting. Reads may be dropped.
+- **Payments never stop halfway.** Start them with `app.tasks.spawn`, or with `app.tasks.run` when the update waits for the result, and never put them inside `select!` or `timeout`: dropping a future stops it. A timeout may only stop the waiting. Reads may be dropped.
 - Save a signature before sending the transaction. After an unclear answer, find out what happened before trying again.
 - Amounts are integers (`u64`, `u128`) in base units. Use `f64` only for prices and for text that the TypeScript bot computes with `Number`.
 - Only `UserError` text reaches users. Log other errors with `{error:#}` and show the generic message. Never log a URL, token, key or mnemonic.
@@ -48,6 +48,9 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 ### Updates and answers
 
 - When Telegram does not answer, a call ends within 50 seconds. Payment notices, swap results, claims and messages of games are sent later. The answer to a command is not: the user repeats the command.
+- A rate limit of Telegram holds up the updates of one user for at most a minute, all waits of an update together. After that, the update goes on without the messages that Telegram refuses. Payment notices, swap results, claims and messages of games are sent later.
+- A command, a press or an answer to a question that waited in line for more than 2 minutes does nothing. Its user reads that, and can try again. The limit is longer than a slow payment or swap before it, which takes up to a minute and a half. The move of a group is never too late.
+- Once a stop starts, the bot repeats no request to Telegram. What is stored goes on after the next start.
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
 - An unknown detail in an update no longer costs the whole update. Only the parts that the bot uses must have the right type.
@@ -170,6 +173,7 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - A failed status read never ends a confirmation. In TypeScript, it can replace "unknown outcome" with a common error.
 - Other RPC providers are asked for the status of every payment, from the eighth second on. TypeScript does it for some payments.
 - A payment that every RPC refused for its rate limit is reported as not sent.
+- An RPC has 3 seconds to take a transaction. Then the next RPC gets the same bytes, and the result counts as unclear, because the silent one can have sent them. A healthy RPC answers in less than a second (0.6 seconds for a simulation, in December 2026). A blockhash is good for 150 blocks, which mainnet makes in about 33 seconds.
 - Token decimals come from the mint or are an error. `getTokenMetadata` guesses 6 when the mint cannot be read, and keeps the guess.
 - Only a mint is read as a mint. `unpackMint` also reads a token account, with wrong numbers.
 - A token account counts only when a token program owns it and it still belongs to the wallet. In TypeScript, one that only received SOL counts as existing, and then the transfer fails.
@@ -193,7 +197,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
 - When Telegram gives no answer to the message that announces a payment, nothing is paid, and a menu says "Not sent". When the user opened another menu there since, this comes in a new message.
-- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows stays without a result, because nodes delete their history. While no node answers, the bot looks again.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows proves nothing, because nodes delete their history: the message says that the result is unknown and asks the user to check before another payment. While no node answers, the bot looks again.
 - The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then.
 - An amount is a part of what a payment can use: the tokens in the associated account, unless their issuer froze them. The send menu also shows the whole balance.
 - SOL for a new wallet must be at least the minimum balance of the network. The answer to a smaller amount names it.
@@ -206,7 +210,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - Only the user who opened a wrap or an unwrap can confirm it.
 - The message that starts a forum topic is not a message that `/tip` or a prompt answers.
 - Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
-- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. A stop waits for the deletion. When Telegram refuses it, for example because the user blocked the bot, each start tries it again for 30 days.
+- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. It repeats the deletion while Telegram has a problem. A stop waits until the key was there for its minute and tries once, and the next start deletes what is left. When Telegram refuses it, for example because the user blocked the bot, each start tries it again for 30 days.
 
 ### Games
 
@@ -236,7 +240,8 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 The code is in `crates/timba-bot/src/handlers/evm`. It runs only with `EVM_BOT_CONFIG_FILE`. Both versions read and finish the actions of each other.
 
 - **A new transaction never gets the nonce of an earlier one.** When a node is behind the last transaction of a wallet, the action waits. The database keeps the last nonce, so this is also true after a restart.
-- **A wallet does not wait for ever.** When all nodes say for ten minutes that a block has another transaction with the same nonce, and none has a receipt, the action ends as failed. The bot never signs that action again.
+- **A wallet does not wait for ever.** When all nodes say for ten minutes that the nonce is used, and none has a receipt, the action ends and the bot never signs it again. A new game that is on the chain counts as created. Otherwise the user reads that the result is unknown, with the hash of the transaction and the game, and what to check before the next try. An approval pays nothing, so without its receipt the action just fails. In the database this is the phase `failed`.
+- The receipt of any node counts. The node that has it also counts its confirmations.
 - A transaction pays at most twice the base fee and the priority fee, so that it still gets into a block when the base fee doubles. The network returns the rest. A chain without a base fee has a reserve of a fifth, as in TypeScript.
 - The buttons of a game work as long as the game does, however old its message is. The button of a withdrawal works for five minutes.
 - Transactions and messages have a job each, so a pause of Telegram does not hold up a transaction.

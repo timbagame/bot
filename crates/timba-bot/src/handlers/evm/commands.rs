@@ -78,11 +78,21 @@ fn own<'a>(message: &'a Message, me: &str) -> Option<(Command, &'a str)> {
     Some((command, args.trim_start_matches(is_js_whitespace)))
 }
 
+fn username(ctx: &Ctx) -> &str {
+    ctx.app.tg.me().map(|me| me.username.as_str()).unwrap_or_default()
+}
+
+/// Whether a message is a command that can be for this chain, or answers a setup.
+pub fn expects(ctx: &Ctx, evm: &Evm, message: &Message) -> bool {
+    let (me, text) = (username(ctx), message.text.as_deref().unwrap_or_default());
+    shared(text, me).is_some() || own(message, me).is_some() || !matches!(setup::answered(evm, message), Ok(None))
+}
+
 /// Takes a message, unless it is for the Solana bot.
 pub async fn message(ctx: &Ctx, evm: &Evm) -> anyhow::Result<bool> {
     let Some((message, chat)) = ctx.message().zip(ctx.chat_id()) else { return Ok(false) };
     let Some(text) = message.text.as_deref() else { return Ok(false) };
-    let me = ctx.app.tg.me().map(|me| me.username.as_str()).unwrap_or_default();
+    let me = username(ctx);
     let id = ctx.update.update_id.to_string();
     if let Some((command, args)) = shared(text, me) {
         let request = Request::address_first(args);

@@ -7,6 +7,7 @@ use timba_runtime::solana::token::TOKEN_PROGRAM_ID;
 
 use super::*;
 use crate::store::chats::ChatToken;
+use crate::telegram::patience;
 use crate::testing::{message, test_app, TestApp};
 use crate::tokens::registry::USDC_MINT;
 use crate::wallet::testing::{message as sent_message, mint_data, refusal, status, token_data};
@@ -631,6 +632,27 @@ async fn a_faucet_shows_its_claims_after_an_outage() {
     assert!(last(&test, "editMessageText").contains("Collected by: <b>1/2 users</b>"));
     job(&test).await;
     assert_eq!(test.tg.calls("editMessageText").len(), 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_claim_waits_one_minute_for_a_busy_telegram() {
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 2").await;
+    test.tg.limit("editMessageText", 40);
+    test.tg.limit("sendMessage", 40);
+    let start = tokio::time::Instant::now();
+    patience::limited(claim(&test, id, 8)).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Paid, true), "the message comes later");
+    assert!((40..60).contains(&start.elapsed().as_secs()));
+
+    // The job lets a claim show itself after a minute.
+    edit(&test, "UPDATE faucets SET expires_at = created_at");
+    (0..2).for_each(|_| test.tg.limit("editMessageText", 40));
+    let (start, edits) = (tokio::time::Instant::now(), test.tg.calls("editMessageText").len());
+    job(&test).await;
+    assert_eq!((start.elapsed().as_secs(), test.tg.calls("editMessageText").len() - edits), (40, 2));
+    job(&test).await;
+    assert!(last(&test, "editMessageText").contains("Collected by: <b>1/2 users</b>"));
 }
 
 #[tokio::test(start_paused = true)]

@@ -29,21 +29,23 @@ if (( $(LC_ALL=C printf '%s' "$body" | wc -c) > 60000 )); then
 fi
 [[ -z $lived ]] || printf '%s\n' "$body" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 [[ ${FORK:-false} != true ]] || exit 0
-# GitHub has short outages, so try again before the check fails.
-api() {
-  local pause
-  for pause in 5 20 0; do
-    if gh api "$@"; then return; fi
-    sleep "$pause"
-  done
-  return 1
+write_comment() {
+  local ours old
+  ours=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+    --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id") || return 1
+  old=${ours%%$'\n'*}
+  if [[ -z $lived ]]; then
+    [[ -z $old ]] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$old"
+  elif [[ -n $old ]]; then
+    gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -f body="$body" >/dev/null
+  else
+    gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+  fi
 }
-old=$(api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-  --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
-if [[ -z $lived ]]; then
-  if [[ -n $old ]]; then api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$old"; fi
-elif [[ -n $old ]]; then
-  api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -f body="$body" >/dev/null
-else
-  api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
-fi
+# GitHub has short outages. Each try looks for the comment again, because the one before can have
+# worked and lost only its answer.
+for pause in 5 20 0; do
+  if write_comment; then exit 0; fi
+  sleep "$pause"
+done
+exit 1

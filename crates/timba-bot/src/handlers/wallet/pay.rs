@@ -12,12 +12,12 @@ use timba_protocol::Address;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time, warn};
 
-use super::receipt::transaction_link;
+use super::receipt::{never_known, transaction_link};
 use crate::app::App;
 use crate::format::escape_html;
 use crate::keyboards;
 use crate::store::payments::{Ending, Progress, Sent, Tip};
-use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
+use crate::telegram::{Ctx, MessageRef, Outgoing, TgError, LINE_LIMIT};
 use crate::wallet::{Outcome, Payment, Prepared, Unwrap, UnwrapPayment, Wallet, WalletError};
 
 const MINUTE: i64 = 60 * 1_000;
@@ -188,7 +188,7 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
         save(app, &order.action, &progress);
     }
     let work = carry_out(app.clone(), turn, order, progress);
-    Ok(app.tasks.spawn("payment", work).await.ok().flatten().unwrap_or(Answer::Elsewhere))
+    Ok(app.tasks.run("payment", work).await.unwrap_or(Answer::Elsewhere))
 }
 
 async fn carry_out(app: Arc<App>, turn: Turn, order: Order, mut progress: Progress) -> Answer {
@@ -267,19 +267,18 @@ async fn show_unclear(app: &App, progress: &Progress, text: String) {
 }
 
 /// Stores the end of a payment and shows it, like [`close`].
-async fn end(app: &App, action: &str, mut progress: Progress, ending: Ending) -> bool {
-    progress.ending = Some(ending);
+async fn end(app: &App, action: &str, progress: Progress, ending: Ending) -> bool {
+    let progress = Progress { ending: Some(ending.clone()), ..progress };
     // Without a transaction, nothing was paid, and a later look cannot find anything else.
     let is_final = save(app, action, &progress) || progress.sent.is_none();
     if is_final {
-        tell(app, action, &progress).await;
+        tell(app, action, &progress, &ending).await;
     }
     is_final
 }
 
 /// Shows the stored result of a payment, and finishes it once its user could see it.
-async fn tell(app: &App, action: &str, progress: &Progress) {
-    let Some(ending) = &progress.ending else { return };
+async fn tell(app: &App, action: &str, progress: &Progress, ending: &Ending) {
     if let Some(at) = progress.message {
         if let Err(error) = show(app, at, progress, &ending.text).await {
             warn!("Could not show the result of payment {action}: {error}");
@@ -344,7 +343,7 @@ pub async fn follow_payments(app: Arc<App>) -> anyhow::Result<()> {
     let actions = futures::stream::iter(payments.open_actions()?);
     actions
         .for_each_concurrent(SEARCHES, |action| async {
-            if let Err(error) = follow(&app, action).await {
+            if let Err(error) = follow(&app, action, time::now_ms()).await {
                 error!("Could not follow a payment: {error:#}");
             }
         })
@@ -352,19 +351,19 @@ pub async fn follow_payments(app: Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
+/// Looks once at a payment, at this time in milliseconds.
+async fn follow(app: &Arc<App>, action: String, now: i64) -> anyhow::Result<()> {
     let Some(turn) = app.states.wallet.running.start(&action) else { return Ok(()) };
     // The list can be older than the end of the payment.
     let Some(claim) = app.stores.payments.get(&turn.action)?.filter(|claim| !claim.finished) else { return Ok(()) };
     let progress = claim.progress;
-    if progress.ending.is_some() {
-        tell(app, &action, &progress).await;
+    if let Some(ending) = &progress.ending {
+        tell(app, &action, &progress, ending).await;
         return Ok(());
     }
-    let now = time::now_ms();
     let Some(sent) = &progress.sent else {
-        // Until then, the same update can come again and make the payment.
-        let patience = i64::try_from(app.config.max_message_age.as_millis())?.saturating_add(MINUTE);
+        // Until then, the same update can come again, wait in line and make the payment.
+        let patience = i64::try_from(app.config.max_message_age.saturating_add(LINE_LIMIT).as_millis())?;
         if now - claim.claimed_at > patience {
             end(app, &action, progress, Ending { paid: false, text: NOT_SENT.into() }).await;
         }
@@ -374,8 +373,8 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
         Found::Now(result) => {
             close(app, &action, progress, &result).await;
         }
-        Found::Never(error) => {
-            let text = explain(app, &error).await;
+        Found::Never => {
+            let text = never_known(app, &sent.transaction.signature);
             end(app, &action, progress, Ending { paid: false, text }).await;
         }
     }
@@ -386,13 +385,14 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
 enum Found {
     Now(Result<(), WalletError>),
     /// The nodes answered, and will not know more later.
-    Never(WalletError),
+    Never,
 }
 
 /// What became of a transaction. Never signs a new one.
 async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Found {
     let (prepared, age) = (&sent.transaction, now - sent.at);
-    if age > FOLLOWED || (unclear && age < TRANSACTION_LIFE) {
+    let is_old = age > FOLLOWED;
+    if is_old || (unclear && age < TRANSACTION_LIFE) {
         // The user may have paid in another way since, so the bot only looks.
         let unknown = |detail: String| WalletError::OutcomeUnknown { signature: prepared.signature.clone(), detail };
         return Found::Now(match wallet.outcome(&prepared.signature).await {
@@ -400,7 +400,7 @@ async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Found 
             Ok(Outcome::Failed { failure, .. }) => {
                 Err(WalletError::Failed { signature: prepared.signature.clone(), failure })
             }
-            Ok(Outcome::Unknown) if age > FOLLOWED => return Found::Never(unknown("no node has it".into())),
+            Ok(Outcome::Unknown) if is_old => return Found::Never,
             Ok(Outcome::Unknown) => Err(unknown("no node has it yet".into())),
             Err(error) => Err(unknown(error.to_string())),
         });
@@ -425,6 +425,7 @@ mod tests {
     use super::super::testing::{fund, SOL};
     use super::*;
     use crate::store::payments::Claim;
+    use crate::telegram::patience;
     use crate::testing::{message, test_app, TestApp};
     use crate::wallet::testing::{refusal, status};
 
@@ -678,7 +679,7 @@ mod tests {
     async fn a_payment_that_was_never_sent_ends_as_not_sent() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);
-        stopped(&test, 3, &shown());
+        stopped(&test, 4, &shown());
         follow_all(&test).await;
         assert_eq!(texts(&test, "editMessageText"), [NOT_SENT]);
         assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
@@ -735,7 +736,7 @@ mod tests {
         }
         let link = transaction_link(&test.app, &sent.transaction.signature);
         let texts = texts(&test, "editMessageText");
-        assert!(texts.len() == 1 && texts[0].starts_with("⏳") && texts[0].ends_with(&link), "{texts:?}");
+        assert!(texts.len() == 1 && texts[0].starts_with("❓") && texts[0].ends_with(&link), "{texts:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -760,18 +761,45 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_time_limits_of_a_payment_are_exact() {
+        const AT: i64 = 1_000_000;
+        for (unclear, age, sends, finished) in [
+            (false, FOLLOWED, true, false),
+            (false, FOLLOWED + 1, false, true),
+            (true, TRANSACTION_LIFE - 1, false, false),
+            (true, TRANSACTION_LIFE, true, false),
+        ] {
+            let test = test_app();
+            test.chain.lose();
+            let sent = Sent { at: AT, ..sent(&test, 0).await };
+            stopped(&test, 0, &Progress { sent: Some(sent), unclear, ..shown() });
+            follow(&test.app, ACTION.into(), AT + age).await.unwrap();
+            assert_eq!((!test.chain.sent().is_empty(), claim(&test).finished), (sends, finished), "{unclear} {age}");
+        }
+
+        // A claim without a transaction waits as long as its update can come again.
+        let test = test_app();
+        test.app.stores.payments.claim(ACTION, &shown(), AT).unwrap();
+        let patience = i64::try_from(test.app.config.max_message_age.as_millis()).unwrap() + MINUTE;
+        for (age, finished) in [(patience, false), (patience + 1, true)] {
+            follow(&test.app, ACTION.into(), AT + age).await.unwrap();
+            assert_eq!(claim(&test).finished, finished, "{age}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_missing_transaction_proves_nothing_after_a_day() {
         let test = test_app();
         test.chain.lose();
         let old = sent(&test, 24 * 60 + 1).await;
         tokio::time::advance(Duration::from_secs(120)).await;
         let link = transaction_link(&test.app, &old.transaction.signature);
+        let nobody_knows = format!("❓ <b>Result unknown</b>\n\nThe bot found no result for this transaction in a day, so it stopped looking. Check the transaction and your balance before you try again.\n\n{link}");
         for unclear in [false, true] {
             test.app.stores.payments.release(ACTION).unwrap();
             stopped(&test, 24 * 60 + 1, &Progress { sent: Some(old.clone()), unclear, ..shown() });
             follow_all(&test).await;
-            let text = texts(&test, "editMessageText").pop().unwrap();
-            assert!(text.starts_with("⏳") && text.ends_with(&link), "{unclear}: {text}");
+            assert_eq!(texts(&test, "editMessageText").pop().unwrap(), nobody_knows, "{unclear}");
             assert!(claim(&test).finished);
         }
         assert!(test.chain.sent().is_empty(), "nothing is sent after such a time");
@@ -871,6 +899,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_payment_holds_the_line_for_one_minute_of_waits() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.tg.limit("sendMessage", 30);
+        test.tg.limit("editMessageText", 31);
+        let answer = patience::limited(run(&test.message("/pay", false), order(&test))).await.unwrap();
+        assert!(matches!(answer, Answer::Paid) && !claim(&test).finished, "{answer:?}");
+        assert_eq!(texts(&test, "editMessageText").len(), 1, "a longer wait is for the search");
+        follow_all(&test).await;
+        assert!(claim(&test).finished && texts(&test, "editMessageText")[1].starts_with("✅"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_result_without_its_message_is_a_new_answer() {
         let test = test_app();
         for is_chat_gone in [false, true] {
@@ -890,10 +931,37 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_payment_that_never_had_a_message_ends_without_one() {
+        // The update can be a minute old when it comes again, and then wait in line for two.
+        for (age, is_over) in [(3 * MINUTE - 5_000, false), (3 * MINUTE + 1, true)] {
+            let test = test_app();
+            test.app.stores.payments.claim(ACTION, &Progress::default(), time::now_ms() - age).unwrap();
+            follow_all(&test).await;
+            assert_eq!(claim(&test).finished, is_over, "{age}");
+            assert!(test.tg.methods().is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unclear_payment_without_a_message_is_still_followed() {
         let test = test_app();
-        stopped(&test, 3, &Progress::default());
+        test.chain.lose();
+        let sent = sent(&test, 0).await;
+        stopped(&test, 0, &Progress { sent: Some(sent.clone()), ..Progress::default() });
         follow_all(&test).await;
-        assert!(claim(&test).finished);
+        assert!(claim(&test).progress.unclear && !claim(&test).finished);
+        test.chain.set_status(&sent.transaction.signature, status("confirmed", Value::Null));
+        follow_all(&test).await;
+        assert!(claim(&test).finished && test.tg.methods().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_ended_since_the_list_was_read_is_left_alone() {
+        let test = test_app();
+        follow(&test.app, ACTION.into(), time::now_ms()).await.unwrap();
+        let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+        stopped(&test, 0, &Progress { ending, ..shown() });
+        test.app.stores.payments.finish(ACTION).unwrap();
+        follow(&test.app, ACTION.into(), time::now_ms()).await.unwrap();
         assert!(test.tg.methods().is_empty());
     }
 
@@ -1027,6 +1095,13 @@ mod tests {
         };
         test.app.stores.payments.release(ACTION).unwrap();
         stopped(&test, 0, &progress);
+        follow_all(&test).await;
+        assert!(claim(&test).finished);
+
+        // No chat has such a number.
+        let far = Progress { tip: Some(Tip { to: u64::MAX, ..tip.clone() }), ..progress.clone() };
+        test.app.stores.payments.release(ACTION).unwrap();
+        stopped(&test, 0, &far);
         follow_all(&test).await;
         assert!(claim(&test).finished);
 

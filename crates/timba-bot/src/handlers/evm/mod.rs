@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use alloy_primitives::Address;
 use anyhow::{ensure, Context};
+use frankenstein::types::Message;
 use serde_json::{json, Map};
 use timba_runtime::secrets::read_protected_secret;
 use timba_runtime::time::now_ms;
@@ -203,6 +204,11 @@ pub async fn message(ctx: &Ctx) -> anyhow::Result<bool> {
         Some(evm) => commands::message(ctx, evm).await,
         None => Ok(false),
     }
+}
+
+/// Whether [`message`] would answer this message or act on it.
+pub fn expects(ctx: &Ctx, message: &Message) -> bool {
+    ctx.app.states.evm.evm.get().is_some_and(|evm| commands::expects(ctx, evm, message))
 }
 
 /// A press on any `evm:`, `evm_wallet_`, `evs:`, `game_choice:`, `game_network` or `game_token:`

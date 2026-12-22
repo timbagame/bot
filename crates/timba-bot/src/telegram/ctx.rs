@@ -2,9 +2,11 @@
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Duration;
 
 use frankenstein::types::{CallbackQuery, Chat, ChatType, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
+use tokio::time::Instant;
 
 use super::api::OFFICIAL_API_ROOT;
 use super::outgoing::{MessageRef, Outgoing};
@@ -12,6 +14,9 @@ use super::{is_shared_account, Telegram, TgError};
 use crate::app::App;
 use crate::error::UserError;
 
+/// How long a command or a press waits for the earlier ones of the same person. A slow payment or
+/// swap takes a minute and a half, so what comes after one still runs.
+pub const LINE_LIMIT: Duration = Duration::from_secs(120);
 const MISSING_IDENTITY: &str = "❌ Telegram did not say who you are. Write as yourself, not as a group or a channel, or open a direct chat with the bot.";
 
 /// The person who wrote a message. One in the name of a group or a channel has none.
@@ -32,6 +37,8 @@ pub struct Ctx {
     pub update: Arc<Update>,
     /// When the update arrived, in milliseconds. It can wait for earlier updates after that.
     pub received_at: i64,
+    /// The same moment, to measure how long it waited.
+    arrived: Instant,
     pub(super) tg: Telegram,
     /// Whether the button press was answered. Telegram shows only the first answer.
     pub(super) answered: Arc<AtomicBool>,
@@ -41,8 +48,20 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(app: Arc<App>, update: Update) -> Self {
         let tg = app.tg.clone();
-        let received_at = timba_runtime::time::now_ms();
-        Self { app, update: Arc::new(update), received_at, tg, answered: Arc::default(), graced: Arc::default() }
+        Self {
+            app,
+            update: Arc::new(update),
+            received_at: timba_runtime::time::now_ms(),
+            arrived: Instant::now(),
+            tg,
+            answered: Arc::default(),
+            graced: Arc::default(),
+        }
+    }
+
+    /// Whether this update waited in line for longer than [`LINE_LIMIT`].
+    pub fn is_late(&self) -> bool {
+        self.arrived.elapsed() > LINE_LIMIT
     }
 
     /// The same update, for replies that can become outdated. See [`Telegram::while_wanted`].
@@ -171,7 +190,7 @@ impl Ctx {
     }
 
     /// Replies under the pressed button with something that concerns only who pressed it.
-    pub(super) async fn reply_to_press(&self, text: &str) -> Result<(), TgError> {
+    pub async fn reply_to_press(&self, text: &str) -> Result<(), TgError> {
         let message = Outgoing::text(text).silent();
         let press = self.callback().map(|callback| callback.id.clone());
         if let (Some(user_id), Some(press)) = (self.ephemeral_receiver(), press) {

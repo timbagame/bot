@@ -17,7 +17,7 @@ use crate::error::UserError;
 use crate::format::amount;
 use crate::games::{self, Place};
 use crate::setup::{clamp_players, clamp_timeout, min_players, Action, Choices, Options, Press, Step};
-use crate::telegram::{after_rate_limits, author, Ctx, MessageRef, Outgoing, TgError};
+use crate::telegram::{author, Ctx, MessageRef, Outgoing, TgError};
 use crate::tokens::{in_dollars, AmountProblem, Purpose, Token, MAX_GAME_AMOUNT};
 
 const EXPIRED: &str = "⏱️ This setup expired. Start a new game with /coinflip or /giveaway.";
@@ -315,7 +315,7 @@ async fn confirm(ctx: &Ctx, at: MessageRef, setup: Setup, order: Order) -> anyho
 
 /// Shows a menu in this message, or in a new one when nobody can change this one.
 pub async fn replace(ctx: &Ctx, at: MessageRef, menu: Outgoing) -> Result<MessageRef, TgError> {
-    match after_rate_limits(|| ctx.app.tg.edit_menu(at, false, &menu)).await {
+    match ctx.app.tg.edit_menu(at, false, &menu).await {
         Ok(()) => Ok(at),
         Err(error) if is_passing(&error) => Err(error),
         Err(error) => {
