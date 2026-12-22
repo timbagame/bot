@@ -186,7 +186,7 @@ impl Drawing {
             }
         };
         Self {
-            top: top(app, game, price, &person(&game.creator), named),
+            top: top(app, game, price, &game.creator.as_ref().map_or_else(Named::unknown, person), named),
             players: shown.iter().take(LISTED_PLAYERS).map(person).collect(),
             listed: shown.len(),
             bottom,

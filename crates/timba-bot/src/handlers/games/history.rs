@@ -340,7 +340,9 @@ mod tests {
         ];
         assert_eq!(labels, expected.map(|(label, data)| (label.to_string(), data.to_string())));
 
-        for (tab, title, line) in [("won", "✅ Won (1)", 2), ("lost", "❌ Lost (1)", 1), ("cancelled", "🚫 Cancelled (1)", 0)] {
+        for (tab, title, line) in
+            [("won", "✅ Won (1)", 2), ("lost", "❌ Lost (1)", 1), ("cancelled", "🚫 Cancelled (1)", 0)]
+        {
             let edit = press(&test, &format!("{tab}:0:7")).await;
             assert_eq!(body(&edit), format!("{title}\n{}", lines[line]));
         }
@@ -397,7 +399,8 @@ mod tests {
         let test = app();
         let games = &test.app.stores.games;
         play(&test, 1, &[7], Some(7), DAY);
-        let giveaway = NewGame { game_address: "ga", creator_telegram_id: "7", game_type: "giveaway", ..NewGame::default() };
+        let giveaway =
+            NewGame { game_address: "ga", creator_telegram_id: "7", game_type: "giveaway", ..NewGame::default() };
         games.save_game(&giveaway).unwrap();
         games.complete_game("ga", "somebody", DAY, None).unwrap();
         let old = NewGame { game_address: "old", game_type: "coinflip", token_mint: Some("?"), ..giveaway };
@@ -418,7 +421,11 @@ mod tests {
         games.complete_game("old", &stranger, DAY, None).unwrap();
         let history = History::read(&test.message("/games", false), 7).await.unwrap();
         let entry = history.entries.iter().find(|entry| entry.tab == Tab::Lost).unwrap();
-        assert!(entry.end.contains(&format!("• vs Wallet {} •", crate::format::short_mint(&stranger))), "{}", entry.end);
+        assert!(
+            entry.end.contains(&format!("• vs Wallet {} •", crate::format::short_mint(&stranger))),
+            "{}",
+            entry.end
+        );
     }
 
     #[tokio::test]
@@ -449,7 +456,13 @@ mod tests {
             header.lines().skip(1).take(2).collect::<Vec<_>>().join(" | ")
         };
         assert_eq!(numbers(0.0, 0.0, 0, 0), "Net: +$0.00 (Won $0.00 • Lost $0.00) | 0 wins • 0 losses • 0% WR");
-        assert_eq!(numbers(999.99, 1000.0, 2, 1), "Net: -$0.01 (Won $999.99 • Lost $1.0k) | 2 wins • 1 losses • 66.7% WR");
-        assert_eq!(numbers(10_500.0, 9_990.0, 1, 0), "Net: +$510.00 (Won $11k • Lost $10.0k) | 1 wins • 0 losses • 100% WR");
+        assert_eq!(
+            numbers(999.99, 1000.0, 2, 1),
+            "Net: -$0.01 (Won $999.99 • Lost $1.0k) | 2 wins • 1 losses • 66.7% WR"
+        );
+        assert_eq!(
+            numbers(10_500.0, 9_990.0, 1, 0),
+            "Net: +$510.00 (Won $11k • Lost $10.0k) | 1 wins • 0 losses • 100% WR"
+        );
     }
 }

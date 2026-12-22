@@ -197,7 +197,10 @@ mod tests {
             let buttons = buttons(&edit);
             assert!(buttons.contains(&pair("← Prev", if last { "page:1:x" } else { "page:0:x" })), "{buttons:?}");
             assert_eq!(buttons.contains(&pair("Next →", "page:2:x")), !last);
-            assert_eq!(buttons[0].0, if last { "11. 🪙 Coinflip (1/3) • TIMBA" } else { "6. 🪙 Coinflip (1/3) • TIMBA" });
+            assert_eq!(
+                buttons[0].0,
+                if last { "11. 🪙 Coinflip (1/3) • TIMBA" } else { "6. 🪙 Coinflip (1/3) • TIMBA" }
+            );
             assert_eq!(test.tg.calls("answerCallbackQuery").pop().unwrap()["text"], toast);
         }
         let five = self::games(5);

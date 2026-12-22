@@ -48,6 +48,11 @@ impl Named {
         Self { name: None, label: format!("Wallet {}", short_mint(&address)), address }
     }
 
+    /// Somebody that no database knows.
+    pub fn unknown() -> Self {
+        Self { name: Some("Unknown".into()), address: String::new(), label: String::new() }
+    }
+
     fn text<'a>(&'a self, label: Option<&'a str>) -> game_text::Player<'a> {
         match &self.name {
             Some(name) => game_text::Player::Name(name),
@@ -88,7 +93,7 @@ pub async fn look_up(app: &App, game: &GameView) {
         _ => None,
     };
     let players = if game.players.len() <= ASKED_PLAYERS { game.players.as_slice() } else { &[] };
-    let people = [Some(&game.creator), winner].into_iter().flatten().chain(players);
+    let people = [game.creator.as_ref(), winner].into_iter().flatten().chain(players);
     let asking = stream::iter(people).for_each_concurrent(ASKED_AT_ONCE, |player| ask(app, chat_id, player));
     if tokio::time::timeout(PATIENCE, asking).await.is_err() {
         warn!("Telegram is slow to name the players of {}", game.address);
@@ -166,7 +171,7 @@ mod tests {
         test.tg.refuse("getChatMember", 400, "Bad Request: user not found");
         let everybody =
             [player(7, ""), player(8, "Known"), stranger(9), player(10, ""), player(11, ""), player(12, "")];
-        let game = GameView { creator: player(7, ""), ..won(&everybody, &player(10, "")) };
+        let game = GameView { creator: Some(player(7, "")), ..won(&everybody, &player(10, "")) };
         test.app.stores.games.save_player("wallet", "12", Some("Saved")).unwrap();
         look_up(&test.app, &game).await;
         look_up(&test.app, &game).await;
@@ -183,7 +188,7 @@ mod tests {
         for (count, expected) in [(100, 102), (101, 2)] {
             let test = app();
             let players: Vec<_> = (1..=count).map(|id| player(id, "")).collect();
-            let game = GameView { creator: player(200, ""), ..won(&players, &player(201, "")) };
+            let game = GameView { creator: Some(player(200, "")), ..won(&players, &player(201, "")) };
             look_up(&test.app, &game).await;
             assert_eq!(asked(&test).len(), expected);
         }

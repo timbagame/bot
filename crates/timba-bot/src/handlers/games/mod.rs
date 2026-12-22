@@ -18,6 +18,8 @@ mod setup;
 mod show;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod tests;
 
 use std::time::Duration;
 

@@ -45,7 +45,7 @@ pub fn coinflip(players: &[Player]) -> GameView {
         min_players: 2,
         max_players: 3,
         is_private: false,
-        creator: player(7, "@alice"),
+        creator: Some(player(7, "@alice")),
         players: players.to_vec(),
         challenge: Vec::new(),
         created_at: now_ms(),

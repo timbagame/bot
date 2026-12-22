@@ -77,7 +77,7 @@ pub async fn refresh(ctx: &Ctx, address: &str) -> anyhow::Result<()> {
     ctx.with_grace("", async {
         let newest = || app.states.games.board.newest(&address).map(|version| version.number);
         let before = newest();
-        match games::view(app, &address).await {
+        match games::refresh(app, &address).await {
             Ok(Some(game)) if is_over(&game) => show_end(ctx, &game, at).await,
             Ok(Some(game)) if game.stage == Stage::Open => {
                 // News that came in the meantime are at least as new.

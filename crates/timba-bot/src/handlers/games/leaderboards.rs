@@ -152,7 +152,7 @@ mod tests {
     async fn a_failed_check_is_not_an_answer() {
         let test = app_with_prices();
         play(&test, 1, &[7, 8], Some(7), DAY);
-        test.tg.refuse("getChatMember", 500, "Internal Server Error");
+        test.tg.limit("getChatMember", 100);
         answer_member(&test, 8, "left", json!({}));
         leaderboard(&test.message("/lb", true)).await.unwrap();
         assert!(sent(&test).ends_with("No statistics available yet - play a coinflip to appear here."));
@@ -180,7 +180,11 @@ mod tests {
         assert!(sent(&test).starts_with("🌐 <b>Global Leaderboard</b> [30D]\n\nNo statistics"));
         play(&test, 1, &[7, 8], Some(8), DAY);
         test.app.stores.games.save_player("5tranger", "5tranger", None).unwrap();
-        test.app.stores.games.save_participant(&timba_protocol::Address([1; 32]).to_base58(), "5tranger", "5tranger", None, true, DAY).unwrap();
+        test.app
+            .stores
+            .games
+            .save_participant(&timba_protocol::Address([1; 32]).to_base58(), "5tranger", "5tranger", None, true, DAY)
+            .unwrap();
         globalboard(&test.message("/gb", false)).await.unwrap();
         assert_eq!(
             sent(&test),

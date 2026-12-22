@@ -28,13 +28,17 @@ pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
     match event {
         GameEvent::Created { game, place } => created(app, game, place).await,
         GameEvent::CreationFailed { place, .. } => creation_failed(app, place).await,
+        GameEvent::CreationDelayed { place, .. } => {
+            delete_placeholder(app, place);
+            Ok(())
+        }
         GameEvent::Announced { game } => {
             drop(app.tasks.spawn("announcement of a game", announce(app.clone(), game.clone())));
             Ok(())
         }
         GameEvent::Joined { game, player } => {
             update(app, game.clone());
-            if player.address != game.creator.address {
+            if game.creator.as_ref().is_none_or(|creator| creator.address != player.address) {
                 drop(app.tasks.spawn("notice of a join", tell_join(app.clone(), game.clone(), player.clone())));
             }
             Ok(())
@@ -55,16 +59,19 @@ async fn created(app: &Arc<App>, game: &GameView, place: &Place) -> anyhow::Resu
     if game.stage == Stage::Unknown {
         drop(app.tasks.spawn("state of a new game", look_again(app.clone(), game.address)));
     }
-    if let Some(message_id) = place.placeholder {
-        let (tg, at) = (app.tg.clone(), MessageRef { chat_id: place.chat_id, message_id });
-        let clean_up = async move {
-            if let Err(error) = tg.delete(at).await {
-                warn!("Could not delete the message before a game: {error}");
-            }
-        };
-        drop(app.tasks.spawn("message before a game", clean_up));
-    }
+    delete_placeholder(app, place);
     Ok(())
+}
+
+fn delete_placeholder(app: &App, place: &Place) {
+    let Some(message_id) = place.placeholder else { return };
+    let (tg, at) = (app.tg.clone(), MessageRef { chat_id: place.chat_id, message_id });
+    let clean_up = async move {
+        if let Err(error) = tg.delete(at).await {
+            warn!("Could not delete the message before a game: {error}");
+        }
+    };
+    drop(app.tasks.spawn("message before a game", clean_up));
 }
 
 async fn look_again(app: Arc<App>, game: Address) {

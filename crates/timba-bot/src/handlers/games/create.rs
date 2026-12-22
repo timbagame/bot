@@ -73,7 +73,7 @@ pub async fn obstacle(app: &Arc<App>, creator: u64, order: &Order) -> anyhow::Re
     }))
 }
 
-/// Creates a game, which shows itself in its chat. Returns why there is none, as HTML.
+/// Creates a game, which shows itself in its chat. Returns why there is none, as HTML for that chat.
 pub async fn create(ctx: &Ctx, creator: u64, order: Order, place: Place, asked_at: i64) -> Option<String> {
     let Order { game, token, amount, max_players, options, challenge } = order;
     let new = NewGame {
@@ -95,7 +95,21 @@ pub async fn create(ctx: &Ctx, creator: u64, order: Order, place: Place, asked_a
     match games::create(&ctx.app, new).await {
         // Recovery finds out whether there is a game, and tells the chat.
         Ok(_) | Err(CreateError::Pending { .. }) => None,
-        Err(problem) => Some(problem.to_string()),
+        // The exact reason can tell what is in the wallet.
+        Err(problem) if ctx.is_private() => Some(problem.to_string()),
+        Err(problem) => Some(group_text(&problem).into()),
+    }
+}
+
+/// Why there is no game, for everybody in a group.
+fn group_text(problem: &CreateError) -> &'static str {
+    match problem {
+        CreateError::NotEnough(_) => {
+            "❌ Failed to create game: insufficient funds. Please add more funds and try again."
+        }
+        CreateError::TooFast(_) => "❌ Too many games are being created. Please try again shortly.",
+        CreateError::TooMany(_) => "❌ You have too many active games. Finish or cancel one and try again.",
+        CreateError::Refused(_) | CreateError::Pending { .. } => "❌ Failed to create game. Please try again.",
     }
 }
 
