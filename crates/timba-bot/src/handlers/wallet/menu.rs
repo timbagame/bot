@@ -381,13 +381,19 @@ mod tests {
         let edit = &test.tg.calls("editMessageText")[0];
         assert!(edit["text"].as_str().unwrap().contains("TIMBA: <code>10001</code>"));
         assert_eq!(edit["link_preview_options"], json!({ "is_disabled": true }));
+        pass(9).await;
+        fund(&test, SOL, &[]);
+        show(&press(&test, 5, "main_wallet"), 0).await.unwrap();
+        pass(1).await;
+        let edit = &test.tg.calls("editMessageCaption")[2];
+        assert!(edit["caption"].as_str().unwrap().contains("SOL: <code>1</code>"));
 
         // Another menu took the place of the wallet.
         pass(40).await;
         show(&press(&test, 6, "main_wallet"), 0).await.unwrap();
         press(&test, 7, "wallet_settings");
         pass(1).await;
-        assert_eq!((reads(), test.tg.calls("editMessageCaption").len()), (10, 2));
+        assert_eq!((reads(), test.tg.calls("editMessageCaption").len()), (12, 3));
         assert_eq!(test.app.tasks.running(), 0);
     }
 
@@ -402,7 +408,10 @@ mod tests {
             show(&press(&test, 2, "main_wallet"), 0).await.unwrap();
         }
         pass(60).await;
-        assert_eq!(test.tg.calls("editMessageCaption").len(), 2);
+        test.tg.limit("editMessageCaption", 120);
+        show(&press(&test, 2, "main_wallet"), 0).await.unwrap();
+        pass(60).await;
+        assert_eq!(test.tg.calls("editMessageCaption").len(), 3);
         test.chain.rpc.push("getTokenAccountsByOwner", Err(RpcError::json_rpc(-32000, "down")));
         show(&press(&test, 3, "main_wallet"), 0).await.unwrap();
         pass(60).await;

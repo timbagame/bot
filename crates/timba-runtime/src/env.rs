@@ -171,6 +171,8 @@ mod tests {
         set(&[("BUN_ENV", "Test"), ("CI", "true")]);
         assert_eq!(environment_mode(), "Test");
         assert!(is_test_environment());
+        set(&[("BUN_ENV", "test")]);
+        assert!(should_use_ephemeral_keypair());
         set(&[("NODE_ENV", "production"), ("BUN_ENV", "test")]);
         assert_eq!(environment_mode(), "production", "NODE_ENV takes precedence");
         assert!(!should_use_ephemeral_keypair());
