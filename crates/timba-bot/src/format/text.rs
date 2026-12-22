@@ -35,10 +35,7 @@ pub fn copyable(text: &str) -> String {
 pub fn compare(left: &str, right: &str) -> Ordering {
     static ENGLISH: LazyLock<Option<CollatorBorrowed<'static>>> =
         LazyLock::new(|| Collator::try_new(Default::default(), CollatorOptions::default()).ok());
-    match &*ENGLISH {
-        Some(english) => english.compare(left, right),
-        None => left.cmp(right),
-    }
+    ENGLISH.as_ref().map_or_else(|| left.cmp(right), |english| english.compare(left, right))
 }
 
 /// Characters that change the look of the text around them, or that nobody sees.

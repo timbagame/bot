@@ -352,10 +352,10 @@ async fn the_first_commands_wait_for_one_list_and_ask_again_after_a_minute() {
     let (a, b) = tokio::join!(world.tokens.find("wif"), world.tokens.find("wif"));
     assert_eq!((a, b, asked()), (Ok(token(WIF, "WIF", 6)), Ok(token(WIF, "WIF", 6)), 1));
     verify(&world.http, &[(WIF, "WIF")]);
-    tokio::time::sleep(Duration::from_millis(59_999)).await;
+    tokio::time::sleep(Duration::from_secs(59)).await;
     world.tokens.find("wif").await.unwrap();
     assert_eq!(asked(), 1);
-    tokio::time::sleep(Duration::from_millis(1)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     world.tokens.find("wif").await.unwrap();
     assert_eq!(asked(), 2);
     tokio::time::sleep(2 * SIX_HOURS).await;
@@ -369,14 +369,15 @@ async fn the_verified_list_is_read_every_six_hours_and_sooner_after_an_error() {
     let asked = || world.http.requests.lock().unwrap().len();
     let asks_after = async |seconds: u64| {
         let before = asked();
-        tokio::time::sleep(Duration::from_millis(seconds * 1000 - 2)).await;
+        tokio::time::sleep(Duration::from_secs(seconds - 2)).await;
         assert_eq!(asked(), before, "before {seconds}");
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
         assert_eq!(asked(), before + 1, "after {seconds}");
     };
+    world.http.json("verified", 500, json!([]));
     let check = async {
-        world.http.json("verified", 500, json!([]));
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        // The checks stay one second away from the requests.
+        tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(asked(), 1);
         asks_after(60).await;
         verify(&world.http, &[(WIF, "WIF")]);

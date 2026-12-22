@@ -30,3 +30,19 @@ pub const LISTED: &[Listed] = &[
 pub const REFERRAL_ACCOUNT: Address = Address::from_static("GPBNTRmo26MRoaLSvRXwhWaQZhYjwVWgEkgwRZVU6x9U");
 /// The wrapped SOL account of [`REFERRAL_ACCOUNT`], for swaps that the bot builds itself.
 pub const REFERRAL_WSOL_ACCOUNT: Address = Address::from_static("3Zakc3mEdWa6v4Sd5ywDJgUrcz5VK7FrdnHnV4DT1hbQ");
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn every_ticker_means_one_mint() {
+        assert_eq!(LISTED.iter().map(|listed| listed.ticker).collect::<HashSet<_>>().len(), LISTED.len());
+        assert_eq!(LISTED.iter().map(|listed| listed.mint).collect::<HashSet<_>>().len(), LISTED.len());
+        let bonk = listed("BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", 5, false);
+        let found = LISTED.iter().find(|listed| listed.ticker == bonk.ticker).unwrap();
+        assert_eq!((found.mint, found.decimals, found.games), (bonk.mint, 5, false));
+    }
+}

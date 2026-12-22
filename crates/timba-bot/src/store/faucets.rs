@@ -548,6 +548,23 @@ mod tests {
     }
 
     #[test]
+    fn a_faucet_ends_for_its_creator_when_no_payment_is_open() {
+        let (faucets, ..) = store();
+        let id = faucets.create(&new_faucet(7, 10, 2)).unwrap().id;
+        assert_eq!(faucets.cancel(id + 1, 7).unwrap(), Err(CancelRefusal::NotFound));
+        assert_eq!(faucets.cancel(id, 8).unwrap(), Err(CancelRefusal::NotCreator));
+        faucets.reserve_claim(id, 9, None, NOW).unwrap().unwrap();
+        assert_eq!(faucets.cancel(id, 7).unwrap(), Err(CancelRefusal::Processing));
+        faucets.record_signature(id, 9, "sig", NOW).unwrap();
+        assert_eq!(faucets.cancel(id, 7).unwrap(), Err(CancelRefusal::Processing));
+        assert!(faucets.complete_claim(id, 9, "sig", NOW).unwrap());
+        assert_eq!(faucets.reserve_claim(id, 9, None, NOW).unwrap(), Err(ClaimRefusal::AlreadyPaid));
+        assert_eq!(faucets.cancel(id, 7).unwrap(), Ok(()));
+        assert_eq!(faucets.faucet(id).unwrap().unwrap().status, FaucetStatus::Cancelled);
+        assert_eq!(faucets.cancel(id, 7).unwrap(), Err(CancelRefusal::Inactive));
+    }
+
+    #[test]
     fn an_unreadable_payment_reaches_the_caller() {
         let (faucets, conn, _directory) = store();
         let faucet = faucets.create(&new_faucet(7, 10, 3)).unwrap();

@@ -236,7 +236,7 @@ const amountKeyboards = times(60, () => {
   const units = pick([int(1000), int(10 ** 9), 10 ** decimals, 20 * 10 ** decimals, 10 ** int(13)]);
   const minimum = Number(formatAmount(units, decimals));
   const price = pick([undefined, 0, 1, 10 ** (int(12) - 9), next() * 10 ** (int(12) - 8)]);
-  const balance = int(10 ** 12);
+  const balance = pick([int(10 ** 12), int(units), units]);
   const ticker = pick(["TIMBA", "SOL"]);
   const keyboard = createAmountSelectionKeyboard(gameType, 0, creator, minimum, {
     decimals,

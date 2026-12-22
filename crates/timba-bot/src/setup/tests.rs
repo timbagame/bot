@@ -159,6 +159,7 @@ fn suggested_amounts_fit_the_token() {
     };
     // 7.5 / 3 dollars, in a token with one decimal.
     assert_eq!(amounts(1.0, 1, Some(3.0)), [0.1, 0.2, 0.3, 0.7, 1.0, 1.7, 2.5, 3.3, 5.0, 6.7, 8.3]);
+    assert_eq!(amounts(1.0, 0, Some(3.0)), [1.0, 2.0, 3.0, 5.0, 7.0, 8.0], "each amount once");
     assert_eq!(amounts(1.0, 0, None)[..4], [1.0, 3.0, 5.0, 10.0]);
     assert_eq!(stakes(5.0, 9, Some(1e300)), [Stake { amount: 5.0, usd: None }], "every suggestion rounds to zero");
     assert_eq!(stakes(5.0, 9, Some(f64::NAN)), stakes(5.0, 9, None));

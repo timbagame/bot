@@ -67,6 +67,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_window_can_end_between_two_clean_ups() {
+        let limiter = RateLimiter::new(WINDOW);
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert_eq!(limiter.call("a", 1), Ok(()));
+        tokio::time::advance(Duration::from_secs(20)).await;
+        assert_eq!(limiter.call("a", 1), Err(Duration::from_secs(10)));
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert_eq!(limiter.call("a", 1), Ok(()));
+        assert_eq!(limiter.call("a", 1), Err(WINDOW));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn old_keys_are_forgotten() {
         let limiter = RateLimiter::new(WINDOW);
         for key in 0..100 {

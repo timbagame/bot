@@ -285,6 +285,9 @@ impl History {
     /// Records a swap once.
     pub fn record_swap(&self, swap: &NewSwap, now: i64) -> Result<()> {
         let text = |amount: Option<u64>| amount.map(|amount| amount.to_string());
+        let sponsor_cost = swap.sponsor.and_then(|sponsor| sponsor.cost);
+        let reimbursement = swap.sponsor.and_then(|sponsor| sponsor.reimbursement);
+        let estimated = swap.sponsor.map(|sponsor| sponsor.estimated);
         self.0.run(
             "INSERT OR IGNORE INTO swap_stats (
                 signature, wallet, input_mint, output_mint, fee_mint, input_ticker, output_ticker, amount_in,
@@ -304,9 +307,9 @@ impl History {
                 swap.referral_applied,
                 text(swap.fee_amount),
                 swap.fee_bps,
-                text(swap.sponsor.and_then(|sponsor| sponsor.cost)),
-                text(swap.sponsor.and_then(|sponsor| sponsor.reimbursement)),
-                swap.sponsor.map(|sponsor| sponsor.estimated),
+                text(sponsor_cost),
+                text(reimbursement),
+                estimated,
                 now,
                 swap.network,
             ],
@@ -331,6 +334,7 @@ impl History {
 
     /// Records income once.
     pub fn record_event(&self, event: &FinanceEvent) -> Result<()> {
+        let network_fee = event.network_fee_lamports.map(|fee| fee.to_string());
         self.0.run(
             "INSERT OR IGNORE INTO finance_events (
                 event_id, source, category, kind, signature, account, mint, amount_raw, network_fee_lamports,
@@ -345,7 +349,7 @@ impl History {
                 event.account,
                 event.mint,
                 event.amount_raw.to_string(),
-                event.network_fee_lamports.map(|fee| fee.to_string()),
+                network_fee,
                 event.timestamp,
                 event.slot.map(Amount),
             ],

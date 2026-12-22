@@ -369,6 +369,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_last_answer_wins_when_two_requests_start_together() {
+        let (jupiter, prices) = prices();
+        jupiter.answer(0, 200, sol(150.0));
+        jupiter.answer(0, 200, sol(160.0));
+        prices.refresh(&[SOL]).await;
+        assert_eq!(prices.refresh(&[SOL]).await[&SOL].usd, 160.0);
+        assert_eq!(usd_of(&prices, &SOL).await, Some(160.0));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_late_answer_does_not_replace_a_newer_price() {
         let (jupiter, prices) = prices();
         jupiter.answer(3, 200, sol(100.0));

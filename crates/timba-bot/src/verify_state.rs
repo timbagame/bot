@@ -8,6 +8,7 @@ use std::fmt::Display;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
@@ -15,7 +16,7 @@ use timba_protocol::Address;
 use url::Url;
 
 use crate::store::{chats, count, evm, faucets, games, history, hold_marks, lightning, rows, tokens};
-use crate::store::{Layout, Result, StoreError};
+use crate::store::{Layout, Record, Result, StoreError};
 
 #[derive(Debug, clap::Args)]
 pub struct Files {
@@ -74,7 +75,7 @@ fn verify(
         ("hold-marks.sqlite", hold_marks::layout()),
     ];
     if let Some(games) = check(&files.databases.join("games.sqlite"), &games::layout(), true, &mut report) {
-        check_wallets(&games, address_of, &mut report);
+        check_wallets(&games, address_of, &mut report).unwrap_or_else(|error| report.problem(error));
     }
     for (name, layout) in bot_files {
         check(&files.databases.join(name), &layout, true, &mut report);
@@ -115,6 +116,8 @@ fn copy(path: &Path) -> Result<Connection> {
     }
     let source =
         Connection::open_with_flags(url.as_str(), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)?;
+    // The bot holds a lock only for the time of a commit.
+    source.busy_timeout(Duration::from_secs(1))?;
     let mut copy = Connection::open_in_memory()?;
     if Backup::new(&source, &mut copy)?.step(-1)? != StepResult::Done {
         return Err(StoreError::Refused("the file is busy"));
@@ -262,14 +265,13 @@ fn check_values(copy: &Connection, table: &str, column: &str, definition: &str, 
 }
 
 /// A wallet that this version derives differently is a wallet that its owner loses.
-fn check_wallets(games: &Connection, address_of: impl Fn(u64) -> anyhow::Result<Address>, report: &mut Report) {
-    let sql = "SELECT telegram_id, public_key FROM player_mappings";
-    let players =
-        rows(games, "player_mappings", sql, [], |row| Ok((row.parsed::<u64>("telegram_id")?, row.text("public_key")?)));
-    let players = match players {
-        Ok(players) => players,
-        Err(error) => return report.problem(error),
-    };
+fn check_wallets(
+    games: &Connection,
+    address_of: impl Fn(u64) -> anyhow::Result<Address>,
+    report: &mut Report,
+) -> Result<()> {
+    let read = |row: &Record| Ok((row.parsed::<u64>("telegram_id")?, row.text("public_key")?));
+    let players = rows(games, "player_mappings", "SELECT telegram_id, public_key FROM player_mappings", [], read)?;
     let (mut same, mut different, mut failed) = (0, 0, 0);
     for player in &players {
         match player.as_ref().map(|(id, stored)| (address_of(*id), stored)) {
@@ -284,6 +286,7 @@ fn check_wallets(games: &Connection, address_of: impl Fn(u64) -> anyhow::Result<
     } else {
         report.problem(line);
     }
+    Ok(())
 }
 
 /// The problems of a file that a test made.
@@ -370,6 +373,16 @@ mod tests {
         assert!(directory.path().join("games.sqlite-wal").exists());
         let line = "wallets: 1 match, 0 differ, 0 cannot be checked";
         assert_eq!(about(directory.path(), "games.sqlite").last().unwrap(), line);
+    }
+
+    #[test]
+    fn a_locked_file_is_not_read_halfway() {
+        let directory = new_files();
+        let writer = Connection::open(directory.path().join("lightning.sqlite")).unwrap();
+        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert_eq!(about(directory.path(), "lightning.sqlite"), ["PROBLEM: the file is busy"]);
+        writer.execute_batch("COMMIT").unwrap();
+        assert_eq!(about(directory.path(), "lightning.sqlite")[0], "lightning_deposits: 0 row(s)");
     }
 
     #[test]

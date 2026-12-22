@@ -58,7 +58,7 @@ pub mod lightning;
 pub mod tokens;
 
 #[cfg(test)]
-mod trace;
+mod testing;
 
 use std::collections::HashSet;
 use std::fs::Permissions;
@@ -111,9 +111,7 @@ pub(crate) struct Db(Mutex<Connection>);
 impl Db {
     /// Opens a file and brings its tables up to date. A failed upgrade changes nothing.
     pub fn open(path: &Path, durability: Durability, upgrade: impl FnOnce(&Connection) -> Result<()>) -> Result<Self> {
-        if let Some(directory) = path.parent() {
-            std::fs::create_dir_all(directory)?;
-        }
+        path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
         let conn = Connection::open(path)?;
         if durability != Durability::Normal {
             std::fs::set_permissions(path, Permissions::from_mode(0o600))?;
@@ -434,6 +432,16 @@ mod tests {
         };
         assert_eq!(stored(i64::MAX as u64), ("integer".into(), "9223372036854775807".into()));
         assert_eq!(stored(1 << 63).0, "real");
+    }
+
+    #[test]
+    fn a_file_that_is_no_database_stays_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.sqlite");
+        std::fs::write(&path, "x".repeat(4096)).unwrap();
+        let error = Db::open(&path, Durability::Normal, |_| Ok(())).err().unwrap().to_string();
+        assert_eq!(error, "database error: file is not a database");
+        assert_eq!(std::fs::read(&path).unwrap(), "x".repeat(4096).as_bytes());
     }
 
     #[test]

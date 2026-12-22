@@ -43,9 +43,7 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
         let mut entries = self.entries();
         if entries.len() >= self.capacity && !entries.contains_key(&key) {
             let oldest = entries.iter().min_by_key(|(_, entry)| entry.stored).map(|(key, _)| key.clone());
-            if let Some(oldest) = oldest {
-                entries.remove(&oldest);
-            }
+            oldest.and_then(|oldest| entries.remove(&oldest));
         }
         let stored = Instant::now();
         entries.insert(key, Entry { value, stored, fresh_until: stored.checked_add(life) });

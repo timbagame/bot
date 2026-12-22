@@ -10,7 +10,7 @@ directory=${1:?an empty directory}
 count=${2:-20}
 cd "$(git rev-parse --show-toplevel)"
 generate=crates/timba-bot/fixtures/stores/generate.ts
-test=store::trace::cross_version_turn
+test=store::testing::cross_version_turn
 
 ${BUN:-bun} "$generate" "$directory" "$count"
 for file in "$directory"/*.json; do

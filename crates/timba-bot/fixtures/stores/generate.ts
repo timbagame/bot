@@ -1,6 +1,6 @@
 /**
  * Records what the TypeScript stores do. The Rust stores must give the same answers and leave
- * the same rows, see `src/store/trace.rs`.
+ * the same rows, see `src/store/testing.rs`.
  *
  * Run from the repository root:
  *   bun crates/timba-bot/fixtures/stores/generate.ts            writes the fixtures
@@ -105,6 +105,7 @@ const gameStore: Store = {
     "getGameParticipantAddresses",
     "saveMembershipCacheBatch",
     "getCachedMemberships",
+    "reserveGameMessageDelivery",
   ],
   open: () => new (GameDatabase as unknown as new () => object)(),
   answer: (method, result) =>
@@ -207,7 +208,12 @@ const gameStore: Store = {
     getGameChallenge: (random) => [random.pick(games)],
     saveGameMessage: (random) => [random.pick(games), random.int(90) + 1, random.pick(CHATS)],
     getGameMessages: (random) => [random.pick(games)],
-    reserveGameMessageDelivery: (random, { now }) => [random.pick(games), random.pick(CHATS), now],
+    reserveGameMessageDelivery: (random, state) => {
+      const [game, chat] = lastCall(state, "reserveGameMessageDelivery");
+      return game && random.chance(0.5)
+        ? [game, chat!, state.now]
+        : [random.pick(games), random.pick(CHATS), state.now];
+    },
     completeGameMessageDelivery: (random, { now }) => [
       random.pick(games),
       random.pick(CHATS),

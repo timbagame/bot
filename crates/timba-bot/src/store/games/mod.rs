@@ -181,6 +181,9 @@ impl Games {
 
     pub fn save_game(&self, game: &NewGame) -> Result<()> {
         let filled = |text: Option<&str>| text.filter(|text| !text.is_empty()).map(str::to_string);
+        let max_players = game.max_players.filter(|players| *players != 0);
+        let min_players = game.min_players.filter(|players| *players != 0);
+        let chat_id = game.chat_id.filter(|chat| *chat != 0);
         self.0.run(
             "INSERT INTO games (
                 game_address, creator_telegram_id, amount, created_at, game_type, token_mint, token_ticker,
@@ -206,9 +209,9 @@ impl Games {
                 game.game_type,
                 filled(game.token_mint),
                 filled(game.token_ticker),
-                game.max_players.filter(|players| *players != 0),
-                game.min_players.filter(|players| *players != 0),
-                game.chat_id.filter(|chat| *chat != 0),
+                max_players,
+                min_players,
+                chat_id,
                 game.timeout_seconds,
                 game.expires_at,
             ],
@@ -299,17 +302,13 @@ impl Games {
     }
 
     pub fn record_completion_finance(&self, game_address: &str, finance: &CompletionFinance) -> Result<()> {
+        let network_fee = finance.network_fee_lamports.map(|fee| fee.to_string());
         self.0.run(
             "UPDATE games SET fee_amount_raw = COALESCE(?, fee_amount_raw),
                 completion_signature = COALESCE(?, completion_signature),
                 completion_network_fee_lamports = COALESCE(?, completion_network_fee_lamports)
             WHERE game_address = ?",
-            params![
-                finance.fee_amount_raw,
-                finance.signature,
-                finance.network_fee_lamports.map(|fee| fee.to_string()),
-                game_address,
-            ],
+            params![finance.fee_amount_raw, finance.signature, network_fee, game_address],
         )?;
         Ok(())
     }
@@ -726,6 +725,10 @@ mod tests {
             refused(&NewCreation { reply_to_message_id: Some(2), ..creation("a") }),
             "Pending game creation already exists"
         );
+        assert!(games.has_creation_request("7", -100, 1).unwrap());
+        for (creator, chat_id) in [("8", -100), ("7", -200)] {
+            assert!(!games.has_creation_request(creator, chat_id, 1).unwrap());
+        }
         assert!(!games.has_creation_request("7", -100, 2).unwrap(), "a refused creation leaves no trace");
         assert_eq!(games.all_creations().unwrap().len(), 1);
     }
@@ -767,6 +770,45 @@ mod tests {
             assert_eq!(paused(NOW + limit), Some(NOW + limit));
             assert_eq!(games.due_creations(NOW + limit, 25).unwrap().len(), 0);
         }
+    }
+
+    #[test]
+    fn one_caller_sends_the_message_of_a_game() {
+        let (games, ..) = store();
+        let reserve = |chat_id, now| games.reserve_delivery("game", chat_id, now).unwrap();
+        assert_eq!(reserve(-100, NOW), DeliveryReservation::Acquired);
+        assert_eq!(reserve(-100, NOW), DeliveryReservation::InFlight);
+        assert_eq!(reserve(-200, NOW), DeliveryReservation::Acquired, "another chat");
+        assert_eq!(reserve(-100, NOW + STALE_DELIVERY_MS - 1), DeliveryReservation::InFlight);
+        assert_eq!(reserve(-100, NOW + STALE_DELIVERY_MS), DeliveryReservation::Acquired, "its sender stopped");
+        games.complete_delivery("game", message(), NOW).unwrap();
+        assert_eq!(reserve(-100, NOW + 9 * STALE_DELIVERY_MS), DeliveryReservation::AlreadySent(4));
+    }
+
+    #[test]
+    fn an_operator_closes_only_what_recovery_cannot_finish() {
+        let (games, conn, _directory) = store();
+        let resolve = |state| games.resolve_creation("a", state, "checked", "ana", NOW).unwrap();
+        let bare = "signed_transaction_base64 = '', transaction_blockhash = NULL, last_valid_block_height = NULL";
+        for (state, with_transaction, without) in [
+            (CreationState::Prepared, true, true),
+            (CreationState::Submitted, true, true),
+            (CreationState::Unknown, true, true),
+            (CreationState::Confirmed, false, true),
+            (CreationState::Delivered, false, false),
+            (CreationState::Failed, false, false),
+        ] {
+            for (columns, expected) in [("attempts = 0", with_transaction), (bare, without)] {
+                games.clear_creation("a").unwrap();
+                games.prepare_creation(&creation("a"), NOW).unwrap();
+                let sql = format!("UPDATE pending_game_creations SET {columns}, state = ?");
+                conn.execute(&sql, [state]).unwrap();
+                assert_eq!(resolve(state), expected, "{state:?} with {columns}");
+                let left = if expected { CreationState::Failed } else { state };
+                assert_eq!(games.creation("a").unwrap().unwrap().state, left);
+            }
+        }
+        assert!(!resolve(CreationState::Prepared), "another state than expected");
     }
 
     #[test]

@@ -329,11 +329,12 @@ impl Games {
         error: Option<&str>,
         now: i64,
     ) -> Result<bool> {
+        let error = error.map(|error| clip(error, 500));
         let changed = self.0.run(
             "UPDATE pending_game_creations SET state = ?, last_error = ?, submission_lease_id = NULL,
                 submission_lease_expires_at = NULL, next_attempt_at = ?, updated_at = ?
             WHERE game_address = ? AND submission_lease_id = ? AND state IN ('submitted', 'unknown')",
-            params![state, error.map(|error| clip(error, 500)), now, now, game_address, lease_id],
+            params![state, error, now, now, game_address, lease_id],
         )?;
         Ok(changed > 0)
     }
@@ -361,19 +362,11 @@ impl Games {
             AND transaction_signature = COALESCE(?, transaction_signature)",
             sql_list(update.from),
         );
-        let changed = self.0.run(
-            &sql,
-            params![
-                update.to,
-                update.error.map(|error| clip(error, 500)),
-                now,
-                now,
-                game_address,
-                now,
-                update.lease_id.filter(|lease| !lease.is_empty()),
-                update.expected_signature,
-            ],
-        )?;
+        let error = update.error.map(|error| clip(error, 500));
+        let lease_id = update.lease_id.filter(|lease| !lease.is_empty());
+        let changed = self
+            .0
+            .run(&sql, params![update.to, error, now, now, game_address, now, lease_id, update.expected_signature,])?;
         Ok(changed > 0)
     }
 
