@@ -390,6 +390,22 @@ reason = "A quote can be confirmed for 2 minutes, and the message says so later"
 
 [[difference]]
 scenario = "fee-sweep*"
+place = "database > transaction-history.sqlite > finance_backfill_state > 2 > before_signature"
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
+scenario = "fee-sweep*"
+place = "database > transaction-history.sqlite > finance_backfill_state > 2 > processed_transactions"
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
+scenario = "fee-sweep*"
+place = "database > transaction-history.sqlite > finance_events > 1"
+candidate = "\"category\": \"game_fee\""
+reason = "The bot also looks for new fees after it read the old history"
+
+[[difference]]
+scenario = "fee-sweep*"
 place = "step 3. The operator has little SOL > *requestId"
 reason = "One order is enough for one swap"
 
