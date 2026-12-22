@@ -7,6 +7,7 @@ use timba_runtime::Shutdown;
 
 use super::fixedfloat::{invoice_asks_for, Budget};
 use super::market::Market;
+use super::orders::is_payable;
 use super::*;
 use crate::config;
 use crate::handlers::services::detach_deposit;
@@ -668,6 +669,9 @@ async fn an_accepted_quote_becomes_one_invoice() {
     let before = now_ms();
     world.invoice().await;
     world.assert_next(before, 30_000);
+    let (deposit, mut order) = (world.deposit(), world.deposit().order.unwrap());
+    order.time.expiration = 10;
+    assert_eq!([9_999, 10_000].map(|now| is_payable(&order, &deposit, now)), [true, false]);
     let card = world.last("editMessageText");
     let text = "⚡ <b>Pay with Lightning</b>\n\nYou pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL\n\
         Fee: 1%\n\n<code>lnbc200u1invoice</code>\n\nTap the invoice to copy. Pay once before 07:06 UTC.";

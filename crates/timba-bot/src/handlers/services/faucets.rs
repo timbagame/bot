@@ -406,7 +406,7 @@ async fn finish(app: &App, claim: &Claim, running: &Running) -> anyhow::Result<(
         let result = match app.stores.faucets.transaction(claim)? {
             // This also sends it again while it can still land.
             Some(transaction) => app.wallet.confirm(&transaction).await.map(|()| signature.clone()),
-            None => look_up(app, claim, signature).await?,
+            None => look_up(app, claim, signature, now_ms()).await?,
         };
         if matches!(settle(app, running.claim, result)?, Ending::Unknown) {
             return Ok(());
@@ -417,7 +417,7 @@ async fn finish(app: &App, claim: &Claim, running: &Running) -> anyhow::Result<(
 }
 
 /// What the chain says about a payment of which only the signature is known.
-async fn look_up(app: &App, claim: &Claim, signature: &str) -> anyhow::Result<Result<String, WalletError>> {
+async fn look_up(app: &App, claim: &Claim, signature: &str, now: i64) -> anyhow::Result<Result<String, WalletError>> {
     let signature = signature.to_string();
     let ended = app.stores.faucets.faucet(claim.faucet_id)?.is_none_or(|faucet| faucet.status != FaucetStatus::Active);
     Ok(match app.wallet.outcome(&signature).await? {
@@ -425,7 +425,7 @@ async fn look_up(app: &App, claim: &Claim, signature: &str) -> anyhow::Result<Re
         Outcome::Failed { failure, finalized: true } => Err(WalletError::Failed { signature, failure }),
         // A node can lack an old payment. Nobody can claim from this faucet again, so a wrong
         // answer pays nothing twice.
-        Outcome::Unknown if ended && now_ms() - claim.updated_at > LANDED_WITHIN_MS => {
+        Outcome::Unknown if ended && now - claim.updated_at > LANDED_WITHIN_MS => {
             Err(WalletError::Expired { signature })
         }
         Outcome::Failed { .. } | Outcome::Unknown => {
