@@ -22,6 +22,7 @@ use super::lookup_table::LookupTable;
 use super::rpc::{
     AccountInfo, ChainPosition, HttpTransport, LatestBlockhash, OwnedTokenAccount, RpcError, RpcTransport,
     SignatureInfo, SignatureStatus, SignaturesForAddressOptions, Simulation, TransactionInfo,
+    NEWEST_TRANSACTION_VERSION,
 };
 use super::token::TokenProgram;
 
@@ -731,7 +732,10 @@ impl RpcPool {
     }
 
     async fn get_transaction_as(&self, signature: &str, encoding: &str) -> Result<Option<TransactionInfo>, RpcError> {
-        let config = json!({ "commitment": "confirmed", "encoding": encoding, "maxSupportedTransactionVersion": 0 });
+        let config = json!({
+            "commitment": "confirmed", "encoding": encoding,
+            "maxSupportedTransactionVersion": NEWEST_TRANSACTION_VERSION,
+        });
         Ok(TransactionInfo::from_value(self.request("getTransaction", json!([signature, config])).await?))
     }
 }
@@ -1278,7 +1282,7 @@ mod tests {
 
         answer("getTransaction", json!({ "slot": 3, "meta": { "err": null, "fee": 5000 } }));
         assert_eq!(pool.get_transaction("sig").await.unwrap().unwrap().fee, Some(5000));
-        let config = json!({ "commitment": "confirmed", "encoding": "json", "maxSupportedTransactionVersion": 0 });
+        let config = json!({ "commitment": "confirmed", "encoding": "json", "maxSupportedTransactionVersion": 1 });
         assert_eq!(sent("getTransaction"), json!(["sig", config]));
         answer("getTransaction", Value::Null);
         assert_eq!(pool.get_parsed_transaction("sig").await.unwrap(), None);

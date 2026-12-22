@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use timba_runtime::solana::pool::rpc_provider;
-use timba_runtime::solana::rpc::{RpcError, RpcErrorKind};
+use timba_runtime::solana::rpc::{RpcError, RpcErrorKind, NEWEST_TRANSACTION_VERSION};
 
 use super::Wallet;
 
@@ -129,8 +129,8 @@ impl Source<'_> {
     /// The block in a slot. A node without the block cannot take part in the proof.
     async fn block(&self, slot: u64) -> Result<Block, Stop> {
         let config = json!({
-            "commitment": "finalized", "maxSupportedTransactionVersion": 0, "rewards": false,
-            "transactionDetails": "signatures",
+            "commitment": "finalized", "maxSupportedTransactionVersion": NEWEST_TRANSACTION_VERSION,
+            "rewards": false, "transactionDetails": "signatures",
         });
         let block = self.call("getBlock", json!([slot, config])).await?;
         serde_json::from_value(block).map_err(|_| Stop::NotProven)

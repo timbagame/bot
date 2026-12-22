@@ -133,7 +133,8 @@ impl TokenAccount {
 pub struct MintExtensions {
     /// Can move or burn the tokens of everyone.
     pub permanent_delegate: bool,
-    /// Transfers call another program, which needs accounts of its own.
+    /// Transfers call another program, which needs accounts of its own. False for a mint that
+    /// only reserves room for a hook, as many popular tokens do. Those transfer normally.
     pub transfer_hook: bool,
     /// The fee that applies from the next change on, in hundredths of a percent.
     pub transfer_fee_bps: Option<u16>,
@@ -147,6 +148,8 @@ const DEFAULT_ACCOUNT_STATE: u16 = 6;
 const NON_TRANSFERABLE: u16 = 9;
 const PERMANENT_DELEGATE: u16 = 12;
 const TRANSFER_HOOK: u16 = 14;
+/// How extensions write that an address is not set.
+const NO_ADDRESS: Address = Address([0; 32]);
 /// The basis points of the newer fee end the fee configuration.
 const NEWER_FEE_BPS_OFFSET: usize = 106;
 
@@ -170,7 +173,10 @@ impl MintExtensions {
                 DEFAULT_ACCOUNT_STATE => extensions.default_state = Some(AccountState::decode(value.u8()?)?),
                 NON_TRANSFERABLE => extensions.non_transferable = true,
                 PERMANENT_DELEGATE => extensions.permanent_delegate = true,
-                TRANSFER_HOOK => extensions.transfer_hook = true,
+                TRANSFER_HOOK => {
+                    let _authority = value.address()?;
+                    extensions.transfer_hook = value.address()? != NO_ADDRESS;
+                }
                 _ => {}
             }
         }
@@ -203,5 +209,194 @@ impl Mint {
             freeze_authority: optional(&mut reader, Reader::address)?,
             extensions: MintExtensions::decode(extensions)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+    use proptest::prelude::*;
+    use serde_json::{json, Value};
+
+    use super::super::rpc::testing::mainnet;
+    use super::*;
+
+    fn account(program: Address, data: Vec<u8>) -> AccountInfo {
+        AccountInfo { lamports: 1, owner: program, data, executable: false }
+    }
+
+    fn text(address: Option<Address>) -> Option<String> {
+        address.map(|address| address.to_base58())
+    }
+
+    fn state(state: AccountState) -> u8 {
+        match state {
+            AccountState::Uninitialized => 0,
+            AccountState::Initialized => 1,
+            AccountState::Frozen => 2,
+        }
+    }
+
+    fn describe_mint(mint: &Mint) -> Value {
+        json!({
+            "mintAuthority": text(mint.mint_authority),
+            "supply": mint.supply.to_string(),
+            "decimals": mint.decimals,
+            "initialized": mint.initialized,
+            "freezeAuthority": text(mint.freeze_authority),
+            "permanentDelegate": mint.extensions.permanent_delegate,
+            "transferHook": mint.extensions.transfer_hook,
+            "transferFee": mint.extensions.transfer_fee_bps,
+            "nonTransferable": mint.extensions.non_transferable,
+            "defaultState": mint.extensions.default_state.map(state),
+        })
+    }
+
+    fn describe_balance(account: &TokenAccount) -> Value {
+        json!({
+            "mint": account.mint.to_base58(),
+            "owner": account.owner.to_base58(),
+            "amount": account.amount.to_string(),
+            "delegate": text(account.delegate),
+            "state": state(account.state),
+            "rentReserve": account.rent_reserve.map(|reserve| reserve.to_string()),
+            "delegatedAmount": account.delegated_amount.to_string(),
+            "closeAuthority": text(account.close_authority),
+        })
+    }
+
+    /// The accounts of one list of `token-accounts.json` with what TypeScript read in them.
+    fn recorded(list: &str) -> Vec<(AccountInfo, Value)> {
+        let file: Value = serde_json::from_str(include_str!("../../fixtures/solana/token-accounts.json")).unwrap();
+        let read = |case: &Value| {
+            let data = base64::engine::general_purpose::STANDARD.decode(case["data"].as_str().unwrap()).unwrap();
+            (account(Address::parse(case["program"].as_str().unwrap()).unwrap(), data), case["expected"].clone())
+        };
+        file[list].as_array().unwrap().iter().map(read).collect()
+    }
+
+    #[test]
+    fn mints_read_the_same_as_in_typescript() {
+        let cases = recorded("mints");
+        assert_eq!(cases.len(), 26);
+        for (account, expected) in cases {
+            let mint = Mint::decode(&account).unwrap();
+            assert_eq!(describe_mint(&mint), expected);
+            assert_eq!(mint.program.id(), account.owner);
+            assert!(TokenAccount::decode(&account).is_err(), "a mint is not a balance");
+        }
+    }
+
+    #[test]
+    fn balances_read_the_same_as_in_typescript() {
+        let cases = recorded("balances");
+        assert_eq!(cases.len(), 21);
+        for (account, expected) in cases {
+            let balance = TokenAccount::decode(&account).unwrap();
+            assert_eq!(describe_balance(&balance), expected);
+            assert_eq!(balance.program.id(), account.owner);
+            // TypeScript reads a balance as a mint with wrong numbers.
+            assert!(Mint::decode(&account).is_err(), "a balance is not a mint");
+        }
+    }
+
+    #[test]
+    fn real_accounts_read_the_same_as_in_typescript() {
+        let mints: Vec<_> = mainnet("mint").collect();
+        let balances: Vec<_> = mainnet("balance").collect();
+        assert_eq!((mints.len(), balances.len()), (5, 3));
+        for (sample, account, expected) in mints {
+            assert_eq!(describe_mint(&Mint::decode(&account).unwrap()), expected, "{}", sample["name"]);
+        }
+        for (sample, account, expected) in balances {
+            assert_eq!(describe_balance(&TokenAccount::decode(&account).unwrap()), expected, "{}", sample["name"]);
+        }
+    }
+
+    #[test]
+    fn programs_are_known_by_their_address() {
+        for program in [TokenProgram::Token, TokenProgram::Token2022] {
+            assert_eq!(TokenProgram::of(&program.id()), Some(program));
+        }
+        assert_eq!(TokenProgram::of(&Address([1; 32])), None);
+        let stranger = account(Address([1; 32]), vec![0; MINT_BYTES]);
+        assert!(Mint::decode(&stranger).unwrap_err().to_string().contains("not by a token program"));
+        assert!(TokenAccount::decode(&stranger).is_err());
+    }
+
+    fn extended(kind: u8, extensions: &[u8]) -> Vec<u8> {
+        let mut data = vec![0; ACCOUNT_TYPE_OFFSET];
+        data.push(kind);
+        data.extend(extensions);
+        data
+    }
+
+    #[test]
+    fn sizes_and_markers_tell_accounts_apart() {
+        let mint = |program, data| Mint::decode(&account(program, data));
+        let balance = |program, data| TokenAccount::decode(&account(program, data));
+        assert!(mint(TOKEN_2022_PROGRAM_ID, extended(TYPE_MINT, &[])).is_ok());
+        assert!(balance(TOKEN_2022_PROGRAM_ID, extended(TYPE_ACCOUNT, &[])).is_ok());
+        // Only Token-2022 has extensions.
+        assert!(mint(TOKEN_PROGRAM_ID, extended(TYPE_MINT, &[])).is_err());
+        for (data, name) in [
+            (extended(TYPE_ACCOUNT, &[]), "a balance"),
+            (vec![1; MULTISIG_BYTES], "a multisig"),
+            (vec![0; MINT_BYTES - 1], "too short"),
+            (vec![0; MINT_BYTES + 1], "between the sizes"),
+            (Vec::new(), "empty"),
+        ] {
+            let error = mint(TOKEN_2022_PROGRAM_ID, data).unwrap_err();
+            assert!(error.to_string().contains("Not a token mint account"), "{name}: {error}");
+        }
+        let error = balance(TOKEN_2022_PROGRAM_ID, vec![2; MULTISIG_BYTES]).unwrap_err();
+        assert!(error.to_string().contains("Not a token balance account"), "{error}");
+        let mut unknown = vec![0; TOKEN_ACCOUNT_BYTES];
+        unknown[108] = 3;
+        assert!(balance(TOKEN_PROGRAM_ID, unknown).unwrap_err().to_string().contains("Unknown token account state 3"));
+    }
+
+    #[test]
+    fn extensions_end_where_the_program_stops_writing() {
+        let decode = |bytes: &[u8]| {
+            Mint::decode(&account(TOKEN_2022_PROGRAM_ID, extended(TYPE_MINT, bytes))).map(|mint| mint.extensions)
+        };
+        let stuck = MintExtensions { non_transferable: true, ..MintExtensions::default() };
+        for bytes in [
+            &[9, 0, 0, 0][..],
+            // An extension that this bot does not know, before the one it knows.
+            &[0xff, 1, 1, 0, 7, 9, 0, 0, 0],
+            // Room for less than one more header.
+            &[9, 0, 0, 0, 12, 0, 0],
+            // Room that was never written.
+            &[9, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0],
+        ] {
+            assert_eq!(decode(bytes), Ok(stuck.clone()), "{bytes:?}");
+        }
+        for bytes in [&[9, 0, 1, 0][..], &[6, 0, 0, 0], &[6, 0, 1, 0, 3], &[14, 0, 2, 0, 1, 1], &[1, 0, 1, 0, 1]] {
+            assert!(decode(bytes).is_err(), "{bytes:?}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn any_bytes_are_safe(data in proptest::collection::vec(any::<u8>(), 0..400), kind in 0u8..3) {
+            for program in [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID] {
+                let _ = Mint::decode(&account(program, extended(kind, &data)));
+                let _ = TokenAccount::decode(&account(program, extended(kind, &data)));
+                let _ = Mint::decode(&account(program, data.clone()));
+                let _ = TokenAccount::decode(&account(program, data.clone()));
+            }
+            let _ = MintExtensions::decode(&data);
+        }
+
+        #[test]
+        fn changed_and_cut_accounts_are_safe(case in 0usize..47, at in any::<prop::sample::Index>(), value: u8, cut: bool) {
+            let (mut account, _) = [recorded("mints"), recorded("balances")].concat().swap_remove(case);
+            let at = at.index(account.data.len());
+            if cut { account.data.truncate(at) } else { account.data[at] = value }
+            let _ = Mint::decode(&account);
+            let _ = TokenAccount::decode(&account);
+        }
     }
 }

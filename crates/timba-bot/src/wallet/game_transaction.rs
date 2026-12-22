@@ -73,6 +73,7 @@ impl GameTransaction {
 #[cfg(test)]
 mod tests {
     use base64::Engine;
+    use proptest::prelude::*;
     use serde_json::Value;
     use timba_protocol::{AccountMeta, Address};
 
@@ -178,5 +179,27 @@ mod tests {
         ));
         let stranger = Keypair::generate();
         assert!(matches!(game.finalize(&stranger, text(entry, "oracleSigned")), Err(WalletError::Message(_))));
+    }
+    proptest! {
+        #[test]
+        fn any_answer_of_the_oracle_is_safe(
+            noise in proptest::collection::vec(any::<u8>(), 0..300),
+            at in any::<prop::sample::Index>(),
+            value: u8,
+            cut: bool,
+        ) {
+            let (entry, creator, game) = games().swap_remove(0);
+            let mut data = bytes(&entry["oracleSigned"]);
+            let at = at.index(data.len());
+            if cut { data.truncate(at) } else { data[at] = value }
+            for data in [noise, data] {
+                let wire = base64::engine::general_purpose::STANDARD.encode(data);
+                // Whatever arrives, only the message of this creation can be sent.
+                if let Ok(prepared) = game.finalize(&creator, &wire) {
+                    prop_assert_eq!(&prepared.wire, text(&entry, "final"));
+                }
+                let _ = GameTransaction::refreshed(&wire, &creator, game.lifetime.clone());
+            }
+        }
     }
 }

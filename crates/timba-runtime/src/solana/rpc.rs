@@ -376,6 +376,10 @@ pub struct SignaturesForAddressOptions {
     pub limit: Option<u32>,
 }
 
+/// The newest transaction version that the bot reads. A node refuses to return newer ones, and
+/// most swaps on mainnet use version 1.
+pub const NEWEST_TRANSACTION_VERSION: u8 = 1;
+
 /// `getTransaction` result. `raw` keeps the full payload for callers that inspect the
 /// message or the balances.
 #[derive(Debug, Clone, PartialEq)]
@@ -412,10 +416,10 @@ impl TransactionInfo {
     /// Static account keys followed by loaded writable and readonly addresses.
     pub fn account_keys(&self) -> Vec<String> {
         let message = &self.raw["transaction"]["message"];
-        let mut keys: Vec<String> = message["accountKeys"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
-            .unwrap_or_default();
+        // A parsed transaction describes each key, and lists the loaded ones here too.
+        let key = |key: &Value| key.as_str().or_else(|| key["pubkey"].as_str()).map(String::from);
+        let mut keys: Vec<String> =
+            message["accountKeys"].as_array().map(|keys| keys.iter().filter_map(key).collect()).unwrap_or_default();
         for field in ["writable", "readonly"] {
             if let Some(list) = self.raw["meta"]["loadedAddresses"][field].as_array() {
                 keys.extend(list.iter().filter_map(|k| k.as_str().map(String::from)));
@@ -481,7 +485,29 @@ pub struct ChainPosition {
 }
 
 #[cfg(test)]
+pub(super) mod testing {
+    use super::*;
+
+    /// The real accounts of one kind in `fixtures/solana/mainnet.json`: the sample, the
+    /// account, and what TypeScript read in it.
+    pub fn mainnet(kind: &'static str) -> impl Iterator<Item = (Value, AccountInfo, Value)> {
+        let samples: Value = serde_json::from_str(include_str!("../../fixtures/solana/mainnet.json")).unwrap();
+        let expected: Value =
+            serde_json::from_str(include_str!("../../fixtures/solana/mainnet-expected.json")).unwrap();
+        let samples = samples["accounts"].as_array().unwrap().clone();
+        samples.into_iter().enumerate().filter(move |(_, sample)| sample["kind"] == kind).map(move |(index, sample)| {
+            let account = json!({ "owner": sample["owner"], "data": [sample["data"], "base64"] });
+            let expected = &expected["accounts"][index];
+            assert_eq!(expected["name"], sample["name"]);
+            (sample, AccountInfo::from_value(&account).unwrap().unwrap(), expected["expected"].clone())
+        })
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -669,6 +695,115 @@ mod tests {
     }
 
     #[test]
+    fn errors_keep_what_the_node_said() {
+        let simulation = json!({ "err": { "InstructionError": [2, { "Custom": 6001 }] }, "logs": ["one", 2, "three"] });
+        let answer =
+            json!({ "error": { "code": -32002, "message": "Transaction simulation failed", "data": simulation } });
+        let error = unwrap_response(answer).unwrap_err();
+        assert_eq!((error.code, error.data.as_deref()), (Some(-32002), Some(&simulation)));
+        assert!(error.is_preflight_failure());
+        assert_eq!(error.transaction_failure().unwrap().custom_program_error(), Some(6001));
+        assert_eq!(error.logs(), ["one", "three"]);
+
+        let plain = unwrap_response(json!({ "error": { "code": -32002, "message": "no", "data": null } })).unwrap_err();
+        assert_eq!((&plain.data, plain.transaction_failure(), plain.logs().len()), (&None, None, 0));
+        let odd = plain.with_data(json!({ "err": null, "logs": "text" }));
+        assert_eq!((odd.transaction_failure(), odd.logs().len()), (None, 0));
+        assert!(!RpcError::json_rpc(-32005, "busy").is_preflight_failure());
+
+        let unknown = unwrap_response(json!({ "error": {} })).unwrap_err();
+        assert_eq!(unknown.to_string(), "Unknown JSON-RPC error (code 0)");
+        assert_eq!(unwrap_response(json!({ "error": null, "result": null })).unwrap(), Value::Null);
+        assert_eq!(unwrap_response(json!({})).unwrap_err().kind, RpcErrorKind::Decode);
+    }
+
+    #[test]
+    fn a_failed_simulation_is_final_whatever_its_text_says() {
+        for text in ["insufficient lamports 429, need 503", "request timed out"] {
+            assert!(!RpcError::json_rpc(-32002, text).is_retryable(), "{text}");
+        }
+        assert!(RpcError::http(500, "Internal Server Error", None).is_retryable());
+        assert!(!RpcError::http(499, "", None).is_retryable());
+    }
+
+    #[test]
+    fn a_host_that_cools_down_is_a_rate_limit() {
+        let error = RpcError::cooling_down(Duration::from_millis(1_500));
+        assert!(error.is_rate_limit() && error.is_retryable());
+        assert_eq!((error.status, error.retry_after_ms), (Some(429), Some(1_500)));
+        assert_eq!(error.to_string(), "The RPC is cooling down");
+        assert_eq!(RpcError::cooling_down(Duration::MAX).retry_after_ms, None);
+    }
+
+    #[test]
+    fn failures_have_a_name_and_a_number() {
+        let failure = |value: Value| TransactionFailure(value);
+        let custom = failure(json!({ "InstructionError": [0, { "Custom": 1 }] }));
+        assert_eq!(custom.custom_program_error(), Some(1));
+        assert!(custom.is("InstructionError") && !custom.is("Custom"));
+        assert_eq!(custom.to_string(), r#"{"InstructionError":[0,{"Custom":1}]}"#);
+        let named = failure(json!("BlockhashNotFound"));
+        assert!(named.is("BlockhashNotFound") && !named.is("AccountNotFound"));
+        for other in [
+            json!("BlockhashNotFound"),
+            json!({ "InstructionError": [0, "InvalidArgument"] }),
+            json!({ "InstructionError": [0, { "Custom": 4_294_967_296u64 }] }),
+            json!({ "InsufficientFundsForRent": { "account_index": 1 } }),
+        ] {
+            assert_eq!(failure(other).custom_program_error(), None);
+        }
+    }
+
+    #[test]
+    fn reads_simulations() {
+        let answer = json!({ "err": "AccountNotFound", "logs": ["a", null, "b"], "unitsConsumed": 150 });
+        let expected = Simulation {
+            err: Some(TransactionFailure(json!("AccountNotFound"))),
+            logs: vec!["a".into(), "b".into()],
+            units_consumed: Some(150),
+        };
+        assert_eq!(Simulation::from_value(&answer), Ok(expected));
+        let empty = Simulation { err: None, logs: Vec::new(), units_consumed: None };
+        assert_eq!(Simulation::from_value(&json!({ "err": null, "logs": null })), Ok(empty));
+        assert!(Simulation::from_value(&Value::Null).is_err());
+    }
+
+    #[test]
+    fn reads_parsed_token_accounts() {
+        let (address, mint) = (Address([3; 32]), Address([4; 32]));
+        let good = json!({ "pubkey": address.to_base58(), "account": { "data": { "parsed": { "info": {
+            "mint": mint.to_base58(), "tokenAmount": { "amount": "18446744073709551615", "decimals": 9 },
+        } } } } });
+        let expected = OwnedTokenAccount { address, mint, amount: u64::MAX, decimals: 9 };
+        assert_eq!(OwnedTokenAccount::from_value(&good), Some(expected));
+        let info = "/account/data/parsed/info";
+        for (path, value) in [
+            ("/pubkey".to_string(), json!("no")),
+            ("/account/data".to_string(), json!(["AQI=", "base64"])),
+            (format!("{info}/mint"), Value::Null),
+            (format!("{info}/tokenAmount/amount"), json!("-1")),
+            (format!("{info}/tokenAmount/amount"), json!(5)),
+            (format!("{info}/tokenAmount/decimals"), json!(256)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(&path).unwrap() = value;
+            assert_eq!(OwnedTokenAccount::from_value(&bad), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_parsed_transaction_lists_all_keys_itself() {
+        let info = TransactionInfo::from_value(json!({
+            "transaction": { "message": { "accountKeys": [
+                { "pubkey": "a", "source": "transaction" }, { "pubkey": "b", "source": "lookupTable" }, {},
+            ] } },
+            "meta": { "err": null, "fee": 5_000 },
+        }))
+        .unwrap();
+        assert_eq!((info.account_keys(), info.fee), (vec!["a".to_string(), "b".to_string()], Some(5_000)));
+    }
+
+    #[test]
     fn transaction_account_keys_include_loaded_addresses() {
         let info = TransactionInfo::from_value(json!({
             "slot": 9,
@@ -687,5 +822,70 @@ mod tests {
         assert_eq!((bare.slot, bare.block_time, bare.err.clone()), (0, None, None));
         assert!(bare.account_keys().is_empty());
         assert!(TransactionInfo::from_value(Value::Null).is_none());
+    }
+    /// Answers with the field names that the readers look for, and any values.
+    fn any_answer() -> impl Strategy<Value = Value> {
+        const NAMES: &[&str] = &[
+            "account",
+            "amount",
+            "blockTime",
+            "data",
+            "decimals",
+            "err",
+            "error",
+            "fee",
+            "info",
+            "logs",
+            "message",
+            "meta",
+            "mint",
+            "owner",
+            "parsed",
+            "pubkey",
+            "result",
+            "slot",
+            "tokenAmount",
+            "transaction",
+            "InstructionError",
+            "Custom",
+            "accountKeys",
+            "loadedAddresses",
+            "writable",
+            "logMessages",
+            "unitsConsumed",
+            "lamports",
+        ];
+        let leaf = prop_oneof![
+            Just(Value::Null),
+            any::<bool>().prop_map(Value::from),
+            any::<i64>().prop_map(Value::from),
+            any::<f64>().prop_map(Value::from),
+            "[1-9A-Za-z=+/]{0,44}".prop_map(Value::from),
+        ];
+        leaf.prop_recursive(6, 60, 6, |inner| {
+            prop_oneof![
+                proptest::collection::vec(inner.clone(), 0..4).prop_map(Value::from),
+                proptest::collection::vec((prop::sample::select(NAMES), inner), 0..6)
+                    .prop_map(|fields| fields.into_iter().map(|(name, value)| (name.to_string(), value)).collect()),
+            ]
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn any_answer_is_safe(answer in any_answer()) {
+            let _ = AccountInfo::from_value(&answer);
+            let _ = Simulation::from_value(&answer);
+            let _ = OwnedTokenAccount::from_value(&answer);
+            let _ = serde_json::from_value::<SignatureStatus>(answer.clone());
+            let _ = serde_json::from_value::<SignatureInfo>(answer.clone());
+            if let Some(transaction) = TransactionInfo::from_value(answer.clone()) {
+                let _ = transaction.account_keys();
+            }
+            if let Err(error) = unwrap_response(answer) {
+                let _ = (error.logs().len(), error.is_retryable());
+                let _ = error.transaction_failure().map(|failure| failure.custom_program_error());
+            }
+        }
     }
 }
