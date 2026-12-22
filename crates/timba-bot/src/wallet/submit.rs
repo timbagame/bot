@@ -328,6 +328,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_rpc_that_takes_the_transaction_ends_the_send() {
+        let chain = FakeChain::default();
+        chain.lose();
+        let wallet = chain.wallet();
+        let prepared = wallet.prepare(&payment(&wallet)).await.unwrap();
+        let started = Instant::now();
+        assert_eq!(wallet.send(&prepared).await, Ok(()));
+        assert_eq!((chain.sent().len(), started.elapsed()), (1, Duration::ZERO));
+        assert!(chain.rpc.calls_for("getSignatureStatuses").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_answer_about_another_transaction_is_no_answer() {
         let chain = FakeChain::default();
         let wallet = chain.wallet();
