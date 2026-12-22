@@ -39,12 +39,15 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 ## Deliberate differences
 
-- Updates of one user run one after another, for every button.
+- Updates of one user run one after another, for every button. Messages in the name of a group or channel have an order of their own for each group or channel. Nobody waits for the updates of others: the work on one game has its own order.
+- At most 20 updates of one user wait. The bot drops the updates after that, without an answer.
+- The bot starts without an answer of Telegram: payments, swaps and games go on at once, and the polling asks who the bot is.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
 - A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
 
 ### Updates and answers
 
+- When Telegram does not answer, a call ends within 50 seconds. Payment notices, swap results, claims and messages of games are sent later. The answer to a command is not: the user repeats the command.
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
 - An unknown detail in an update no longer costs the whole update. Only the parts that the bot uses must have the right type.
