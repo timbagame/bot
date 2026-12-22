@@ -19,7 +19,7 @@ pub use faucets::{cancel_faucet, claim_faucet, expire_faucets, faucet};
 pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
 pub use settings::{change_setting, settings, settings_press};
 
-use super::{not_ported, not_running};
+use super::{not_ported, not_running, swaps};
 use crate::app::App;
 use crate::telegram::{Ctx, MessageRef};
 
@@ -39,10 +39,9 @@ pub async fn fill_finance_history(app: Arc<App>, shutdown: Shutdown) -> anyhow::
     Ok(())
 }
 
-/// Turns the fee tokens of the operator into SOL when it has little.
+/// Collects the fees, and turns them into SOL when the operator has little.
 pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
-    let _ = app;
-    Ok(())
+    swaps::sweep_fees(app).await
 }
 
 /// `/finance`
@@ -78,6 +77,5 @@ pub fn detach_deposit(ctx: &Ctx, owner: u64, at: MessageRef) {
 
 /// `sweep-to-sol`: swaps every token of the operator that is worth more than $5.
 pub async fn sweep_everything(app: &Arc<App>) -> anyhow::Result<()> {
-    let _ = app;
-    not_ported("services::sweep_everything")
+    swaps::sweep_everything(app).await
 }

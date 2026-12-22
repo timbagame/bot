@@ -12,13 +12,15 @@ mod quote;
 mod side;
 mod sponsor;
 mod stats;
+mod sweep;
 #[cfg(test)]
-mod testing;
+pub mod testing;
 mod texts;
 mod top_up;
 
 pub use side::Side;
 pub use stats::print_stats;
+pub use sweep::{sweep_everything, sweep_fees};
 pub use top_up::{top_up, TopUp};
 
 use std::sync::Arc;
