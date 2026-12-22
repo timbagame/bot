@@ -316,8 +316,7 @@ fn settle(app: &App, (id, claimant): ClaimKey, result: Result<String, WalletErro
 /// Tells someone that they were paid. A failed message is sent again later.
 async fn notify(app: &App, (id, claimant): ClaimKey) -> anyhow::Result<()> {
     let store = &app.stores.faucets;
-    let claim =
-        store.claim(id, claimant)?.filter(|claim| claim.status == ClaimStatus::Paid && claim.needs_notification);
+    let claim = store.claim(id, claimant)?.filter(|claim| claim.needs_notification);
     let (Some(claim), Some(faucet)) = (claim, store.faucet(id)?) else { return Ok(()) };
     // A private chat has the ID of its user.
     let Err(error) = app.tg.send(claimant.try_into()?, text::collected(&faucet)).await else {

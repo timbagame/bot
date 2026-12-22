@@ -695,18 +695,23 @@ async fn nobody_else_sees_the_finances() {
 #[tokio::test(start_paused = true)]
 async fn an_admin_hears_about_a_report_that_failed() {
     let world = world();
+    world.tg.refuse("editMessageText", 400, "Bad Request: can't parse entities");
+    finance(&world.command()).await.unwrap();
+    world.idle().await;
+    let edits = world.tg.calls("editMessageText");
+    assert_eq!((edits.len(), text_of(&edits[1])), (2, FAILED));
     rusqlite::Connection::open(world.dir.path().join("transaction-history.sqlite"))
         .unwrap()
         .execute_batch("DROP TABLE finance_events")
         .unwrap();
     finance(&world.command()).await.unwrap();
     world.idle().await;
-    assert_eq!(text_of(&world.tg.calls("editMessageText")[0]), FAILED);
+    assert_eq!(text_of(&world.tg.calls("editMessageText")[2]), FAILED);
     show_finance(&world.press_of(ADMIN), "90d").await.unwrap();
     world.idle().await;
-    assert_eq!(text_of(&world.tg.calls("sendMessage")[1]), FAILED);
+    assert_eq!(text_of(&world.tg.calls("sendMessage")[2]), FAILED);
     world.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
     show_finance(&world.press_of(ADMIN), "90d").await.unwrap();
     world.idle().await;
-    assert_eq!(world.tg.calls("sendMessage").len(), 3);
+    assert_eq!(world.tg.calls("sendMessage").len(), 4);
 }

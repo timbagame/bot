@@ -206,7 +206,7 @@ mod tests {
             })
         });
         test.chain.rpc.delay(ENDPOINTS[0], Duration::from_millis(799));
-        test.chain.rpc.delay(ENDPOINTS[1], Duration::from_millis(1_200));
+        test.chain.rpc.delay(ENDPOINTS[1], SLOW);
         for game in ["a", "b", "c"] {
             create(&test, game);
         }
@@ -223,7 +223,7 @@ mod tests {
             "",
             "<b>RPC endpoints</b>",
             "✅ 1. one.example (active): 799 ms, slot 400,000,000",
-            "⚠️ 2. two.example: 1,200 ms, slot 400,000,000",
+            "⚠️ 2. two.example: 800 ms, slot 400,000,000",
             "❌ 3. three.example: answered 503",
             "❌ 4. four.example: refused with code -32005",
             "❌ 5. five.example: unknown answer",

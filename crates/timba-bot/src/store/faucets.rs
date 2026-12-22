@@ -175,7 +175,7 @@ pub struct Claim {
     pub telegram_id: u64,
     pub status: ClaimStatus,
     pub transaction_signature: Option<String>,
-    /// The claimant still has to get the message about the payment.
+    /// The claimant is paid and does not have the message about it yet.
     pub needs_notification: bool,
     pub notification_attempts: u32,
     pub updated_at: i64,

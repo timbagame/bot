@@ -125,8 +125,7 @@ async fn show(app: &App, days: u16, at: MessageRef) -> anyhow::Result<()> {
 async fn build(app: &App, days: u16) -> anyhow::Result<String> {
     let (claimable, deposits, is_current) =
         tokio::join!(ledger::claimable(app), capital::deposits(app), ledger::catch_up(app));
-    let now = now_ms();
-    let (start, end) = (now - i64::from(days) * DAY_MS, now + 1);
+    let (start, end) = (now_ms() - i64::from(days) * DAY_MS, i64::MAX);
     let mut report = Report {
         days,
         events: app.stores.history.events(start, end)?,
