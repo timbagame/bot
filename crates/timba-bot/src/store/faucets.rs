@@ -64,27 +64,14 @@ const ADDED_COLUMNS: &[(&str, &[&str])] = &[
     ),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "lowercase"))]
-pub enum FaucetStatus {
-    Active,
-    Cancelled,
-    Completed,
-    Expired,
-    /// The creator had no funds left for a claim.
-    Empty,
-}
-
-impl FaucetStatus {
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "active" => Some(Self::Active),
-            "cancelled" => Some(Self::Cancelled),
-            "completed" => Some(Self::Completed),
-            "expired" => Some(Self::Expired),
-            "empty" => Some(Self::Empty),
-            _ => None,
-        }
+names! {
+    pub enum FaucetStatus {
+        Active = "active",
+        Cancelled = "cancelled",
+        Completed = "completed",
+        Expired = "expired",
+        /// The creator had no funds left for a claim.
+        Empty = "empty",
     }
 }
 
@@ -145,26 +132,14 @@ pub struct NewFaucet<'a> {
     pub expires_at: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "lowercase"))]
-pub enum ClaimStatus {
-    /// Reserved. No transaction was sent.
-    Processing,
-    /// The signature is stored, and the transaction may be on chain.
-    Submitted,
-    Paid,
-    Failed,
-}
-
-impl ClaimStatus {
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "processing" => Some(Self::Processing),
-            "submitted" => Some(Self::Submitted),
-            "paid" => Some(Self::Paid),
-            "failed" => Some(Self::Failed),
-            _ => None,
-        }
+names! {
+    pub enum ClaimStatus {
+        /// Reserved. No transaction was sent.
+        Processing = "processing",
+        /// The signature is stored, and the transaction may be on chain.
+        Submitted = "submitted",
+        Paid = "paid",
+        Failed = "failed",
     }
 }
 

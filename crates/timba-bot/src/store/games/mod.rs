@@ -26,20 +26,10 @@ const KEEP_FINISHED_GAMES_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// After this time a delivery that never reported back may start again.
 const STALE_DELIVERY_MS: i64 = 5 * 60_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize), serde(rename_all = "lowercase"))]
-pub enum GameStatus {
-    Active,
-    Completed,
-}
-
-impl GameStatus {
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "active" => Some(Self::Active),
-            "completed" => Some(Self::Completed),
-            _ => None,
-        }
+names! {
+    pub enum GameStatus {
+        Active = "active",
+        Completed = "completed",
     }
 }
 

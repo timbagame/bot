@@ -12,9 +12,14 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EvmBotStore } from "../../../../src/evm/store";
+import { DepositStore } from "../../../../src/services/lightning/store";
 import { ChatDatabase } from "../../../../src/utils/chat-database";
 import { FaucetDatabase } from "../../../../src/utils/faucet-database";
 import { GameDatabase } from "../../../../src/utils/game-database";
+import { HoldMarksDatabase } from "../../../../src/utils/hold-marks-database";
+import { TokenDatabase } from "../../../../src/utils/token-database";
+import { TransactionHistory } from "../../../../src/utils/transaction-history";
 
 console.log = () => {};
 console.error = () => {};
@@ -589,12 +594,287 @@ const chatStore: Store = {
   },
 };
 
+// Tokens
+
+const TICKERS = ["AAA", "aaa", "BBB", "Ñandú", "ñandú"];
+
+const tokenStore: Store = {
+  file: "tokens.sqlite",
+  often: ["addKnownToken"],
+  open: () => new (TokenDatabase as unknown as new () => object)(),
+  calls: {
+    addKnownToken: (random) => [
+      random.pick(["MintA", "MintB", "MintC"]),
+      random.pick(TICKERS),
+      random.pick([0, 6, 9]),
+    ],
+    setTokenProgramId: (random) => [
+      random.pick(["MintA", "MintB", "MintD"]),
+      random.pick([null, "Program"]),
+    ],
+    getKnownTokenByTicker: (random) => [random.pick(TICKERS)],
+    getKnownTokenByMint: (random) => [random.pick(["MintA", "MintB", "MintD"])],
+    getAllKnownTokens: () => [],
+    removeKnownToken: (random) => [random.pick(["MintA", "MintB", "MintD"])],
+    getTokenCount: () => [],
+  },
+};
+
+// Hold marks
+
+const mark = (random: Random): Json[] => [
+  wallet(random.pick(USERS)),
+  random.pick(["MintA", "MintB"]),
+];
+
+const holdMarkStore: Store = {
+  file: "hold-marks.sqlite",
+  often: ["setPrice"],
+  open: () => new (HoldMarksDatabase as unknown as new () => object)(),
+  calls: {
+    getPrice: mark,
+    setPrice: (random) => [...mark(random), random.pick([-1, 0, 3, 0.1, 1.234e-9, 1.5e300])],
+    listMints: (random) => [wallet(random.pick(USERS))],
+    deleteMark: mark,
+  },
+};
+
+// Swaps and income
+
+const RAW = ["0", "5000", "18446744073709551615"];
+const SOURCES = ["games", "swaps", "fees"];
+const period = (random: Random, { now }: State): Json[] => [
+  random.pick([0, now - 1_000_000]),
+  random.pick([now, now + 1]),
+];
+
+const historyStore: Store = {
+  file: "transaction-history.sqlite",
+  often: ["recordSwap", "ensureFinanceBackfillSource"],
+  open: () => new (TransactionHistory as unknown as new () => object)(),
+  answer: (method, result) =>
+    method === "getReferralFees"
+      ? (result as Array<{ sponsorCostEstimated: number | null }>).map((row) => ({
+          ...row,
+          sponsorCostEstimated: row.sponsorCostEstimated === 1,
+        }))
+      : result,
+  calls: {
+    recordSwap: (random, { now }) => [
+      {
+        signature: `sig${random.int(30)}`,
+        wallet: wallet(random.pick(USERS)),
+        input_mint: random.pick(["MintA", "MintB", "MintC"]),
+        output_mint: random.pick(["MintA", "MintB", "MintD"]),
+        input_ticker: "AAA",
+        output_ticker: "BBB",
+        amount_in: random.pick(RAW),
+        referral_applied: random.chance(0.6),
+        timestamp: now,
+        network: random.pick(["mainnet", "devnet"]),
+        ...random.pick([{}, { amount_out: random.pick(RAW) }]),
+        ...random.pick([{}, { fee_mint: "MintA", fee_amount: random.pick(RAW), fee_bps: 50 }]),
+        ...random.pick([
+          {},
+          { sponsor_cost_estimated: false },
+          {
+            sponsor_cost_lamports: random.pick(RAW),
+            sponsor_reimbursement_lamports: random.pick(RAW),
+            sponsor_cost_estimated: random.chance(0.5),
+          },
+        ]),
+      },
+    ],
+    getSwapsByWallet: (random) => [wallet(random.pick(USERS))],
+    getReferralFees: period,
+    recordFinanceEvent: (random, { now }) => [
+      {
+        eventId: `event${random.int(30)}`,
+        source: random.pick(["program", "jupiter", "sweeper"]),
+        category: random.pick(["game_fee", "swap_fee"]),
+        kind: random.pick(["earned", "claimed"]),
+        signature: "sig",
+        mint: "MintA",
+        amountRaw: random.pick(RAW),
+        timestamp: now,
+        ...random.pick([{}, { account: "acc", networkFeeLamports: "5000", slot: 12 }]),
+      },
+    ],
+    getFinanceEvents: period,
+    ensureFinanceBackfillSource: (random, { now }) => [
+      {
+        sourceKey: random.pick(SOURCES),
+        sourceType: random.pick(["discovery", "program", "jupiter"]),
+        address: "acc",
+        startTimeMs: now - 1000,
+      },
+    ],
+    getNextFinanceBackfillSource: () => [],
+    advanceFinanceBackfillSource: (random) => [
+      random.pick(SOURCES),
+      random.pick([null, "sig"]),
+      random.chance(0.3),
+      random.int(3),
+    ],
+    recordFinanceBackfillError: (random) => [
+      random.pick(SOURCES),
+      random.pick(["down", "🎲".repeat(300)]),
+    ],
+    getFinanceBackfillProgress: () => [],
+    getSwapTokenStats: () => [],
+  },
+};
+
+// Lightning
+
+const deposit = (random: Random, state: State) => `deposit${random.int(state.ids + 1)}`;
+const order = (random: Random): { [key: string]: Json | undefined } => ({
+  id: "ABC123",
+  ...random.pick([{}, { token: "token" }]),
+  type: random.pick(["fixed", "float"]),
+  status: random.pick(["NEW", "PENDING", "DONE", "EXPIRED", "EMERGENCY"]),
+  time: { expiration: 1_760_000_600 },
+  from: { code: "BTCLN", amount: "0.0001", address: "lnbc1", usd: "10.5" },
+  to: {
+    code: "SOL",
+    amount: "0.05",
+    address: "wallet ñ",
+    ...random.pick([
+      {},
+      { tx: { id: null, amount: null } },
+      { usd: "10", tx: { id: "sig", amount: "0.05" } },
+    ]),
+  },
+});
+
+const lightningStore: Store = {
+  file: "lightning.sqlite",
+  often: ["quote", "admit", "update"],
+  open: () => {
+    const store = new DepositStore("test-secret", "lightning.sqlite", true);
+    // The ID is random. A name takes its place, so another run gives the same trace.
+    const quote = (name: string, ...args: Parameters<DepositStore["quote"]>) => {
+      const created = store.quote(...args);
+      const db = new Database(join(process.env["BOT_DB_DIR"]!, "lightning.sqlite"));
+      db.run("UPDATE lightning_deposits SET id = ? WHERE id = ?", [name, created.id]);
+      db.close();
+      return { ...created, id: name };
+    };
+    return Object.assign(Object.create(store) as object, { quote });
+  },
+  calls: {
+    quote: (random, state) => [
+      `deposit${++state.ids}`,
+      random.pick(USERS),
+      wallet("7"),
+      random.pick(["1000", "2100000000000000"]),
+      "0.05",
+      ...random.pick([[], ["10.5", "10"]]),
+    ],
+    get: (random, state) => [deposit(random, state)],
+    active: (random) => [random.pick(USERS)],
+    admit: (random, state) => [`deposit${state.ids}`, random.pick(USERS)],
+    cancelQuote: (random, state) => [`deposit${state.ids}`, random.pick(USERS)],
+    update: (random, state) => [
+      deposit(random, state),
+      random.pick([
+        ...["creating", "unknown", "active", "active", "settling", "completed"],
+        ...["expired", "expired", "emergency", "failed"],
+      ]),
+      random.chance(0.6) ? order(random) : null,
+      state.now + random.pick([0, 30_000, 300_000]),
+      random.int(4),
+    ],
+    due: (random, { now }) => [now + random.pick([0, 7 * 86_400_000])],
+    notifications: () => [],
+    markNotified: (random, state) => [deposit(random, state)],
+    detachMessage: (random) => [random.pick(USERS), random.int(3) + 1],
+    rememberMessage: (random, state) => [deposit(random, state), random.int(3) + 1],
+    unresolved: () => [],
+    abandonUnknown: (random, state) => [
+      deposit(random, state),
+      random.pick(["no order at the provider", " \n"]),
+    ],
+  },
+};
+
+// EVM
+
+const GAMES = ["0x01", "0x02"];
+const NETWORKS = ["solana", "evm"];
+const evmChat = (random: Random) => String(random.pick(CHATS));
+const action = (random: Random, state: State): { [key: string]: Json } => ({
+  id: `update${random.int(state.ids + 1)}`,
+  user: random.pick(USERS),
+  chat: random.pick(CHATS),
+  message: random.int(90) + 1,
+  kind: random.pick(["create", "create", "join", "refund", "close", "withdraw"]),
+  body: JSON.stringify({ game: random.pick(GAMES), amount: "5" }),
+  phase: random.pick(["proposal", "new", "approval", "transaction", "done", "done", "failed"]),
+  ...random.pick([
+    { raw: null, hash: null },
+    { raw: "0xaa", hash: "0xbb" },
+  ]),
+});
+const evmMessage = (random: Random): { [key: string]: Json } => ({
+  game: random.pick(GAMES),
+  chat: random.pick(CHATS),
+  message: random.int(3) + 1,
+  body: random.pick(["", "Game"]),
+  creator: random.pick(USERS),
+});
+
+const evmStore: Store = {
+  file: "evm.sqlite",
+  often: ["add", "finish"],
+  open: () => {
+    const store = new EvmBotStore(join(process.env["BOT_DB_DIR"]!, "evm.sqlite"), "31337:proxy");
+    // `registerEvmSetup` and `registerEvmBot` create these tables.
+    store.db.run("CREATE TABLE IF NOT EXISTS setups (id TEXT PRIMARY KEY, body TEXT NOT NULL)");
+    store.db.run(
+      "CREATE TABLE IF NOT EXISTS token_choices (id TEXT PRIMARY KEY, body TEXT NOT NULL, selected TEXT)",
+    );
+    return store;
+  },
+  calls: {
+    commandNetwork: (random, state) => [
+      random.pick([`update${random.int(state.ids + 1)}`, `command${random.int(9)}`]),
+      evmChat(random),
+      ...random.pick([[], [], [random.pick(NETWORKS)]]),
+    ],
+    token: (random) => [evmChat(random)],
+    setToken: (random) => [evmChat(random), random.pick(["0xaaa", "0xbbb"])],
+    network: (random) => [evmChat(random)],
+    setNetwork: (random) => [evmChat(random), random.pick(NETWORKS)],
+    action: (random, state) => [`update${random.int(state.ids + 1)}`],
+    pending: () => [],
+    add: (random, state) => {
+      const id = random.chance(0.1) ? state.ids : ++state.ids;
+      return [{ ...action(random, state), id: `update${id}` }];
+    },
+    update: (random, state) => [action(random, state)],
+    finish: (random, state) => [action(random, state)],
+    invite: (random) => [random.pick(GAMES), random.pick(USERS), random.pick(["{}", "{1}"])],
+    invitation: (random) => [random.pick(GAMES), random.pick(USERS)],
+    unnotified: () => [],
+    notified: (random, state) => [`update${random.int(state.ids + 1)}`],
+    messages: () => [],
+    deferMessage: (random) => [evmMessage(random), random.pick([0, 30_000, 900_000])],
+    message: (random) => [evmMessage(random)],
+  },
+};
+
 const stores: Record<string, Store> = {
   games: gameStore,
   creations: creationStore,
   stats: statsStore,
   faucets: faucetStore,
   chats: chatStore,
+  tokens: tokenStore,
+  history: historyStore,
+  "hold-marks": holdMarkStore,
+  lightning: lightningStore,
+  evm: evmStore,
 };
 
 // Recording
@@ -613,9 +893,12 @@ const dump = (path: string): Json => {
       "SELECT * FROM pragma_index_list(?) WHERE origin = 'c' ORDER BY name",
       table,
     );
-    // Rows get their creation time from the SQLite clock here.
-    const cell = (column: string, type: string) =>
-      type === "DATETIME" ? "'time'" : `quote("${column}")`;
+    const cell = (column: string, type: string) => {
+      // Rows get their creation time from the SQLite clock here.
+      if (type === "DATETIME") return "'time'";
+      // Encrypted with a random nonce.
+      return column === "payload" ? "payload IS NULL" : `quote("${column}")`;
+    };
     const list = columns.map((c) => cell(String(c["name"]), String(c["type"]))).join(", ");
     const rows = db.query<unknown, []>(`SELECT ${list} FROM "${table}"`).values() as string[][];
     result[table] = {
@@ -704,11 +987,13 @@ const upgrades = async (store: Store) => {
             [string]
           >("SELECT * FROM pragma_table_info(?)")
           .all(name);
-        for (const row of [1, 2]) {
+        for (const row of name === "identity" ? [1] : [1, 2]) {
           const values = columns.map((column, index) => {
             if (row === 2 && !column.notnull && index > 0) return "NULL";
             if (column.dflt_value) return column.dflt_value;
             if (column.name === "chat_id") return String(-100 - row);
+            if (column.name === "chain") return "'evm'";
+            if (name === "identity") return column.name === "id" ? "1" : "'31337:proxy'";
             return column.type === "TEXT" ? `'${column.name}${row}'` : String(1000 * index + row);
           });
           const insert = `INSERT INTO "${name}" VALUES (${values.join(", ")})`;

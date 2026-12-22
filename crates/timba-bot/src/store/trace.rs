@@ -9,12 +9,19 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use super::chats::{ChatToken, Chats};
+use super::evm::{Action, Evm, GameMessage as EvmMessage, Network};
 use super::faucets::{Faucets, NewFaucet};
 use super::games::{
     ChallengedPlayer, Claim, CompletionFinance, CreationState, CreationUpdate, DeliveryReservation, Game, GameMessage,
     Games, NewCreation, NewGame, PendingCreation, PlayerStats, Replacement,
 };
-use super::{Result, StoreError};
+use super::history::{
+    BackfillType, FinanceCategory, FinanceEvent, FinanceKind, FinanceSource, History, NewSwap, Sponsor,
+};
+use super::hold_marks::HoldMarks;
+use super::lightning::{Deposit, DepositState, Journal, NewDeposit, Order};
+use super::tokens::Tokens;
+use super::{readable, Result, Rows, StoreError};
 
 /// The arguments of a call.
 struct Args<'a>(&'a Value);
@@ -484,6 +491,184 @@ fn chats(chats: &Chats, now: i64, method: &str, args: &Args) -> Result<Value> {
     }
 }
 
+fn tokens(tokens: &Tokens, now: i64, method: &str, args: &Args) -> Result<Value> {
+    match method {
+        "addKnownToken" => answer(tokens.add(args.text(0), args.text(1), args.to(2), now)),
+        "setTokenProgramId" => answer(tokens.set_program(args.text(0), args.opt_text(1))),
+        "getKnownTokenByTicker" => answer(tokens.by_ticker(args.text(0))),
+        "getKnownTokenByMint" => answer(tokens.by_mint(args.text(0))),
+        "getAllKnownTokens" => answer(tokens.all()),
+        "removeKnownToken" => answer(tokens.remove(args.text(0))),
+        "getTokenCount" => answer(tokens.count()),
+        _ => panic!("no Rust call for {method}"),
+    }
+}
+
+fn hold_marks(marks: &HoldMarks, now: i64, method: &str, args: &Args) -> Result<Value> {
+    let wallet = args.text(0);
+    match method {
+        "getPrice" => answer(marks.price(wallet, args.text(1))),
+        "setPrice" => answer(marks.set_price(wallet, args.text(1), args.to(2), now)),
+        "listMints" => answer(marks.mints(wallet)),
+        "deleteMark" => answer(marks.delete(wallet, args.text(1))),
+        _ => panic!("no Rust call for {method}"),
+    }
+}
+
+/// An amount that TypeScript keeps as text.
+fn digits(value: &Value) -> Option<u64> {
+    value.as_str().map(|digits| digits.parse().unwrap())
+}
+
+fn history(history: &History, now: i64, method: &str, args: &Args) -> Result<Value> {
+    let field = |name: &str| args.field(0, name);
+    let text = |name: &str| field(name).as_str().unwrap();
+    match method {
+        "recordSwap" => {
+            let estimated = field("sponsor_cost_estimated").as_bool();
+            let sponsor = estimated.map(|estimated| Sponsor {
+                cost: digits(field("sponsor_cost_lamports")),
+                reimbursement: digits(field("sponsor_reimbursement_lamports")),
+                estimated,
+            });
+            let swap = NewSwap {
+                signature: text("signature"),
+                wallet: text("wallet"),
+                input_mint: text("input_mint"),
+                output_mint: text("output_mint"),
+                fee_mint: field("fee_mint").as_str(),
+                input_ticker: text("input_ticker"),
+                output_ticker: text("output_ticker"),
+                amount_in: digits(field("amount_in")).unwrap(),
+                amount_out: digits(field("amount_out")),
+                referral_applied: field("referral_applied").as_bool().unwrap(),
+                fee_amount: digits(field("fee_amount")),
+                fee_bps: field("fee_bps").as_u64().map(|bps| bps.try_into().unwrap()),
+                sponsor,
+                network: text("network"),
+            };
+            answer(history.record_swap(&swap, now))
+        }
+        "getSwapsByWallet" => answer(history.swaps(args.text(0))),
+        "getReferralFees" => answer(history.sponsored(args.int(0), args.int(1)).map(|swaps| {
+            let fields = |sponsor: Sponsor| {
+                let (cost, reimbursement) = (sponsor.cost, sponsor.reimbursement);
+                json!({ "sponsorCostLamports": cost, "sponsorReimbursementLamports": reimbursement,
+                    "sponsorCostEstimated": sponsor.estimated })
+            };
+            swaps.into_iter().map(fields).collect::<Vec<_>>()
+        })),
+        "recordFinanceEvent" => answer(history.record_event(&FinanceEvent {
+            event_id: text("eventId").into(),
+            source: FinanceSource::parse(text("source")).unwrap(),
+            category: FinanceCategory::parse(text("category")).unwrap(),
+            kind: FinanceKind::parse(text("kind")).unwrap(),
+            signature: text("signature").into(),
+            account: field("account").as_str().map(str::to_string),
+            mint: text("mint").into(),
+            amount_raw: digits(field("amountRaw")).unwrap(),
+            network_fee_lamports: digits(field("networkFeeLamports")),
+            timestamp: field("timestamp").as_i64().unwrap(),
+            slot: field("slot").as_u64(),
+        })),
+        "getFinanceEvents" => answer(history.events(args.int(0), args.int(1))),
+        "ensureFinanceBackfillSource" => {
+            let kind = BackfillType::parse(text("sourceType")).unwrap();
+            let start = field("startTimeMs").as_i64().unwrap();
+            answer(history.add_backfill(text("sourceKey"), kind, text("address"), start, now))
+        }
+        "getNextFinanceBackfillSource" => answer(history.next_backfill()),
+        "advanceFinanceBackfillSource" => {
+            answer(history.advance_backfill(args.text(0), args.opt_text(1), args.to(2), args.to(3), now))
+        }
+        "recordFinanceBackfillError" => answer(history.record_backfill_error(args.text(0), args.text(1), now)),
+        "getFinanceBackfillProgress" => answer(history.backfill_progress()),
+        "getSwapTokenStats" => answer(history.token_uses()),
+        _ => panic!("no Rust call for {method}"),
+    }
+}
+
+fn lightning(journal: &Journal, file: &Path, now: i64, method: &str, args: &Args) -> Result<Value> {
+    let owner = |index: usize| args.text(index).parse::<u64>().unwrap();
+    let all = |deposits: Result<Rows<Deposit>>| answer(deposits.map(readable));
+    match method {
+        // Both versions choose a random ID. The generator gives it a name afterwards.
+        "quote" => {
+            let deposit = journal.quote(
+                &NewDeposit {
+                    owner: owner(1),
+                    destination: args.text(2),
+                    sats: args.text(3).parse().unwrap(),
+                    quoted_sol: args.text(4),
+                    pay_usd: args.opt_text(5),
+                    receive_usd: args.opt_text(6),
+                },
+                now,
+            )?;
+            let sql = "UPDATE lightning_deposits SET id = ? WHERE id = ?";
+            Connection::open(file).unwrap().execute(sql, [args.text(0), &deposit.id]).unwrap();
+            answer(Ok(Deposit { id: args.text(0).into(), ..deposit }))
+        }
+        "get" => answer(journal.deposit(args.text(0))),
+        "active" => answer(journal.active(owner(0), now)),
+        "admit" => answer(journal.admit(args.text(0), owner(1), now)),
+        "cancelQuote" => answer(journal.cancel_quote(args.text(0), owner(1))),
+        "update" => {
+            let state = DepositState::parse(args.text(1)).unwrap();
+            let order: Option<Order> = args.to(2);
+            answer(journal.update(args.text(0), state, order.as_ref(), args.int(3), args.to(4)))
+        }
+        "due" => all(journal.due(args.int(0))),
+        "notifications" => all(journal.notifications()),
+        "markNotified" => {
+            journal.deposit(args.text(0))?.map(|deposit| journal.mark_notified(&deposit)).transpose()?;
+            Ok(Value::Null)
+        }
+        "detachMessage" => answer(journal.detach_message(owner(0), args.to(1))),
+        "rememberMessage" => answer(journal.remember_message(args.text(0), args.to(1))),
+        "unresolved" => all(journal.unresolved()),
+        "abandonUnknown" => answer(journal.abandon_unknown(args.text(0), args.text(1), now)),
+        _ => panic!("no Rust call for {method}"),
+    }
+}
+
+fn evm(evm: &Evm, now: i64, method: &str, args: &Args) -> Result<Value> {
+    let id = |index: usize| args.text(index).parse::<i64>().unwrap();
+    let user = |index: usize| args.text(index).parse::<u64>().unwrap();
+    let action = || {
+        let mut action = args.value(0).clone();
+        action["user"] = json!(action["user"].as_str().unwrap().parse::<u64>().unwrap());
+        serde_json::from_value::<Action>(action).unwrap()
+    };
+    let message = || {
+        let mut message = args.value(0).clone();
+        message["creator"] = json!(message["creator"].as_str().unwrap().parse::<u64>().unwrap());
+        serde_json::from_value::<EvmMessage>(message).unwrap()
+    };
+    match method {
+        "commandNetwork" => answer(evm.command_network(args.text(0), id(1), args.opt_text(2).and_then(Network::parse))),
+        "token" => answer(evm.token(id(0))),
+        "setToken" => answer(evm.set_token(id(0), args.text(1))),
+        "network" => answer(evm.network(id(0))),
+        "setNetwork" => answer(evm.set_network(id(0), Network::parse(args.text(1)).unwrap())),
+        "action" => answer(evm.action(args.text(0))),
+        "pending" => answer(evm.pending().map(readable)),
+        "add" => answer(evm.add(&action())),
+        "update" => answer(evm.update(&action())),
+        "finish" => answer(evm.finish(&action())),
+        "invite" => answer(evm.invite(args.text(0), user(1), args.text(2))),
+        "invitation" => {
+            answer(evm.invitation(args.text(0), user(1)).map(|body| body.map(|body| json!({ "body": body }))))
+        }
+        "unnotified" => answer(evm.unnotified().map(readable)),
+        "notified" => answer(evm.mark_notified(args.text(0))),
+        "messages" => answer(evm.messages(now).map(readable)),
+        "deferMessage" => answer(evm.defer_message(&message(), now + args.int(1))),
+        "message" => answer(evm.save_message(&message())),
+        _ => panic!("no Rust call for {method}"),
+    }
+}
+
 /// What the generator calls `dump`.
 fn dump(path: &Path) -> Value {
     let conn = Connection::open(path).unwrap();
@@ -502,7 +687,8 @@ fn dump(path: &Path) -> Value {
                 SELECT group_concat(x.name || CASE WHEN x.desc THEN ' DESC' ELSE '' END, ',')
                 FROM pragma_index_xinfo(l.name) x WHERE x.key)
             FROM pragma_index_list(?) l WHERE l.origin = 'c' ORDER BY l.name";
-        let cells = "SELECT CASE type WHEN 'DATETIME' THEN '''time''' ELSE 'quote(\"' || name || '\")' END
+        let cells = "SELECT CASE WHEN type = 'DATETIME' THEN '''time''' WHEN name = 'payload' THEN '(payload IS NULL)'
+                ELSE 'quote(\"' || name || '\")' END
             FROM pragma_table_info(?) ORDER BY cid";
         let row = texts(cells, &table).join(" || '|' || ");
         let mut rows = texts(&format!("SELECT {row} FROM \"{table}\" WHERE ? IS NOT NULL"), "");
@@ -551,6 +737,28 @@ fn open(name: &str, directory: &Path, now: i64) -> (PathBuf, Call) {
         "chats" => {
             let store = Chats::open(&path("chat-settings.sqlite")).unwrap();
             (path("chat-settings.sqlite"), Box::new(move |now, method, args| chats(&store, now, method, args)))
+        }
+        "tokens" => {
+            let store = Tokens::open(&path("tokens.sqlite")).unwrap();
+            (path("tokens.sqlite"), Box::new(move |now, method, args| tokens(&store, now, method, args)))
+        }
+        "history" => {
+            let store = History::open(&path("transaction-history.sqlite")).unwrap();
+            (path("transaction-history.sqlite"), Box::new(move |now, method, args| history(&store, now, method, args)))
+        }
+        "hold-marks" => {
+            let store = HoldMarks::open(&path("hold-marks.sqlite")).unwrap();
+            (path("hold-marks.sqlite"), Box::new(move |now, method, args| hold_marks(&store, now, method, args)))
+        }
+        "lightning" => {
+            let file = path("lightning.sqlite");
+            let store = Journal::open(&file, "test-secret").unwrap();
+            store.recover().unwrap();
+            (file.clone(), Box::new(move |now, method, args| lightning(&store, &file, now, method, args)))
+        }
+        "evm" => {
+            let store = Evm::open(&path("evm.sqlite"), "31337:proxy").unwrap();
+            (path("evm.sqlite"), Box::new(move |now, method, args| evm(&store, now, method, args)))
         }
         _ => panic!("no Rust store for {name}"),
     }
@@ -625,6 +833,31 @@ fn faucets_match_typescript() {
 #[test]
 fn chats_match_typescript() {
     replay("chats", include_str!("../../fixtures/stores/chats.json"));
+}
+
+#[test]
+fn tokens_match_typescript() {
+    replay("tokens", include_str!("../../fixtures/stores/tokens.json"));
+}
+
+#[test]
+fn history_matches_typescript() {
+    replay("history", include_str!("../../fixtures/stores/history.json"));
+}
+
+#[test]
+fn hold_marks_match_typescript() {
+    replay("hold-marks", include_str!("../../fixtures/stores/hold-marks.json"));
+}
+
+#[test]
+fn lightning_matches_typescript() {
+    replay("lightning", include_str!("../../fixtures/stores/lightning.json"));
+}
+
+#[test]
+fn evm_matches_typescript() {
+    replay("evm", include_str!("../../fixtures/stores/evm.json"));
 }
 
 /// One turn of `fixtures/stores/cross-version.sh`, where both versions change the same file.

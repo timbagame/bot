@@ -50,3 +50,6 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `store/games`: saving a wallet without a name keeps the stored name. TypeScript erases it.
 - `store/games`: the recent games of a player without a saved wallet include the games they joined.
 - `store/games`: player statistics follow the rules of the leaderboard, and their sums cannot overflow.
+- `store/lightning`: an order that the current API secret does not open is an error of that deposit only. In TypeScript one such order stops the checks and the messages of all deposits.
+- `store/lightning`: a deposit that changes while its message is edited gets another edit. TypeScript marks the new state as shown.
+- `store/evm`: an unreadable pending action blocks its wallet, not the other wallets.

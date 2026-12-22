@@ -19,41 +19,23 @@ const DELIVERY_RECOVERY_MS: i64 = 60 * 60_000;
 const LEASE_FREE: &str = "((submission_lease_id IS NULL AND submission_lease_expires_at IS NULL)
     OR submission_lease_expires_at <= ?)";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize), serde(rename_all = "lowercase"))]
-pub enum CreationState {
-    /// Signed and saved, and never sent.
-    Prepared,
-    /// Sent, or about to be sent.
-    Submitted,
-    /// Sent with an unclear result.
-    Unknown,
-    /// On chain.
-    Confirmed,
-    /// On chain, and the chat has the game message.
-    Delivered,
-    Failed,
+names! {
+    pub enum CreationState {
+        /// Signed and saved, and never sent.
+        Prepared = "prepared",
+        /// Sent, or about to be sent.
+        Submitted = "submitted",
+        /// Sent with an unclear result.
+        Unknown = "unknown",
+        /// On chain.
+        Confirmed = "confirmed",
+        /// On chain, and the chat has the game message.
+        Delivered = "delivered",
+        Failed = "failed",
+    }
 }
 
 impl CreationState {
-    const ALL: [Self; 6] =
-        [Self::Prepared, Self::Submitted, Self::Unknown, Self::Confirmed, Self::Delivered, Self::Failed];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Prepared => "prepared",
-            Self::Submitted => "submitted",
-            Self::Unknown => "unknown",
-            Self::Confirmed => "confirmed",
-            Self::Delivered => "delivered",
-            Self::Failed => "failed",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.as_str() == name)
-    }
-
     /// Whether the transaction may still be sent.
     fn is_open(self) -> bool {
         matches!(self, Self::Prepared | Self::Submitted | Self::Unknown)
@@ -351,7 +333,7 @@ impl Games {
             "UPDATE pending_game_creations SET state = ?, last_error = ?, submission_lease_id = NULL,
                 submission_lease_expires_at = NULL, next_attempt_at = ?, updated_at = ?
             WHERE game_address = ? AND submission_lease_id = ? AND state IN ('submitted', 'unknown')",
-            params![state.as_str(), error.map(|error| clip(error, 500)), now, now, game_address, lease_id],
+            params![state, error.map(|error| clip(error, 500)), now, now, game_address, lease_id],
         )?;
         Ok(changed > 0)
     }
@@ -382,7 +364,7 @@ impl Games {
         let changed = self.0.run(
             &sql,
             params![
-                update.to.as_str(),
+                update.to,
                 update.error.map(|error| clip(error, 500)),
                 now,
                 now,
@@ -572,7 +554,7 @@ impl Games {
                 now,
                 now,
                 game_address,
-                expected.as_str(),
+                expected,
                 now,
             ],
         )?;

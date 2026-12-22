@@ -76,37 +76,18 @@ pub struct ChatToken {
     pub set_at: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize), serde(rename_all = "lowercase"))]
-pub enum Privacy {
-    Public,
-    Private,
-}
-
-impl Privacy {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Public => "public",
-            Self::Private => "private",
-        }
+names! {
+    pub enum Privacy {
+        Public = "public",
+        Private = "private",
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize), serde(rename_all = "lowercase"))]
-pub enum MediaType {
-    Photo,
-    Video,
-    Animation,
-}
-
-impl MediaType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Photo => "photo",
-            Self::Video => "video",
-            Self::Animation => "animation",
-        }
+names! {
+    pub enum MediaType {
+        Photo = "photo",
+        Video = "video",
+        Animation = "animation",
     }
 }
 
@@ -152,9 +133,7 @@ fn read_privacy(row: &Record, column: &'static str) -> Result<Option<Privacy>> {
 }
 
 fn read_media_type(row: &Record, column: &'static str) -> Result<Option<MediaType>> {
-    let name = row.opt_text(column)?;
-    let types = [MediaType::Photo, MediaType::Video, MediaType::Animation];
-    Ok(types.into_iter().find(|media| Some(media.as_str()) == name.as_deref()))
+    Ok(row.opt_text(column)?.and_then(|name| MediaType::parse(&name)))
 }
 
 fn read_game_settings(row: &Record) -> Result<GameSettings> {
@@ -263,12 +242,12 @@ impl Chats {
                     settings.coinflip_max_players,
                     settings.giveaway_max_players,
                     settings.timeout_seconds,
-                    settings.coinflip_default_privacy.map(Privacy::as_str),
-                    settings.giveaway_default_privacy.map(Privacy::as_str),
+                    settings.coinflip_default_privacy,
+                    settings.giveaway_default_privacy,
                     settings.coinflip_video_id,
                     settings.giveaway_video_id,
-                    settings.coinflip_media_type.map(MediaType::as_str),
-                    settings.giveaway_media_type.map(MediaType::as_str),
+                    settings.coinflip_media_type,
+                    settings.giveaway_media_type,
                     settings.join_notifications_external,
                     settings.join_notifications_per_minute,
                     settings.global_public_game_feed,
@@ -308,7 +287,7 @@ impl Chats {
                     alerts.token_ticker,
                     alerts.min_sol_lamports.map(Amount),
                     alerts.media_file_id,
-                    alerts.media_type.map(MediaType::as_str),
+                    alerts.media_type,
                     alerts.set_by_telegram_id,
                     now,
                 ],

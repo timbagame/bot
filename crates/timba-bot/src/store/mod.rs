@@ -4,14 +4,65 @@
 //! stay as they are. JavaScript has one number type: a column can hold a whole number as REAL,
 //! and values from 2^53 up were rounded before they were stored.
 
+/// An enum that a column stores as text.
+macro_rules! names {
+    ($(#[$about:meta])* pub enum $name:ident { $($(#[$note:meta])* $variant:ident = $text:literal,)+ }) => {
+        $(#[$about])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($(#[$note])* $variant,)+
+        }
+
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+
+            pub fn parse(name: &str) -> Option<Self> {
+                [$(Self::$variant,)+].into_iter().find(|value| value.as_str() == name)
+            }
+        }
+
+        impl rusqlite::ToSql for $name {
+            fn to_sql(&self, column: rusqlite::types::Assign) -> rusqlite::Result<()> {
+                self.as_str().to_sql(column)
+            }
+        }
+
+        #[cfg(test)]
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        #[cfg(test)]
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+                Self::parse(&name).ok_or_else(|| serde::de::Error::custom(name))
+            }
+        }
+    };
+}
+
 pub mod chats;
+pub mod evm;
 pub mod faucets;
 pub mod games;
+pub mod history;
+pub mod hold_marks;
+pub mod lightning;
+pub mod tokens;
 
 #[cfg(test)]
 mod trace;
 
 use std::collections::HashSet;
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -30,8 +81,8 @@ pub type Rows<T> = Vec<Result<T>>;
 pub enum StoreError {
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("cannot create the database directory: {0}")]
-    Directory(#[from] std::io::Error),
+    #[error("cannot prepare the database file: {0}")]
+    File(#[from] std::io::Error),
     #[error("unreadable {table}.{column}: {found}")]
     Unreadable { table: &'static str, column: &'static str, found: &'static str },
     #[error("{0}")]
@@ -44,11 +95,15 @@ pub fn readable<T>(rows: Rows<T>) -> Vec<T> {
     rows.into_iter().filter_map(|row| row.map_err(log).ok()).collect()
 }
 
-/// How often SQLite writes to the disk.
+/// How a file keeps its commits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Durability {
     /// A power cut can lose the last commits, not the file.
     Normal,
+    /// A commit survives a power cut. Only the owner of the file can read it.
+    Full,
+    /// The same with a rollback journal, which is the default of SQLite.
+    FullRollback,
 }
 
 pub(crate) struct Db(Mutex<Connection>);
@@ -60,9 +115,14 @@ impl Db {
             std::fs::create_dir_all(directory)?;
         }
         let conn = Connection::open(path)?;
-        match durability {
-            Durability::Normal => conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?,
+        if durability != Durability::Normal {
+            std::fs::set_permissions(path, Permissions::from_mode(0o600))?;
         }
+        conn.execute_batch(match durability {
+            Durability::Normal => "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+            Durability::Full => "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;",
+            Durability::FullRollback => "PRAGMA synchronous = FULL;",
+        })?;
         // Bun leaves foreign keys off, and this SQLite build turns them on. The TypeScript bot
         // stores rows before the game they point to, so the check would refuse them.
         conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = OFF;")?;
@@ -92,17 +152,26 @@ impl Db {
         run(&self.conn(), sql, params)
     }
 
-    pub fn one<T>(&self, table: &'static str, sql: &str, params: impl Params, read: Read<T>) -> Result<Option<T>> {
+    pub fn one<T>(
+        &self,
+        table: &'static str,
+        sql: &str,
+        params: impl Params,
+        read: impl Fn(&Record) -> Result<T>,
+    ) -> Result<Option<T>> {
         one(&self.conn(), table, sql, params, read)
     }
 
-    pub fn rows<T>(&self, table: &'static str, sql: &str, params: impl Params, read: Read<T>) -> Result<Rows<T>> {
+    pub fn rows<T>(
+        &self,
+        table: &'static str,
+        sql: &str,
+        params: impl Params,
+        read: impl Fn(&Record) -> Result<T>,
+    ) -> Result<Rows<T>> {
         rows(&self.conn(), table, sql, params, read)
     }
 }
-
-/// Reads one row of a table.
-pub(crate) type Read<T> = fn(&Record) -> Result<T>;
 
 /// Runs a statement and returns the number of changed rows.
 pub(crate) fn run(conn: &Connection, sql: &str, params: impl Params) -> Result<usize> {
@@ -114,7 +183,7 @@ pub(crate) fn one<T>(
     table: &'static str,
     sql: &str,
     params: impl Params,
-    read: Read<T>,
+    read: impl Fn(&Record) -> Result<T>,
 ) -> Result<Option<T>> {
     let mut statement = conn.prepare_cached(sql)?;
     let mut rows = statement.query(params)?;
@@ -126,7 +195,7 @@ pub(crate) fn rows<T>(
     table: &'static str,
     sql: &str,
     params: impl Params,
-    read: Read<T>,
+    read: impl Fn(&Record) -> Result<T>,
 ) -> Result<Rows<T>> {
     let mut statement = conn.prepare_cached(sql)?;
     let mut rows = statement.query(params)?;
@@ -162,7 +231,7 @@ pub(crate) struct Record<'a> {
 }
 
 impl Record<'_> {
-    fn unreadable(&self, column: &'static str, found: &'static str) -> StoreError {
+    pub fn unreadable(&self, column: &'static str, found: &'static str) -> StoreError {
         StoreError::Unreadable { table: self.table, column, found }
     }
 
@@ -184,8 +253,13 @@ impl Record<'_> {
     }
 
     /// A number that is stored as text.
+    pub fn opt_parsed<T: FromStr>(&self, column: &'static str) -> Result<Option<T>> {
+        let number = self.opt_text(column)?.map(|text| text.parse());
+        number.transpose().map_err(|_| self.unreadable(column, "text that is not a number in range"))
+    }
+
     pub fn parsed<T: FromStr>(&self, column: &'static str) -> Result<T> {
-        self.text(column)?.parse().map_err(|_| self.unreadable(column, "text that is not a number in range"))
+        self.opt_parsed(column)?.ok_or_else(|| self.unreadable(column, "no value"))
     }
 
     /// Text with a fixed set of values.
@@ -232,6 +306,17 @@ impl Record<'_> {
         self.opt_amount(column)?.ok_or_else(|| self.unreadable(column, "no value"))
     }
 
+    pub fn real(&self, column: &'static str) -> Result<f64> {
+        let found = match self.row.get_ref(column)? {
+            ValueRef::Real(number) => return Ok(number),
+            ValueRef::Integer(number) => return Ok(number as f64),
+            ValueRef::Null => "no value",
+            ValueRef::Text(_) => "text instead of a number",
+            ValueRef::Blob(_) => "a blob instead of a number",
+        };
+        Err(self.unreadable(column, found))
+    }
+
     /// 0 and 1 as SQLite stores a JavaScript boolean.
     pub fn opt_flag(&self, column: &'static str) -> Result<Option<bool>> {
         Ok(self.whole(column)?.map(|number| number != 0))
@@ -261,7 +346,7 @@ pub(crate) fn clip(text: &str, units: usize) -> String {
 mod tests {
     use super::*;
 
-    fn read_one<T>(value: &str, read: Read<T>) -> std::result::Result<T, String> {
+    fn read_one<T>(value: &str, read: impl Fn(&Record) -> Result<T>) -> std::result::Result<T, String> {
         let conn = Connection::open_in_memory().unwrap();
         let row = one(&conn, "t", &format!("SELECT {value} AS c"), [], read);
         row.map(Option::unwrap).map_err(|error| error.to_string())
@@ -278,6 +363,10 @@ mod tests {
         assert_eq!(read_one("9223372036854775808.0", |r| r.amount("c")), Ok(1 << 63));
         assert_eq!(read_one("18446744073709551616.0", |r| r.amount("c")), Ok(u64::MAX));
         assert_eq!(read_one("18446744073709549568.0", |r| r.amount("c")), Ok(18_446_744_073_709_549_568));
+        assert_eq!(read_one("7", |r| r.real("c")), Ok(7.0));
+        assert_eq!(read_one("7.5", |r| r.real("c")), Ok(7.5));
+        assert_eq!(read_one("'7'", |r| r.parsed::<u8>("c")), Ok(7));
+        assert_eq!(read_one("NULL", |r| r.opt_parsed::<u8>("c")), Ok(None));
         assert_eq!(read_one("0", |r| r.opt_flag("c")), Ok(Some(false)));
         assert_eq!(read_one("1", |r| r.opt_flag("c")), Ok(Some(true)));
         assert_eq!(read_one("NULL", |r| r.opt_flag("c")), Ok(None));
@@ -297,6 +386,13 @@ mod tests {
         assert_eq!(amount("-1"), "unreadable t.c: an amount out of range");
         assert_eq!(amount("NULL"), "unreadable t.c: no value");
         assert_eq!(amount("18446744073709555712.0"), "unreadable t.c: an amount out of range");
+        let real = |value| read_one(value, |r| r.real("c")).unwrap_err();
+        assert_eq!(real("NULL"), "unreadable t.c: no value");
+        assert_eq!(real("'1'"), "unreadable t.c: text instead of a number");
+        assert_eq!(real("x'01'"), "unreadable t.c: a blob instead of a number");
+        let parsed = |value| read_one(value, |r| r.parsed::<u8>("c")).unwrap_err();
+        assert_eq!(parsed("NULL"), "unreadable t.c: no value");
+        assert_eq!(parsed("'256'"), "unreadable t.c: text that is not a number in range");
         let text = |value| read_one(value, |r| r.text("c")).unwrap_err();
         assert_eq!(text("NULL"), "unreadable t.c: no value");
         assert_eq!(text("7"), "unreadable t.c: a number instead of text");
