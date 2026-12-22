@@ -23,7 +23,7 @@ use crate::store::readable;
 use crate::telegram::display::display_name;
 use crate::telegram::{Ctx, EditQueue, MessageRef, Outgoing, TgError};
 use crate::tokens::{Purpose, MAX_GAME_AMOUNT};
-use crate::wallet::{Outcome, Payment, PaymentProblem, Prepared, WalletError};
+use crate::wallet::{Outcome, Payment, PaymentProblem, Prepared, WalletError, HISTORY_MS};
 
 const DEFAULT_CLAIMS: u32 = 4;
 const MAX_CLAIMS: u32 = 100;
@@ -321,16 +321,6 @@ async fn transfer(app: &App, faucet: &Faucet, mint: Option<Address>, claimant: u
     }
 }
 
-/// Whether the network refused a payment because of an account that is not the first one, which
-/// is the wallet of the creator. The claimant can empty their wallet after [`missing_rent`].
-fn lacks_rent_of_claimant(error: &WalletError) -> bool {
-    let WalletError::Refused { reason, .. } = error else { return false };
-    let account = reason
-        .transaction_failure()
-        .and_then(|failure| failure.0.get("InsufficientFundsForRent")?.get("account_index")?.as_u64());
-    account.is_some_and(|account| account > 0)
-}
-
 /// Stores what happened to the payment of a claim, whose signature is in `result`.
 fn settle(app: &App, (id, claimant): ClaimKey, result: Result<String, WalletError>) -> anyhow::Result<Ending> {
     let store = &app.stores.faucets;
@@ -351,7 +341,9 @@ fn settle(app: &App, (id, claimant): ClaimKey, result: Result<String, WalletErro
         | PaymentProblem::NotEnoughSolForFees
         | PaymentProblem::NotEnoughSolForRent
         | PaymentProblem::MissingSol { .. }
-            if !lacks_rent_of_claimant(&error) =>
+            // The first account is the creator. Someone who claims can empty their wallet after
+            // `missing_rent`.
+            if matches!(error.account_below_rent(), None | Some(0)) =>
         {
             store.mark_empty(id)?;
             Ok(Ending::Empty)
@@ -474,10 +466,12 @@ async fn post_again(app: &App, faucet: &Faucet) -> anyhow::Result<()> {
 /// Finds out what happened to the payment of a claim, and tells the claimant.
 async fn finish(app: &App, claim: &Claim, running: &Running) -> anyhow::Result<()> {
     if let (ClaimStatus::Submitted, Some(signature)) = (claim.status, &claim.transaction_signature) {
-        let result = match app.stores.faucets.transaction(claim)? {
+        let now = now_ms();
+        let recent = app.stores.faucets.transaction(claim)?.filter(|_| now - claim.updated_at <= HISTORY_MS);
+        let result = match recent {
             // This also sends it again while it can still land.
             Some(transaction) => app.wallet.confirm(&transaction).await.map(|()| signature.clone()),
-            None => look_up(app, claim, signature, now_ms()).await?,
+            None => look_up(app, claim, signature, now).await?,
         };
         if matches!(settle(app, running.claim, result)?, Ending::Unknown) {
             return Ok(());
@@ -487,7 +481,7 @@ async fn finish(app: &App, claim: &Claim, running: &Running) -> anyhow::Result<(
     notify(app, running.claim).await
 }
 
-/// What the chain says about a payment of which only the signature is known.
+/// What the chain says about the signature of a payment. Nothing is sent.
 async fn look_up(app: &App, claim: &Claim, signature: &str, now: i64) -> anyhow::Result<Result<String, WalletError>> {
     let signature = signature.to_string();
     let ended = app.stores.faucets.faucet(claim.faucet_id)?.is_none_or(|faucet| faucet.status != FaucetStatus::Active);
