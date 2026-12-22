@@ -173,6 +173,7 @@ async fn a_transaction_ends_when_another_one_has_its_nonce() {
 async fn a_transaction_stays_while_one_node_is_not_sure() {
     let count = "eth_getTransactionCount";
     let receipt = json!({ "result": { "status": "0x1", "blockNumber": "0x65" } });
+    let busy = json!({ "result": null, "error": { "code": -32000, "message": "busy" } });
     for (name, trouble, is_doubt) in [
         (count, Trouble::Answer(200, json!({ "result": "0x0" })), true),
         ("eth_getTransactionReceipt", Trouble::Answer(200, receipt), true),
@@ -182,6 +183,7 @@ async fn a_transaction_stays_while_one_node_is_not_sure() {
         ("eth_chainId", Trouble::Answer(200, json!({ "result": "0x1" })), false),
         // Not even an answer that there is no receipt.
         ("eth_getTransactionReceipt", Trouble::Answer(200, json!({})), false),
+        ("eth_getTransactionReceipt", Trouble::Answer(200, busy), false),
     ] {
         let test = replaced().await;
         test.age("1", TOO_LONG);
@@ -276,6 +278,19 @@ async fn without_any_answer_nothing_is_sent_again() {
     test.sign().await;
     assert!(asked(&test, "eth_sendRawTransaction") > sent);
     assert_eq!((test.phase("1"), sent_by(&test, 7)), (Approval, 1));
+}
+
+/// The receipt can arrive between the two looks of one turn.
+#[tokio::test(start_paused = true)]
+async fn a_transaction_with_a_receipt_is_not_replaced() {
+    let test = two_nodes();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    test.chain().mine(2);
+    let (owner, hash) = (test.wallet_of(7), test.action("1").hash.unwrap());
+    assert!(!test.evm().chain.is_replaced(owner, 0, &hash).await.unwrap());
+    test.break_down("eth_getTransactionReceipt", no_receipt());
+    assert!(test.evm().chain.is_replaced(owner, 0, &hash).await.unwrap());
 }
 
 /// The nonce of the transaction is used, and for ten minutes no node has a receipt.
