@@ -9,6 +9,7 @@ use timba_protocol::address::{SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, WRAPPED_SOL_M
 use timba_protocol::transaction::Transaction;
 use timba_protocol::{AccountMeta, Address, Instruction};
 use timba_runtime::solana::message::{transaction_signature, MessageV0};
+use timba_runtime::solana::rpc::RpcError;
 use timba_runtime::solana::token::TokenProgram;
 use timba_runtime::solana::Keypair;
 
@@ -16,6 +17,8 @@ use crate::config::Config;
 use crate::handlers::wallet::testing::{owner, price, SOL, TIMBA};
 use crate::http::Request;
 use crate::router::route;
+use crate::store::history::Swap;
+use crate::store::swaps::OpenSwap;
 use crate::testing::{message, test_app_with, TestApp};
 use crate::tokens::registry::USDC_MINT;
 use crate::wallet::testing::{mint_data, status, token_data, FakeChain};
@@ -29,6 +32,8 @@ const EXCHANGE: Address = Address([8; 32]);
 pub struct Jupiter {
     pub amount_out: u64,
     pub least_out: u64,
+    /// Base units out for base units in. Then an order gives this much, and at least 99% of it.
+    pub rate: Option<(u64, u64)>,
     /// What a swap really gives, when that is not the amount of the order.
     pub gives: Option<u64>,
     /// Fields of an order to change.
@@ -66,6 +71,10 @@ impl Jupiter {
         let taker = address("taker").unwrap();
         let payer = address("payer").unwrap_or(taker);
         let amount: u64 = query["amount"].parse().unwrap();
+        if let Some((gets, pays)) = self.rate {
+            self.amount_out = amount * gets / pays;
+            self.least_out = self.amount_out * 99 / 100;
+        }
         match self.repeats {
             0 => self.orders += 1,
             _ => self.repeats -= 1,
@@ -152,6 +161,7 @@ impl Market {
         let jupiter = Arc::new(Mutex::new(Jupiter {
             amount_out: 100_000_000,
             least_out: 99_000_000,
+            rate: None,
             gives: None,
             fields: json!({}),
             refusal: None,
@@ -267,5 +277,40 @@ impl Market {
     pub fn requests(&self, part: &str) -> Vec<Request> {
         let requests = self.test.http.requests.lock().unwrap();
         requests.iter().filter(|request| request.url.contains(part)).cloned().collect()
+    }
+
+    /// How many signed swaps Jupiter got.
+    pub fn executions(&self) -> usize {
+        self.requests("/execute").len()
+    }
+
+    /// The signature of the last swap that Jupiter got.
+    pub fn signature(&self) -> String {
+        let request = self.requests("/execute").pop().unwrap();
+        let body: Value = serde_json::from_slice(&request.body.unwrap()).unwrap();
+        transaction_signature(&Transaction::from_base64(body["signedTransaction"].as_str().unwrap()).unwrap()).unwrap()
+    }
+
+    /// The swaps of user 7 in the history.
+    pub fn history(&self) -> Vec<Swap> {
+        self.test.app.stores.history.swaps(&self.owner().to_base58()).unwrap()
+    }
+
+    pub fn open_swaps(&self) -> Vec<OpenSwap> {
+        self.test.app.stores.swaps.all().unwrap()
+    }
+
+    /// From now on, no node knows any transaction.
+    pub fn hide_results(&self) {
+        self.test.chain.rpc.on(|_, method, _| {
+            let is_about_results = ["getSignatureStatuses", "getTransaction", "sendTransaction"].contains(&method);
+            is_about_results.then(|| Err(RpcError::json_rpc(-32_005, "Node is behind")))
+        });
+    }
+
+    /// From now on, every transaction is confirmed.
+    pub fn find_results(&self) {
+        let found = json!({ "context": { "slot": 9_000 }, "value": [status("confirmed", Value::Null)] });
+        self.test.chain.rpc.on(move |_, method, _| (method == "getSignatureStatuses").then(|| Ok(found.clone())));
     }
 }

@@ -98,7 +98,6 @@ mod tests {
     async fn every_command_runs_its_part() {
         for (line, part) in [
             ("bot initialize-referral-token-accounts a b", "wallet::open_referral_accounts"),
-            ("bot show-swap-stats", "swaps::print_stats"),
             ("bot sweep-to-sol", "services::sweep_everything"),
         ] {
             let command = parse(line).expect(line);
@@ -109,6 +108,15 @@ mod tests {
             let error = run(&test_app().app, parse(line).expect(line)).await.unwrap_err();
             assert_eq!(error.to_string(), "FixedFloat must be configured to read its journal");
         }
+    }
+
+    #[tokio::test]
+    async fn the_statistics_need_the_history() {
+        let test = test_app();
+        run(&test.app, parse("bot show-swap-stats").unwrap()).await.unwrap();
+        let file = rusqlite::Connection::open(test.dir.path().join("transaction-history.sqlite")).unwrap();
+        file.execute_batch("DROP TABLE swap_stats").unwrap();
+        run(&test.app, parse("bot show-swap-stats").unwrap()).await.unwrap_err();
     }
 
     #[tokio::test(start_paused = true)]
