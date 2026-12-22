@@ -123,7 +123,7 @@ impl PaymentProblem {
             WalletError::NothingToWithdraw | WalletError::NotEnoughForFee | WalletError::UnwrapCannotRepaySponsor => {
                 Self::NotEnoughSolForFees
             }
-            WalletError::WrappedSolChanged => Self::WrappedSolChanged,
+            WalletError::WrappedSolChanged | WalletError::UnwrapTooLarge { .. } => Self::WrappedSolChanged,
             WalletError::DecimalsChanged => Self::DecimalsChanged,
             WalletError::SwapRefused(SwapRefusal::GivesLess { .. }) => Self::PriceMoved,
             WalletError::SwapRefused(SwapRefusal::Fails(reason)) => {

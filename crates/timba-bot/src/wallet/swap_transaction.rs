@@ -25,7 +25,7 @@ const SIGNATURE_FEE: u64 = 5_000;
 const MICRO_LAMPORTS: u128 = 1_000_000;
 /// What a transaction without a limit may use for each instruction, and in total.
 const DEFAULT_UNITS: u64 = 200_000;
-const MAX_UNITS: u64 = 1_400_000;
+pub const MAX_SWAP_UNITS: u64 = 1_400_000;
 const SET_COMPUTE_UNIT_LIMIT: u8 = 2;
 const SET_COMPUTE_UNIT_PRICE: u8 = 3;
 /// The system instruction that keeps a transaction valid for ever.
@@ -48,6 +48,14 @@ pub enum SwapRefusal {
 
 fn unexpected(reason: impl std::fmt::Display) -> WalletError {
     WalletError::SwapRefused(SwapRefusal::Unexpected(reason.to_string()))
+}
+
+/// What a swap used in a simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwapProbe {
+    pub units: u64,
+    /// Lamports that the payer had less after it, with the network fee.
+    pub payer_loss: u64,
 }
 
 /// What a swap may do to the wallets that sign it.
@@ -99,7 +107,7 @@ pub fn network_fee(signatures: usize, instructions: &[Instruction]) -> u64 {
             _ => {}
         }
     }
-    let units = limit.unwrap_or(DEFAULT_UNITS * others).min(MAX_UNITS);
+    let units = limit.unwrap_or(DEFAULT_UNITS * others).min(MAX_SWAP_UNITS);
     let priority = (u128::from(price) * u128::from(units)).div_ceil(MICRO_LAMPORTS);
     let signatures = SIGNATURE_FEE * signatures as u64;
     u64::try_from(priority).unwrap_or(u64::MAX).saturating_add(signatures)
@@ -249,12 +257,7 @@ impl Wallet {
         }
 
         let watched = self.watch(&contents.instructions, &allowed).await?;
-        let (simulation, after) = self.rpc.simulate_accounts(&transaction.to_base64(), &watched.addresses).await?;
-        if let Some(failure) = simulation.err {
-            let data = json!({ "err": failure.0, "logs": simulation.logs });
-            let reason = RpcError::json_rpc(SIMULATION_FAILED, "The swap failed in a simulation").with_data(data);
-            return Err(SwapRefusal::Fails(Box::new(reason)).into());
-        }
+        let (_, after) = self.simulate_swap(&transaction, &watched.addresses).await?;
         watched.check(&after, terms)?;
 
         // The newest blockhash ends last, so the swap cannot land after it. With only the word of
@@ -271,6 +274,34 @@ impl Wallet {
         }
         self.signatures.put(prepared.signature.clone(), (), SIGNATURE_LIFE);
         Ok(prepared)
+    }
+
+    /// Runs a swap that the bot put together in a simulation, to learn its size and its cost.
+    pub async fn probe_swap(
+        &self,
+        payer: &Address,
+        instructions: &[Instruction],
+        tables: &[LookupTable],
+    ) -> Result<SwapProbe, WalletError> {
+        // The node replaces the blockhash.
+        let transaction = MessageV0::compile(payer, &Address([0; 32]), instructions, tables)?.into_transaction();
+        let before = self.rpc.get_balance(payer).await?;
+        let (units, after) = self.simulate_swap(&transaction, &[*payer]).await?;
+        let after = after.into_iter().flatten().map(|account| account.lamports).sum();
+        Ok(SwapProbe { units: units.unwrap_or(MAX_SWAP_UNITS), payer_loss: before.saturating_sub(after) })
+    }
+
+    /// The compute units of a swap, and the accounts as it leaves them.
+    async fn simulate_swap(
+        &self,
+        transaction: &Transaction,
+        addresses: &[Address],
+    ) -> Result<(Option<u64>, Vec<Option<AccountInfo>>), WalletError> {
+        let (simulation, after) = self.rpc.simulate_accounts(&transaction.to_base64(), addresses).await?;
+        let Some(failure) = simulation.err else { return Ok((simulation.units_consumed, after)) };
+        let data = json!({ "err": failure.0, "logs": simulation.logs });
+        let reason = RpcError::json_rpc(SIMULATION_FAILED, "The swap failed in a simulation").with_data(data);
+        Err(SwapRefusal::Fails(Box::new(reason)).into())
     }
 
     async fn read_contents(&self, transaction: &Transaction) -> Result<Contents, WalletError> {
