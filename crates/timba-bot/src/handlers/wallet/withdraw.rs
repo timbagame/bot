@@ -15,6 +15,7 @@ const NO_SOL: &str = "Your wallet has no SOL available to withdraw.";
 
 pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
     let owner = ctx.require_user()?;
+    let Some(action) = pay::command_action(ctx)? else { return Ok(()) };
     let words = ctx.words();
     let [_, address, typed, ..] = words.as_slice() else { return refuse(ctx, USAGE).await };
     let Ok(to) = Address::parse(address) else { return refuse(ctx, BAD_ADDRESS).await };
@@ -41,7 +42,6 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
         (transfer(to, &amount), description, Box::new(move |_, link| format!("{done}\n\n{link}")))
     };
     let waiting = Outgoing::text(format!("⏳ {description}…"));
-    let action = pay::command_action(ctx)?;
     command::pay(ctx, Order { action, owner, transfer, waiting, in_menu: false, receipt, tip: None }).await
 }
 
@@ -78,6 +78,19 @@ mod tests {
         assert!(paid.static_keys.contains(&to));
         let claim = test.app.stores.payments.get("command:-100:5").unwrap().unwrap();
         assert!(claim.finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paid_command_that_comes_again_changes_nothing() {
+        for words in ["1 SOL", "all"] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            let words = format!("{} {words}", unnamed(9));
+            assert_eq!(texts(&test, &words).await.len(), 2);
+            fund(&test, 0, &[]);
+            assert_eq!(texts(&test, &words).await, Vec::<String>::new());
+            assert_eq!(test.chain.payments().len(), 1);
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -29,6 +29,7 @@ struct Recipient {
 pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
     let sender = ctx.require_user()?;
     let Some(message) = ctx.message() else { return Ok(()) };
+    let Some(action) = pay::command_action(ctx)? else { return Ok(()) };
     let recipient = match answered(message) {
         Some(answered) if answered.from.is_some() => of_answer(ctx, answered, sender),
         _ => of_name(ctx, message, sender).await?,
@@ -52,7 +53,7 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
     let notice =
         format!("💸 <a href=\"tg://user?id={sender}\">{sender_name}</a> sent you <b>{}</b>.", escape_html(&gift));
     let order = Order {
-        action: pay::command_action(ctx)?,
+        action,
         owner: sender,
         transfer: transfer(ctx.app.wallet.address(recipient.id)?, &amount),
         waiting: Outgoing::text(format!("⏳ {description}…")),
@@ -129,7 +130,7 @@ async fn dollars(ctx: &Ctx, amount: &Amount) -> String {
 mod tests {
     use serde_json::{json, Value};
 
-    use super::super::testing::usual;
+    use super::super::testing::{fund, usual};
     use super::*;
     use crate::testing::{message, test_app, TestApp};
 
@@ -163,6 +164,18 @@ mod tests {
         let notice = &test.tg.calls("sendMessage")[1];
         assert_eq!(notice["chat_id"], 8);
         assert_eq!(notice["text"], "💸 <a href=\"tg://user?id=7\">@alice</a> sent you <b>0.5 SOL ($75)</b>.");
+        assert_eq!(test.chain.payments().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paid_tip_that_comes_again_changes_nothing() {
+        let test = test_app();
+        usual(&test);
+        command(&answer_to(&test, &bob(), "0.5 SOL")).await.unwrap();
+        let calls = test.tg.methods();
+        fund(&test, 0, &[]);
+        command(&answer_to(&test, &bob(), "0.5 SOL")).await.unwrap();
+        assert_eq!(test.tg.methods(), calls);
         assert_eq!(test.chain.payments().len(), 1);
     }
 

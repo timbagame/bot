@@ -73,6 +73,14 @@ pub struct Claim {
     pub progress: Progress,
 }
 
+impl Claim {
+    /// The payment was sent or has an end. Without a transaction, nothing was paid before the bot
+    /// stopped.
+    pub fn is_made(&self) -> bool {
+        self.finished || self.progress.sent.is_some() || self.progress.ending.is_some()
+    }
+}
+
 fn read_claim(row: &Record) -> Result<Claim> {
     let progress = serde_json::from_str(&row.text("progress")?);
     Ok(Claim {
