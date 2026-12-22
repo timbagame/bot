@@ -208,6 +208,7 @@ fn shortage_error(shortage: Shortage, token: &Token) -> JoinError {
     match shortage {
         Shortage::Tokens { .. } => JoinError::NotEnoughTokens(token.ticker.clone()),
         Shortage::Sol { .. } | Shortage::Swap(_) => JoinError::NotEnoughSol,
+        Shortage::Wrapping(_) => JoinError::Wrapping,
         Shortage::Wrap(_) => failed(shortage),
         Shortage::Wallet(error) => refusal(error, &token.ticker),
     }
@@ -347,8 +348,8 @@ mod tests {
         let turn = table.test.app.games.line(&game);
         assert_eq!(table.test.app.games.busy(), 1);
         let reads = table.test.chain.rpc.calls.lock().unwrap().len();
-        let refused = table.join(game, 9).await.unwrap_err();
-        assert_eq!(refused.text(), "This challenge is for @bob and Cid.");
+        let refused = tokio::time::timeout(Duration::from_secs(1), table.join(game, 9)).await.expect("no wait");
+        assert_eq!(refused.unwrap_err().text(), "This challenge is for @bob and Cid.");
         assert_eq!(table.test.chain.rpc.calls.lock().unwrap().len(), reads);
         drop(turn);
         assert_eq!(table.join(game, 7).await, Err(JoinError::AlreadyJoined));
@@ -516,6 +517,7 @@ mod tests {
         for (shortage, expected) in [
             (Shortage::Swap("no route".into()), JoinError::NotEnoughSol),
             (Shortage::Wrap("no".into()), JoinError::Failed),
+            (Shortage::Wrapping("wait".into()), JoinError::Wrapping),
             (Shortage::Wallet(failed(1100)), JoinError::Full),
         ] {
             assert_eq!(shortage_error(shortage, &token), expected);
@@ -542,7 +544,11 @@ mod tests {
             let is_gone = is_game && reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
             is_gone.then(|| Ok(serde_json::json!({ "context": { "slot": 1 }, "value": null })))
         });
-        let joined = table.join(game, 8).await.unwrap();
+        let started = tokio::time::Instant::now();
+        let player = Person { telegram_id: 8, name: None };
+        let joined = join(&table.test.app, JoinRequest { game, player, chat_id: -100 }).await.unwrap();
         assert_eq!((joined.text(), joined.game), ("✅ Joined!".into(), None));
+        // The confirmation takes 1.5 seconds, and more looks at the game would take 2.8.
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
 }

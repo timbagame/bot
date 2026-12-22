@@ -300,6 +300,7 @@ mod tests {
         table.join_outside(&other, &bob);
         assert_eq!(players(app, &game).await.unwrap(), [creator, address_of(&bob)]);
         assert_eq!(find_ending(app, &game).await.unwrap(), None);
+        assert_eq!(table.test.chain.rpc.calls_for("getSignaturesForAddress")[0].1[1]["limit"], 1_000);
         assert_eq!(ending_in(app, &game, &joined).await.unwrap(), None);
         assert!(read(app, &Address([9; 32]), &joined).await.unwrap().is_empty(), "it is about another game");
 

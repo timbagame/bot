@@ -201,10 +201,13 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - **While the result of a join, a refund or a close is not known, the bot signs no second one.** The player reads that the join is still confirming.
 - **The database knows what the chats have seen.** Players and results from the time of a stop or a lost connection reach the chat with the next look at the game. A game stays open in the database until its chats have the result, for up to a day.
 - `/internal/completed` takes the address of a game and a transaction. The result comes from the chain.
+- When the network refuses a creation, its row and its request stay until the creator read the reason. Then the same menu can ask for the game again. After a stop in between, the chat reads that the creation failed.
+- While the result of a wrap for a stake in SOL is not known, the wallet starts no second one.
+- `games.sqlite` keeps every commit after a power cut (`synchronous = FULL`).
 - Refunds wait about a minute after a start, until every payment from before it is on the chain or expired.
 - The creator of a game can approve the refunds of players who joined with another app.
 - A game that could not be settled is tried again after a pause, which grows from one minute to one hour.
-- The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed.
+- The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed. It needs a stopped bot, because only one process at a time can swap tokens for the fees of a refund.
 - Recovery shows a new game as soon as it is on the chain, also when it already waits for the oracle. A game that ended before its chat saw it is shown with its end.
 - The decision of an operator about a creation stays in the database as a record.
 - A new game saves the name of its creator, like a join does for a player.

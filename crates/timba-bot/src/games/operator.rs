@@ -181,6 +181,8 @@ mod tests {
         }
         assert_eq!(listed[0].as_object().unwrap().len(), 27);
         print_creations(app, Some(&games[0])).unwrap();
+        table.sql("DROP TABLE pending_game_creations");
+        assert!(print_creations(app, None).is_err());
     }
 
     #[tokio::test(start_paused = true)]

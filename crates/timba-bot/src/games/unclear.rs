@@ -16,18 +16,21 @@ use crate::wallet::{Payment, Prepared, WalletError};
 /// The blocks in which a signed transaction can land.
 const BLOCKHASH_LIFE: u64 = 151;
 
-/// What a payment does. The game comes first.
+/// What a payment does. The game comes first, and then the wallet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Action {
     Join(Address, Address),
     Refund(Address, Address),
     Close(Address),
+    /// The wallet gets wrapped SOL for the stake of a game.
+    Wrap(Address),
 }
 
 impl Action {
-    fn game(&self) -> &Address {
+    fn game(&self) -> Option<&Address> {
         match self {
-            Self::Join(game, _) | Self::Refund(game, _) | Self::Close(game) => game,
+            Self::Join(game, _) | Self::Refund(game, _) | Self::Close(game) => Some(game),
+            Self::Wrap(_) => None,
         }
     }
 }
@@ -51,7 +54,7 @@ impl Unclear {
     }
 
     pub fn forget(&self, game: &Address) {
-        self.sent().retain(|action, _| action.game() != game);
+        self.sent().retain(|action, _| action.game() != Some(game));
     }
 }
 
@@ -174,14 +177,18 @@ mod tests {
         recall(app, Action::Close(player), "s").await.unwrap();
         unclear.forget(&game);
         assert_eq!(unclear.sent().keys().copied().collect::<Vec<_>>(), [Action::Close(player)]);
+        recall(app, Action::Wrap(player), "s").await.unwrap();
+        unclear.forget(&player);
+        assert_eq!(unclear.sent().keys().copied().collect::<Vec<_>>(), [Action::Wrap(player)]);
     }
 
     #[tokio::test(start_paused = true)]
     async fn payments_from_before_the_start_are_over_after_a_minute() {
         let table = table();
-        for (seconds, expected) in [(0, false), (60, false), (1, true)] {
-            table.wait(Duration::from_secs(seconds)).await;
-            assert_eq!(is_past_start(&table.test.app).await.unwrap(), expected, "{seconds}");
+        // The chain makes a block every 400 ms, so 151 blocks take 60.4 seconds.
+        for (millis, expected) in [(0, false), (60_000, false), (400, false), (400, true)] {
+            table.wait(Duration::from_millis(millis)).await;
+            assert_eq!(is_past_start(&table.test.app).await.unwrap(), expected, "{millis}");
         }
     }
 }
