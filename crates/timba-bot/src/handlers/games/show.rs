@@ -8,9 +8,8 @@ use timba_protocol::Address;
 use timba_runtime::time::now_ms;
 use timba_runtime::warn;
 
-use super::board::PAUSE;
 use super::card::is_over;
-use super::messages::{deliver, finish, introduce, is_final, is_outage, update, CHATS_AT_ONCE, TRIES};
+use super::messages::{deliver, finish, introduce, is_final, update, CHATS_AT_ONCE};
 use super::names::Named;
 use crate::app::App;
 use crate::games::{self, GameEvent, GameView, Place, Player, Stage};
@@ -126,16 +125,7 @@ async fn announce(app: Arc<App>, game: GameView) {
         Err(error) => return warn!("Could not find the chats that follow public games: {error}"),
     };
     let others = chats.into_iter().filter(|chat_id| Some(*chat_id) != game.chat_id);
-    let show = async |chat_id: i64| {
-        for _ in 0..TRIES {
-            let Err(error) = introduce(&app, &game, chat_id, None).await else { return };
-            warn!("Could not show game {} in chat {chat_id}: {error:#}", game.address);
-            if !is_outage(&error) {
-                return;
-            }
-            tokio::time::sleep(PAUSE).await;
-        }
-    };
+    let show = async |chat_id: i64| drop(introduce(&app, &game, chat_id, None).await);
     stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, show).await;
 }
 
@@ -359,20 +349,6 @@ mod tests {
         let chats: Vec<_> = calls.iter().map(|call| call["chat_id"].as_i64().unwrap()).collect();
         assert_eq!(chats, [-300, FEED, -300], "one refused the first message");
         assert_eq!(calls[0].get("reply_parameters"), None);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn an_announcement_comes_after_an_outage_of_minutes() {
-        const CALLS: usize = 4;
-        let game = coinflip(&[player(7, "@alice")]);
-        for (lost, calls) in [(CALLS, CALLS + 1), (100, CALLS * TRIES as usize)] {
-            let test = app();
-            save(&test, &game, &[]);
-            change(&test, FEED, |settings| settings.global_public_game_feed = Some(true));
-            (0..lost).for_each(|_| test.tg.refuse("sendVideo", 502, "Bad Gateway"));
-            tell(&test, GameEvent::Announced { game: game.clone() }).await.unwrap();
-            assert_eq!(test.tg.calls("sendVideo").len(), calls);
-        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -822,6 +822,16 @@ reason = "There is one faucet"
 
 [[difference]]
 scenario = "*"
+place = "database > games.sqlite > late_game_messages*"
+reason = "The chats that miss the last state of a game, so that they get it later"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > creating_messages*"
+reason = "The messages of creations that are not saved yet, so that a restart can end them"
+
+[[difference]]
+scenario = "*"
 place = "database > faucets.sqlite > faucet_transactions*"
 reason = "The signed payments of claims, so that a restart can finish them"
 
