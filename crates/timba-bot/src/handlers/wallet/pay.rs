@@ -777,10 +777,10 @@ mod tests {
             assert_eq!((!test.chain.sent().is_empty(), claim(&test).finished), (sends, finished), "{unclear} {age}");
         }
 
-        // A claim without a transaction waits as long as its update can come again.
+        // A claim without a transaction waits as long as its update can come again and wait in line.
         let test = test_app();
         test.app.stores.payments.claim(ACTION, &shown(), AT).unwrap();
-        let patience = i64::try_from(test.app.config.max_message_age.as_millis()).unwrap() + MINUTE;
+        let patience = i64::try_from((test.app.config.max_message_age + LINE_LIMIT).as_millis()).unwrap();
         for (age, finished) in [(patience, false), (patience + 1, true)] {
             follow(&test.app, ACTION.into(), AT + age).await.unwrap();
             assert_eq!(claim(&test).finished, finished, "{age}");
