@@ -571,6 +571,9 @@ mod tests {
         table.test.chain.rpc.on(move |_, method, _| {
             if method == "sendTransaction" {
                 let games = rusqlite::Connection::open(&path).unwrap();
+                let lease = "SELECT submission_lease_expires_at FROM pending_game_creations";
+                let end: i64 = games.query_row(lease, [], |row| row.get(0)).unwrap();
+                assert!((1..=LEASE_MS).contains(&(end - now_ms())), "the lease covers the broadcast");
                 games.execute("UPDATE pending_game_creations SET submission_lease_id = 'other'", []).unwrap();
             }
             None

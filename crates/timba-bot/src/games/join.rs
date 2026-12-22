@@ -345,6 +345,7 @@ mod tests {
         let (table, game) = open(ContractVersion::V0_2_0, |wish| wish.challenge = players).await;
         // The answer waits neither for the chain nor for other work on the game.
         let turn = table.test.app.games.line(&game);
+        assert_eq!(table.test.app.games.busy(), 1);
         let reads = table.test.chain.rpc.calls.lock().unwrap().len();
         let refused = table.join(game, 9).await.unwrap_err();
         assert_eq!(refused.text(), "This challenge is for @bob and Cid.");
