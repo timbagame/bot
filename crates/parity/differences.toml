@@ -361,3 +361,346 @@ scenario = "buy-alerts"
 place = "step 16. * > button answers > 1 > answerCallbackQuery > show_alert"
 reference = "false"
 reason = "Telegram shows a toast by default"
+
+# --- Games ---
+
+[[difference]]
+scenario = "*"
+place = "step * > chat * > * editMessageCaption"
+reference = "⏰ Expires in: "
+reason = "The card of a game is edited when the game changes, not when only the minutes do"
+
+[[difference]]
+scenario = "*"
+place = "step * > caption > line *"
+reference = "⏰ Expires in: "
+candidate = "⏰ Expires in: "
+reason = "The time that is left comes from the contract"
+
+[[difference]]
+scenario = "completion-trouble"
+place = "step * > chat club > * editMessageMedia"
+reference = "message is not modified"
+reason = "The end of a game is shown once"
+
+[[difference]]
+scenario = "game-restart"
+place = "step * > chat club > * editMessageMedia"
+reference = "message is not modified"
+reason = "The end of a game is shown once"
+
+[[difference]]
+scenario = "completion-trouble"
+place = "step 4. The oracle draws the game now > chat club > 2 > sendMessage > text"
+candidate = "Prize: <code>1.96</code>"
+reason = "The prize is what the winner gets, after the fee"
+
+[[difference]]
+scenario = "game-*"
+place = "step * > chat club > * editMessageMedia"
+candidate = "Status: Cancelled"
+reason = "The end of a cancelled game is shown at once"
+
+[[difference]]
+scenario = "game-*"
+place = "step * > chat club > * editMessageMedia"
+reference = "Status: Cancelled"
+reason = "The end of a cancelled game is shown at once"
+
+[[difference]]
+scenario = "*"
+place = "step * > lookups > * getChatMember"
+reason = "A name that the bot knows is not looked up again"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > username_mappings > * > updated_at"
+reason = "A name that the bot knows is not looked up again"
+
+[[difference]]
+scenario = "*"
+place = "step * > reads > * jupiter: GET /price/v3"
+reason = "Prices are kept for a while, so one message more or less moves the next look to another step"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > games > * > *_at"
+reason = "The times of a game come from the contract, and its end counts from the moment when the bot sees it"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > games > * > last_slot*"
+reason = "The bot stores each state of a game that it reads"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > game_message_deliveries > * > status"
+candidate = "finished"
+reason = "A delivery also keeps that the result of its game was told"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > game_message_deliveries > * > updated_at"
+reason = "A delivery also keeps that the result of its game was told"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > player_mappings > * > display_name"
+reference = "null"
+candidate = "@"
+reason = "The name of the creator is stored with the game"
+
+[[difference]]
+scenario = "*"
+place = "database > games.sqlite > player_mappings > *"
+reference = "public_key"
+reason = "A wallet is stored with its person when the person creates or joins a game"
+
+[[difference]]
+scenario = "game-*"
+place = "step * > chat ana > 1 > * > text > line *"
+reference = "https://solscan.io/account/"
+candidate = "https://solscan.io/account/"
+reason = "The list has the time when the game ended"
+
+[[difference]]
+scenario = "lists"
+place = "step * > chat ana > 1 > * > text > line *"
+reference = "https://solscan.io/account/"
+candidate = "https://solscan.io/account/"
+reason = "The list has the time when the game ended"
+
+[[difference]]
+scenario = "cleanup"
+place = "database > games.sqlite > game_message*"
+reference = "game_address"
+reason = "The messages of a deleted game are deleted with it"
+
+[[difference]]
+scenario = "game-setup-*"
+place = "step * > chat club > 1 editMessageReplyMarkup"
+reason = "The menu and its buttons change in one edit"
+
+[[difference]]
+scenario = "old-buttons"
+place = "step * > chat club > 1 editMessageReplyMarkup"
+reason = "The menu and its buttons change in one edit"
+
+[[difference]]
+scenario = "game-setup-*"
+place = "step * > chat club > 3 deleteMessage"
+reason = "The menu goes away when the card of the game is there"
+
+[[difference]]
+scenario = "old-buttons"
+place = "step 6. * > chat club > 3 > editMessageText > *"
+reason = "The menu comes back with the reason"
+
+[[difference]]
+scenario = "old-buttons"
+place = "step 6. * oracle: *"
+reason = "The bot checks the minimum before it prepares a game"
+
+[[difference]]
+scenario = "game-tokens"
+place = "step 4. * > chat club > 1 > sendMessage > text"
+candidate = "This token is not supported for new games."
+reason = "The answer names the reason"
+
+[[difference]]
+scenario = "game-tokens"
+place = "step * > chat club > 1 > sendMessage > parse_mode"
+candidate = "HTML"
+reason = "Every text about a new game is HTML"
+
+[[difference]]
+scenario = "completion-restart"
+place = "step 5. bot: start > chat club > *"
+reason = "After a start, the bot tells the results of the games that ended in the meantime"
+
+[[difference]]
+scenario = "completion-restart"
+place = "step 9. bot: start > chat club > *"
+reason = "After a start, the bot tells the results of the games that ended in the meantime"
+
+[[difference]]
+scenario = "completion-restart"
+place = "step * > message_id"
+reason = "The result of the first game is one message more"
+
+[[difference]]
+scenario = "completion-restart"
+place = "database > games.sqlite > * > message_id"
+reason = "The result of the first game is one message more"
+
+[[difference]]
+scenario = "completion-restart"
+place = "step 11. ana says \"/games\" > chat ana > *"
+reason = "The first game counts too"
+
+[[difference]]
+scenario = "completion-restart"
+place = "database > games.sqlite > games > 1 > *"
+reason = "The result of the first game is stored"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "step 6. bot: start > chat club > *"
+reason = "After a start, the bot shows a new game that has no message yet"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "step 9. bot: start > chat club > *"
+reason = "After a start, the bot shows a new game that has no message yet"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "step 11. * > chat club > *"
+reason = "Each game has its message, and the message about its creation is gone"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "step 8. * > chat club > * > message_id"
+reason = "The message of the third game is one message more"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "database > games.sqlite > game_creation_requests > * > message_id"
+reason = "Each game has its message"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "database > games.sqlite > game_message_deliveries > *"
+reason = "Each game has its message"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "database > games.sqlite > game_messages > *"
+reason = "Each game has its message"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "database > games.sqlite > games > * > message_id"
+reason = "Each game has its message"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "database > games.sqlite > game_participants > * > last_verified_at"
+reason = "The players are read again for the message"
+
+[[difference]]
+scenario = "game-message-lost"
+place = "database > games.sqlite > pending_game_creations > *"
+reason = "The creation of a game ends with its message"
+
+[[difference]]
+scenario = "game-restart"
+place = "step 11. bot: start > chat club > 1 editMessageCaption"
+candidate = "2/2 players"
+reason = "After a start, the bot shows a join that is on the chain"
+
+[[difference]]
+scenario = "game-restart"
+place = "step 12. * > chat club > 1 > editMessageMedia > media > caption > line *"
+reason = "The card has both players"
+
+[[difference]]
+scenario = "game-restart"
+place = "step 12. * > chat club > 2 > sendMessage > text"
+candidate = "Prize: <code>3.92</code>"
+reason = "The prize is what the winner gets, after the fee"
+
+[[difference]]
+scenario = "game-restart"
+place = "database > games.sqlite > game_participants > *"
+reason = "The creation and the join from before the restarts are stored with their players"
+
+[[difference]]
+scenario = "game-restart"
+place = "database > games.sqlite > games > 1 > participant_addresses > *"
+reason = "Both players are stored"
+
+[[difference]]
+scenario = "game-restart"
+place = "database > games.sqlite > pending_game_creations > 1 > *"
+reason = "A creation without a result is tried for some time and then waits for an operator"
+
+[[difference]]
+scenario = "group-moves"
+place = "step 6. ana says \"/settings\" in hall > chat hall > 1 > sendMessage > text > line 5"
+candidate = "@ana_parity"
+reason = "The bot knows the name of the person from the message before"
+
+[[difference]]
+scenario = "group-moves"
+place = "database > games.sqlite > game_message_deliveries > 1 > *"
+reason = "The game has a new message in the new chat"
+
+[[difference]]
+scenario = "game-outside"
+place = "step 9. 2m pass > transactions > 1"
+reference = "refused"
+reason = "A refund that the contract does not allow is not sent"
+
+[[difference]]
+scenario = "game-outside"
+place = "step 8. 3h pass > transactions > *"
+reason = "The creator of an expired game sends the money back to every player, also to those who joined from another app"
+
+[[difference]]
+scenario = "game-outside"
+place = "step 10. ana says \"/balance\" > chat ana > 1 > sendVideo > caption > line 5"
+reason = "The creator gets the rent of both games back"
+
+[[difference]]
+scenario = "game-outside"
+place = "database > games.sqlite > games > 1 > *"
+reason = "The game has ended"
+
+[[difference]]
+scenario = "updates*"
+place = "step * > message_id"
+reason = "An update that comes again sends no second message"
+
+[[difference]]
+scenario = "updates*"
+place = "database > games.sqlite > game_creation_requests > * > message_id"
+reason = "An update that comes again sends no second message"
+
+[[difference]]
+scenario = "updates*"
+place = "database > games.sqlite > game_message_deliveries > * > message_id"
+reason = "An update that comes again sends no second message"
+
+[[difference]]
+scenario = "updates*"
+place = "database > games.sqlite > game_messages > * > message_id"
+reason = "An update that comes again sends no second message"
+
+[[difference]]
+scenario = "updates*"
+place = "database > games.sqlite > games > * > message_id"
+reason = "An update that comes again sends no second message"
+
+[[difference]]
+scenario = "updates"
+place = "step 15. A button without data > button answers > 1 answerCallbackQuery"
+reason = "Every button gets an answer"
+
+[[difference]]
+scenario = "updates-again"
+place = "step 15. bot: start > chat club > 1 sendMessage"
+reference = "Collect 4 USDC"
+reason = "A faucet whose update comes again after a restart is not started again"
+
+[[difference]]
+scenario = "updates-again"
+place = "step 16. * > *"
+reference = "faucet:"
+candidate = "faucet:"
+reason = "There is one faucet"
+
+[[difference]]
+scenario = "updates-again"
+place = "database > faucets.sqlite > faucet*"
+reason = "There is one faucet"
