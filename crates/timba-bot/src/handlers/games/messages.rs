@@ -38,7 +38,7 @@ pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Opt
 
 /// Waits until nobody else sends the message of this game to this chat.
 async fn turn_to_send(app: &App, game: &Address, chat_id: i64) -> Turn {
-    let turn = app.states.games.sends.enqueue(vec![format!("{game} {chat_id}")]);
+    let turn = app.states.games.sends.enqueue(format!("{game} {chat_id}"));
     turn.ready().await;
     turn
 }
