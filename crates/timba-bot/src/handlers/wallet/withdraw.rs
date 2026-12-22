@@ -143,7 +143,7 @@ mod tests {
     async fn a_token_shows_its_warnings_with_the_result() {
         let test = test_app();
         let delegate = 12;
-        fund_extended(&test, TIMBA, 10_000_000, delegate, &[1; 32]);
+        fund_extended(&test, TIMBA, 5_000_000, delegate, &[1; 32]);
         fund(&test, SOL, &[]);
         let words = format!("{} 5 {TIMBA}", unnamed(9));
         let texts = texts(&test, &words).await;

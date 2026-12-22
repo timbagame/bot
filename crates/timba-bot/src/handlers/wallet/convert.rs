@@ -126,9 +126,8 @@ pub(super) async fn show_unwrap_menu(ctx: &Ctx) -> anyhow::Result<()> {
         sol(wrapped)
     );
     let shown = show_card(ctx, None, Outgoing::html(text).keyboard(keyboard.build())).await?;
-    if wrapped > 0 {
-        approvals.add(shown.at, id, ctx.require_user()?, Request::Unwrap { lamports: wrapped });
-    }
+    // Without wrapped SOL, no button has this ID.
+    approvals.add(shown.at, id, ctx.require_user()?, Request::Unwrap { lamports: wrapped });
     ctx.answer(toast).await;
     Ok(())
 }
@@ -315,6 +314,20 @@ mod tests {
         assert_eq!(press(&test, &first).await, EXPIRED);
         assert_eq!(press(&test, &data_of(&test, CONFIRM)).await, "✅ Wrapped SOL to WSOL");
         assert_eq!(test.chain.payments().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_prompt_moves_with_its_card() {
+        let test = test_app();
+        usual(&test);
+        press(&test, "wrap_custom").await;
+        for method in ["editMessageCaption", "editMessageText"] {
+            test.tg.refuse(method, 400, "Bad Request: message can't be edited");
+        }
+        reply(&test, "0.05").await;
+        let card = MessageRef { chat_id: 7, message_id: 1001 };
+        let prompt = test.app.prompts.at(card).unwrap();
+        assert_eq!((prompt.at, prompt.kind), (card, PromptKind::WrapAmount));
     }
 
     #[tokio::test(start_paused = true)]

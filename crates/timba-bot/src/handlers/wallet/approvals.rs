@@ -228,6 +228,16 @@ mod tests {
         assert_eq!(test.chain.payments().len(), 1);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_balance_must_cover_the_amount_and_the_fee() {
+        let test = test_app();
+        super::super::testing::fund(&test, 2_000_000, &[]);
+        let most = 2_000_000 - test.app.wallet.fee_budget().await.single_transaction;
+        for (lamports, lacks) in [(most, false), (most + 1, true), (u64::MAX, true)] {
+            assert_eq!(lacks_sol(&test.app, 7, lamports).await, Ok(lacks), "{lamports}");
+        }
+    }
+
     #[tokio::test]
     async fn a_card_that_telegram_refuses_is_not_a_busy_chat() {
         let test = test_app();

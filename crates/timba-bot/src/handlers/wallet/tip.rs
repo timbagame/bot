@@ -211,6 +211,14 @@ mod tests {
         command(&test.ctx(json!({ "update_id": 1, "message": command_to_channel }))).await.unwrap();
         assert_eq!(said(&test), TO_CHANNEL);
 
+        // Nobody wrote this message, so the command must name someone.
+        let mut anonymous = message(4, "news", true);
+        anonymous.as_object_mut().unwrap().remove("from");
+        let mut command_to_nobody = message(5, "/tip 1 SOL", true);
+        command_to_nobody["reply_to_message"] = anonymous;
+        command(&test.ctx(json!({ "update_id": 1, "message": command_to_nobody }))).await.unwrap();
+        assert_eq!(said(&test), USAGE);
+
         let games = &test.app.stores.games;
         for (name, id) in [("me", "7"), ("bot", "60"), ("old", "61")] {
             games.save_username(name, id, None, 1).unwrap();
