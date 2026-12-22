@@ -83,6 +83,8 @@ pub(super) struct Allowed {
     pub all_routers: bool,
     pub input: Address,
     pub output: Address,
+    /// The token accounts of the taker that exist now.
+    pub existing: BTreeSet<Address>,
     /// The most that the taker sells.
     pub amount: u64,
     /// The least that the swap program must give, whatever happens on the chain.
@@ -112,6 +114,12 @@ fn account(instruction: &Instruction, index: usize) -> Option<Address> {
 
 fn has_kind(instruction: &Instruction, program: Address, kind: [u8; 8]) -> bool {
     instruction.program_id == program && instruction.data.starts_with(&kind)
+}
+
+/// The token account that an instruction opens for the money of `payer`.
+pub(super) fn opened_account(instruction: &Instruction, payer: &Address) -> Option<Address> {
+    let pays = instruction.program_id == ASSOCIATED_TOKEN_PROGRAM_ID && account(instruction, 0) == Some(*payer);
+    account(instruction, 1).filter(|_| pays)
 }
 
 impl Allowed {
@@ -191,13 +199,13 @@ impl Allowed {
 
     /// A new token account, usually for the taker itself.
     fn is_new_account(&self, instruction: &Instruction, spent: &mut Spent) -> bool {
-        let ([] | [0 | 1], [payer, _, owner, mint, ..]) = (&instruction.data[..], &instruction.accounts[..]) else {
+        let ([] | [0 | 1], [payer, new, owner, _, ..]) = (&instruction.data[..], &instruction.accounts[..]) else {
             return false;
         };
         let is_own = owner.address == self.taker;
         if payer.address != self.taker {
-            // The swap closes this one, and the taker gives the deposit back.
-            return Some(payer.address) == self.sponsor && is_own && mint.address == WRAPPED_SOL_MINT;
+            // The simulation shows the deposit of a new account, and who pays it in the end.
+            return Some(payer.address) == self.sponsor && is_own && !self.existing.contains(&new.address);
         }
         if !is_own {
             add(&mut spent.deposits, ACCOUNT_DEPOSIT);
@@ -322,6 +330,7 @@ mod tests {
             all_routers: true,
             input: USDC_MINT,
             output: WRAPPED_SOL_MINT,
+            existing: BTreeSet::from([own(&USDC_MINT)]),
             amount: 1_000,
             least_out: 995,
             repayment: 0,
@@ -461,11 +470,10 @@ mod tests {
         let refused = "it pays for accounts of others 4078560 lamports and may use 4078559";
         assert_eq!(check(&with(2 * ACCOUNT_DEPOSIT - 1), &two), Err(refused.into()));
 
-        // A sponsor pays only for wrapped SOL of the taker, which the swap closes.
+        // A sponsor pays only for accounts of the taker.
         let allowed = Allowed { deposits: u64::MAX, ..sponsored() };
         assert_eq!(check(&allowed, &[open(SPONSOR, TAKER, WRAPPED_SOL_MINT)]), Ok(()));
         for instruction in [
-            open(SPONSOR, TAKER, USDC_MINT),
             open(SPONSOR, STRANGER, WRAPPED_SOL_MINT),
             open(SPONSOR, SPONSOR, WRAPPED_SOL_MINT),
             open(STRANGER, TAKER, WRAPPED_SOL_MINT),
@@ -473,6 +481,30 @@ mod tests {
             assert_unknown(&allowed, &instruction);
         }
         assert_unknown(&with(u64::MAX), &open(SPONSOR, TAKER, WRAPPED_SOL_MINT));
+    }
+
+    #[test]
+    fn a_sponsor_opens_only_accounts_that_do_not_exist() {
+        let open = |payer: Address, mint: Address| {
+            call(ASSOCIATED_TOKEN_PROGRAM_ID, &[payer, own(&mint), TAKER, mint, SYSTEM_PROGRAM_ID], &[1])
+        };
+        let (sol, usdc) = (open(SPONSOR, WRAPPED_SOL_MINT), open(SPONSOR, USDC_MINT));
+        let with = |mints: &[Address]| Allowed { existing: mints.iter().map(own).collect(), ..sponsored() };
+        assert_eq!(check(&with(&[STRANGER]), &[sol.clone(), usdc.clone()]), Ok(()));
+        assert_eq!(check(&with(&[USDC_MINT]), &[sol.clone(), usdc.clone()]), unknown(&usdc));
+        assert_unknown(&with(&[WRAPPED_SOL_MINT, USDC_MINT]), &sol);
+        // The taker itself may.
+        assert_eq!(check(&with(&[USDC_MINT]), &[sol, open(TAKER, USDC_MINT)]), Ok(()));
+    }
+
+    #[test]
+    fn an_opened_account_has_its_payer() {
+        let accounts = [SPONSOR, STRANGER, TAKER, USDC_MINT];
+        let open = call(ASSOCIATED_TOKEN_PROGRAM_ID, &accounts, &[1]);
+        assert_eq!(opened_account(&open, &SPONSOR), Some(STRANGER));
+        assert_eq!(opened_account(&open, &TAKER), None);
+        assert_eq!(opened_account(&call(TOKEN_PROGRAM_ID, &accounts, &[1]), &SPONSOR), None);
+        assert_eq!(opened_account(&call(ASSOCIATED_TOKEN_PROGRAM_ID, &[SPONSOR], &[1]), &SPONSOR), None);
     }
 
     #[test]

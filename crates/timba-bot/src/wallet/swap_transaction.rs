@@ -21,7 +21,7 @@ use timba_runtime::solana::token::{AccountState, TokenAccount, TOKEN_2022_PROGRA
 use timba_runtime::solana::Keypair;
 
 use super::payment::SIGNATURE_LIFE;
-use super::swap_instructions::Allowed;
+use super::swap_instructions::{opened_account, Allowed};
 use super::{Prepared, Wallet, WalletError};
 use crate::tokens::registry::{REFERRAL_ACCOUNT, REFERRAL_PROGRAM, REFERRAL_WSOL_ACCOUNT};
 
@@ -219,6 +219,14 @@ impl Watched {
         wealth
     }
 
+    /// The token accounts of the wallets.
+    fn existing(&self) -> BTreeSet<Address> {
+        let all = self.addresses.iter().zip(&self.before);
+        all.filter(|(_, account)| self.signers.tokens_in(account.as_ref()).is_some())
+            .map(|(address, _)| *address)
+            .collect()
+    }
+
     /// The lamports for accounts that the swap opens for others, such as the fee account of a pool.
     fn deposits(&self, after: &[Option<AccountInfo>]) -> i128 {
         let ours = self.signers.all();
@@ -354,14 +362,17 @@ impl Wallet {
         if let Some(program) = contents.addresses.iter().find(|address| OTHER_PROGRAMS.contains(address)) {
             return Err(unexpected(format!("it names the program {program}")));
         }
+        let fee_account = (terms.least_fee > 0).then_some(REFERRAL_WSOL_ACCOUNT);
+        let watched = self.watch(&contents.instructions, signers, fee_account).await?;
         let operator_trades = self.operator().is_ok_and(|operator| operator.address() == taker);
         let allowed = Allowed {
             taker,
-            sponsor: signers.sponsor,
+            sponsor: watched.signers.sponsor,
             // The operator gives its signature only to Jupiter itself.
-            all_routers: signers.sponsor.is_none() && !operator_trades,
+            all_routers: watched.signers.sponsor.is_none() && !operator_trades,
             input: terms.input,
             output: terms.output,
+            existing: watched.existing(),
             amount: terms.amount,
             least_out: terms.promised_out,
             repayment: terms.repayment,
@@ -373,8 +384,6 @@ impl Wallet {
             return Err(unexpected(format!("its network fee is {fee} lamports")));
         }
 
-        let fee_account = (terms.least_fee > 0).then_some(REFERRAL_WSOL_ACCOUNT);
-        let watched = self.watch(&contents.instructions, signers, fee_account).await?;
         let (_, after) = self.simulate_swap(&transaction, &watched.addresses).await?;
         watched.check(&after, terms)?;
 
@@ -393,6 +402,28 @@ impl Wallet {
         }
         self.signatures.put(prepared.signature.clone(), (), SIGNATURE_LIFE);
         Ok(prepared)
+    }
+
+    /// Whether `payer` opens only token accounts that do not exist yet.
+    pub async fn opens_only_new(&self, payer: &Address, transaction: &Transaction) -> Result<bool, WalletError> {
+        let instructions = self.read_contents(transaction).await?.instructions;
+        let count = instructions.len();
+        Ok(self.open_only_new(payer, instructions).await?.len() == count)
+    }
+
+    /// These instructions without the ones in which `payer` opens a token account that exists.
+    pub async fn open_only_new(
+        &self,
+        payer: &Address,
+        mut instructions: Vec<Instruction>,
+    ) -> Result<Vec<Instruction>, WalletError> {
+        let opened: Vec<Address> = instructions.iter().filter_map(|open| opened_account(open, payer)).collect();
+        let accounts = self.rpc.get_multiple_accounts(&opened).await?;
+        let existing =
+            opened.into_iter().zip(&accounts).filter(|(_, account)| token_account(account.as_ref()).is_some());
+        let existing: BTreeSet<Address> = existing.map(|(address, _)| address).collect();
+        instructions.retain(|open| opened_account(open, payer).is_none_or(|account| !existing.contains(&account)));
+        Ok(instructions)
     }
 
     /// Runs a swap that the bot put together in a simulation, to learn its size and its cost.

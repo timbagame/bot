@@ -66,12 +66,20 @@ enum Body {
 impl Offer {
     /// Asks Jupiter for the best swap now.
     pub async fn find(app: &App, trade: &Trade, terms: Option<&Terms>) -> Result<Self, SwapError> {
-        match Jupiter::of(app).order(trade, terms).await {
-            Ok(order) if terms.is_none() && order.has_other_signer() => Self::build(app, trade, None).await,
-            Ok(order) => Self::from_order(app, order, terms).await,
+        let sponsor = terms.map(|terms| terms.payer).filter(|payer| *payer != trade.taker);
+        let order = match (Jupiter::of(app).order(trade, terms).await, sponsor) {
+            // The operator pays only for accounts that the taker does not have yet.
+            (Ok(order), Some(sponsor)) => {
+                app.wallet.opens_only_new(&sponsor, &order.transaction).await?.then_some(order)
+            }
+            (Ok(order), None) => (terms.is_some() || !order.has_other_signer()).then_some(order),
             // Jupiter knows fewer routes when another wallet pays for the network.
-            Err(JupiterError::NoRoute) if has_sponsor(trade, terms) => Self::build(app, trade, terms).await,
-            Err(error) => Err(error.into()),
+            (Err(JupiterError::NoRoute), Some(_)) => None,
+            (Err(error), _) => return Err(error.into()),
+        };
+        match order {
+            Some(order) => Self::from_order(app, order, terms).await,
+            None => Self::build(app, trade, terms).await,
         }
     }
 
@@ -128,9 +136,12 @@ impl Offer {
     /// A swap to SOL whose transaction the bot puts together. A user pays the operator back in
     /// the same transaction, so both happen or none.
     async fn build(app: &App, trade: &Trade, terms: Option<&Terms>) -> Result<Self, SwapError> {
-        let build = Jupiter::of(app).build(trade, terms, OWN_SLIPPAGE_BPS).await?;
+        let mut build = Jupiter::of(app).build(trade, terms, OWN_SLIPPAGE_BPS).await?;
         let payer = terms.map_or(trade.taker, |terms| terms.payer);
         let is_sponsored = has_sponsor(trade, terms);
+        if is_sponsored {
+            build.swap = app.wallet.open_only_new(&payer, build.swap).await?;
+        }
         let signers = if is_sponsored { 2 } else { 1 };
         let assemble = |units: u64, repayment: u64| -> Vec<Instruction> {
             // A limit is at most 1.4 million.
@@ -309,12 +320,12 @@ pub(super) async fn find_result(app: &App, signed: &Prepared) -> Result<(), Wall
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
-    use timba_protocol::address::{SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID};
+    use timba_protocol::address::{ASSOCIATED_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID};
     use timba_protocol::Address;
     use timba_runtime::solana::instructions::set_compute_unit_price;
 
     use super::*;
-    use crate::handlers::swaps::testing::{account_of, Market, RENT};
+    use crate::handlers::swaps::testing::{account_of, Market, RENT, WAY_MINT};
     use crate::handlers::wallet::testing::SOL;
     use crate::store::swaps::SwapKind;
     use crate::tokens::registry::{JUPITER_PROGRAM, USDC_MINT};
@@ -493,10 +504,11 @@ mod tests {
         let instructions = sent.instructions(&[]).unwrap();
         assert_eq!(instructions[0], set_compute_unit_limit(240_000));
         assert_eq!(instructions[1], set_compute_unit_price(1_000));
-        assert_eq!(instructions[2].program_id, JUPITER_PROGRAM);
-        assert_eq!(instructions[3].data, transfer_sol(&market.owner(), &market.operator, repayment).data);
-        assert_eq!(instructions[3].accounts[1].address, market.operator);
-        assert_eq!((instructions[4].data.as_slice(), instructions.len()), (&[17][..], 5));
+        assert_eq!(opened(&instructions), [WRAPPED_SOL_MINT, WAY_MINT]);
+        assert_eq!(instructions[4].program_id, JUPITER_PROGRAM);
+        assert_eq!(instructions[5].data, transfer_sol(&market.owner(), &market.operator, repayment).data);
+        assert_eq!(instructions[5].accounts[1].address, market.operator);
+        assert_eq!((instructions[6].data.as_slice(), instructions.len()), (&[17][..], 7));
 
         offer.send(app, &signed).await.unwrap();
         assert_eq!(chain.sent(), std::slice::from_ref(&signed.wire));
@@ -508,6 +520,50 @@ mod tests {
         assert_eq!((plan.amount, plan.amount_out), (5, offer.amount_out));
         assert_eq!(plan.sponsor, Some(SwapSponsor { estimate: network_fee, repayment }));
         assert_eq!(plan.fee, offer.fee);
+    }
+
+    /// The tokens whose accounts these instructions open.
+    fn opened(instructions: &[Instruction]) -> Vec<Address> {
+        let open = instructions.iter().filter(|instruction| instruction.program_id == ASSOCIATED_TOKEN_PROGRAM_ID);
+        open.map(|instruction| instruction.accounts[3].address).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_operator_opens_only_accounts_that_do_not_exist() {
+        let market = Market::open();
+        market.offer_build(market.owner(), market.operator, (100_000_000, 99_000_000));
+        let (chain, app) = (&market.test.chain, &market.test.app);
+        let taker = app.wallet.signer(7).unwrap();
+        let instructions = |offer: &Offer| match &offer.body {
+            Body::Own { instructions, .. } => Some(instructions.clone()),
+            Body::Order(_) => None,
+        };
+        // Anybody can send SOL to the address of an account.
+        let wrapped = account_of(&market.owner(), &WRAPPED_SOL_MINT);
+        chain.set_account(&wrapped, &SYSTEM_PROGRAM_ID, 5, &[]);
+        let offer = find(&market, sponsored(&market)).await.unwrap();
+        assert_eq!(instructions(&offer), None);
+        assert!(offer.sign(app, &taker, offer.least_out).await.is_ok());
+
+        // Without a new account, the operator pays only the network fee.
+        market.wrap(7);
+        leaves(chain, &market.operator, 2 * SOL - 11_400);
+        let error = offer.sign(app, &taker, offer.least_out).await.unwrap_err().to_string();
+        assert!(error.contains("no swap needs the instruction 01"), "{error}");
+        let offer = find(&market, sponsored(&market)).await.unwrap();
+        assert_eq!(opened(&instructions(&offer).unwrap()), [WAY_MINT]);
+        assert_eq!((offer.repayment, offer.least_out), (10_240, 99_000_000 - 10_240));
+        leaves(chain, &market.operator, 2 * SOL);
+        leaves(chain, &market.owner(), 2 * SOL + offer.least_out);
+        let usdc = token_data(&USDC_MINT, &market.owner(), 0, None);
+        chain.simulate_account(&account_of(&market.owner(), &USDC_MINT), Some((&TOKEN_PROGRAM_ID, RENT, &usdc)));
+        assert!(offer.sign(app, &taker, offer.least_out).await.is_ok());
+
+        market.hold(WAY_MINT, 1);
+        let offer = find(&market, sponsored(&market)).await.unwrap();
+        assert!(opened(&instructions(&offer).unwrap()).is_empty());
+        // The taker pays for its own accounts, whether they exist or not.
+        assert_eq!(instructions(&find(&market, own(&market)).await.unwrap()), None);
     }
 
     #[tokio::test(start_paused = true)]

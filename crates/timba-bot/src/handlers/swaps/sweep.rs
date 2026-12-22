@@ -234,7 +234,7 @@ mod tests {
         assert!(!url.contains("payer=") && !url.contains("Fee"), "the bot pays itself no fee: {url}");
         let [payment] = &market.test.chain.payments()[..] else { panic!("one swap") };
         let sent = message(payment);
-        assert_eq!((sent.static_keys[0], sent.instructions(&[]).unwrap().len()), (operator, 4));
+        assert_eq!((sent.static_keys[0], sent.instructions(&[]).unwrap().len()), (operator, 6));
     }
 
     #[tokio::test(start_paused = true)]

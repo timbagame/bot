@@ -278,6 +278,7 @@ The code is in `crates/timba-bot/src/handlers/swaps`. It replaces the swap part 
 - The sizes of the actions of DFlow are in `wallet/dflow.rs`. When the bot does not sign a transaction because of what it does, it asks once more for a swap through Jupiter's own program. The price that the user confirmed counts there too.
 - The operator signs only for Jupiter's own program. So do the swaps that no user confirms.
 - The wallets use only the associated token accounts of the user. A swap may not name the program of the games or the referral program of Jupiter. Other accounts that give power to a wallet, such as a stake or a mint, stay as they are.
+- When the operator pays for the network, it also pays for new token accounts of the user, and gets that back in the same transaction. It opens only accounts that do not exist yet, so the simulation shows the whole cost. When the order of Jupiter opens one that exists, the bot asks for the instructions of the swap and leaves that part out.
 - When the operator pays for the network, the simulation must show that the fee of the swap arrives in the token account of the bot and covers that cost.
 - The last valid block of Jupiter counts up to 300 blocks after the newest one.
 - Three swaps have no user who confirms the price: the ones of the fee sweeper, of `sweep-to-sol`, and for the SOL of a game. They must give at least 90% of the value of the tokens by the last prices, after the network fee and all deposits. The SOL for a game must also be there after these costs. Tokens without a price are not swapped.
