@@ -32,7 +32,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 ## Tests
 
-- Unit tests live next to the code and use the fakes in `testing.rs`. No sockets, so tests can pause the clock.
+- Unit tests live next to the code and use the fakes in `testing.rs`. No sockets, so tests can pause the clock. Only listeners on a websocket use a local one.
 - Generate fixtures with Bun from the TypeScript code for anything where a byte matters. Commit the generator and the fixture.
 - Aim for 100% line coverage of what you write, and make each test fail when its logic changes.
 - Check before each push: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
@@ -114,6 +114,23 @@ The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` 
 - The key file of the oracle operator must be readable only by its owner, like the other keys. TypeScript accepts any permissions.
 - A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
 - Transactions of version 1 are read. Nodes refuse them to a client that asks for version 0, as all of `src` does, and most swaps on mainnet use version 1 now.
+
+### Games
+
+The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus get a `GameEvent` and draw it.
+
+- **While the result of a join, a refund or a close is not known, the bot signs no second one.** The player reads that the join is still confirming.
+- **The database knows what the chats have seen.** Players and results from the time of a stop or a lost connection reach the chat with the next look at the game. A game stays open in the database until its chats have the result, for up to a day.
+- `/internal/completed` takes the address of a game and a transaction. The result comes from the chain.
+- Refunds wait about a minute after a start, until every payment from before it is on the chain or expired.
+- The creator of a game can approve the refunds of players who joined with another app.
+- A game that could not be settled is tried again after a pause, which grows from one minute to one hour.
+- The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed.
+- Recovery shows a new game as soon as it is on the chain, also when it already waits for the oracle. A game that ended before its chat saw it is shown with its end.
+- The decision of an operator about a creation stays in the database as a record.
+- A new game saves the name of its creator, like a join does for a player.
+- The answer that a challenge is for others comes at once, without a read of the chain.
+- The bot follows the RPC that it uses now: after a change it listens there, and looks at all open games again.
 
 ## Operation
 
