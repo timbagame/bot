@@ -28,9 +28,12 @@ fn edits(test: &TestEvm) -> usize {
 
 /// Milliseconds until the bot looks at the game again.
 fn wait(test: &TestEvm) -> i64 {
+    next_check(test) - now_ms()
+}
+
+fn next_check(test: &TestEvm) -> i64 {
     let database = rusqlite::Connection::open(test.dir.path().join("evm.sqlite")).unwrap();
-    let next: i64 = database.query_row("SELECT next_check FROM game_messages", [], |row| row.get(0)).unwrap();
-    next - now_ms()
+    database.query_row("SELECT next_check FROM game_messages", [], |row| row.get(0)).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -113,7 +116,7 @@ async fn without_the_oracle_the_messages_stay() {
     let test = game().await;
     test.break_down("/evm/config", Trouble::Silence);
     test.show().await;
-    assert_eq!(wait(&test) + now_ms(), 0, "the next turn looks again");
+    assert_eq!(next_check(&test), 0, "the next turn looks again");
 }
 
 #[tokio::test(start_paused = true)]
