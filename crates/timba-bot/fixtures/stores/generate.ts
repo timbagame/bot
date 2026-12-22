@@ -909,6 +909,9 @@ const stores: Record<string, Store> = {
 
 // Recording
 
+/** Tables that only the Rust stores have. */
+const NEW_TABLES = ["faucet_commands", "faucet_transactions"];
+
 /** Tables, columns, indexes and rows. `quote` shows the storage type of each value. */
 const dump = (path: string): Json => {
   const db = new Database(path);
@@ -918,6 +921,7 @@ const dump = (path: string): Json => {
   const tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
   for (const { name } of all(`${tables} ORDER BY name`)) {
     const table = String(name);
+    if (NEW_TABLES.includes(table)) continue;
     const columns = all("SELECT * FROM pragma_table_info(?) ORDER BY cid", table);
     const indexes = all(
       "SELECT * FROM pragma_index_list(?) WHERE origin = 'c' ORDER BY name",
