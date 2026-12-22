@@ -18,6 +18,9 @@ pub struct Holding {
     pub mint: Address,
     /// In base units.
     pub amount: u64,
+    /// The part that a payment can use: what the associated account holds, unless its issuer
+    /// froze it.
+    pub spendable: u64,
     pub decimals: u8,
     pub program: TokenProgram,
 }
@@ -72,12 +75,18 @@ impl Wallet {
             if account.amount == 0 {
                 continue;
             }
+            let is_usable = !account.is_frozen && account.address == program.account_of(owner, &account.mint);
+            let spendable = if is_usable { account.amount } else { 0 };
             match holdings.iter_mut().find(|holding| holding.mint == account.mint) {
-                // The supply of a mint is a u64, so this does not saturate.
-                Some(holding) => holding.amount = holding.amount.saturating_add(account.amount),
+                Some(holding) => {
+                    // The supply of a mint is a u64, so this does not saturate.
+                    holding.amount = holding.amount.saturating_add(account.amount);
+                    holding.spendable = holding.spendable.max(spendable);
+                }
                 None => holdings.push(Holding {
                     mint: account.mint,
                     amount: account.amount,
+                    spendable,
                     decimals: account.decimals,
                     program,
                 }),
@@ -182,15 +191,18 @@ mod tests {
         let chain = FakeChain::default();
         let wallet = chain.wallet();
         let (a, b, c) = (Address([40; 32]), Address([30; 32]), Address([20; 32]));
-        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &a, 5, 6);
+        chain.hold_in(&Address([99; 32]), "initialized", &OWNER, &TOKEN_PROGRAM_ID, &a, (u64::MAX - 5, 6));
         chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &b, 0, 6);
-        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &a, u64::MAX - 5, 6);
-        chain.hold(&OWNER, &TOKEN_2022_PROGRAM_ID, &c, 7, 0);
+        chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &a, 5, 6);
+        let frozen = TokenProgram::Token2022.account_of(&OWNER, &c);
+        chain.hold_in(&frozen, "frozen", &OWNER, &TOKEN_2022_PROGRAM_ID, &c, (7, 0));
         let holdings = wallet.holdings(&OWNER).await.unwrap();
-        let holding = |mint, amount, decimals, program| Holding { mint, amount, decimals, program };
         assert_eq!(
             holdings,
-            [holding(c, 7, 0, TokenProgram::Token2022), holding(a, u64::MAX, 6, TokenProgram::Token)],
+            [
+                Holding { mint: c, amount: 7, spendable: 0, decimals: 0, program: TokenProgram::Token2022 },
+                Holding { mint: a, amount: u64::MAX, spendable: 5, decimals: 6, program: TokenProgram::Token },
+            ],
             "in the order of the addresses {c} and {a}"
         );
         chain.hold(&OWNER, &TOKEN_PROGRAM_ID, &b, 1, 6);

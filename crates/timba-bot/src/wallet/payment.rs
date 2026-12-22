@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use timba_protocol::address::COMPUTE_BUDGET_PROGRAM_ID;
+use timba_protocol::address::{COMPUTE_BUDGET_PROGRAM_ID, SYSTEM_PROGRAM_ID};
 use timba_protocol::transaction::Transaction;
 use timba_protocol::{Address, Instruction};
 use timba_runtime::solana::instructions::{set_compute_unit_limit, set_compute_unit_price};
@@ -59,6 +59,12 @@ impl Payment {
     pub fn with_priority_fee(mut self) -> Self {
         self.priority_fee = true;
         self
+    }
+
+    /// The payment only sends SOL. Its accounts are the payer, the recipient and the program.
+    pub(super) fn is_sol_transfer(&self) -> bool {
+        let is_transfer = matches!(&self.instructions[..], [only] if only.program_id == SYSTEM_PROGRAM_ID);
+        is_transfer && self.cosigners.is_empty()
     }
 }
 

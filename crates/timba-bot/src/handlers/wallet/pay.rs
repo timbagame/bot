@@ -23,7 +23,8 @@ use crate::wallet::{Outcome, Payment, Prepared, Unwrap, UnwrapPayment, Wallet, W
 const MINUTE: i64 = 60 * 1_000;
 /// The network forgets a transaction after about a minute. After this time it cannot land.
 const TRANSACTION_LIFE: i64 = 2 * MINUTE;
-/// An unknown result stays unknown after this time.
+/// An unknown result stays unknown after this time. Nodes delete old transactions, so a missing one
+/// proves nothing then.
 const FOLLOWED: i64 = 24 * 60 * MINUTE;
 /// Telegram repeats an update for up to a day.
 const REMEMBERED: i64 = 7 * 24 * 60 * MINUTE;
@@ -49,6 +50,10 @@ impl Running {
     fn start(&self, action: &str) -> Option<Turn> {
         let is_free = self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(action.into());
         is_free.then(|| Turn { running: self.clone(), action: action.into() })
+    }
+
+    fn has(&self, action: &str) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(action)
     }
 }
 
@@ -124,10 +129,18 @@ pub(super) enum Answer {
     Elsewhere,
 }
 
-/// The name of the payment that a command asks for.
-pub(super) fn command_action(ctx: &Ctx) -> anyhow::Result<String> {
+/// The name of the payment that a command asks for. `None` when the payment of this command was made
+/// before. Its money is gone from the balance, so the command must not check the balance again.
+pub(super) fn command_action(ctx: &Ctx) -> anyhow::Result<Option<String>> {
     let at = ctx.at().ok_or_else(|| anyhow::anyhow!("the command has no message"))?;
-    Ok(format!("command:{}:{}", at.chat_id, at.message_id))
+    let action = format!("command:{}:{}", at.chat_id, at.message_id);
+    let app = &ctx.app;
+    let is_made = app.states.wallet.running.has(&action)
+        || app.stores.payments.get(&action)?.is_some_and(|earlier| earlier.is_made());
+    if is_made {
+        info!("Payment {action} was already made");
+    }
+    Ok((!is_made).then_some(action))
 }
 
 /// Makes a payment and shows its result. An error means that nothing was paid, and that the user
@@ -143,8 +156,7 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
         ..Progress::default()
     };
     if let Some(earlier) = payments.claim(&order.action, &progress, time::now_ms())? {
-        // Without a transaction, nothing was paid before the bot stopped.
-        if earlier.finished || earlier.progress.sent.is_some() || earlier.progress.ending.is_some() {
+        if earlier.is_made() {
             info!("Payment {} was already made", order.action);
             return Ok(Answer::Elsewhere);
         }
@@ -173,8 +185,9 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
 
 async fn carry_out(app: Arc<App>, turn: Turn, order: Order, mut progress: Progress) -> Answer {
     let result = pay(&app, &order, &mut progress).await;
-    close(&app, &turn.action, progress, &result).await;
+    let is_told = close(&app, &turn.action, progress, &result).await;
     match result {
+        _ if !is_told => Answer::Elsewhere,
         Ok(()) => Answer::Paid,
         Err(error) => Answer::Failed(error),
     }
@@ -185,22 +198,27 @@ async fn pay(app: &App, order: &Order, progress: &mut Progress) -> Result<(), Wa
     let (payment, moved) = order.transfer.payment(&app.wallet, &signer).await?;
     let save = |prepared: &Prepared| {
         let receipt = (order.receipt)(moved, &transaction_link(app, &prepared.signature));
-        progress.sent = Some(Sent { transaction: prepared.clone(), at: time::now_ms(), receipt });
-        Ok(app.stores.payments.save(&order.action, progress)?)
+        let sent = Some(Sent { transaction: prepared.clone(), at: time::now_ms(), receipt });
+        let next = Progress { sent, ..progress.clone() };
+        app.stores.payments.save(&order.action, &next)?;
+        *progress = next;
+        Ok(())
     };
     app.wallet.pay_with(&payment, save, None).await.map(drop)
 }
 
-/// Stores progress that a payment can do without.
-fn save(app: &App, action: &str, progress: &Progress) {
-    if let Err(error) = app.stores.payments.save(action, progress) {
+/// Whether the progress of a payment is stored.
+fn save(app: &App, action: &str, progress: &Progress) -> bool {
+    let saved = app.stores.payments.save(action, progress);
+    if let Err(error) = &saved {
         error!("Could not store the progress of payment {action}: {error}");
     }
+    saved.is_ok()
 }
 
-/// Stores what became of a payment and shows it. The user reads only what is stored, so nothing
-/// that they were told changes after a crash.
-async fn close(app: &App, action: &str, mut progress: Progress, result: &Result<(), WalletError>) {
+/// Stores what became of a payment and shows it. Returns false when it cannot be stored: then the
+/// user reads nothing, because [`follow_payments`] looks again and can find another result.
+async fn close(app: &App, action: &str, mut progress: Progress, result: &Result<(), WalletError>) -> bool {
     let text = match result {
         Ok(()) => progress.sent.as_ref().map(|sent| sent.receipt.clone()).unwrap_or_default(),
         Err(error) => explain(app, error).await,
@@ -210,13 +228,15 @@ async fn close(app: &App, action: &str, mut progress: Progress, result: &Result<
         if error.is_outcome_unknown() {
             if !progress.unclear {
                 progress.unclear = true;
-                save(app, action, &progress);
+                if !save(app, action, &progress) {
+                    return false;
+                }
                 show_unclear(app, &progress, text).await;
             }
-            return;
+            return true;
         }
     }
-    end(app, action, progress, Ending { paid: result.is_ok(), text }).await;
+    end(app, action, progress, Ending { paid: result.is_ok(), text }).await
 }
 
 /// HTML about a payment that did not work, or whose result is not known yet.
@@ -238,10 +258,15 @@ async fn show_unclear(app: &App, progress: &Progress, text: String) {
     }
 }
 
-async fn end(app: &App, action: &str, mut progress: Progress, ending: Ending) {
+/// Stores the end of a payment and shows it, like [`close`].
+async fn end(app: &App, action: &str, mut progress: Progress, ending: Ending) -> bool {
     progress.ending = Some(ending);
-    save(app, action, &progress);
-    tell(app, action, &progress).await;
+    // Without a transaction, nothing was paid, and a later look cannot find anything else.
+    let is_final = save(app, action, &progress) || progress.sent.is_none();
+    if is_final {
+        tell(app, action, &progress).await;
+    }
+    is_final
 }
 
 /// Shows the stored result of a payment, and finishes it once its user could see it.
@@ -259,14 +284,14 @@ async fn tell(app: &App, action: &str, progress: &Progress) {
     let tip = progress.tip.as_ref().zip(progress.sent.as_ref()).filter(|_| ending.paid);
     if let Some((tip, sent)) = tip {
         remember_tip(app, tip, &sent.transaction.signature);
+        // From now on, only the notice is missing. Without this row, each search would send it again.
+        let told = Progress { message: None, ..progress.clone() };
+        if !save(app, action, &told) || !notify(app, tip).await {
+            return;
+        }
     }
     if let Err(error) = app.stores.payments.finish(action) {
-        // The next search comes back here, and must not send the notice each time.
         error!("Could not finish payment {action}: {error}");
-        return;
-    }
-    if let Some((tip, _)) = tip {
-        notify(app, tip).await;
     }
 }
 
@@ -296,11 +321,12 @@ fn remember_tip(app: &App, tip: &Tip, signature: &str) {
     }
 }
 
-async fn notify(app: &App, tip: &Tip) {
-    let Ok(chat) = i64::try_from(tip.to) else { return };
-    if let Err(error) = app.tg.send(chat, Outgoing::html(&tip.notice)).await {
-        info!("Could not tell user {} about a tip: {error}", tip.to);
-    }
+/// Tells the recipient about a tip. Returns false when a later search must try it again.
+async fn notify(app: &App, tip: &Tip) -> bool {
+    let Ok(chat) = i64::try_from(tip.to) else { return true };
+    let Err(error) = app.tg.send(chat, Outgoing::html(&tip.notice)).await else { return true };
+    info!("Could not tell user {} about a tip: {error}", tip.to);
+    !error.is_outage() && !error.is_rate_limited()
 }
 
 /// Finds out what became of the payments that this process does not work on.
@@ -342,20 +368,17 @@ async fn follow(app: &Arc<App>, action: String) -> anyhow::Result<()> {
             let text = explain(app, error).await;
             end(app, &action, progress, Ending { paid: false, text }).await;
         }
-        _ => close(app, &action, progress, &result).await,
+        _ => {
+            close(app, &action, progress, &result).await;
+        }
     }
     Ok(())
 }
 
 /// What became of a transaction. Never signs a new one.
 async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Result<(), WalletError> {
-    let prepared = &sent.transaction;
-    if !unclear {
-        // The bot stopped, perhaps before the network got it. The user still waits for it.
-        if let Err(error) = wallet.resend(prepared).await {
-            warn!("Could not send a payment again: {error}");
-        }
-    } else if now - sent.at < TRANSACTION_LIFE {
+    let (prepared, age) = (&sent.transaction, now - sent.at);
+    if age > FOLLOWED || (unclear && age < TRANSACTION_LIFE) {
         // The user may have paid in another way since, so the bot only looks.
         let unknown = |detail: String| WalletError::OutcomeUnknown { signature: prepared.signature.clone(), detail };
         return match wallet.outcome(&prepared.signature).await {
@@ -363,9 +386,15 @@ async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Result
             Ok(Outcome::Failed { failure, .. }) => {
                 Err(WalletError::Failed { signature: prepared.signature.clone(), failure })
             }
-            Ok(Outcome::Unknown) => Err(unknown("not confirmed yet".into())),
+            Ok(Outcome::Unknown) => Err(unknown("no node has it".into())),
             Err(error) => Err(unknown(error.to_string())),
         };
+    }
+    if !unclear {
+        // The bot stopped, perhaps before the network got it. The user still waits for it.
+        if let Err(error) = wallet.resend(prepared).await {
+            warn!("Could not send a payment again: {error}");
+        }
     }
     wallet.confirm(prepared).await
 }
@@ -631,6 +660,102 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_missing_transaction_proves_nothing_after_a_day() {
+        let test = test_app();
+        test.chain.lose();
+        let old = sent(&test, 24 * 60 + 1).await;
+        tokio::time::advance(Duration::from_secs(120)).await;
+        let link = transaction_link(&test.app, &old.transaction.signature);
+        for unclear in [false, true] {
+            test.app.stores.payments.release(ACTION).unwrap();
+            stopped(&test, 24 * 60 + 1, &Progress { sent: Some(old.clone()), unclear, ..shown() });
+            follow_all(&test).await;
+            let text = texts(&test, "editMessageText").pop().unwrap();
+            assert!(text.starts_with("⏳") && text.ends_with(&link), "{unclear}: {text}");
+            assert!(claim(&test).finished);
+        }
+        assert!(test.chain.sent().is_empty(), "nothing is sent after such a time");
+
+        test.app.stores.payments.release(ACTION).unwrap();
+        stopped(&test, 24 * 60 + 1, &Progress { sent: Some(old.clone()), ..shown() });
+        test.chain.set_status(&old.transaction.signature, status("finalized", Value::Null));
+        follow_all(&test).await;
+        assert_eq!(texts(&test, "editMessageText").pop().unwrap(), "✅ Paid");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_is_shown_only_after_it_is_stored() {
+        // What the network does first, the field that cannot be stored, and the later result.
+        for (first, field) in [("pays", "ending"), ("refuses", "ending"), ("loses", "unclear")] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            let value = if field == "unclear" { "true" } else { "{" };
+            let trigger = format!(
+                "CREATE TRIGGER stuck BEFORE UPDATE ON wallet_payments
+                 WHEN NEW.progress LIKE '%\"{field}\":{value}%' BEGIN SELECT RAISE(FAIL, 'stuck'); END"
+            );
+            test.sql(FILE, &trigger);
+            let refused = Arc::new(std::sync::atomic::AtomicBool::new(first == "refuses"));
+            let refuses = refused.clone();
+            test.chain.rpc.on(move |_, method, _| {
+                let is_refused = method == "sendTransaction" && refuses.load(std::sync::atomic::Ordering::Relaxed);
+                is_refused.then(|| Err(refusal(json!("AccountNotFound"), &[])))
+            });
+            if first == "loses" {
+                test.chain.lose();
+            }
+            let answer = run(&test.message("/pay", false), order(&test)).await.unwrap();
+            assert!(matches!(answer, Answer::Elsewhere), "{first}: {answer:?}");
+            assert_eq!(texts(&test, "editMessageText"), Vec::<String>::new(), "{first}");
+            assert!(!claim(&test).finished);
+
+            test.sql(FILE, "DROP TRIGGER stuck");
+            refused.store(false, std::sync::atomic::Ordering::Relaxed);
+            let signature = claim(&test).progress.sent.unwrap().transaction.signature;
+            test.chain.set_status(&signature, status("confirmed", Value::Null));
+            follow_all(&test).await;
+            let shown = texts(&test, "editMessageText");
+            assert!(shown.len() == 1 && shown[0].starts_with("✅ 1000000000"), "{first}: {shown:?}");
+            assert!(claim(&test).finished);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn too_little_sol_for_a_new_wallet_names_the_least_amount() {
+        // Account 0 is the sender, account 1 the recipient.
+        for (account, start) in [
+            (0, "💰 Not enough SOL\n"),
+            (1, "⚠️ Amount too small\nThe wallet that gets it has no SOL yet. Send at least 0.000891 SOL."),
+        ] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            test.chain.rpc.on(move |_, method, _| {
+                let failure = json!({ "InsufficientFundsForRent": { "account_index": account } });
+                (method == "sendTransaction").then(|| Err(refusal(failure, &[])))
+            });
+            run(&test.message("/pay", false), order(&test)).await.unwrap();
+            let text = &texts(&test, "editMessageText")[0];
+            assert!(text.starts_with(start), "{account}: {text}");
+            assert!(claim(&test).finished);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_was_never_stored_is_not_sent_and_the_user_knows() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.sql(
+            FILE,
+            "CREATE TRIGGER stuck BEFORE UPDATE OF progress ON wallet_payments BEGIN SELECT RAISE(FAIL, 'stuck'); END",
+        );
+        let answer = run(&test.message("/pay", false), order(&test)).await.unwrap();
+        assert!(matches!(answer, Answer::Failed(WalletError::NotSaved { .. })), "{answer:?}");
+        assert!(test.chain.sent().is_empty());
+        let shown = texts(&test, "editMessageText");
+        assert!(shown.len() == 1 && !shown[0].starts_with("⏳"), "{shown:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_result_that_telegram_did_not_take_is_shown_again() {
         let test = test_app();
         let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
@@ -717,26 +842,27 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_database_that_takes_no_changes_does_not_hide_the_result() {
-        let test = test_app();
-        fund(&test, 2 * SOL, &[]);
-        test.sql("games.sqlite", "DROP TABLE wrapped_tips");
-        test.sql(
-            FILE,
-            "CREATE TRIGGER stuck BEFORE UPDATE OF finished ON wallet_payments BEGIN SELECT RAISE(FAIL, 'stuck'); END",
-        );
-        let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
-        assert!(matches!(
-            run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap(),
-            Answer::Paid
-        ));
-        assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
-        assert!(!claim(&test).finished);
-        follow_all(&test).await;
-        assert_eq!(texts(&test, "sendMessage"), [WAITING]);
-        test.sql(FILE, "DROP TRIGGER stuck");
-        follow_all(&test).await;
-        assert_eq!(texts(&test, "sendMessage"), [WAITING, "💸"]);
-        assert!(claim(&test).finished);
+        let tip = Tip { from: 7, to: 8, notice: "💸".into() };
+        for (tip, said) in [(None, vec![WAITING]), (Some(tip), vec![WAITING, "💸"])] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            test.sql("games.sqlite", "DROP TABLE wrapped_tips");
+            test.sql(
+                FILE,
+                "CREATE TRIGGER stuck BEFORE UPDATE ON wallet_payments WHEN OLD.progress -> 'ending' ->> 'paid' \
+                 BEGIN SELECT RAISE(FAIL, 'stuck'); END",
+            );
+            let answer = run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap();
+            assert!(matches!(answer, Answer::Paid));
+            assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
+            assert!(!claim(&test).finished);
+            follow_all(&test).await;
+            assert_eq!(texts(&test, "sendMessage"), [WAITING]);
+            test.sql(FILE, "DROP TRIGGER stuck");
+            follow_all(&test).await;
+            assert_eq!(texts(&test, "sendMessage"), said);
+            assert!(claim(&test).finished);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -810,6 +936,30 @@ mod tests {
         stopped(&test, 0, &failed);
         follow_all(&test).await;
         assert_eq!(test.tg.calls("sendMessage").len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_notice_about_a_tip_is_sent_after_an_outage() {
+        let lost = || Err(TgError::NoAnswer { method: "sendMessage".into(), reason: "connection reset".into() });
+        let limited = json!({ "ok": false, "error_code": 429, "parameters": { "retry_after": 90 } });
+        // One call repeats a lost request 3 times. It does not wait for a long rate limit.
+        for trouble in [vec![lost(), lost(), lost(), lost()], vec![Ok(limited)]] {
+            let test = test_app();
+            fund(&test, 2 * SOL, &[]);
+            let requests = trouble.len();
+            test.tg.answer("sendMessage", Ok(json!({ "ok": true, "result": message(50, WAITING, false) })));
+            trouble.into_iter().for_each(|answer| test.tg.answer("sendMessage", answer));
+            let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
+            run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap();
+            assert_eq!(test.tg.calls("sendMessage").len(), 1 + requests);
+            for _ in 0..2 {
+                follow_all(&test).await;
+                let sent = test.tg.calls("sendMessage");
+                assert_eq!((sent.len(), &sent[requests + 1]["text"]), (requests + 2, &json!("💸")));
+            }
+            assert!(claim(&test).finished);
+            assert_eq!(texts(&test, "editMessageText").len(), 1, "the sender knew the result already");
+        }
     }
 
     #[tokio::test(start_paused = true)]

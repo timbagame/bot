@@ -374,6 +374,17 @@ async fn the_minimum_and_the_whole_balance_are_possible_amounts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn tokens_in_other_accounts_cannot_be_played() {
+    let test = opened(GameType::Coinflip);
+    let owner = test.app.wallet.address(7).unwrap();
+    test.chain.hold_in(&Address([99; 32]), "initialized", &owner, &TOKEN_PROGRAM_ID, &MINT, (50_000_000, 6));
+    test.app.wallet.forget(&owner);
+    let asked = Setup { question: Some(Question::Amount), ..menu(GameType::Coinflip) };
+    test.app.states.games.setups.insert(AT, asked);
+    assert_eq!(answer(&test, "51").await, "❌ Amount too high. Please try a lower amount.");
+}
+
+#[tokio::test(start_paused = true)]
 async fn typed_dollars_become_tokens() {
     let test = test_app_with(|config| config.price_url = "https://prices.example/v3".into());
     test.http.json("https://prices.example/v3", 200, json!({ MINT.to_base58(): { "usdPrice": 4.0 } }));

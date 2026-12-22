@@ -29,6 +29,7 @@ struct Recipient {
 pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
     let sender = ctx.require_user()?;
     let Some(message) = ctx.message() else { return Ok(()) };
+    let Some(action) = pay::command_action(ctx)? else { return Ok(()) };
     let recipient = match answered(message) {
         Some(answered) if answered.from.is_some() => of_answer(ctx, answered, sender),
         _ => of_name(ctx, message, sender).await?,
@@ -52,7 +53,7 @@ pub(super) async fn command(ctx: &Ctx) -> anyhow::Result<()> {
     let notice =
         format!("💸 <a href=\"tg://user?id={sender}\">{sender_name}</a> sent you <b>{}</b>.", escape_html(&gift));
     let order = Order {
-        action: pay::command_action(ctx)?,
+        action,
         owner: sender,
         transfer: transfer(ctx.app.wallet.address(recipient.id)?, &amount),
         waiting: Outgoing::text(format!("⏳ {description}…")),
@@ -129,7 +130,7 @@ async fn dollars(ctx: &Ctx, amount: &Amount) -> String {
 mod tests {
     use serde_json::{json, Value};
 
-    use super::super::testing::usual;
+    use super::super::testing::{fund, usual};
     use super::*;
     use crate::testing::{message, test_app, TestApp};
 
@@ -167,6 +168,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_paid_tip_that_comes_again_changes_nothing() {
+        let test = test_app();
+        usual(&test);
+        command(&answer_to(&test, &bob(), "0.5 SOL")).await.unwrap();
+        let calls = test.tg.methods();
+        fund(&test, 0, &[]);
+        command(&answer_to(&test, &bob(), "0.5 SOL")).await.unwrap();
+        assert_eq!(test.tg.methods(), calls);
+        assert_eq!(test.chain.payments().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_named_person_gets_the_tip() {
         let test = test_app();
         usual(&test);
@@ -195,6 +208,7 @@ mod tests {
         let test = test_app();
         for (from, words, answer) in [
             (json!({ "id": 9, "is_bot": true, "first_name": "Bot" }), "1", TO_BOT),
+            (json!({ "id": 777_000, "is_bot": false, "first_name": "Telegram" }), "1", TO_CHANNEL),
             (crate::testing::alice(), "1", TO_SELF),
             (bob(), "", USAGE),
             (bob(), "0", "Please provide a valid amount greater than 0."),
@@ -210,6 +224,14 @@ mod tests {
         command_to_channel["reply_to_message"] = post;
         command(&test.ctx(json!({ "update_id": 1, "message": command_to_channel }))).await.unwrap();
         assert_eq!(said(&test), TO_CHANNEL);
+
+        // Nobody wrote this message, so the command must name someone.
+        let mut anonymous = message(4, "news", true);
+        anonymous.as_object_mut().unwrap().remove("from");
+        let mut command_to_nobody = message(5, "/tip 1 SOL", true);
+        command_to_nobody["reply_to_message"] = anonymous;
+        command(&test.ctx(json!({ "update_id": 1, "message": command_to_nobody }))).await.unwrap();
+        assert_eq!(said(&test), USAGE);
 
         let games = &test.app.stores.games;
         for (name, id) in [("me", "7"), ("bot", "60"), ("old", "61")] {

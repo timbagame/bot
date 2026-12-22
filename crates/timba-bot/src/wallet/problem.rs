@@ -31,6 +31,10 @@ pub enum PaymentProblem {
     NotEnoughSolForFees,
     /// An account would have less SOL than the network asks for.
     NotEnoughSolForRent,
+    /// The recipient has no SOL yet, and the network asks for at least this much.
+    TooLittleForNewWallet {
+        lamports: u64,
+    },
     NotEnoughTokens,
     WrappedSolChanged,
     DecimalsChanged,
@@ -120,6 +124,7 @@ impl PaymentProblem {
             WalletError::Expired { signature } => Self::Dropped { signature: signature.clone() },
             WalletError::Refused { reason, .. } => refusal_problem(reason),
             WalletError::Failed { failure, .. } => failure_problem(failure),
+            WalletError::TooLittleForNewWallet { least, .. } => Self::TooLittleForNewWallet { lamports: *least },
             WalletError::NothingToWithdraw | WalletError::NotEnoughForFee | WalletError::UnwrapCannotRepaySponsor => {
                 Self::NotEnoughSolForFees
             }
@@ -168,6 +173,12 @@ impl PaymentProblem {
                 return format!(
                     "💰 Not enough SOL\nOpening a token account needs a small deposit. Keep at least {} SOL in your wallet and try again.",
                     sol_text(fees.game)
+                )
+            }
+            Self::TooLittleForNewWallet { lamports } => {
+                return format!(
+                    "⚠️ Amount too small\nThe wallet that gets it has no SOL yet. Send at least {} SOL.",
+                    sol_text(*lamports)
                 )
             }
             Self::AccountMissing => {
@@ -328,7 +339,7 @@ mod tests {
             (json!("InsufficientFundsForFee"), vec![], PaymentProblem::NotEnoughSolForFees),
             (json!("AccountNotFound"), vec![], PaymentProblem::NotEnoughSolForFees),
             (
-                json!({ "InsufficientFundsForRent": { "account_index": 1 } }),
+                json!({ "InsufficientFundsForRent": { "account_index": 0 } }),
                 vec![],
                 PaymentProblem::NotEnoughSolForRent,
             ),
@@ -350,6 +361,10 @@ mod tests {
                 PaymentProblem::StillConfirming { signature: signature() },
             ),
             (WalletError::Expired { signature: signature() }, PaymentProblem::Dropped { signature: signature() }),
+            (
+                WalletError::TooLittleForNewWallet { signature: signature(), least: 890_880 },
+                PaymentProblem::TooLittleForNewWallet { lamports: 890_880 },
+            ),
             (WalletError::NothingToWithdraw, PaymentProblem::NotEnoughSolForFees),
             (WalletError::NotEnoughForFee, PaymentProblem::NotEnoughSolForFees),
             (WalletError::UnwrapCannotRepaySponsor, PaymentProblem::NotEnoughSolForFees),
@@ -368,6 +383,7 @@ mod tests {
         for (error, unknown) in [
             (WalletError::Refused { signature: signature(), reason: Box::new(RpcError::timed_out()) }, false),
             (WalletError::Failed { signature: signature(), failure }, false),
+            (WalletError::TooLittleForNewWallet { signature: signature(), least: 1 }, false),
             (WalletError::Expired { signature: signature() }, false),
             (WalletError::NotSaved { signature: signature(), reason: String::new() }, false),
             (WalletError::OutcomeUnknown { signature: signature(), detail: String::new() }, true),
@@ -416,6 +432,10 @@ mod tests {
             (PaymentProblem::WrappedSolChanged, "⚠️ WSOL balance changed\n"),
             (PaymentProblem::DecimalsChanged, "⚠️ Token decimals changed\n"),
             (PaymentProblem::AmountTooSmall, "⚠️ Amount too small\nIncrease"),
+            (
+                PaymentProblem::TooLittleForNewWallet { lamports: 890_880 },
+                "⚠️ Amount too small\nThe wallet that gets it has no SOL yet. Send at least 0.000891 SOL.",
+            ),
             (PaymentProblem::ZeroPercentage, "⚠️ Amount too small\nThat percentage"),
             (PaymentProblem::WrappedSolLeftover, "🪙 Couldn't convert SOL\nUnwrap"),
             (PaymentProblem::WrapFailed, "🪙 Couldn't convert SOL\nTry again"),

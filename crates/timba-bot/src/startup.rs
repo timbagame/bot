@@ -69,6 +69,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     let tg = app.tg.clone();
     // Not even a stop waits for it.
     drop(tokio::spawn(async move { publish_menu(&tg).await }));
+    wallet::delete_shown_keys(app)?;
     jobs.now_and_every("payments of users", PAYMENT_CHECKS, repeat(app, wallet::follow_payments));
 
     handlers::games::start(app)?;
@@ -125,6 +126,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::key_messages::KeyMessage;
+    use crate::telegram::MessageRef;
     use crate::testing::{test_app, test_app_with, TestApp};
     use crate::wallet::testing::OWN_RPC;
 
@@ -147,12 +150,15 @@ mod tests {
         for sweep in [true, false] {
             let test = on_free_port(sweep);
             test.tg.hang("getUpdates");
+            let at = MessageRef { chat_id: 7, message_id: 50 };
+            test.app.stores.key_messages.add(&KeyMessage { at, shown_at: 0 }).unwrap();
             let shutdown = Shutdown::new();
             let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop_once_polling(&test, &shutdown));
             ran.unwrap();
             assert_eq!(test.tg.calls("getMe").len(), 1);
             assert!(!test.tg.calls("setMyCommands").is_empty());
             assert_eq!(test.app.tasks.running(), 0);
+            assert_eq!(test.tg.calls("deleteMessage").len(), 1, "a key that an earlier process left");
         }
     }
 

@@ -60,7 +60,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 ### People
 
-- Anonymous group admins and channels have no wallet: the bot asks them to write from their own account.
+- Anonymous group admins and channels have no wallet: the bot asks them to write from their own account. The accounts that Telegram uses for them and for the posts of linked channels are nobody in particular, so they get no tip, no challenge and no wallet.
 - A mention inside a word, for example `(@ana)`, removes its own word from the arguments. `src/utils/user-mention.ts` removes another word.
 - A GIF for a chat setting is used once. In TypeScript, a second handler refuses the same message as a document.
 
@@ -185,7 +185,10 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 
 - A command or a confirm button pays once, also when its update comes again after a restart. `transaction-history.sqlite` has one more table for this, `wallet_payments`, with the claim and the progress of each payment. Other programs can ignore it. Finished rows are deleted after 7 days.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
-- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day.
+- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows stays without a result, because nodes delete their history.
+- The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then.
+- An amount is a part of what a payment can use: the tokens in the associated account, unless their issuer froze them. The send menu also shows the whole balance.
+- SOL for a new wallet must be at least the minimum balance of the network. The answer to a smaller amount names it.
 - Two equal commands are two payments, each with its own transaction.
 - A second press on a confirm button changes nothing. The message already shows the payment.
 - `/tip` and `/withdraw` review the token before they pay. A token that the wallet cannot send is refused with the reason, and a warning (transfer fee, permanent delegate) is part of the result. The send menu gives the same reasons.
@@ -195,7 +198,7 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - Only the user who opened a wrap or an unwrap can confirm it.
 - The message that starts a forum topic is not a message that `/tip` or a prompt answers.
 - Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
-- The private key is only sent to the private chat of its owner. A stop of the bot waits until the messages with a key are deleted.
+- The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. A stop waits for the deletion.
 
 ### Games
 

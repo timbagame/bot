@@ -209,7 +209,8 @@ pub(super) async fn stored_view(app: &App, row: &Game, stage: Stage) -> anyhow::
         (None, GameType::Giveaway) => row.amount,
         (None, GameType::Coinflip) => row.amount.saturating_mul(players.len() as u64),
     };
-    let creator = row.creator_telegram_id.parse().ok().map(|id| app.wallet.address(id)).transpose()?;
+    // An account that Telegram uses for many people has no wallet.
+    let creator = row.creator_telegram_id.parse().ok().and_then(|id| app.wallet.address(id).ok());
     let creator = creator.or_else(|| parse_address(&row.creator_telegram_id));
     let challenge = games.challenge(address)?;
     let timeout = row.timeout_seconds.unwrap_or_default().saturating_mul(1000);
@@ -271,6 +272,8 @@ mod tests {
         assert!(view(app, &late).await.is_err());
         assert!(view(app, &Address([9; 32])).await.is_err());
         assert_eq!(view(app, &own).await.unwrap().unwrap().stage, Stage::Unknown);
+        table.test.sql("games.sqlite", "UPDATE games SET creator_telegram_id = '777000'");
+        assert_eq!(view(app, &own).await.unwrap().unwrap().creator, None);
     }
 
     #[tokio::test(start_paused = true)]

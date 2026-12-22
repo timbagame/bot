@@ -15,6 +15,7 @@ mod media;
 mod menu;
 mod outgoing;
 mod parse;
+mod shared_accounts;
 
 pub use answer::BusyChats;
 pub use api::{Telegram, Upload};
@@ -26,3 +27,4 @@ pub use menu::{after_rate_limits, Place, Shown};
 pub use outgoing::{one_button, Media, MessageRef, Outgoing};
 #[cfg(test)]
 pub(crate) use parse::update as parse_update;
+pub use shared_accounts::is_shared_account;

@@ -9,6 +9,11 @@ reason = "The claim of each payment, so that a command or a press pays once"
 
 [[difference]]
 scenario = "*"
+place = "database > transaction-history.sqlite > key_messages*"
+reason = "The messages that show a private key, so that a restart deletes them"
+
+[[difference]]
+scenario = "*"
 place = "step * > editMessageText > link_preview_options*"
 candidate = "true"
 reason = "The result of a payment shows no preview of its link"
@@ -221,6 +226,16 @@ reason = "`/withdraw max` reads the balance at that moment"
 
 [[difference]]
 scenario = "wallet-menus"
+place = "step 9. ana presses \"Reveal private key\" > chat ana > 1 > sendMessage > text*"
+reason = "The key is edited into a message whose place is stored, so that the bot can always delete it"
+
+[[difference]]
+scenario = "wallet-menus"
+place = "step 9. ana presses \"Reveal private key\" > chat ana > 2 editMessageText*"
+reason = "The key is edited into a message whose place is stored, so that the bot can always delete it"
+
+[[difference]]
+scenario = "wallet-menus"
 place = "step 5. ana presses \"Cancel\" > *"
 candidate = "Settings"
 reason = "Cancel under the private key warning goes back to the settings"
@@ -230,6 +245,34 @@ scenario = "wallet-pages"
 place = "step 3. * > caption > *"
 candidate = "Updated"
 reason = "The age of the balances depends on how long each bot worked on the steps before"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step 3. * > chat ana > 2 editMessageCaption"
+candidate = "Solana address"
+reason = "Balances older than 30 seconds are read again, and then the menu no longer shows their age"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step *. ana presses \"25%\" > * > reply_markup > *"
+candidate = "swap_to_SOL_"
+reason = "Every button of a swap names the token that the user picked"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step *. ana presses \"25%\" > * > editMessageText > text > line 11"
+candidate = "Contract:"
+reason = "A swap to a token that is not in the registry shows its contract"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "step *. ana presses \"25%\" > * > editMessageText > text > line 12"
+reason = "A swap to a token that is not in the registry shows its contract"
+
+[[difference]]
+scenario = "wallet-pages"
+place = "database > tokens.sqlite > known_tokens > *"
+reason = "The tokens of the registry have no rows, and the token program is not stored because the chain names it"
 
 [[difference]]
 scenario = "trouble-telegram"

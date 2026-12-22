@@ -15,8 +15,9 @@ use rusqlite::{Connection, OpenFlags};
 use timba_protocol::Address;
 use url::Url;
 
-use crate::store::{chats, count, evm, faucets, games, hold_marks, lightning, payments, rows, swaps, tokens};
+use crate::store::{chats, count, evm, faucets, games, hold_marks, key_messages, lightning, rows, swaps, tokens};
 use crate::store::{Layout, Record, Result, StoreError};
+use crate::telegram::is_shared_account;
 
 #[derive(Debug, clap::Args)]
 pub struct Files {
@@ -71,7 +72,7 @@ fn verify(
         ("faucets.sqlite", faucets::layout()),
         ("chat-settings.sqlite", chats::layout()),
         ("tokens.sqlite", tokens::layout()),
-        ("transaction-history.sqlite", payments::layout()),
+        ("transaction-history.sqlite", key_messages::layout()),
         ("hold-marks.sqlite", hold_marks::layout()),
     ];
     if let Some(games) = check(&files.databases.join("games.sqlite"), &games::layout(), true, &mut report) {
@@ -276,16 +277,20 @@ fn check_wallets(
     // A player of another app has no Telegram account: both columns have the wallet.
     let sql = "SELECT telegram_id, public_key FROM player_mappings WHERE telegram_id <> public_key";
     let players = rows(games, "player_mappings", sql, [], read)?;
-    let (mut same, mut different, mut failed) = (0, 0, 0);
+    let (mut same, mut different, mut failed, mut shared) = (0, 0, 0, 0);
     for player in &players {
         match player.as_ref().map(|(id, stored)| (address_of(*id), stored)) {
+            _ if player.as_ref().is_ok_and(|(id, _)| is_shared_account(*id)) => shared += 1,
             Ok((Ok(address), stored)) if address.to_string() == *stored => same += 1,
             Ok((Ok(_), _)) => different += 1,
             Ok((Err(_), _)) | Err(_) => failed += 1,
         }
     }
     let line = format!("wallets: {same} match, {different} differ, {failed} cannot be checked");
-    if same == players.len() {
+    if shared > 0 {
+        report.note(format!("wallets: {shared} belong to accounts of many people, which have no wallet"));
+    }
+    if same + shared == players.len() {
         report.note(line);
     } else {
         report.problem(line);
@@ -305,7 +310,7 @@ pub(crate) fn problems(path: &Path, layout: &Layout) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::store::games::Games;
-    use crate::store::history;
+    use crate::store::{history, payments};
     use crate::testing::section;
 
     const SECRET: &str = "test-secret";
@@ -330,6 +335,7 @@ mod tests {
         drop(tokens::Tokens::open(&path("tokens.sqlite")).unwrap());
         drop(history::History::open(&path("transaction-history.sqlite")).unwrap());
         drop(payments::Payments::open(&path("transaction-history.sqlite")).unwrap());
+        drop(key_messages::KeyMessages::open(&path("transaction-history.sqlite")).unwrap());
         drop(hold_marks::HoldMarks::open(&path("hold-marks.sqlite")).unwrap());
         drop(lightning::Journal::open(&path("lightning.sqlite"), SECRET).unwrap());
         drop(evm::Evm::open(&path("evm-bot.sqlite"), "31337:proxy").unwrap());
@@ -401,8 +407,11 @@ mod tests {
         }
         let elsewhere = Address([5; 32]).to_string();
         games.save_player(&elsewhere, &elsewhere, None).unwrap();
+        // Telegram uses this account for many people, so it has no wallet.
+        games.save_player(&Address([4; 32]).to_string(), "777000", None).unwrap();
         let problem = "PROBLEM: wallets: 3 match, 1 differ, 2 cannot be checked";
-        assert_eq!(about(directory.path(), "games.sqlite").last().unwrap(), problem);
+        let shared = "wallets: 1 belong to accounts of many people, which have no wallet";
+        assert!(about(directory.path(), "games.sqlite").ends_with(&[shared.into(), problem.into()]));
         let error = run(&files(directory.path()), Some(SECRET), wallet).unwrap_err();
         assert_eq!(error.to_string(), "The databases have 1 problem(s)");
     }

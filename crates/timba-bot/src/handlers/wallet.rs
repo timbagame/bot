@@ -6,6 +6,7 @@ pub mod convert;
 pub mod picker;
 pub mod receipt;
 
+pub use key::delete_shown_keys;
 pub use pay::follow_payments;
 
 mod command;
@@ -215,7 +216,7 @@ pub(in crate::handlers) mod testing {
     use crate::router;
     use crate::testing::{message, TestApp};
     use crate::tokens::registry::USDC_MINT;
-    use crate::wallet::testing::{mint_data, token_data};
+    use crate::wallet::testing::{frozen, mint_data, token_data};
 
     pub const SOL: u64 = 1_000_000_000;
     pub const TIMBA: Address = Address::from_static("F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump");
@@ -235,6 +236,21 @@ pub(in crate::handlers) mod testing {
             let account = TokenProgram::Token.account_of(&owner, mint);
             test.chain.set_account(&account, &TOKEN_PROGRAM_ID, 2_039_280, &token_data(mint, &owner, *amount, None));
         }
+    }
+
+    /// Gives user 7 more of a token, in an account that no payment uses.
+    pub fn fund_apart(test: &TestApp, mint: Address, amount: u64) {
+        test.chain.hold_in(&unnamed(99), "initialized", &owner(test), &TOKEN_PROGRAM_ID, &mint, (amount, 6));
+    }
+
+    /// Gives user 7 a token that its issuer froze.
+    pub fn fund_frozen(test: &TestApp, mint: Address, amount: u64) {
+        let owner = owner(test);
+        let account = TokenProgram::Token.account_of(&owner, &mint);
+        let data = frozen(token_data(&mint, &owner, amount, None));
+        test.chain.hold_in(&account, "frozen", &owner, &TOKEN_PROGRAM_ID, &mint, (amount, 6));
+        test.chain.set_account(&mint, &TOKEN_PROGRAM_ID, 1, &mint_data(6));
+        test.chain.set_account(&account, &TOKEN_PROGRAM_ID, 2_039_280, &data);
     }
 
     /// Gives user 7 some of a Token-2022 token with 6 decimals and this extension.

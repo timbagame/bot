@@ -48,7 +48,7 @@ pub fn ticker(token: &Token) -> String {
 pub async fn balance(app: &App, person: u64, token: &Token) -> anyhow::Result<u64> {
     let owner = app.wallet.address(person)?;
     let holdings = app.wallet.holdings(&owner).await?;
-    let tokens = holdings.iter().find(|holding| holding.mint == token.mint).map_or(0, |holding| holding.amount);
+    let tokens = holdings.iter().find(|holding| holding.mint == token.mint).map_or(0, |holding| holding.spendable);
     let sol = if token.mint == WRAPPED_SOL_MINT { app.wallet.sol_balance(&owner).await? } else { 0 };
     Ok(tokens.saturating_add(sol))
 }

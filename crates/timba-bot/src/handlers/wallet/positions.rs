@@ -379,6 +379,8 @@ mod tests {
         swap(&test, 1, (&USDC_MINT.to_base58(), 5), (&TIMBA.to_base58(), Some(9_900_000)), "TIMBA");
         press(&test, "wallet_positions").await;
         assert!(card(&test).0.contains("\nBalance: <code>10</code>\n\nUnrealized: "));
+        let url = test.http.requests.lock().unwrap().pop().unwrap().url;
+        assert!(url.ends_with(&format!("ids={TIMBA}")), "nothing was paid in SOL: {url}");
         fund(&test, SOL, &[(TIMBA, 1)]);
         press(&test, "wallet_pos_r_0").await;
         assert!(card(&test).0.contains("\nBalance: <code>10.000001</code>\non 9.9\n\nUnrealized: "));

@@ -37,7 +37,7 @@ mod tests {
     }
 
     fn token(number: u8, ticker: &str) -> HeldToken {
-        HeldToken { mint: unnamed(number), ticker: ticker.into(), amount: 2_500_000, decimals: 6 }
+        HeldToken { mint: unnamed(number), ticker: ticker.into(), amount: 2_500_000, spendable: 0, decimals: 6 }
     }
 
     #[test]

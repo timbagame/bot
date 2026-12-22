@@ -245,6 +245,12 @@ fn transaction(keys: &[&str], logs: Vec<String>, before: Value, after: Value) ->
 }
 
 impl World {
+    /// The referral account holds fees, in an account with the address of their mint.
+    fn hold_fees(&self, mint: &str, program: &Address, amount: u64) {
+        let mint = address(mint);
+        self.chain.hold_in(&mint, "initialized", &REFERRAL_ACCOUNT, program, &mint, (amount, 6));
+    }
+
     /// Adds a transaction, which is newer than the others.
     fn happen(&self, account: &str, signature: &str, time: i64, answer: Value) {
         self.happen_with(account, signature, time, Value::Null, Ok(answer));
@@ -316,10 +322,9 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 async fn the_history_has_every_fee_once() {
     let world = world();
     let (operator, game) = (world.operator(), |number: u8| Address([number; 32]).to_base58());
-    world.chain.hold(&REFERRAL_ACCOUNT, &TOKEN_PROGRAM_ID, &address(USDC), 5, 6);
-    world.chain.hold(&REFERRAL_ACCOUNT, &TOKEN_2022_PROGRAM_ID, &address(TIMBA), 0, 6);
+    world.hold_fees(USDC, &TOKEN_PROGRAM_ID, 5);
+    world.hold_fees(TIMBA, &TOKEN_2022_PROGRAM_ID, 0);
 
-    // The fake chain gives the account of the fees the address of its mint.
     let swap = |signature: &str, keys: &[&str], before: u64, after: u64| {
         let index = keys.iter().position(|key| *key == USDC).unwrap();
         let other = |amount| balance(index + 1, TIMBA, amount);
@@ -416,7 +421,7 @@ async fn the_bot_finds_fees_that_come_after_the_old_history() {
     assert_eq!((world.known().len(), looks()), (1, known + 1), "it looks once in an hour");
     let before = read();
     world.play("even later", time + 100, [created(2, USDC), completed(2, 40, 0)].concat());
-    world.chain.hold(&REFERRAL_ACCOUNT, &TOKEN_PROGRAM_ID, &address(TIMBA), 5, 6);
+    world.hold_fees(TIMBA, &TOKEN_PROGRAM_ID, 5);
     tokio::time::sleep(HOUR).await;
     assert_eq!((world.known().len(), read()), (2, before + 1), "the known ones are not read again");
     assert_eq!(world.progress().1, 3);
@@ -514,7 +519,7 @@ async fn a_transaction_that_nobody_can_read_is_tried_again() {
     assert_eq!((world.progress(), world.known().len()), ((2, 2, 2 + 1, false), 1));
 
     // One account with a problem does not stop the others.
-    world.chain.hold(&REFERRAL_ACCOUNT, &TOKEN_PROGRAM_ID, &address(USDC), 5, 6);
+    world.hold_fees(USDC, &TOKEN_PROGRAM_ID, 5);
     tokio::time::sleep(HOUR + MINUTE).await;
     assert_eq!(world.progress().1, 3);
     world.happen_with(USDC, "lost swap", time + 5, Value::Null, Err(RpcError::json_rpc(-32602, "no")));

@@ -69,7 +69,7 @@ mod tests {
     use crate::testing::{test_app, TestApp};
 
     fn change(test: &TestApp, mint: Address, usd: f64) -> Option<f64> {
-        let token = HeldToken { mint, ticker: String::new(), amount: 1, decimals: 6 };
+        let token = HeldToken { mint, ticker: String::new(), amount: 1, spendable: 1, decimals: 6 };
         let prices = HashMap::from([(mint, Quote { usd, asked_at: Instant::now() })]);
         changes(&test.app, &owner(test), &[token], &prices).remove(&mint)
     }
@@ -90,7 +90,7 @@ mod tests {
         for money in [WRAPPED_SOL_MINT, USDC_MINT, USDT_MINT] {
             assert_eq!((change(&test, money, 2.0), change(&test, money, 3.0)), (None, None));
         }
-        let unpriced = HeldToken { mint: TIMBA, ticker: String::new(), amount: 1, decimals: 6 };
+        let unpriced = HeldToken { mint: TIMBA, ticker: String::new(), amount: 1, spendable: 1, decimals: 6 };
         assert!(changes(&test.app, &owner(&test), &[unpriced], &HashMap::new()).is_empty());
     }
 

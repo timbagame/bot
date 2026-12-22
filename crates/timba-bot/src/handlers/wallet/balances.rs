@@ -20,6 +20,8 @@ pub struct HeldToken {
     pub ticker: String,
     /// In base units.
     pub amount: u64,
+    /// The part of it that a payment can use.
+    pub spendable: u64,
     pub decimals: u8,
 }
 
@@ -78,10 +80,11 @@ pub async fn load(app: &App, user: u64) -> anyhow::Result<Balances> {
 
 /// Gives the tokens their tickers and puts them in the order of menus.
 pub(super) fn in_order(app: &App, holdings: &[Holding], mut tickers: HashMap<Address, String>) -> Vec<HeldToken> {
-    let name = |&Holding { mint, amount, decimals, .. }: &Holding| HeldToken {
+    let name = |&Holding { mint, amount, spendable, decimals, .. }: &Holding| HeldToken {
         mint,
         ticker: tickers.remove(&mint).unwrap_or_default(),
         amount,
+        spendable,
         decimals,
     };
     let mut tokens: Vec<HeldToken> = holdings.iter().map(name).collect();
@@ -101,7 +104,7 @@ mod tests {
     use crate::tokens::registry::USDC_MINT;
 
     fn token(mint: Address, ticker: &str, amount: u64) -> HeldToken {
-        HeldToken { mint, ticker: ticker.into(), amount, decimals: 6 }
+        HeldToken { mint, ticker: ticker.into(), amount, spendable: amount, decimals: 6 }
     }
 
     fn down(test: &TestApp, method: &'static str) {

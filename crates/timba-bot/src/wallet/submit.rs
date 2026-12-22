@@ -14,6 +14,10 @@ const SEND_TRIES: u32 = 3;
 const SEND_BACKOFF: Duration = Duration::from_secs(1);
 /// A payment is signed again this many times after it provably expired.
 const NEW_SIGNATURES: u32 = 2;
+/// The number of the recipient among the accounts of a SOL transfer.
+const RECIPIENT: u64 = 1;
+/// The least SOL of an account, for when the RPC does not tell it.
+const LEAST_BALANCE: u64 = 890_880;
 /// Looks at a payment whose confirmation ended without an answer.
 const SETTLE_WAITS_S: [u64; 6] = [2, 4, 8, 12, 16, 20];
 
@@ -103,7 +107,14 @@ impl Wallet {
         for signer in std::iter::once(&payment.payer).chain(&payment.cosigners) {
             self.forget(&signer.address());
         }
-        result
+        match result {
+            Err(error) if payment.is_sol_transfer() && error.account_below_rent() == Some(RECIPIENT) => {
+                let signature = error.signature().unwrap_or_default().to_string();
+                let least = self.rpc.get_minimum_balance_for_rent_exemption(0).await.unwrap_or(LEAST_BALANCE);
+                Err(WalletError::TooLittleForNewWallet { signature, least })
+            }
+            result => result,
+        }
     }
 
     /// Sends a prepared transaction for the first time and waits for its confirmation. It never
@@ -284,6 +295,39 @@ mod tests {
         assert_eq!(error.problem(), PaymentProblem::MissingSol { lamports: 4 });
         assert_eq!(started.elapsed(), Duration::from_secs(3), "3 tries, 1 and 2 seconds apart");
         assert!(chain.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_wallet_cannot_get_less_than_the_least_balance() {
+        let poor = |account: u64| json!({ "InsufficientFundsForRent": { "account_index": account } });
+        let chain = FakeChain::default();
+        let wallet = chain.wallet();
+        let refuse = |account: u64| answer_sends(&chain, [0; 3].map(|_| refusal(poor(account), &[])));
+        for least in [1_000_000, LEAST_BALANCE] {
+            refuse(1);
+            let answer =
+                if least == LEAST_BALANCE { Err(RpcError::json_rpc(-32602, "broken")) } else { Ok(json!(least)) };
+            chain.rpc.push("getMinimumBalanceForRentExemption", answer);
+            let error = wallet.pay(&payment(&wallet)).await.unwrap_err();
+            assert_eq!(error.problem(), PaymentProblem::TooLittleForNewWallet { lamports: least });
+        }
+        // The same failure on the chain.
+        chain.land(Duration::ZERO, status("confirmed", poor(1)));
+        let error = wallet.pay(&payment(&wallet)).await.unwrap_err();
+        assert!(matches!(error, WalletError::TooLittleForNewWallet { .. }), "{error}");
+
+        // Account 0 is the payer. In other payments, account 1 can also be a wallet that pays.
+        refuse(0);
+        assert_eq!(wallet.pay(&payment(&wallet)).await.unwrap_err().problem(), PaymentProblem::NotEnoughSolForRent);
+        let (user, friend) = (wallet.signer(7).unwrap(), wallet.signer(8).unwrap());
+        let transfer = |from: &Address| transfer_sol(from, &FRIEND, 5);
+        for payment in [
+            Payment::new("test", &user, vec![transfer(&friend.address())]).cosigned_by(&friend),
+            Payment::new("test", &user, vec![transfer(&user.address()), transfer(&user.address())]),
+        ] {
+            refuse(1);
+            assert_eq!(wallet.pay(&payment).await.unwrap_err().problem(), PaymentProblem::NotEnoughSolForRent);
+        }
     }
 
     #[tokio::test(start_paused = true)]
