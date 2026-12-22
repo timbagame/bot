@@ -102,6 +102,16 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - A chat that refuses media gets the game as text.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
 
+### New games
+
+- One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
+- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired.
+- A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
+- When a menu cannot create its game, it comes back with all choices and with the reason.
+- Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.
+- A menu shows all digits of the stake.
+- A game with SOL can use the SOL and the wrapped SOL of the wallet, so the menus count both. A balance that nobody can read stops no menu, because the creation checks it again.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.

@@ -22,6 +22,9 @@ use crate::tokens::{in_dollars, AmountProblem, Purpose, Token, MAX_GAME_AMOUNT};
 const EXPIRED: &str = "⏱️ This setup expired. Start a new game with /coinflip or /giveaway.";
 const INTERRUPTED: &str = "❌ Game creation was interrupted. Please try again.";
 
+#[cfg(test)]
+mod tests;
+
 /// An open menu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setup {

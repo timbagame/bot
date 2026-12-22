@@ -201,9 +201,7 @@ mod tests {
     }
 
     fn picked(users: &[(u16, u16, Value)]) -> Value {
-        let entity = |(offset, length, user): &(u16, u16, Value)| {
-            json!({ "type": "text_mention", "offset": offset, "length": length, "user": user })
-        };
+        let entity = |(offset, length, user): &(u16, u16, Value)| json!({ "type": "text_mention", "offset": offset, "length": length, "user": user });
         json!({ "entities": users.iter().map(entity).collect::<Vec<_>>() })
     }
 
