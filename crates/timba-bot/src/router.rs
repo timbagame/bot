@@ -397,6 +397,7 @@ mod tests {
     use crate::prompts::ChatSetting;
     use crate::testing::{alice, message, test_app, TestApp};
     use serde_json::{json, Value};
+    use timba_runtime::solana::rpc::RpcError;
 
     const PRIVATE: i64 = 7;
     const GROUP: i64 = -100;
@@ -634,12 +635,14 @@ mod tests {
     #[tokio::test]
     async fn a_command_that_fails_says_so_to_its_sender() {
         let test = test_app();
-        route(&test.message("/tip 5", true)).await;
+        test.chain.rpc.on(|_, method, _| (method == "getBalance").then(|| Err(RpcError::json_rpc(-32000, "down"))));
+        let command = test.message("/withdraw 11111111111111111111111111111112 all", true);
+        route(&command).await;
         let sent = test.tg.calls("sendMessage").remove(0);
         assert_eq!(sent["text"], GENERIC_ERROR);
         assert_eq!(sent["ephemeral_message_parameters"]["receiver_user_id"], 7);
         (0..2).for_each(|_| test.tg.refuse("sendMessage", 403, "Forbidden"));
-        route(&test.message("/tip 5", true)).await;
+        route(&command).await;
         route(&test.message("/help", true)).await;
         route(&test.message("just talking", true)).await;
         assert_eq!(test.tg.calls("sendMessage").len(), 4);

@@ -4,9 +4,15 @@ pub mod balances;
 pub mod picker;
 pub mod receipt;
 
+pub use pay::follow_payments;
+
+mod command;
 mod marks;
 mod menu;
+mod pay;
 mod send;
+mod tip;
+mod withdraw;
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -31,11 +37,17 @@ pub struct State {
     pages: Cache<(u64, u32), menu::Page>,
     /// The update of the last press on each menu.
     presses: Cache<MessageRef, u32>,
+    running: pay::Running,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { reads: OnceLock::new(), pages: Cache::new(KEPT), presses: Cache::new(KEPT) }
+        Self {
+            reads: OnceLock::new(),
+            pages: Cache::new(KEPT),
+            presses: Cache::new(KEPT),
+            running: pay::Running::default(),
+        }
     }
 }
 
@@ -75,14 +87,12 @@ fn alert_payload(ctx: &Ctx) -> Option<&str> {
 
 /// `/withdraw`
 pub async fn withdraw(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::withdraw")
+    withdraw::command(ctx).await
 }
 
 /// `/tip`
 pub async fn tip(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("wallet::tip")
+    tip::command(ctx).await
 }
 
 /// Shows one page of the wallet in place of the pressed menu.
@@ -201,9 +211,11 @@ mod testing {
     use serde_json::{json, Map};
     use timba_protocol::address::TOKEN_PROGRAM_ID;
     use timba_protocol::Address;
+    use timba_runtime::solana::token::TokenProgram;
 
     use crate::testing::TestApp;
     use crate::tokens::registry::USDC_MINT;
+    use crate::wallet::testing::{mint_data, token_data};
 
     pub const SOL: u64 = 1_000_000_000;
     pub const TIMBA: Address = Address::from_static("F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump");
@@ -219,7 +231,24 @@ mod testing {
         test.chain.fund(&owner, lamports);
         for (mint, amount) in tokens {
             test.chain.hold(&owner, &TOKEN_PROGRAM_ID, mint, *amount, 6);
+            test.chain.set_account(mint, &TOKEN_PROGRAM_ID, 1, &mint_data(6));
+            let account = TokenProgram::Token.account_of(&owner, mint);
+            test.chain.set_account(&account, &TOKEN_PROGRAM_ID, 2_039_280, &token_data(mint, &owner, *amount, None));
         }
+    }
+
+    /// Gives user 7 some of a Token-2022 token with 6 decimals and this extension.
+    pub fn fund_extended(test: &TestApp, mint: Address, amount: u64, extension: u16, value: &[u8]) {
+        let (owner, program) = (owner(test), TokenProgram::Token2022.id());
+        let mut data = mint_data(6);
+        // Every account with extensions has them after the length of a token account.
+        data.resize(165, 0);
+        let length = u16::try_from(value.len()).unwrap();
+        data.extend([&[1][..], &extension.to_le_bytes(), &length.to_le_bytes(), value].concat());
+        test.chain.set_account(&mint, &program, 1, &data);
+        test.chain.hold(&owner, &program, &mint, amount, 6);
+        let account = token_data(&mint, &owner, amount, None);
+        test.chain.set_account(&TokenProgram::Token2022.account_of(&owner, &mint), &program, 1, &account);
     }
 
     /// Jupiter gives these prices.
