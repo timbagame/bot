@@ -9,6 +9,7 @@ use futures::future::join_all;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time, warn};
 
+use super::jupiter::Terms;
 use super::offer::{find_result, find_unknown, Offer};
 use super::problem::SwapError;
 use super::quote::{Deal, Quote};
@@ -18,8 +19,8 @@ use crate::handlers::services::announce_swap;
 use crate::handlers::wallet::FOLLOWED;
 use crate::store::history::{NewSwap, Sponsor};
 use crate::store::swaps::{OpenSwap, SwapKind};
-use crate::telegram::{Ctx, MessageRef, Outgoing, Place, TgError};
-use crate::wallet::{Payment, PaymentProblem, Prepared, Unwrap, WalletError};
+use crate::telegram::{Ctx, Outgoing, Place, TgError};
+use crate::wallet::{Payment, PaymentProblem, Prepared, SwapRefusal, Unwrap, WalletError};
 
 /// The IDs of the swaps that a task works on.
 #[derive(Default)]
@@ -96,7 +97,16 @@ async fn run(ctx: Ctx, id: String, quote: Quote) -> anyhow::Result<&'static str>
     };
     // Before the message changes: from here on, `recover` explains a swap that stops.
     app.stores.swaps.save(&swap)?;
-    let shown = ctx.show_in(Place::default().required(), texts::swapping(&swap.plan)).await?;
+    let shown = match ctx.show_in(Place::default().required(), texts::swapping(&swap.plan)).await {
+        Ok(shown) => shown,
+        Err(error) => {
+            // The old menu can still be there, and its other buttons work.
+            app.states.wallet.watch_menu(&at);
+            swap.told = true;
+            app.stores.swaps.save(&swap)?;
+            return Err(error.into());
+        }
+    };
     if shown.is_new {
         swap.at = Some(shown.at);
         app.stores.swaps.save(&swap)?;
@@ -147,9 +157,16 @@ pub(super) async fn pay(app: &App, payment: &Payment, swap: &mut OpenSwap) -> Re
 
 /// Swaps through Jupiter, at a price that the confirmed offer allows.
 async fn trade(app: &App, confirmed: &Offer, key: &Arc<Keypair>, swap: &mut OpenSwap) -> Result<(), SwapError> {
-    let (offer, signed) = match sign_new(app, confirmed, key).await {
+    let terms = confirmed.terms;
+    let (offer, signed) = match sign_new(app, confirmed, terms, key).await {
         // For two equal swaps in a row, Jupiter can give the same transaction twice.
-        Err(SwapError::Wallet(WalletError::NoFreshBlockhash)) => sign_new(app, confirmed, key).await?,
+        Err(SwapError::Wallet(WalletError::NoFreshBlockhash)) => sign_new(app, confirmed, terms, key).await?,
+        // The other routers can change their programs, and Jupiter itself has the same tokens.
+        Err(SwapError::Wallet(WalletError::SwapRefused(SwapRefusal::Unexpected(reason)))) => {
+            warn!("Asking for a swap through Jupiter itself, because the bot does not sign the first one: {reason}");
+            let terms = terms.map(|terms| Terms { all_routers: false, ..terms });
+            sign_new(app, confirmed, terms, key).await?
+        }
         result => result?,
     };
     send(app, &offer, signed, swap).await
@@ -166,8 +183,13 @@ pub(super) async fn send(app: &App, offer: &Offer, signed: Prepared, swap: &mut 
     Ok(offer.send(app, &signed).await?)
 }
 
-async fn sign_new(app: &App, confirmed: &Offer, key: &Arc<Keypair>) -> Result<(Offer, Prepared), SwapError> {
-    let offer = Offer::find(app, &confirmed.trade, confirmed.terms.as_ref()).await?;
+async fn sign_new(
+    app: &App,
+    confirmed: &Offer,
+    terms: Option<Terms>,
+    key: &Arc<Keypair>,
+) -> Result<(Offer, Prepared), SwapError> {
+    let offer = Offer::find(app, &confirmed.trade, terms.as_ref()).await?;
     if !confirmed.accepts(&offer) {
         let reason = format!("the price fell from {} to {}", confirmed.amount_out, offer.amount_out);
         return Err(SwapError::problem(PaymentProblem::PriceMoved, reason));
@@ -176,9 +198,9 @@ async fn sign_new(app: &App, confirmed: &Offer, key: &Arc<Keypair>) -> Result<(O
     Ok((offer, signed))
 }
 
-/// Whether a missing transaction proves nothing any more.
-fn is_old(swap: &OpenSwap, now: i64) -> bool {
-    now - swap.created_at > FOLLOWED
+/// Whether a missing transaction proves nothing any more. It can no longer arrive then.
+pub(super) fn is_old(created_at: i64, now: i64) -> bool {
+    now - created_at > FOLLOWED
 }
 
 /// Records the result and explains it. The row stays until the user can read a final answer. An
@@ -186,9 +208,13 @@ fn is_old(swap: &OpenSwap, now: i64) -> bool {
 pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), SwapError>, caption_first: bool) {
     app.wallet.forget(&swap.owner);
     let is_unknown = result.as_ref().is_err_and(SwapError::is_unknown);
-    let is_final = !is_unknown || is_old(&swap, time::now_ms());
+    let is_final = !is_unknown || is_old(swap.created_at, time::now_ms());
     if !is_final && swap.told {
         return;
+    }
+    if let Some(at) = swap.at.filter(|_| !is_final) {
+        // From now on, a press on the menu replaces this text.
+        app.states.wallet.watch_menu(&at);
     }
     let signature = swap.signed.as_ref().map(|signed| signed.signature.clone()).unwrap_or_default();
     let message = match result {
@@ -206,11 +232,7 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
             }
         }
     };
-    let shown = match swap.at {
-        Some(at) => tell(app, at, caption_first, &message).await,
-        None => Ok(()),
-    };
-    if let Err(error) = shown {
+    if let Err(error) = tell(app, &swap, caption_first, &message).await {
         warn!("Could not show the result of a swap: {error}");
         // After a refusal, a later try gets the same answer.
         if !error.is_refused() {
@@ -228,15 +250,18 @@ pub(super) async fn conclude(app: &App, mut swap: OpenSwap, result: &Result<(), 
     }
 }
 
-/// Replaces the message of a swap, or sends a new one when that is not possible.
-async fn tell(app: &App, at: MessageRef, caption_first: bool, message: &Outgoing) -> Result<(), TgError> {
-    match app.tg.edit_menu(at, caption_first, message).await {
-        Err(error) if error.is_refused() => {
-            warn!("Could not edit the message of a swap, sending a new one: {error}");
-            app.tg.send(at.chat_id, message.clone()).await.map(drop)
+/// Replaces the message of a swap, or sends a new one when that is gone or shows another menu now.
+async fn tell(app: &App, swap: &OpenSwap, caption_first: bool, message: &Outgoing) -> Result<(), TgError> {
+    let Some(at) = swap.at else { return Ok(()) };
+    if !(swap.told && app.states.wallet.is_menu_used(&at)) {
+        match app.tg.edit_menu(at, caption_first, message).await {
+            Err(error) if error.is_refused() => {
+                warn!("Could not edit the message of a swap, sending a new one: {error}");
+            }
+            result => return result,
         }
-        result => result,
     }
+    app.tg.send(at.chat_id, message.clone()).await.map(drop)
 }
 
 /// Adds a swap through Jupiter to the history of the wallet.
@@ -296,7 +321,7 @@ pub async fn recover(app: Arc<App>) -> anyhow::Result<()> {
 pub(super) async fn finish(app: &App, swap: OpenSwap) -> Result<(), SwapError> {
     info!("Looking for the result of the swap {}", swap.id);
     let result = match &swap.signed {
-        Some(signed) if is_old(&swap, time::now_ms()) => {
+        Some(signed) if is_old(swap.created_at, time::now_ms()) => {
             let unknown = |detail: String| WalletError::OutcomeUnknown { signature: signed.signature.clone(), detail };
             match app.wallet.outcome(&signed.signature).await {
                 Ok(outcome) => {
@@ -330,8 +355,8 @@ mod tests {
     use crate::router::route;
     use crate::store::history::Sponsor;
     use crate::store::swaps::{SwapFee, SwapPlan, SwapSponsor};
-    use crate::telegram::patience;
-    use crate::tokens::registry::USDC_MINT;
+    use crate::telegram::{patience, MessageRef};
+    use crate::tokens::registry::{DFLOW_PROGRAM, USDC_MINT};
     use crate::wallet::testing::status;
 
     const EXPIRED: &str = "❌ Transaction expired or not found";
@@ -481,6 +506,37 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_unknown_swap_of_another_router_becomes_one_of_jupiter() {
+        for (amount_out, works) in [(100_000_000, true), (98_999_999, false)] {
+            let market = Market::open();
+            market.jupiter().router = Some(DFLOW_PROGRAM);
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            // The user confirmed a price, which counts for the second question too.
+            (market.jupiter().amount_out, market.jupiter().least_out) = (100_000_000, 99_000_000);
+            market.jupiter().later = Some((amount_out, 98_500_000));
+            market.press(&button).await;
+            let orders = market.requests("/order?");
+            let routers = |url: &str| url.split_once("&excludeRouters=").unwrap().1.to_string();
+            let asked: Vec<String> = orders.iter().map(|order| routers(&order.url)).collect();
+            assert_eq!(asked, ["jupiterz", "jupiterz", "jupiterz,dflow,okx"]);
+            assert_eq!(market.executions(), usize::from(works), "{amount_out}");
+            let title = if works { "✅ <b>Swap Completed</b>" } else { "📊 Price moved" };
+            assert!(market.text().starts_with(title), "{}", market.text());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_swap_is_asked_for_only_twice() {
+        let market = Market::open();
+        let button = quoted(&market, "SOL_USDC_50%").await;
+        // More SOL than the swap may take.
+        market.jupiter().opens = SOL;
+        market.press(&button).await;
+        assert_eq!((market.requests("/order?").len(), market.executions()), (3, 0));
+        assert!(market.open_swaps().is_empty() && market.history().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_chain_knows_what_a_lost_answer_does_not_tell() {
         let market = Market::open();
         for answer in [503, 200] {
@@ -605,8 +661,7 @@ mod tests {
     async fn a_restart_finishes_a_swap() {
         let market = Market::open();
         restart_with(&market, None, 0).await;
-        let not_sent =
-            "⚠️ Swap not sent\nThe bot restarted before it sent this swap. Nothing was swapped, so you can try again.";
+        let not_sent = "⚠️ Swap not sent\nThis swap did not start, so nothing was swapped. You can try again.";
         assert_told(&market, not_sent);
         assert!(market.history().is_empty() && market.test.chain.sent().is_empty());
 
@@ -659,7 +714,7 @@ mod tests {
         restart_with(&market, Some(signed), 25 * 60).await;
         let swap = &market.open_swaps()[0];
         let day = 24 * 60 * 60 * 1_000;
-        assert_eq!([day, day + 1].map(|age| is_old(swap, swap.created_at + age)), [false, true]);
+        assert_eq!([day, day + 1].map(|age| is_old(swap.created_at, swap.created_at + age)), [false, true]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -734,6 +789,50 @@ mod tests {
         assert_eq!(market.executions(), 0);
         recover(market.test.app.clone()).await.unwrap();
         assert!(market.text().starts_with("⚠️ Swap not sent"), "{}", market.text());
+    }
+
+    /// Someone presses a button of message 5, which then shows another menu.
+    async fn leave(market: &Market) {
+        market.press("main_wallet").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_stays_in_its_message_until_the_menu_is_used() {
+        for is_used in [false, true] {
+            let market = Market::open();
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            market.jupiter().execution = (503, None);
+            market.hide_results();
+            market.press(&button).await;
+            assert!(market.text().starts_with("⏳ <b>Still confirming</b>"), "{}", market.text());
+            if is_used {
+                leave(&market).await;
+            }
+            market.find_results();
+            recover(market.test.app.clone()).await.unwrap();
+            assert_eq!(market.text(), done(&market.signature()));
+            let sent = market.test.tg.calls("sendMessage").len();
+            assert_eq!((sent, market.shown()["message_id"] == 5), (usize::from(is_used), !is_used));
+            assert!(market.open_swaps().is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_swap_that_did_not_start_leaves_a_newer_menu_alone() {
+        for is_used in [false, true] {
+            let market = Market::open();
+            let button = quoted(&market, "SOL_USDC_50%").await;
+            market.test.tg.limit("editMessageText", 100);
+            market.press(&button).await;
+            assert_eq!(market.executions(), 0);
+            if is_used {
+                leave(&market).await;
+            }
+            recover(market.test.app.clone()).await.unwrap();
+            assert!(market.text().starts_with("⚠️ Swap not sent"), "{}", market.text());
+            assert_eq!(market.test.tg.calls("sendMessage").len(), usize::from(is_used));
+            assert!(market.open_swaps().is_empty());
+        }
     }
 
     #[tokio::test(start_paused = true)]

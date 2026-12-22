@@ -68,6 +68,17 @@ impl Default for State {
 }
 
 impl State {
+    /// Forgets the presses on a menu. From now on, [`Self::is_menu_used`] is about what it shows
+    /// next.
+    pub(super) fn watch_menu(&self, at: &MessageRef) {
+        self.presses.remove(at);
+    }
+
+    /// Whether someone pressed a button of a menu, so that it can show something else now.
+    pub(super) fn is_menu_used(&self, at: &MessageRef) -> bool {
+        self.presses.get(at).is_some()
+    }
+
     /// Counts a read of the wallet of a user. The error is the seconds to wait for the next one.
     fn count_read(&self, app: &App, user: u64) -> Result<(), u64> {
         let limits = &app.config.limits;

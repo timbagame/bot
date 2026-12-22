@@ -30,6 +30,7 @@
 mod absence;
 mod balances;
 mod confirm;
+mod dflow;
 mod error;
 mod fees;
 mod game_transaction;
@@ -40,6 +41,7 @@ mod payment;
 mod problem;
 mod submit;
 pub mod surcharge;
+mod swap_instructions;
 mod swap_transaction;
 #[cfg(test)]
 pub mod testing;
@@ -65,6 +67,9 @@ pub use keys::{evm_signer_of, EvmSigner, Mnemonic};
 pub use payment::{Payment, Prepared};
 pub use problem::{callback_text, shortfall_text, sol_text, PaymentProblem};
 pub use submit::{Outcome, Probe, HISTORY_MS};
+#[cfg(test)]
+pub(crate) use swap_instructions::testing::route;
+pub use swap_instructions::ACCOUNT_DEPOSIT;
 pub use swap_transaction::{network_fee, SwapProbe, SwapRefusal, SwapTerms, MAX_SWAP_UNITS};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
 pub use transfers::{Unwrap, UnwrapPayment, Unwrapped};

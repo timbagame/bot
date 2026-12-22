@@ -15,8 +15,8 @@ pub enum SwapError {
     Jupiter(#[from] JupiterError),
     #[error(transparent)]
     Wallet(#[from] WalletError),
-    /// The bot stopped after the user confirmed.
-    #[error("the bot stopped before it sent the swap")]
+    /// The user confirmed, and then nothing was signed.
+    #[error("the swap did not start")]
     NotSent,
     /// A reason with a text for the user, and one for the log.
     #[error("{reason}")]
@@ -45,7 +45,7 @@ impl SwapError {
             Self::Amount(AmountError::NoTokens(_) | AmountError::NotEnoughTokens) => PaymentProblem::NotEnoughTokens,
             Self::Amount(error) => return format!("❌ {error}"),
             Self::NotSent => {
-                return "⚠️ Swap not sent\nThe bot restarted before it sent this swap. Nothing was swapped, so you can try again.".into()
+                return "⚠️ Swap not sent\nThis swap did not start, so nothing was swapped. You can try again.".into()
             }
             Self::Wallet(WalletError::NoWrappedSolAccount | WalletError::WrappedSolEmpty) => {
                 return "❌ Unwrap failed\nYour WSOL account is already empty.".into()

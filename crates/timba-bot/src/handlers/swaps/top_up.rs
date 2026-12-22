@@ -6,8 +6,8 @@ use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_runtime::solana::Keypair;
 use timba_runtime::{error, info, time};
 
-use super::execute::{conclude, finish, pay, send, Work};
-use super::jupiter::{JupiterError, Trade};
+use super::execute::{conclude, finish, is_old, pay, send, Work};
+use super::jupiter::{JupiterError, Terms, Trade};
 use super::offer::Offer;
 use super::problem::SwapError;
 use super::rate::Rate;
@@ -101,11 +101,10 @@ async fn fund(app: &App, order: &TopUp<'_>) -> Result<(), Problem> {
     // A wallet has at most one such swap at a time, also after a restart.
     let id = owner.to_base58();
     let _work = Work::begin(app, &id).ok_or(Problem::Busy)?;
-    if let Some(earlier) = app.stores.swaps.get(&id)? {
-        match finish(app, earlier).await {
-            Err(error) if !error.is_unknown() => info!("The earlier swap for the fees of {id} changed nothing"),
-            result => return Ok(result?),
-        }
+    match earlier(app, &id).await? {
+        None => {}
+        Some(Err(error)) if !error.is_unknown() => info!("The earlier swap for the fees of {id} is over: {error}"),
+        Some(result) => return Ok(result?),
     }
     let balance = app.wallet.fresh_sol_balance(&owner).await.map_err(SwapError::from)?;
     let Some(need) = order.lamports.checked_sub(balance).filter(|need| *need > 0) else { return Ok(()) };
@@ -117,6 +116,42 @@ async fn fund(app: &App, order: &TopUp<'_>) -> Result<(), Problem> {
     } else {
         swap(app, order, Gap { need, wish }, id).await
     }
+}
+
+/// The result of the swap for the fees of a wallet that is still open, if there is one.
+async fn earlier(app: &App, id: &str) -> Result<Option<Result<(), SwapError>>, StoreError> {
+    let swaps = &app.stores.swaps;
+    let problem = match swaps.get(id) {
+        Ok(None) => return Ok(None),
+        Ok(Some(swap)) => return Ok(Some(finish(app, swap).await)),
+        Err(problem) => problem,
+    };
+    error!("Cannot read the open swap for the fees of {id}: {problem}");
+    // Its signature still tells what happened, and its age whether it can still arrive.
+    let trace = swaps.trace(id)?.ok_or(problem)?;
+    let result = match trace.signature {
+        None => Err(SwapError::NotSent),
+        Some(signature) => {
+            let outcome = app.wallet.outcome(&signature).await;
+            let expired = is_old(trace.created_at, time::now_ms());
+            outcome
+                .map(|outcome| outcome.settled(&signature))
+                .unwrap_or_default()
+                .unwrap_or_else(|| {
+                    let detail = "no node has it".into();
+                    Err(if expired {
+                        WalletError::Expired { signature }
+                    } else {
+                        WalletError::OutcomeUnknown { signature, detail }
+                    })
+                })
+                .map_err(SwapError::from)
+        }
+    };
+    if !result.as_ref().is_err_and(SwapError::is_unknown) {
+        swaps.finish(id)?;
+    }
+    Ok(Some(result))
 }
 
 fn open_swap(id: String, order: &TopUp<'_>, kind: SwapKind, amount: u64) -> OpenSwap {
@@ -155,15 +190,16 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
     let rate = Rate::find(app, &order.token.mint, order.token.decimals).await?;
     let mut amount = scaled(rate.units(gap.wish), 1, 1).clamp(1, order.spare);
     for tries_left in (0..TRIES).rev() {
-        let offer = offer(app, order, amount).await?;
-        rate.check(&offer)?;
+        let offer = rate.check(offer(app, order, amount).await?)?;
         let (value, gain) = (offer.least_value(), offer.least_gain());
         // The network costs the same for every amount.
         let better = scaled(amount, gap.wish.saturating_add(value - gain), value).min(order.spare);
         let is_enough = gain >= gap.need;
         let is_too_much = amount / 2 > better && tries_left > 0;
         if is_enough && !is_too_much {
-            return Ok(offer);
+            // Whatever the swap opens for others, the wallet can pay for the game after it.
+            let spare = offer.least_out - gap.need;
+            return Ok(offer.limit_costs(spare));
         }
         if !is_enough && amount == order.spare {
             break;
@@ -176,7 +212,8 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
 async fn offer(app: &App, order: &TopUp<'_>, amount: u64) -> Result<Offer, SwapError> {
     let trade = Trade { input: order.token.mint, output: WRAPPED_SOL_MINT, amount, taker: order.key.address() };
     let terms = sponsor::terms(app, &trade.taker, order.token, &sol(), amount).await?;
-    Offer::find(app, &trade, Some(&terms)).await
+    // Nobody confirms this swap, so it uses only the program whose limits the bot can read in full.
+    Offer::find(app, &trade, Some(&Terms { all_routers: false, ..terms })).await
 }
 
 /// The tokens for `lamports`, when `amount` of them give `value`, with 5% more for a worse price.
@@ -354,6 +391,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn accounts_of_others_leave_the_sol_for_the_game() {
+        // A wallet with 0.012 SOL pays for its own swap. It gets 99% of what the price promises for
+        // 5% more than it wants, so that is 99% of 105%, and the network costs 5,100.
+        let swap = async |need: u64, least_out: u64, opens: u64| {
+            let market = market();
+            market.fund(12_000_000);
+            (market.jupiter().gives, market.jupiter().opens) = (Some(least_out), opens);
+            let result = ask(&market, USDC_MINT, 5_000_000, 12_000_000 + need).await;
+            let order = market.requests("/order?").pop().unwrap().url;
+            assert!(order.ends_with("&excludeRouters=jupiterz,dflow,okx"), "{order}");
+            (result, market.executions())
+        };
+        let refused = (Err(NOT_PREPARED.to_string()), 0);
+        // All of the lamports above the need.
+        let least_out = (9_000_000 + 200_000) * 21 / 20 * 99 / 100;
+        let spare = least_out - 9_000_000 - 5_100;
+        assert_eq!(swap(9_000_000, least_out, spare - 50).await, (Ok(()), 1));
+        assert_eq!(swap(9_000_000, least_out, spare + 50).await, refused);
+        // Never more than a tenth of the value.
+        let worth = (1_000_000 + 200_000) * 21 / 20;
+        let least_out = worth * 99 / 100;
+        let spare = least_out - worth * 9 / 10 - 5_100;
+        assert_eq!(swap(1_000_000, least_out, spare - 50).await, (Ok(()), 1));
+        assert_eq!(swap(1_000_000, least_out, spare + 50).await, refused);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn without_a_price_nothing_is_swapped() {
         let market = market();
         let unknown = Address([5; 32]);
@@ -439,23 +503,87 @@ mod tests {
         assert_eq!(market.executions(), 2);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn an_unreadable_swap_stops_the_next_one() {
-        let market = market();
+    /// A swap for fees whose result nobody knows, in a row whose plan nobody can read.
+    async fn unreadable(market: &Market) -> rusqlite::Connection {
         market.jupiter().execution = (503, None);
         market.hide_results();
-        ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
-        market.find_results();
+        ask(market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err();
         market.jupiter().execution = (200, Some(status("confirmed", Value::Null)));
         let file = rusqlite::Connection::open(market.test.dir.path().join("swaps.sqlite")).unwrap();
         file.execute("UPDATE open_swaps SET plan = '{}'", []).unwrap();
+        file
+    }
+
+    fn rows(file: &rusqlite::Connection) -> i64 {
+        file.query_row("SELECT COUNT(*) FROM open_swaps", [], |row| row.get(0)).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_swap_is_found_by_its_signature() {
+        let market = market();
+        let file = unreadable(&market).await;
         for (mint, spare) in [(USDC_MINT, 5_000_000), (WRAPPED_SOL_MINT, SOL)] {
             market.wrap(SOL);
-            assert!(ask(&market, mint, spare, 9_000_000).await.is_err());
+            let error = ask(&market, mint, spare, 9_000_000).await.unwrap_err();
+            assert!(error.contains(&format!("https://solscan.io/tx/{}", market.signature())), "{error}");
         }
-        assert_eq!((market.executions(), market.test.chain.payments().len()), (1, 0));
-        let left: String = file.query_row("SELECT signature FROM open_swaps", [], |row| row.get(0)).unwrap();
-        assert_eq!(left, market.signature());
+        assert_eq!((market.executions(), market.test.chain.payments().len(), rows(&file)), (1, 0, 1));
+        // It worked, so the game reads the balance again.
+        market.find_results();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((market.executions(), rows(&file)), (1, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_swap_that_failed_can_be_repeated() {
+        let market = market();
+        let file = unreadable(&market).await;
+        let failed = json!({ "context": { "slot": 9 }, "value": [status("finalized", json!("AccountInUse"))] });
+        let first = market.signature();
+        market.find_results();
+        market.test.chain.rpc.on(move |_, method, parameters| {
+            (method == "getSignatureStatuses" && parameters[0][0] == json!(first)).then(|| Ok(failed.clone()))
+        });
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((market.executions(), rows(&file)), (2, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_swap_blocks_the_wallet_for_a_day() {
+        let market = market();
+        let file = unreadable(&market).await;
+        let day = 24 * 60 * 60 * 1_000;
+        // No node knows the transaction.
+        let nothing = json!({ "context": { "slot": 9 }, "value": [null] });
+        let first = market.signature();
+        market.find_results();
+        market.test.chain.rpc.on(move |_, method, parameters| {
+            (method == "getSignatureStatuses" && parameters[0][0] == json!(first)).then(|| Ok(nothing.clone()))
+        });
+        let set_age = |age: i64| {
+            file.execute("UPDATE open_swaps SET created_at = ?", [time::now_ms() - age]).unwrap();
+        };
+        set_age(day - 60_000);
+        assert!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await.unwrap_err().starts_with("⏳"));
+        assert_eq!((market.executions(), rows(&file)), (1, 1));
+        set_age(day + 1);
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((market.executions(), rows(&file)), (2, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_swap_that_was_never_signed_does_not_block() {
+        let market = market();
+        let file = unreadable(&market).await;
+        file.execute("UPDATE open_swaps SET signature = NULL", []).unwrap();
+        market.find_results();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Ok(()));
+        assert_eq!((market.executions(), rows(&file)), (2, 0));
+        // Without its age, nobody knows whether the transaction can still arrive.
+        let file = unreadable(&market).await;
+        file.execute("UPDATE open_swaps SET created_at = 'soon'", []).unwrap();
+        assert_eq!(ask(&market, USDC_MINT, 5_000_000, 9_000_000).await, Err(NOT_PREPARED.into()));
+        assert_eq!((market.executions(), rows(&file)), (3, 1));
     }
 
     #[tokio::test(start_paused = true)]
