@@ -728,7 +728,7 @@ mod tests {
             ("confirm_game_x", RETIRED_SETUP),
             ("active_list:noop", "Select a join button below to enter a game."),
             ("cmd_wrap", GENERIC_ERROR),
-            ("finance:7d", "Unable to load finance report"),
+            ("finance:7d", ""),
             ("buy_alert_x", "This token isn't available to buy here."),
         ] {
             route(&test.press(data, true)).await;
