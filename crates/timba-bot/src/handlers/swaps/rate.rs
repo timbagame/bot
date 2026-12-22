@@ -42,21 +42,21 @@ impl Rate {
         u64::try_from(u128::from(lamports) * UNITS / self.lamports.max(1)).unwrap_or(u64::MAX)
     }
 
-    /// What the tokens of an offer are worth, and the least that it must give for them.
-    fn limits(self, offer: &Offer) -> (u128, u128) {
-        let worth = u128::from(offer.trade.amount).saturating_mul(self.lamports) / UNITS;
+    /// What an amount of tokens is worth, and the least that a swap must give for it.
+    fn limits(self, amount: u64) -> (u128, u128) {
+        let worth = u128::from(amount).saturating_mul(self.lamports) / UNITS;
         (worth, (worth * LEAST_VALUE).div_ceil(100))
     }
 
-    /// Whether an offer to SOL is close to the price before all its costs.
-    pub fn is_good_before_costs(self, offer: &Offer) -> bool {
-        u128::from(offer.least_value()) >= self.limits(offer).1
+    /// Whether so many lamports for an amount of tokens are close to the price.
+    pub fn is_good(self, amount: u64, lamports: u64) -> bool {
+        u128::from(lamports) >= self.limits(amount).1
     }
 
     /// Checks that an offer to SOL is close to the price, and lets it cost the taker only as much
     /// as keeps it so.
     pub fn check(self, offer: Offer) -> Result<Offer, SwapError> {
-        let (worth, least) = self.limits(&offer);
+        let (worth, least) = self.limits(offer.trade.amount);
         let (gives, fee) = (offer.least_out, offer.own_network_fee());
         let spare = u64::try_from(least).ok().and_then(|least| gives.checked_sub(least));
         if let Some(spare) = spare.filter(|spare| *spare >= fee) {

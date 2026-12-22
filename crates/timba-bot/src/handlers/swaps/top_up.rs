@@ -76,8 +76,7 @@ fn text(app: &App, problem: &Problem, token: &Token) -> String {
         }
         Problem::TooFewTokens
         | Problem::Swap(
-            SwapError::Jupiter(JupiterError::TooSmall)
-            | SwapError::Problem { problem: PaymentProblem::AmountTooSmall, .. },
+            SwapError::Jupiter(JupiterError::TooSmall) | SwapError::TooCostly { .. },
         ) => "The available tokens cannot provide enough SOL for fees. Add a small amount of SOL manually and try again.",
         Problem::Swap(SwapError::Problem { problem: PaymentProblem::NoPrice, .. }) => {
             "The bot does not know what this token is worth right now, so it did not swap any for your fees. Add a small amount of SOL manually or try again later."
@@ -194,17 +193,21 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
     let mut least = 1;
     let mut problem = Problem::TooFewTokens;
     for tries_left in (0..TRIES).rev() {
-        let offer = offer(app, order, amount).await?;
-        let (value, gain) = (offer.least_value(), offer.least_gain());
         // The costs are the same for every amount.
-        let costs = value - gain;
-        let is_good = rate.is_good_before_costs(&offer);
-        let offer = match rate.check(offer) {
+        let (value, costs, result) = match offer(app, order, amount).await {
+            Ok(offer) => {
+                let value = offer.least_value();
+                (value, value - offer.least_gain(), rate.check(offer))
+            }
+            Err(SwapError::TooCostly { gives, costs }) => (gives, costs, Err(SwapError::TooCostly { gives, costs })),
+            Err(error) => return Err(error.into()),
+        };
+        let offer = match result {
             Ok(offer) => offer,
             Err(error) => {
                 // A larger swap has the same costs, so they can be a small enough part of it.
                 least = scaled(amount, costs.saturating_mul(WORTH_ITS_COSTS), value).min(order.spare);
-                if !is_good || least <= amount {
+                if !rate.is_good(amount, value) || least <= amount {
                     return Err(error.into());
                 }
                 (amount, problem) = (least, error.into());
@@ -212,7 +215,7 @@ async fn fitting_offer(app: &App, order: &TopUp<'_>, gap: &Gap) -> Result<Offer,
             }
         };
         let better = scaled(amount, gap.wish.saturating_add(costs), value).clamp(least, order.spare);
-        let is_enough = gain >= gap.need;
+        let is_enough = offer.least_gain() >= gap.need;
         let is_too_much = amount / 2 > better && tries_left > 0;
         if is_enough && !is_too_much {
             // Whatever the swap opens for others, the wallet can pay for the game after it.
@@ -361,6 +364,30 @@ mod tests {
         (market.jupiter().rate, market.jupiter().opens) = (Some((62, 10)), 682_375);
         assert_eq!(ask(&market, USDC_MINT, 5_000_000, 1_000_001).await, Err(BAD_PRICE.into()));
         assert!(amounts(&market).iter().all(|amount| *amount < 1_800_000), "{:?}", amounts(&market));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_first_amount_below_its_costs_becomes_larger() {
+        // The wallet lacks little SOL, or the exchange opens more than that is worth.
+        for (had, need, opens) in [(4_900_000, 5_000_000, 682_375), (1_000_000, 1_000_001, 1_364_750)] {
+            let market = market();
+            market.fund(had);
+            market.jupiter().opens = opens;
+            assert_eq!(ask(&market, USDC_MINT, 5_000_000, need).await, Ok(()), "{had}");
+            let [first, second] = amounts(&market)[..] else { panic!("two orders") };
+            let costs = opens + NETWORK;
+            assert!(first * 20 / 3 * 99 / 100 < costs, "{first}");
+            let larger = (costs * 15 * 3 / 20 * 21 / 20 * 100).div_ceil(99);
+            assert!(second.abs_diff(larger) <= 20, "{second} {larger}");
+            assert_eq!(market.executions(), 1);
+        }
+        // All tokens are already in the first question, or the price itself is bad.
+        for (spare, rate) in [(180_000, (20, 3)), (5_000_000, (59, 10))] {
+            let market = market();
+            (market.jupiter().rate, market.jupiter().opens) = (Some(rate), 1_364_750);
+            assert_eq!(ask(&market, USDC_MINT, spare, 1_000_001).await, Err(TOO_FEW.into()), "{rate:?}");
+            assert_eq!((amounts(&market).len(), market.executions()), (1, 0));
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -725,7 +752,7 @@ mod tests {
         assert_eq!(swap(JupiterError::NotTradable), no_route);
         assert_eq!(swap(JupiterError::TooSmall), TOO_FEW);
         assert_eq!(swap(JupiterError::NotEnoughSol), NOT_PREPARED);
-        let small = SwapError::problem(PaymentProblem::AmountTooSmall, "the fee costs more");
+        let small = SwapError::TooCostly { gives: 5, costs: 7 };
         assert_eq!(text(app, &small.into(), &token(USDC_MINT)), TOO_FEW);
 
         let file = rusqlite::Connection::open(market.test.dir.path().join("swaps.sqlite")).unwrap();

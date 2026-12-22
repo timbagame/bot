@@ -140,8 +140,7 @@ impl Offer {
         };
         let Build { amount_out, least_out, price_impact, .. } = draft.build;
         let (Some(amount_out), Some(least_out)) = (rest(amount_out), rest(least_out)) else {
-            let reason = format!("the swap gives {least_out} lamports and costs {sponsored_cost}");
-            return Err(SwapError::problem(PaymentProblem::AmountTooSmall, reason));
+            return Err(SwapError::TooCostly { gives: least_out, costs: sponsored_cost });
         };
         let fee_bps = terms.map(|_| FEE_BPS);
         Ok(Self {
@@ -566,10 +565,12 @@ mod tests {
             market.fund(had);
             let result = find(&market, sponsored(&market)).await;
             assert_eq!(result.is_ok(), works, "{had} {more}");
-            assert!(result.err().is_none_or(|error| problem(error) == PaymentProblem::AmountTooSmall));
+            let error = SwapError::TooCostly { gives: cost + more, costs: cost };
+            assert!(result.err().is_none_or(|refused| refused == error));
         }
         let market = poor_market(cost - 1, cost - 1);
-        assert_eq!(problem(find(&market, sponsored(&market)).await.unwrap_err()), PaymentProblem::AmountTooSmall);
+        let error = SwapError::TooCostly { gives: cost - 1, costs: cost };
+        assert_eq!(find(&market, sponsored(&market)).await.unwrap_err(), error);
         // One that gives less than the quote in the end would fail.
         let market = poor_market(cost + LEAST_WALLET, cost + LEAST_WALLET);
         let offer = find(&market, sponsored(&market)).await.unwrap();

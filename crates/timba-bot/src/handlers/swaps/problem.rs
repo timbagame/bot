@@ -18,6 +18,9 @@ pub enum SwapError {
     /// The user confirmed, and then nothing was signed.
     #[error("the swap did not start")]
     NotSent,
+    /// A swap to SOL that leaves too little after its costs.
+    #[error("the swap gives {gives} lamports and costs {costs}")]
+    TooCostly { gives: u64, costs: u64 },
     /// A reason with a text for the user, and one for the log.
     #[error("{reason}")]
     Problem { problem: PaymentProblem, reason: String },
@@ -50,6 +53,7 @@ impl SwapError {
             Self::Wallet(WalletError::NoWrappedSolAccount | WalletError::WrappedSolEmpty) => {
                 return "❌ Unwrap failed\nYour WSOL account is already empty.".into()
             }
+            Self::TooCostly { .. } => PaymentProblem::AmountTooSmall,
             Self::Jupiter(error) => jupiter_problem(error, input),
             Self::Wallet(error) => error.problem(),
             Self::Problem { problem, .. } => problem.clone(),
@@ -103,6 +107,9 @@ mod tests {
         assert_eq!(SwapError::from(WalletError::WrappedSolEmpty).text(&USDC_MINT, &fees), empty);
         assert_eq!(SwapError::from(WalletError::NoWrappedSolAccount).text(&USDC_MINT, &fees), empty);
         assert_eq!(first_line(SwapError::NotSent, USDC_MINT), "⚠️ Swap not sent");
+        let costly = SwapError::TooCostly { gives: 5, costs: 7 };
+        assert_eq!(costly.to_string(), "the swap gives 5 lamports and costs 7");
+        assert_eq!(first_line(costly, USDC_MINT), "⚠️ Amount too small");
         let known = SwapError::problem(PaymentProblem::SameToken, "USDC to USDC");
         assert_eq!(known.to_string(), "USDC to USDC");
         assert_eq!(first_line(known, USDC_MINT), "🔄 Same token");
