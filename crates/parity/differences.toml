@@ -300,6 +300,43 @@ reason = "A signed swap that Jupiter does not send is sent by the bot"
 
 [[difference]]
 scenario = "swap-trouble"
+place = "step 7. Jupiter refuses to execute > transactions > 1"
+candidate = "\"in\": 497500000"
+reason = "A signed swap that Jupiter does not send is sent by the bot"
+
+# 25% of the SOL above 0.01 SOL, after the swap of step 7 and after the one of step 13.
+[[difference]]
+scenario = "swap-trouble"
+place = "step 13. Jupiter swaps, but its answer is lost > transactions > 1 > *"
+candidate = "373123750"
+reason = "The amounts after the swaps before"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 13. Jupiter swaps, but its answer is lost > transactions > 1 > *"
+candidate = "55408876"
+reason = "The amounts after the swaps before"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 13. Jupiter swaps, but its answer is lost > transactions > 1 > *"
+candidate = "-373128750"
+reason = "The amounts after the swaps before"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 19. The swap fails on the chain > transactions > 1 > *"
+candidate = "279841562"
+reason = "The amounts after the swaps before"
+
+[[difference]]
+scenario = "swap-trouble"
+place = "step 19. The swap fails on the chain > transactions > 1 > *"
+candidate = "41556471"
+reason = "The amounts after the swaps before"
+
+[[difference]]
+scenario = "swap-trouble"
 place = "step 13. Jupiter swaps, but its answer is lost > chat ana > 2 > editMessageCaption > caption > *"
 reason = "The bot looks on the chain for the result of a swap"
 
