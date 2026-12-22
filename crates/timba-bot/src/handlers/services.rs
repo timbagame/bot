@@ -1,6 +1,7 @@
 //! Everything around the games: deposits, faucets, reports and chat settings.
 
 mod buy_alerts;
+mod faucets;
 mod people;
 mod settings;
 
@@ -8,6 +9,7 @@ use std::sync::Arc;
 
 use timba_runtime::{warn, Shutdown};
 
+pub use faucets::{cancel_faucet, claim_faucet, expire_faucets, faucet};
 pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
 pub use settings::{change_setting, settings, settings_press};
 
@@ -20,6 +22,7 @@ use crate::telegram::{Ctx, MessageRef};
 #[derive(Default)]
 pub struct State {
     buy_alerts: buy_alerts::State,
+    faucets: faucets::State,
     people: people::State,
 }
 
@@ -47,12 +50,6 @@ pub async fn follow_buys(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()
     Ok(())
 }
 
-/// Ends the faucets whose time is over. Runs every minute.
-pub async fn expire_faucets(app: Arc<App>) -> anyhow::Result<()> {
-    let _ = app;
-    Ok(())
-}
-
 /// Turns the fee tokens of the operator into SOL when it has little.
 pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
     let _ = app;
@@ -63,12 +60,6 @@ pub async fn sweep_fees(app: Arc<App>) -> anyhow::Result<()> {
 pub async fn deposit(ctx: &Ctx) -> anyhow::Result<()> {
     let _ = ctx;
     not_ported("services::deposit")
-}
-
-/// `/faucet`
-pub async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::faucet")
 }
 
 /// `/finance`
@@ -123,16 +114,6 @@ pub async fn refuse_lightning_sats(ctx: &Ctx) -> anyhow::Result<()> {
 pub async fn lightning_order(ctx: &Ctx, action: OrderAction, id: &str) -> anyhow::Result<()> {
     let _ = (ctx, action, id);
     not_ported("services::lightning_order")
-}
-
-pub async fn claim_faucet(ctx: &Ctx, id: u64) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("services::claim_faucet")
-}
-
-pub async fn cancel_faucet(ctx: &Ctx, id: u64) -> anyhow::Result<()> {
-    let _ = (ctx, id);
-    not_ported("services::cancel_faucet")
 }
 
 pub async fn show_finance(ctx: &Ctx, period: &str) -> anyhow::Result<()> {

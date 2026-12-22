@@ -94,6 +94,10 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - `/settings`: a default token that several tokens could mean is refused with that reason.
 - `/settings`: the smallest buy for alerts is a decimal number with up to 9 places. TypeScript also reads other notations of `Number`.
+- `faucets.sqlite` has two more tables: `faucet_commands` for the command that created a faucet, and `faucet_transactions` for the signed payments of claims. A commit there survives a power cut.
+- `/faucet`: a command creates one faucet, also when its update comes twice. A faucet without a message ends after 5 minutes.
+- `/faucet`: a payment without a result is sent again as the same transaction while it can land. Its claim is free again once the transaction provably expired.
+- `/faucet`: a payment without a result stays reserved after the end of its faucet.
 
 ### Wallets and payments
 
