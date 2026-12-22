@@ -90,6 +90,12 @@ fn a_button_keeps_its_meaning() {
             assert_eq!(Press::parse(&press.data().unwrap()), Some(press));
         }
     }
+    // The highest number that JavaScript counts to.
+    for (minutes, fits) in [((1 << 53) - 1, true), (1 - (1 << 53), true), (1 << 53, false)] {
+        let step = Step::ChangeTimeout { amount: "1".into(), players: 2, minutes };
+        let press = Press::step(7, GameType::Coinflip, step);
+        assert_eq!(Press::parse(&press.data().unwrap()), fits.then_some(press));
+    }
     let cancel = Press { creator: 7, action: Action::Cancel };
     assert_eq!(cancel.data().unwrap(), "cancel_game_setup_7");
     assert_eq!(Press::parse("cancel_game_setup_7"), Some(cancel));
@@ -161,6 +167,7 @@ fn suggested_amounts_fit_the_token() {
     assert_eq!(amounts(1.0, 1, Some(3.0)), [0.1, 0.2, 0.3, 0.7, 1.0, 1.7, 2.5, 3.3, 5.0, 6.7, 8.3]);
     assert_eq!(amounts(1.0, 0, Some(3.0)), [1.0, 2.0, 3.0, 5.0, 7.0, 8.0], "each amount once");
     assert_eq!(amounts(1.0, 0, None)[..4], [1.0, 3.0, 5.0, 10.0]);
+    assert_eq!(amounts(1e-6, 6, Some(1e6))[..2], [1e-6, 2e-6], "one unit of the token is a difference");
     assert_eq!(stakes(5.0, 9, Some(1e300)), [Stake { amount: 5.0, usd: None }], "every suggestion rounds to zero");
     assert_eq!(stakes(5.0, 9, Some(f64::NAN)), stakes(5.0, 9, None));
     assert_eq!(stakes(5.0, 9, Some(1e-320)), [Stake { amount: 5.0, usd: None }], "too many tokens to count");

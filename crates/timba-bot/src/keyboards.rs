@@ -190,5 +190,6 @@ mod tests {
         let row = [("Open".to_string(), "https://timba.cc".to_string()), ("x".into(), "noop".into())];
         assert_eq!(buttons(&keyboard), [row]);
         assert_eq!(buttons(&wallet(u32::MAX, u32::MAX)).len(), 4);
+        assert_eq!(wallet(1, 1), wallet(0, 1), "a single page has no way back");
     }
 }
