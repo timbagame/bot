@@ -90,6 +90,11 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `tokens`: after an error, the list of verified tokens is read again within 10 minutes. TypeScript waits 6 hours when it has an older list.
 - `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.
 
+### Services
+
+- `/settings`: a default token that several tokens could mean is refused with that reason.
+- `/settings`: the smallest buy for alerts is a decimal number with up to 9 places. TypeScript also reads other notations of `Number`.
+
 ### Wallets and payments
 
 The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.

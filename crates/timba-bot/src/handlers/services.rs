@@ -1,18 +1,27 @@
 //! Everything around the games: deposits, faucets, reports and chat settings.
 
+mod buy_alerts;
+mod people;
+mod settings;
+
 use std::sync::Arc;
 
-use timba_runtime::Shutdown;
+use timba_runtime::{warn, Shutdown};
+
+pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
+pub use settings::{change_setting, settings, settings_press};
 
 use super::{not_ported, not_running};
 use crate::app::App;
-use crate::prompts::{ChatSetting, Filling, Prompt};
+use crate::prompts::Prompt;
 use crate::router::buttons::OrderAction;
 use crate::telegram::{Ctx, MessageRef};
-use crate::wrapped::Identity;
 
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    buy_alerts: buy_alerts::State,
+    people: people::State,
+}
 
 /// Follows open Lightning deposits until the shutdown. Without a configuration it only waits.
 pub async fn follow_deposits(app: Arc<App>, shutdown: Shutdown) -> anyhow::Result<()> {
@@ -60,12 +69,6 @@ pub async fn deposit(ctx: &Ctx) -> anyhow::Result<()> {
 pub async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
     let _ = ctx;
     not_ported("services::faucet")
-}
-
-/// `/settings`
-pub async fn settings(ctx: &Ctx) -> anyhow::Result<()> {
-    let _ = ctx;
-    not_ported("services::settings")
 }
 
 /// `/finance`
@@ -137,32 +140,6 @@ pub async fn show_finance(ctx: &Ctx, period: &str) -> anyhow::Result<()> {
     not_ported("services::show_finance")
 }
 
-/// A press on a chat settings button, with the data after `chat_defaults_`.
-pub async fn settings_press(ctx: &Ctx, choice: &str) -> anyhow::Result<()> {
-    let _ = (ctx, choice);
-    not_ported("services::settings_press")
-}
-
-/// A new value for a chat setting: a text, or media in the message of the update. The prompt
-/// closes after `Ok`.
-pub async fn change_setting(ctx: &Ctx, setting: ChatSetting, prompt: &Prompt, filling: &Filling) -> anyhow::Result<()> {
-    let _ = (ctx, setting, prompt, filling);
-    not_ported("services::change_setting")
-}
-
-/// What the bot knows about a player for Timba Wrapped, with their tips of the year until `cutoff`
-/// in Unix seconds. `None` when they have no wallet.
-pub fn wrapped_identity(app: &App, user_id: u64, cutoff: i64) -> anyhow::Result<Option<Identity>> {
-    let _ = (app, user_id, cutoff);
-    not_ported("services::wrapped_identity").map(|()| None)
-}
-
-/// Remembers that the Wrapped post goes to this group. `false` when it already went there.
-pub fn reserve_wrapped_post(app: &App, group: i64) -> anyhow::Result<bool> {
-    let _ = (app, group);
-    not_ported("services::reserve_wrapped_post").map(|()| false)
-}
-
 /// Dollars for a Lightning deposit, as a reply to its prompt. Returns whether they were accepted;
 /// otherwise the prompt stays open.
 pub async fn deposit_amount(ctx: &Ctx, prompt: &Prompt, text: &str) -> anyhow::Result<bool> {
@@ -172,19 +149,10 @@ pub async fn deposit_amount(ctx: &Ctx, prompt: &Prompt, text: &str) -> anyhow::R
 
 /// Stops updating the deposit shown in this message, because another menu replaces it.
 pub fn detach_deposit(ctx: &Ctx, owner: u64, at: MessageRef) {
-    let _ = (ctx, owner, at);
-}
-
-/// Remembers the `@username` of a sender for commands that name them, or forgets the old ones
-/// when they have none now.
-pub fn remember_username(ctx: &Ctx, user_id: u64, username: Option<&str>) {
-    let _ = (ctx, user_id, username);
-}
-
-/// Moves everything stored for a chat to the ID it got when it became a supergroup.
-pub fn migrate_chat(ctx: &Ctx, old: i64, new: i64) -> anyhow::Result<()> {
-    let _ = (ctx, old, new);
-    not_ported("services::migrate_chat")
+    let Some(journal) = &ctx.app.stores.lightning else { return };
+    if let Err(error) = journal.detach_message(owner, at.message_id) {
+        warn!("Could not leave the message of a deposit: {error}");
+    }
 }
 
 /// `sweep-to-sol`: swaps every token of the operator that is worth more than $5.

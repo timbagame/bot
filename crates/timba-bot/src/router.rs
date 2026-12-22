@@ -456,6 +456,13 @@ mod tests {
         test.tg.calls(method).iter().map(|call| call["text"].as_str().unwrap_or_default().to_string()).collect()
     }
 
+    /// The next change of a chat setting is by an admin, but the database is broken.
+    fn break_settings(test: &TestApp) {
+        test.tg.answer("getChatMember", Ok(json!({ "ok": true, "result": { "status": "creator" } })));
+        let file = rusqlite::Connection::open(test.dir.path().join("chat-settings.sqlite")).unwrap();
+        file.execute("DROP TABLE IF EXISTS chat_game_settings", []).unwrap();
+    }
+
     #[tokio::test]
     async fn updates_of_one_user_and_one_game_share_a_key() {
         let test = test_app();
@@ -577,6 +584,7 @@ mod tests {
         assert_eq!(texts(&test, "sendMessage"), [SEND_DIRECTLY]);
         assert!(test.app.prompts.at(at(GROUP, 5)).is_some());
         assert_eq!(step(&media(&test, json!({ "photo": photo() }))), Step::Nothing, "only a direct reply now");
+        break_settings(&test);
         route(&media(
             &test,
             json!({
@@ -596,6 +604,7 @@ mod tests {
             PromptKind::SwapToken { from: "SOL".into() },
             PromptKind::ChatSetting(ChatSetting::Timeout),
         ] {
+            break_settings(&test);
             open(&test, at(GROUP, 5), 7, kind);
             route(&reply(&test, "5", true, 5)).await;
             assert_eq!(test.app.prompts.at(at(GROUP, 5)), None);
