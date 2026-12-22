@@ -65,7 +65,7 @@ pub use payment::{Payment, Prepared};
 pub use problem::{callback_text, shortfall_text, PaymentProblem};
 pub use submit::{Outcome, Probe};
 pub use tokens::{TokenFacts, TokenReview, TokenSeat};
-pub use transfers::{Unwrap, Unwrapped, Withdrawal};
+pub use transfers::{Unwrap, UnwrapPayment, Unwrapped};
 
 use crate::cache::Cache;
 use crate::config::Config;
