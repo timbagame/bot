@@ -11,6 +11,7 @@ use super::testing::GROUP;
 use super::*;
 use crate::config::Config;
 use crate::games::testing::{table_with, Fate, Table, ONE, SOL, TIMBA};
+use crate::games::{self, GameEvent, GameView, Place, Stage};
 use crate::store::chats::ChatToken;
 use crate::telegram::Ctx;
 
@@ -100,7 +101,7 @@ fn button(table: &Table, label: &str) -> String {
 /// The game that the bot showed last.
 fn game(table: &Table) -> Address {
     let data = button(table, "Refresh");
-    crate::games::parse_address(data.strip_prefix("refresh_").unwrap()).unwrap()
+    games::parse_address(data.strip_prefix("refresh_").unwrap()).unwrap()
 }
 
 /// The RPCs do not answer the methods that contain this text, from now on.
@@ -140,6 +141,31 @@ async fn creates_one_game(table: &Table) {
     table.idle().await;
     let caption = tg.calls("sendVideo")[1]["caption"].as_str().unwrap().to_string();
     assert!(caption.contains("Giveaway") && caption.contains("0/10 players"), "{caption}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_minimum_is_enough_for_a_game() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 1 TIMBA")).await.unwrap();
+    table.idle().await;
+    assert_eq!((table.payments().len(), table.test.tg.calls("sendVideo").len()), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_game_changes_its_message_when_it_is_readable() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
+    table.idle().await;
+    let app = &table.test.app;
+    let view = games::view(app, &game(&table)).await.unwrap().unwrap();
+    let place = Place { chat_id: GROUP, request: Some(5), placeholder: None };
+    let unknown = GameView { stage: Stage::Unknown, ..view };
+    let before = told(&table).len();
+    super::show(app, &GameEvent::Created { game: unknown, place }).await.unwrap();
+    table.idle().await;
+    let told = told(&table);
+    assert_eq!(told.len(), before + 1);
+    assert!(told.last().unwrap().contains("Needs 1 more player to start"), "{told:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -257,13 +283,13 @@ async fn a_menu_leads_to_one_game() {
 async fn a_menu_without_a_game_comes_back_with_the_reason() {
     let table = table();
     giveaway(&said(&table, 5, 7, GROUP, "/ga")).await.unwrap();
-    let confirm = |amount: &str| {
+    let confirm = |amount: &str, is_private: bool| {
         let step = crate::setup::Step::Confirm {
             amount: amount.into(),
             players: 2,
             timeout_seconds: 3_600,
             min_players: 1,
-            is_private: true,
+            is_private,
         };
         crate::setup::Press::step(7, timba_protocol::games::GameType::Giveaway, step).data().unwrap()
     };
@@ -275,23 +301,24 @@ async fn a_menu_without_a_game_comes_back_with_the_reason() {
         assert_eq!(texts[texts.len() - 2], "⏳ Creating game…");
         texts.last().unwrap().clone()
     };
-    let card = |amount: &str| {
+    let card = |amount: &str, visibility: &str| {
         format!(
             "<b>Confirm Giveaway</b>\n\nAmount: <b>{amount} TIMBA</b>\nPlayers: <b>2</b>\n\nTimeout: <b>1h</b>\n\
-             Visibility: <b>Private</b>\nMin players to start: <b>1/2</b>"
+             Visibility: <b>{visibility}</b>\nMin players to start: <b>1/2</b>"
         )
     };
     assert_eq!(
-        shown(confirm("0.5")).await,
-        format!("<b>❌ Amount below current minimum of 1 TIMBA.</b>\n\n{}", card("0.5"))
+        shown(confirm("0.5", false)).await,
+        format!("<b>❌ Amount below current minimum of 1 TIMBA.</b>\n\n{}", card("0.5", "Public"))
     );
     assert_eq!(
-        shown(confirm("21")).await,
-        format!("<b>❌ Not enough TIMBA. Add more TIMBA or try a smaller amount.</b>\n\n{}", card("21"))
+        shown(confirm("21", true)).await,
+        format!("<b>❌ Not enough TIMBA. Add more TIMBA or try a smaller amount.</b>\n\n{}", card("21", "Private"))
     );
+    assert_ne!(button(&table, "🔒 Private"), "noop", "a group can still change the visibility");
     // The network refuses the game, and the wallet does not appear in the group.
     table.user(7, 10_000, 20 * ONE);
-    let refused = shown(confirm("5")).await;
+    let refused = shown(confirm("5", true)).await;
     assert!(refused.starts_with("<b>❌ Failed to create game: insufficient funds."), "{refused}");
     table.user(7, SOL, 20 * ONE);
     table.wait(Duration::from_secs(60)).await;
