@@ -3,7 +3,10 @@
 use timba_protocol::amounts::format_token_amount;
 use timba_runtime::env::js_trim;
 
-use super::number::{localized, number, round, to_fixed};
+use super::number::{group, localized, number, round, to_fixed};
+
+/// One for each step of a thousand.
+const SUFFIXES: [char; 6] = ['k', 'M', 'B', 'T', 'P', 'E'];
 
 /// An amount of base units with every digit it has: `1500000` with 6 decimals is `1.5`.
 pub fn amount(raw: u64, decimals: u8) -> String {
@@ -38,7 +41,7 @@ pub fn compact(text: &str) -> String {
     let sign = if value < 0.0 { "-" } else { "" };
     let mut size = value.abs();
     let mut suffix = None;
-    for next in ['k', 'M', 'B', 'T', 'P', 'E'] {
+    for next in SUFFIXES {
         if size < 1000.0 {
             break;
         }
@@ -55,6 +58,23 @@ pub fn compact(text: &str) -> String {
     };
     let tenths = (size * 10.0).floor() / 10.0;
     format!("{sign}{}{suffix}", trim_zeros(&to_fixed(tenths, 1)))
+}
+
+/// An amount that someone pays, with every digit that it has: `1,299.99`. It is short only when that
+/// hides nothing: `1k`, `1.5k`. `text` is digits with at most one point.
+pub fn exact(text: &str) -> String {
+    let text = trim_zeros(text);
+    if let Some((whole, fraction)) = text.split_once('.') {
+        return format!("{}.{fraction}", group(whole));
+    }
+    let thousands = text.len().saturating_sub(1) / 3;
+    let (head, tail) = text.split_at_checked(text.len() - 3 * thousands).unwrap_or((text, ""));
+    let tail = tail.trim_end_matches('0');
+    match thousands.checked_sub(1).and_then(|index| SUFFIXES.get(index)) {
+        Some(suffix) if tail.is_empty() => format!("{head}{suffix}"),
+        Some(suffix) if tail.len() == 1 => format!("{head}.{tail}{suffix}"),
+        _ => group(text),
+    }
 }
 
 /// Shortens an amount for a list: `151.1k`, `14k`, `25`, `1.5`, `0.05`.

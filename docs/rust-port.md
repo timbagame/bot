@@ -143,6 +143,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 
 ### Joining and lists of games
 
+- **The message of a game has every digit of the stake**, for example `1,299.99`, because it is what **Join** takes. It is short only when that hides nothing: `1k`, `1.5k`. This is so on both chains. The prize pool and the lists stay short.
 - Two presses of one person on **Join** join once. A press within 7 seconds after the join does not replace the first answer.
 - A player who joins from a list gets the message of the game in this chat first. A private game shows itself only in its own chat.
 - **Refresh** and **Join** on a finished game redraw the message in this chat and tell nobody again who won.
