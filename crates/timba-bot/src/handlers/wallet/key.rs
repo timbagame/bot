@@ -391,6 +391,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_busy_telegram_gets_the_deletion_again() {
+        let test = test_app();
+        // The client does not wait this long, and one attempt asks 3 times.
+        (0..3).for_each(|_| test.tg.limit("deleteMessage", 90));
+        let at = MessageRef { chat_id: 7, message_id: 50 };
+        test.app.stores.key_messages.add(&KeyMessage { at, shown_at: 0 }).unwrap();
+        delete_shown_keys(&test.app).unwrap();
+        assert!(test.app.tasks.wait_idle(SECOND * 300).await);
+        assert_eq!(test.tg.calls("deleteMessage").len(), 4);
+        assert!(test.tg.calls("editMessageText").is_empty(), "a rate limit is no refusal");
+        assert!(test.app.stores.key_messages.all().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_message_without_a_key_is_not_tried_again() {
         let test = test_app();
         for answer in ["message is not modified", "message to edit not found"] {

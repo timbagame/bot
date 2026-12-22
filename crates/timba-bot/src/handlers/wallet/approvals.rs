@@ -240,6 +240,11 @@ mod tests {
         assert!(test.app.states.wallet.presses.get(&at).is_some());
         assert_eq!(take(&ctx, "a").await.unwrap(), None);
         assert!(test.app.states.wallet.presses.get(&at).is_none());
+        // Telegram can leave out the message of a press.
+        let mut update = json!(*ctx.update);
+        update["callback_query"]["message"].take();
+        assert_eq!(take(&test.ctx(update), "a").await.unwrap(), None);
+        assert_eq!(test.tg.calls("answerCallbackQuery").pop().unwrap()["text"].as_str().unwrap_or_default(), "");
     }
 
     #[tokio::test(start_paused = true)]
