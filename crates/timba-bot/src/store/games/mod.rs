@@ -711,6 +711,23 @@ mod tests {
     }
 
     #[test]
+    fn the_last_participant_moves_to_the_free_ticket() {
+        let (games, ..) = store();
+        games.save_game(&new_game("game", NOW)).unwrap();
+        let addresses = || games.participant_addresses("game").unwrap();
+        for (ticket, player) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            games.record_joined("game", player, ticket, 4).unwrap();
+        }
+        games.record_unjoined("game", "b", 1, 3, Some("d")).unwrap();
+        assert_eq!(addresses(), ["a", "d", "c"]);
+        // Without the moved participant, or with a ticket that is not in the list, only the player goes.
+        games.record_unjoined("game", "c", 2, 2, None).unwrap();
+        assert_eq!(addresses(), ["a", "d"]);
+        games.record_unjoined("game", "a", 2, 1, Some("d")).unwrap();
+        assert_eq!(addresses(), ["d"]);
+    }
+
+    #[test]
     fn one_creation_exists_for_each_game_and_each_message() {
         let (games, ..) = store();
         let first = NewCreation { reply_to_message_id: Some(1), ..creation("a") };
