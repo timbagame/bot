@@ -1,0 +1,291 @@
+//! Replaces what differs between two runs with labels that keep the relations.
+//!
+//! `{tx 2}` is the same signature everywhere in one transcript, `{ana's wallet}` the same address,
+//! and `{ms: step 3 +1h}` a time one hour after step 3.
+
+use std::collections::HashMap;
+
+use anyhow::Result;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use indexmap::IndexMap;
+use regex::{Captures, Regex};
+use serde_json::{json, Map, Value};
+
+use crate::chain::message::ParsedTransaction;
+use crate::clock::START_MS;
+use crate::record::StepSpan;
+
+/// Offsets that programs use on purpose: seconds, and how the label shows them. The first one that
+/// fits names a time, so round numbers come first.
+const OFFSETS: &[(i64, i64, &str)] =
+    &[(86_400, 1, "d"), (3600, 1, "h"), (1800, 30, "m"), (900, 15, "m"), (300, 5, "m"), (60, 1, "m")];
+const YEAR_MS: u64 = 366 * 86_400_000;
+
+pub struct Normalizer {
+    names: IndexMap<String, String>,
+    steps: Vec<StepSpan>,
+    /// Values that got a number, by kind.
+    seen: HashMap<&'static str, IndexMap<String, usize>>,
+    /// Signatures and addresses, to recognize shortened forms.
+    long: Vec<(String, String)>,
+    pattern: Regex,
+    /// Texts with a name of their own, such as a private key that the bot shows.
+    exact: Vec<(String, String)>,
+}
+
+fn epoch_days(year: i64, month: i64, day: i64) -> i64 {
+    // Days from civil, by Howard Hinnant.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
+/// Random parts of the data of a swap button: `swap_retry_<id>` and `swap_to_SOL_<id>`. Tickers next
+/// to them are upper case.
+fn swap_ids(data: &str) -> Vec<&str> {
+    if let Some(id) = data.strip_prefix("swap_retry_") {
+        return vec![id];
+    }
+    let is_id = |part: &&str| {
+        (8..=13).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    };
+    data.split('_').filter(is_id).collect()
+}
+
+/// Milliseconds of `2027-01-15T12:00:00.123Z` or `2027-01-15 12:00:00`.
+fn parse_date(text: &str) -> Option<u64> {
+    let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let days = epoch_days(number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let seconds = days * 86_400 + number(11, 13)? * 3600 + number(14, 16)? * 60 + number(17, 19)?;
+    let millis = text.get(20..23).and_then(|part| part.parse::<i64>().ok()).unwrap_or(0);
+    u64::try_from(seconds * 1000 + millis).ok()
+}
+
+impl Normalizer {
+    /// `names` maps addresses to readable names.
+    pub fn new(names: IndexMap<String, String>, steps: Vec<StepSpan>) -> Result<Self> {
+        let pattern = Regex::new(concat!(
+            r"(?P<swap>swap_(?:from|to|amount|retry)_[A-Za-z0-9_-]+)",
+            r"|(?P<uuid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+            r"|(?P<random>tx_\d{13}_[A-Za-z0-9_-]{22})",
+            r"|(?P<date>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{3})?Z?)",
+            r"|(?P<hex>\b[0-9a-f]{16,128}\b)",
+            r"|(?P<base64>[A-Za-z0-9+/]{120,}={0,2})",
+            r"|(?P<short>(?P<head>[1-9A-HJ-NP-Za-km-z]{3,16})(?P<dots>\.{2,3}|…)(?P<tail>[1-9A-HJ-NP-Za-km-z]{3,16}))",
+            r"|(?P<base58>[1-9A-HJ-NP-Za-km-z]{32,90})",
+            r"|(?P<epoch>\b1[789]\d{8}(?:\d{3})?\b)",
+            r"|(?P<memory>\b\d+ MB\b)",
+        ))?;
+        let long = names.iter().map(|(address, name)| (address.clone(), name.clone())).collect();
+        Ok(Self { names, steps, seen: HashMap::new(), long, pattern, exact: Vec::new() })
+    }
+
+    pub fn name_text(&mut self, text: String, name: String) {
+        self.exact.push((text, name));
+    }
+
+    fn number(&mut self, kind: &'static str, value: &str) -> usize {
+        let seen = self.seen.entry(kind).or_default();
+        let next = seen.len() + 1;
+        *seen.entry(value.to_owned()).or_insert(next)
+    }
+
+    fn label(&mut self, kind: &'static str, value: &str) -> String {
+        let known = self.seen.get(kind).is_some_and(|seen| seen.contains_key(value));
+        let label = format!("{kind} {}", self.number(kind, value));
+        if !known {
+            self.long.push((value.to_owned(), label.clone()));
+        }
+        label
+    }
+
+    /// The step in which this time is, or a round time before or after a step.
+    fn time(&self, ms: u64) -> Option<String> {
+        if ms.abs_diff(START_MS) > YEAR_MS {
+            return None;
+        }
+        let inside = |step: &StepSpan| (step.start_ms..=step.end_ms).contains(&ms);
+        if let Some(index) = self.steps.iter().rposition(inside) {
+            return Some(format!("step {index}"));
+        }
+        let ms = i64::try_from(ms).ok()?;
+        for (unit, shown, letter) in OFFSETS {
+            for (index, step) in self.steps.iter().enumerate().rev() {
+                let start = ms - i64::try_from(step.start_ms).ok()?;
+                let end = ms - i64::try_from(step.end_ms).ok()?;
+                let count = start.div_euclid(unit * 1000);
+                if count != 0 && count * unit * 1000 >= end {
+                    return Some(format!("step {index} {:+}{letter}", count * shown));
+                }
+            }
+        }
+        Some(format!("{:+}s", (ms - i64::try_from(START_MS).ok()?).div_euclid(1000)))
+    }
+
+    fn base58(&mut self, text: &str) -> Option<String> {
+        if let Some(name) = self.names.get(text) {
+            return Some(format!("{{{name}}}"));
+        }
+        let bytes = bs58::decode(text).into_vec().ok()?;
+        match bytes.len() {
+            64 => Some(format!("{{{}}}", self.label("tx", text))),
+            32 => Some(format!("{{{}}}", self.label("address", text))),
+            _ => None,
+        }
+    }
+
+    fn base64(&mut self, text: &str) -> Option<String> {
+        let transaction = ParsedTransaction::parse(&STANDARD.decode(text).ok()?).ok()?;
+        Some(format!("{{signed {}}}", self.label("tx", &transaction.id())))
+    }
+
+    fn token(&mut self, found: &Captures<'_>) -> String {
+        let whole = found.get(0).map(|part| part.as_str()).unwrap_or_default();
+        let part = |name: &str| found.name(name).map(|part| part.as_str());
+        let label = if let Some(data) = part("swap") {
+            let name = |text: String, id: &str| text.replace(id, &format!("{{{}}}", self.label("id", id)));
+            Some(swap_ids(data).into_iter().fold(data.to_owned(), name))
+        } else if part("uuid").is_some() || part("random").is_some() {
+            Some(format!("{{{}}}", self.label("id", whole)))
+        } else if let Some(date) = part("date") {
+            let kind = if date.contains('T') { "iso" } else { "date" };
+            parse_date(date).and_then(|ms| self.time(ms)).map(|time| format!("{{{kind}: {time}}}"))
+        } else if part("hex").is_some() {
+            // A long decimal number is an amount or an id of Telegram, not a random value.
+            (!whole.bytes().all(|byte| byte.is_ascii_digit())).then(|| format!("{{{}}}", self.label("id", whole)))
+        } else if part("base64").is_some() {
+            // Without `+`, `/` and `=`, base58 text also has this form.
+            self.base64(whole).or_else(|| self.base58(whole))
+        } else if let (Some(head), Some(dots), Some(tail)) = (part("head"), part("dots"), part("tail")) {
+            let full = self.long.iter().find(|(full, _)| full.starts_with(head) && full.ends_with(tail));
+            full.map(|(_, label)| format!("{{{label}, {}{dots}{}}}", head.len(), tail.len()))
+        } else if part("base58").is_some() {
+            self.base58(whole)
+        } else if let Some(epoch) = part("epoch") {
+            self.epoch(epoch)
+        } else if part("memory").is_some() {
+            Some("{memory}".into())
+        } else {
+            None
+        };
+        label.unwrap_or_else(|| whole.to_owned())
+    }
+
+    fn epoch(&self, digits: &str) -> Option<String> {
+        let number: u64 = digits.parse().ok()?;
+        let (unit, ms) = if digits.len() == 13 { ("ms", number) } else { ("s", number * 1000) };
+        self.time(ms).map(|time| format!("{{{unit}: {time}}}"))
+    }
+
+    pub fn text(&mut self, text: &str) -> String {
+        let pattern = self.pattern.clone();
+        let named =
+            self.exact.iter().fold(text.to_owned(), |text, (from, name)| text.replace(from, &format!("{{{name}}}")));
+        pattern.replace_all(&named, |found: &Captures<'_>| self.token(found)).into_owned()
+    }
+
+    pub fn value(&mut self, value: &Value) -> Value {
+        match value {
+            Value::String(text) => json!(self.text(text)),
+            Value::Number(number) => {
+                let digits = number.to_string();
+                let is_epoch = matches!(digits.len(), 10 | 13) && digits.starts_with('1');
+                is_epoch.then(|| self.epoch(&digits)).flatten().map_or_else(|| value.clone(), Value::String)
+            }
+            Value::Array(list) => list.iter().map(|item| self.value(item)).collect(),
+            Value::Object(map) => {
+                let mut out = Map::new();
+                for (key, item) in map {
+                    // The bot draws this number, to know the answer to a question for a group.
+                    let item = if key == "request_id" && item.is_number() {
+                        json!(format!("{{{}}}", self.label("request", &item.to_string())))
+                    } else {
+                        self.value(item)
+                    };
+                    out.insert(self.text(key), item);
+                }
+                Value::Object(out)
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// A form without numbers, to sort lists whose order has no meaning.
+    pub fn masked(&self, value: &Value) -> String {
+        let text = value.to_string();
+        let replaced = self.pattern.replace_all(&text, |found: &Captures<'_>| {
+            let whole = found.get(0).map(|part| part.as_str()).unwrap_or_default();
+            if found.name("swap").is_some() {
+                return swap_ids(whole).into_iter().fold(whole.to_owned(), |text, id| text.replace(id, "?"));
+            }
+            self.names.get(whole).cloned().unwrap_or_else(|| "?".into())
+        });
+        replaced.into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normalizer() -> Normalizer {
+        let step = |start: u64, end: u64| StepSpan {
+            title: String::new(),
+            start_ms: START_MS + start * 1000,
+            end_ms: START_MS + end * 1000,
+        };
+        let names =
+            IndexMap::from([("F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump".to_owned(), "TIMBA mint".to_owned())]);
+        Normalizer::new(names, vec![step(0, 8), step(8, 20), step(20, 31)]).unwrap()
+    }
+
+    #[test]
+    fn times_name_their_step() {
+        let normalizer = normalizer();
+        let at = |seconds: i64| normalizer.time(START_MS.checked_add_signed(seconds * 1000).unwrap()).unwrap();
+        assert_eq!(at(10), "step 1");
+        assert_eq!(at(10 + 3600), "step 1 +1h");
+        assert_eq!(at(25 - 86_400), "step 2 -1d");
+        assert_eq!(normalizer.epoch("1800014405"), Some("{s: step 0}".into()));
+        assert_eq!(parse_date("2027-01-15T12:00:00.000Z"), Some(START_MS));
+        assert_eq!(parse_date("2027-01-15 12:00:01"), Some(START_MS + 1000));
+    }
+
+    #[test]
+    fn the_same_value_keeps_its_label() {
+        let mut normalizer = normalizer();
+        let first = bs58::encode([7u8; 64]).into_string();
+        let second = bs58::encode([8u8; 64]).into_string();
+        let short = format!("{}...{}", &first[..8], &first[first.len() - 8..]);
+        assert_eq!(normalizer.text(&format!("tx/{second}")), "tx/{tx 1}");
+        assert_eq!(normalizer.text(&format!("{first} {second}")), "{tx 2} {tx 1}");
+        assert_eq!(normalizer.text(&short), "{tx 2, 8...8}");
+        assert_eq!(normalizer.text("F3A1baCgv4TF79TSjdMTvpMDtNv8DJvHZwNc9DG8pump"), "{TIMBA mint}");
+        assert_eq!(normalizer.text("F3A1…pump and more..."), "{TIMBA mint, 4…4} and more...");
+    }
+
+    #[test]
+    fn random_parts_of_swap_buttons_get_a_label() {
+        let mut normalizer = normalizer();
+        assert_eq!(normalizer.text("swap_to_SOL_adoopgawf3t"), "swap_to_SOL_{id 1}");
+        assert_eq!(normalizer.text("swap_amount_adoopgawf3t_USDC_25%"), "swap_amount_{id 1}_USDC_25%");
+        assert_eq!(normalizer.text("swap_retry_a_-Zb19Q"), "swap_retry_{id 2}");
+        assert_eq!(normalizer.masked(&json!("swap_to_SOL_adoopgawf3t")), "\"swap_to_SOL_?\"");
+        assert_eq!(normalizer.text("swap_from_MAGAIBA"), "swap_from_MAGAIBA");
+    }
+
+    #[test]
+    fn memory_use_has_no_number() {
+        assert_eq!(normalizer().text("Memory: 98 MB RSS, heap 15 MB"), "Memory: {memory} RSS, heap {memory}");
+    }
+
+    #[test]
+    fn ordinary_numbers_and_words_stay() {
+        let mut normalizer = normalizer();
+        for text in ["9000000000000000001", "700000001", "1.5 SOL", "wait... done", "1801 games"] {
+            assert_eq!(normalizer.text(text), text);
+        }
+    }
+}

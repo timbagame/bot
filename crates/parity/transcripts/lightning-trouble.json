@@ -1,0 +1,1279 @@
+{
+  "scenario": "lightning-trouble",
+  "title": "Lightning when FixedFloat is down, loses an answer, or the order ends badly",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/deposit\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["◎ Solana => deposit_solana", "⚡ Lightning => wallet_lightning"],
+                ["← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "2. FixedFloat is down",
+      "presses": ["wallet_lightning"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🔁 Retry => wallet_lightning"], ["← Deposit => wallet_deposit"]]
+            },
+            "text": "Unable to get a quote right now. Please try again shortly."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000001" } }]
+    },
+    {
+      "step": "3. ana says \"/deposit\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["◎ Solana => deposit_solana", "⚡ Lightning => wallet_lightning"],
+                ["← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "4. ana presses \"Lightning\"",
+      "presses": ["wallet_lightning"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["$10 => ln_usd:10", "$25 => ln_usd:25", "$50 => ln_usd:50"],
+                ["✏️ Custom Amount => ln_custom"],
+                ["← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "Choose an amount in USD.",
+              "Limits: $5.00 to $10,000.00"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000002" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "5. ana presses \"$25\"",
+      "presses": ["ln_usd:25"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Create invoice => ln_create:{id 1}"],
+                ["Change amount => ln_cancel:{id 1}", "← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "You pay: 25,000 sats (≈ $25.00)",
+              "You receive: ≈ 0.16500000 SOL (≈ $24.75)",
+              "Fee: 1%",
+              "",
+              "Quote valid for one minute.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00025000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "6. ana presses \"Change amount\"",
+      "presses": ["ln_cancel:{id 1}"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["$10 => ln_usd:10", "$25 => ln_usd:25", "$50 => ln_usd:50"],
+                ["✏️ Custom Amount => ln_custom"],
+                ["← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "Choose an amount in USD.",
+              "Limits: $5.00 to $10,000.00"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000004" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "7. ana presses \"$10\"",
+      "presses": ["ln_usd:10"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Create invoice => ln_create:{id 2}"],
+                ["Change amount => ln_cancel:{id 2}", "← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "You pay: 10,000 sats (≈ $10.00)",
+              "You receive: ≈ 0.06600000 SOL (≈ $9.90)",
+              "Fee: 1%",
+              "",
+              "Quote valid for one minute.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00010000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    { "step": "8. The quote is too old" },
+    {
+      "step": "9. ana presses \"Create invoice\"",
+      "presses": ["ln_create:{id 2}"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["New deposit => wallet_deposit"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": "This deposit request has expired or could not be created. Do not pay an old invoice."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }]
+    },
+    {
+      "step": "10. ana says \"/deposit\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["◎ Solana => deposit_solana", "⚡ Lightning => wallet_lightning"],
+                ["← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "11. ana presses \"Lightning\"",
+      "presses": ["wallet_lightning"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["$10 => ln_usd:10", "$25 => ln_usd:25", "$50 => ln_usd:50"],
+                ["✏️ Custom Amount => ln_custom"],
+                ["← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "Choose an amount in USD.",
+              "Limits: $5.00 to $10,000.00"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000007" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "12. ana presses \"$10\"",
+      "presses": ["ln_usd:10"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Create invoice => ln_create:{id 3}"],
+                ["Change amount => ln_cancel:{id 3}", "← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "You pay: 10,000 sats (≈ $10.00)",
+              "You receive: ≈ 0.06600000 SOL (≈ $9.90)",
+              "Fee: 1%",
+              "",
+              "Quote valid for one minute.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000008" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00010000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "13. The answer to the new order is lost",
+      "presses": ["ln_create:{id 3}"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔁 Refresh => ln_status:{id 3}"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": "The invoice request could not be confirmed. Please contact support before creating another deposit."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000009" } }],
+      "writes": [
+        {
+          "fixedfloat: POST /api/v2/create": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00010000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5,
+              "toAddress": "{ana's wallet}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "14. ana says \"/deposit\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["◎ Solana => deposit_solana", "⚡ Lightning => wallet_lightning"],
+                ["← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "15. ana presses \"Lightning\"",
+      "presses": ["wallet_lightning"],
+      "chat ana": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 8,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🔁 Refresh => ln_status:{id 3}"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": "The invoice request could not be confirmed. Please contact support before creating another deposit."
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000010" } }]
+    },
+    {
+      "step": "16. beto says \"/deposit\"",
+      "chat beto": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["◎ Solana => deposit_solana", "⚡ Lightning => wallet_lightning"],
+                ["← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "17. beto presses \"Lightning\"",
+      "presses": ["wallet_lightning"],
+      "chat beto": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["$10 => ln_usd:10", "$25 => ln_usd:25", "$50 => ln_usd:50"],
+                ["✏️ Custom Amount => ln_custom"],
+                ["← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "Choose an amount in USD.",
+              "Limits: $5.00 to $10,000.00"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "18. beto presses \"$50\"",
+      "presses": ["ln_usd:50"],
+      "chat beto": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Create invoice => ln_create:{id 4}"],
+                ["Change amount => ln_cancel:{id 4}", "← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "You pay: 50,000 sats (≈ $50.00)",
+              "You receive: ≈ 0.33000000 SOL (≈ $49.50)",
+              "Fee: 1%",
+              "",
+              "Quote valid for one minute.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000012" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00050000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "19. beto presses \"Create invoice\"",
+      "presses": ["ln_create:{id 4}"],
+      "chat beto": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Open FixedFloat order -> https://ff.io/order/PAR002"],
+                ["🔁 Refresh => ln_status:{id 4}"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Pay with Lightning</b>",
+              "",
+              "You pay: 50,000 sats (≈ $50.00)",
+              "You receive: ≈ 0.33000000 SOL (≈ $49.50)",
+              "Fee: 1%",
+              "",
+              "<code>lnbc500000n1parityinvoicepar002</code>",
+              "",
+              "Tap the invoice to copy. Pay once before 12:36 UTC.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000013" } }],
+      "writes": [
+        {
+          "fixedfloat: POST /api/v2/create": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00050000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5,
+              "toAddress": "{beto's wallet}"
+            }
+          }
+        }
+      ]
+    },
+    { "step": "20. beto never pays" },
+    {
+      "step": "21. 1m pass",
+      "chat beto": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["New deposit => wallet_deposit"],
+                ["Open FixedFloat order -> https://ff.io/order/PAR002"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": "This deposit request has expired or could not be created. Do not pay an old invoice."
+          }
+        }
+      ],
+      "reads": [
+        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR002", "token": "made-up-order-token-PAR002" } } }
+      ]
+    },
+    {
+      "step": "22. caro says \"/deposit\"",
+      "chat caro": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["◎ Solana => deposit_solana", "⚡ Lightning => wallet_lightning"],
+                ["← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "💰 <b>Deposit</b>",
+              "",
+              "Choose a deposit method."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "23. caro presses \"Lightning\"",
+      "presses": ["wallet_lightning"],
+      "chat caro": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["$10 => ln_usd:10", "$25 => ln_usd:25", "$50 => ln_usd:50"],
+                ["✏️ Custom Amount => ln_custom"],
+                ["← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "Choose an amount in USD.",
+              "Limits: $5.00 to $10,000.00"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000014" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "24. caro presses \"$50\"",
+      "presses": ["ln_usd:50"],
+      "chat caro": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Create invoice => ln_create:{id 5}"],
+                ["Change amount => ln_cancel:{id 5}", "← Deposit => wallet_deposit"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Deposit via Lightning</b>",
+              "",
+              "You pay: 50,000 sats (≈ $50.00)",
+              "You receive: ≈ 0.33000000 SOL (≈ $49.50)",
+              "Fee: 1%",
+              "",
+              "Quote valid for one minute.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000015" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00050000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "25. caro presses \"Create invoice\"",
+      "presses": ["ln_create:{id 5}"],
+      "chat caro": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Open FixedFloat order -> https://ff.io/order/PAR003"],
+                ["🔁 Refresh => ln_status:{id 5}"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": [
+              "⚡ <b>Pay with Lightning</b>",
+              "",
+              "You pay: 50,000 sats (≈ $50.00)",
+              "You receive: ≈ 0.33000000 SOL (≈ $49.50)",
+              "Fee: 1%",
+              "",
+              "<code>lnbc500000n1parityinvoicepar003</code>",
+              "",
+              "Tap the invoice to copy. Pay once before 12:38 UTC.",
+              "",
+              "Exchange provided by <a href=\"https://ff.io/terms-of-service\">FixedFloat service rules</a>."
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000016" } }],
+      "writes": [
+        {
+          "fixedfloat: POST /api/v2/create": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00050000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5,
+              "toAddress": "{caro's wallet}"
+            }
+          }
+        }
+      ]
+    },
+    { "step": "26. caro pays too little" },
+    {
+      "step": "27. 1m pass",
+      "chat caro": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["Open FixedFloat order -> https://ff.io/order/PAR003"],
+                ["🔁 Refresh => ln_status:{id 5}"],
+                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+              ]
+            },
+            "text": "FixedFloat needs your attention for order PAR003. Open the order to review its exchange or refund options."
+          }
+        }
+      ],
+      "reads": [
+        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR003", "token": "made-up-order-token-PAR003" } } }
+      ]
+    },
+    {
+      "step": "28. bot: clean",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "29. 10m pass",
+      "reads": [
+        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR002", "token": "made-up-order-token-PAR002" } } },
+        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR003", "token": "made-up-order-token-PAR003" } } }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "beto_parity",
+          "telegram_id": "700000002",
+          "display_name": "@beto_parity",
+          "updated_at": "{ms: step 16}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "lightning.sqlite": {
+      "lightning_deposits": [
+        {
+          "id": "{id 1}",
+          "owner": "700000001",
+          "destination": "{ana's wallet}",
+          "sats": "25000",
+          "quotedSol": "0.16500000",
+          "state": "expired",
+          "created": "{ms: step 5}",
+          "payload": null,
+          "nextPoll": 0,
+          "attempts": 0,
+          "notified": "quoted",
+          "messageId": null,
+          "payUsd": "25.00",
+          "receiveUsd": "24.75"
+        },
+        {
+          "id": "{id 2}",
+          "owner": "700000001",
+          "destination": "{ana's wallet}",
+          "sats": "10000",
+          "quotedSol": "0.06600000",
+          "state": "expired",
+          "created": "{ms: step 7}",
+          "payload": null,
+          "nextPoll": 0,
+          "attempts": 0,
+          "notified": "expired",
+          "messageId": 4,
+          "payUsd": "10.00",
+          "receiveUsd": "9.90"
+        },
+        {
+          "id": "{id 3}",
+          "owner": "700000001",
+          "destination": "{ana's wallet}",
+          "sats": "10000",
+          "quotedSol": "0.06600000",
+          "state": "unknown",
+          "created": "{ms: step 12}",
+          "payload": null,
+          "nextPoll": "{ms: step 14}",
+          "attempts": 0,
+          "notified": "unknown",
+          "messageId": 8,
+          "payUsd": "10.00",
+          "receiveUsd": "9.90"
+        },
+        {
+          "id": "{id 4}",
+          "owner": "700000002",
+          "destination": "{beto's wallet}",
+          "sats": "50000",
+          "quotedSol": "0.33000000",
+          "state": "expired",
+          "created": "{ms: step 18}",
+          "payload": {
+            "encrypted": {
+              "id": "PAR002",
+              "type": "float",
+              "status": "EXPIRED",
+              "time": { "expiration": "{s: step 18 +30m}" },
+              "from": {
+                "code": "BTCLN",
+                "amount": "0.00050000",
+                "address": "lnbc500000n1parityinvoicepar002",
+                "tx": { "id": null, "amount": null }
+              },
+              "to": {
+                "code": "SOL",
+                "amount": "0.33000000",
+                "address": "{beto's wallet}",
+                "tx": { "id": null, "amount": null }
+              },
+              "token": "made-up-order-token-PAR002"
+            }
+          },
+          "nextPoll": "{ms: step 29 +15m}",
+          "attempts": 0,
+          "notified": "expired",
+          "messageId": 2,
+          "payUsd": "50.00",
+          "receiveUsd": "49.50"
+        },
+        {
+          "id": "{id 5}",
+          "owner": "700000003",
+          "destination": "{caro's wallet}",
+          "sats": "50000",
+          "quotedSol": "0.33000000",
+          "state": "emergency",
+          "created": "{ms: step 24}",
+          "payload": {
+            "encrypted": {
+              "id": "PAR003",
+              "type": "float",
+              "status": "EMERGENCY",
+              "time": { "expiration": "{s: step 24 +30m}" },
+              "from": {
+                "code": "BTCLN",
+                "amount": "0.00050000",
+                "address": "lnbc500000n1parityinvoicepar003",
+                "tx": { "id": null, "amount": null }
+              },
+              "to": {
+                "code": "SOL",
+                "amount": "0.33000000",
+                "address": "{caro's wallet}",
+                "tx": { "id": null, "amount": null }
+              },
+              "token": "made-up-order-token-PAR003"
+            }
+          },
+          "nextPoll": "{ms: step 29 +15m}",
+          "attempts": 0,
+          "notified": "emergency",
+          "messageId": 2,
+          "payUsd": "50.00",
+          "receiveUsd": "49.50"
+        }
+      ],
+      "lightning_recovery_audit": []
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 28}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 28}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 28}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 28}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 28}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

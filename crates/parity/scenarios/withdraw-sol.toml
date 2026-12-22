@@ -1,0 +1,40 @@
+title = "SOL goes to an address: a quick amount, a typed amount, everything, and the mistakes on the way"
+covers = ["prompt: withdraw amount", "prompt: withdraw address", "failure: wrong input"]
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "25%" },
+  { from = "ana", reply = "not an address", expect = ["Invalid wallet address"] },
+  { from = "ana", reply = "{outside}" },
+  { from = "ana", press = "Confirm Send", transactions = 1, expect = ["Sent 0.4999915 SOL"] },
+
+  # A typed amount to somebody who uses the bot.
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "Custom Amount" },
+  { from = "ana", reply = "a lot", expect = ["Invalid amount"] },
+  { from = "ana", reply = "99", expect = ["Insufficient SOL"] },
+  { from = "ana", reply = "0.1" },
+  { from = "ana", reply = "{beto}" },
+  { from = "ana", press = "Confirm Send", transactions = 1, expect = ["Sent 0.1 SOL"] },
+
+  # A transfer that ana cancels.
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "50%" },
+  { from = "ana", reply = "{beto}" },
+  { from = "ana", press = "Cancel", transactions = 0 },
+
+  # Everything.
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "MAX" },
+  { from = "ana", reply = "{outside}" },
+  { from = "ana", press = "Confirm Send", transactions = 1 },
+  { from = "ana", say = "/balance", expect = ["SOL: 0 SOL"] },
+]

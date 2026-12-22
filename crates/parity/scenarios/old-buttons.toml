@@ -1,0 +1,12 @@
+title = "Buttons that only old messages still have"
+covers = []
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { title = "The unwrap button from before it had an amount", from = "ana", press = "raw:unwrap_confirm", to = "Tap to copy", transactions = 0 },
+  { from = "ana", chat = "club", say = "/cf" },
+  { title = "The players button with the long form", from = "ana", chat = "club", press = "raw:custom_players_coinflip_2_{id:ana}", to = "Coinflip" },
+  { from = "ana", chat = "club", to = "Custom Players", say = "3" },
+  { from = "ana", chat = "club", press = "Create Game" },
+  { title = "beto presses an old button of ana", from = "beto", chat = "club", press = "raw:custom_players_giveaway_2_{id:ana}", to = "Coinflip" },
+]

@@ -1,0 +1,101 @@
+title = "A wallet with many tokens and positions: pages of both lists"
+covers = []
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "→" },
+  { from = "ana", press = "←" },
+  { from = "ana", say = "/start ba_{mint:ALFA}" },
+  { from = "ana", press = "25%" },
+  { from = "ana", press = "Confirm", transactions = 1 },
+  { from = "ana", say = "/start ba_{mint:BETA}" },
+  { from = "ana", press = "25%" },
+  { from = "ana", press = "Confirm", transactions = 1 },
+  { from = "ana", say = "/start ba_{mint:GAMA}" },
+  { from = "ana", press = "25%" },
+  { from = "ana", press = "Confirm", transactions = 1 },
+  { from = "ana", say = "/start ba_{mint:DELTA}" },
+  { from = "ana", press = "25%" },
+  { from = "ana", press = "Confirm", transactions = 1 },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Positions" },
+  { from = "ana", press = "→" },
+  { from = "ana", press = "Refresh" },
+  { from = "ana", press = "←" },
+]
+
+[users.ana]
+sol = "5"
+tokens = { ALFA = "10", BETA = "20", GAMA = "30", DELTA = "40", EPSI = "50", ZETA = "60", ETA = "70", TETA = "80", IOTA = "90", KAPA = "100", LAMDA = "110", OMEGA = "120" }
+
+[tokens.ALFA]
+name = "Alfa Coin"
+decimals = 6
+price = 0.1
+verified = true
+
+[tokens.BETA]
+name = "Beta Coin"
+decimals = 6
+price = 0.2
+verified = true
+
+[tokens.GAMA]
+name = "Gama Coin"
+decimals = 6
+price = 0.3
+verified = true
+
+[tokens.DELTA]
+name = "Delta Coin"
+decimals = 6
+price = 0.4
+verified = true
+
+[tokens.EPSI]
+name = "Epsi Coin"
+decimals = 6
+price = 0.5
+verified = true
+
+[tokens.ZETA]
+name = "Zeta Coin"
+decimals = 6
+price = 0.6
+verified = true
+
+[tokens.ETA]
+name = "Eta Coin"
+decimals = 6
+price = 0.7
+verified = true
+
+[tokens.TETA]
+name = "Teta Coin"
+decimals = 6
+price = 0.8
+verified = true
+
+[tokens.IOTA]
+name = "Iota Coin"
+decimals = 6
+price = 0.9
+verified = true
+
+[tokens.KAPA]
+name = "Kapa Coin"
+decimals = 6
+price = 1.0
+verified = true
+
+[tokens.LAMDA]
+name = "Lamda Coin"
+decimals = 6
+price = 1.1
+verified = true
+
+[tokens.OMEGA]
+name = "Omega Coin"
+decimals = 6
+price = 1.2
+verified = true

@@ -1,0 +1,18 @@
+title = "The third player never comes: the game expires, everybody gets the stake back and the game closes"
+covers = ["job: expired games"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip 5 USDC 3" },
+  { from = "beto", chat = "club", press = "Join" },
+  { advance = "5m" },
+  { from = "ana", chat = "club", press = "Refresh", expect = ["Expires in: 54m"] },
+  # The oracle gets one hour to draw a game with enough players. Then the players get their money.
+  { advance = "56m", transactions = 0 },
+  { advance = "1h", transactions = 3 },
+  { advance = "2m" },
+  { title = "caro presses the old join button", from = "caro", chat = "club", to = "Cancelled", press = "raw:join_{game}" },
+  { from = "ana", chat = "club", to = "Cancelled", press = "raw:refresh_{game}" },
+  { from = "ana", say = "/games" },
+  { from = "ana", say = "/balance", expect = ["USDC: 50"] },
+  { from = "beto", say = "/balance", expect = ["USDC: 50"] },
+]

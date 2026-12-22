@@ -1,0 +1,414 @@
+{
+  "scenario": "old-buttons",
+  "title": "Buttons that only old messages still have",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/wallet\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20)",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+      ]
+    },
+    {
+      "step": "2. The unwrap button from before it had an amount",
+      "presses": ["unwrap_confirm"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000001",
+            "text": "❌ Transaction expired or not found"
+          }
+        }
+      ]
+    },
+    {
+      "step": "3. ana says \"/cf\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["100 ($0.2) => ga|c|0:2s|nbkrfgh", "125 ($0.25) => ga|c|0:3h|nbkrfgh"],
+                ["250 ($0.5) => ga|c|0:6y|nbkrfgh", "500 ($1) => ga|c|0:dw|nbkrfgh"],
+                ["1k ($2) => ga|c|0:rs|nbkrfgh", "1.5k ($3) => ga|c|0:15o|nbkrfgh"],
+                ["2.5k ($5) => ga|c|0:1xg|nbkrfgh", "3.7k ($7.5) => ga|c|0:2w6|nbkrfgh"],
+                ["5k ($10) => ga|c|0:3uw|nbkrfgh", "7.5k ($15) => ga|c|0:5sc|nbkrfgh"],
+                ["10k ($20) => ga|c|0:7ps|nbkrfgh", "12.5k ($25) => ga|c|0:9n8|nbkrfgh"],
+                ["✏️ Custom Amount => custom_amount_coinflip_700000001"],
+                ["❌ Cancel => cancel_game_setup_700000001"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "text": [
+              "🪙 <b>Create Coinflip</b>",
+              "",
+              "Token: <b>TIMBA</b>",
+              "",
+              "Select stake per player:"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "4. The players button with the long form",
+      "presses": ["custom_players_coinflip_2_700000001"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["❌ Cancel => cancel_game_setup_700000001"]] },
+            "text": [
+              "👥 <b>Type Custom Players - Coinflip</b>",
+              "",
+              "Amount: <b>2 TIMBA</b>",
+              "",
+              "Please type the number of players for this game.",
+              "",
+              "Range: 2-100 players"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000002",
+            "text": "Type the number of players..."
+          }
+        }
+      ]
+    },
+    {
+      "step": "5. ana says \"3\" in club",
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => cg|c|0:2|3|2s0|2|0|nbkrfgh"],
+                [
+                  "-50% => ct|c|0:2|3|-u|nbkrfgh",
+                  "-25% => ct|c|0:2|3|-f|nbkrfgh",
+                  "⏱️ 1h => noop",
+                  "+50% => ct|c|0:2|3|u|nbkrfgh",
+                  "+100% => ct|c|0:2|3|1o|nbkrfgh"
+                ],
+                [
+                  "1h => noop",
+                  "6h => ct|c|0:2|3|8c|nbkrfgh",
+                  "12h => ct|c|0:2|3|ic|nbkrfgh",
+                  "24h => ct|c|0:2|3|12c|nbkrfgh"
+                ],
+                ["🌐 Public => cv|c|0:2|3|1|nbkrfgh"],
+                [
+                  "-50% => noop",
+                  "-25% => noop",
+                  "Min 2 => noop",
+                  "+50% => cm|c|0:2|3|1|nbkrfgh",
+                  "MAX => cm|c|0:2|3|1|nbkrfgh"
+                ],
+                ["← Back to Players => ga|c|0:2|nbkrfgh"]
+              ]
+            },
+            "text": [
+              "<b>Confirm Coinflip</b>",
+              "",
+              "Amount: <b>2 TIMBA</b> ($0)",
+              "Players: <b>3</b>",
+              "",
+              "Timeout: <b>1h</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/3</b>"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "6. ana presses \"Create Game\" in club",
+      "presses": ["cg|c|0:2|3|2s0|2|0|nbkrfgh"],
+      "chat club": [
+        { "editMessageReplyMarkup": { "message_id": 2 } },
+        { "editMessageText": { "message_id": 2, "parse_mode": "HTML", "text": "⏳ Creating game…" } },
+        {
+          "editMessageText": {
+            "entities": [{ "type": "bold", "offset": 0, "length": 42 }],
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "reply_markup": {
+              "inline_keyboard": [
+                ["✅ Create Game => cg|c|0:2|3|2s0|2|0|nbkrfgh"],
+                [
+                  "-50% => ct|c|0:2|3|-u|nbkrfgh",
+                  "-25% => ct|c|0:2|3|-f|nbkrfgh",
+                  "⏱️ 1h => noop",
+                  "+50% => ct|c|0:2|3|u|nbkrfgh",
+                  "+100% => ct|c|0:2|3|1o|nbkrfgh"
+                ],
+                [
+                  "1h => noop",
+                  "6h => ct|c|0:2|3|8c|nbkrfgh",
+                  "12h => ct|c|0:2|3|ic|nbkrfgh",
+                  "24h => ct|c|0:2|3|12c|nbkrfgh"
+                ],
+                ["🌐 Public => cv|c|0:2|3|1|nbkrfgh"],
+                [
+                  "-50% => noop",
+                  "-25% => noop",
+                  "Min 2 => noop",
+                  "+50% => cm|c|0:2|3|1|nbkrfgh",
+                  "MAX => cm|c|0:2|3|1|nbkrfgh"
+                ],
+                ["← Back to Players => ga|c|0:2|nbkrfgh"]
+              ]
+            },
+            "text": [
+              "❌ Failed to create game. Please try again.",
+              "",
+              "Confirm Coinflip",
+              "",
+              "Amount: 2 TIMBA ($0)",
+              "Players: 3",
+              "",
+              "Timeout: 1h",
+              "Visibility: Public",
+              "Min players to start: 2/3"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }],
+      "writes": [
+        { "oracle: POST /generate-hash": { "body": {} } },
+        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 1}" } } }
+      ],
+      "reads": [{ "oracle: GET /health": {} }]
+    },
+    {
+      "step": "7. beto presses an old button of ana",
+      "presses": ["custom_players_giveaway_2_700000001"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000004",
+            "text": "❌ Only the game creator can modify this setup!"
+          }
+        }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [{ "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": null }],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "beto_parity",
+          "telegram_id": "700000002",
+          "display_name": "@beto_parity",
+          "updated_at": "{ms: step 7}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
+      ]
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

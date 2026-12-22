@@ -1,0 +1,13 @@
+title = "Contract 0.3.0: a game expires, everybody gets the stake back and the game closes"
+contract = "0.3.0"
+covers = ["job: expired games"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/coinflip 5 USDC 3" },
+  { from = "beto", chat = "club", press = "Join" },
+  { advance = "61m" },
+  { advance = "2h" },
+  { advance = "24h" },
+  { advance = "2m" },
+  { from = "ana", say = "/balance", expect = ["USDC: 50"] },
+]

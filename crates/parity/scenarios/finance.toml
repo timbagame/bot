@@ -1,0 +1,29 @@
+title = "The income report after a game and a swap"
+covers = ["job: finance backfill"]
+
+steps = [
+  { title = "The bot cannot read the old transactions yet", from = "ana", chat = "club", say = "/cf 10 USDC", fault = { service = "rpc", call = "getSignaturesForAddress", times = 0, refuse = { status = 503, text = "Service Unavailable" } } },
+  { from = "beto", chat = "club", press = "Join" },
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Swap" },
+  { from = "ana", press = "SOL" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "50%" },
+  { from = "ana", press = "Confirm" },
+  { clear_faults = true, advance = "10m" },
+  { from = "boss", say = "/finance", expect = ["Game fees earned: $0.40"] },
+  { from = "boss", press = "data:finance:" },
+  { from = "boss", chat = "club", say = "/finance" },
+  { from = "ana", say = "/finance" },
+  { from = "ana", chat = "club", say = "/cf 20 USDC" },
+  { from = "beto", chat = "club", press = "Join" },
+  { advance = "7h" },
+  { from = "boss", say = "/finance" },
+]
+
+# The code of the bot names the only Telegram account that can read this report.
+[users.boss]
+id = 5162530
+first_name = "Boss"
+username = "boss_parity"
+sol = "1"

@@ -1,0 +1,478 @@
+{
+  "scenario": "help-and-others",
+  "title": "Help, words that are no command, commands of other bots, and commands in capital letters",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/help\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 1 },
+            "text": [
+              "<b>🎲 How to use the bot</b>",
+              "",
+              "<b>🎮 Games</b>",
+              "/coinflip &lt;amount&gt; [token] [players]: Start a coinflip (or /cf); add one or more @users, or reply to someone, to challenge them",
+              "/giveaway &lt;amount&gt; [token] [players]: Start a giveaway (or /ga)",
+              "/faucet &lt;amount&gt; [token] [users]: First come, first served drop (or /rain)",
+              "/active: Games in progress",
+              "/public [coinflip|giveaway] [TICKER]: Browse open public games",
+              "/games: Your recent games",
+              "/leaderboard: Top players in this group (or /lb)",
+              "/globalboard: Top players everywhere (or /gb)",
+              "",
+              "<b>💰 Wallet</b>",
+              "/balance: Open your wallet (or /wallet)",
+              "/deposit: Add funds (private chat)",
+              "/withdraw &lt;address&gt; &lt;amount&gt; [token]: Send to another wallet (or /wh)",
+              "/tip @user &lt;amount&gt; [token]: Tip someone, or reply to their message",
+              "",
+              "<b>⚙️ Chat</b>",
+              "/settings: Default token, players, privacy, media, timeout and buy alerts for group admins (or /config)",
+              "/oracle: Fees and game limits",
+              "",
+              "<b>💡 Amounts</b>",
+              "• Add a token after the amount: <code>/cf 100 TIMBA 2</code>",
+              "• Bet in USD: <code>/cf 12 USD</code> or <code>/cf $10 WBTC</code>",
+              "• Works for tips and withdrawals too: <code>/tip @user $5 SOL</code>",
+              "",
+              "<i>Need another SPL token? Ask the bot admin.</i>"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "2. ana says \"/help\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 1 },
+            "text": [
+              "<b>🎲 How to use the bot</b>",
+              "",
+              "<b>🎮 Games</b>",
+              "/coinflip &lt;amount&gt; [token] [players]: Start a coinflip (or /cf); add one or more @users, or reply to someone, to challenge them",
+              "/giveaway &lt;amount&gt; [token] [players]: Start a giveaway (or /ga)",
+              "/faucet &lt;amount&gt; [token] [users]: First come, first served drop (or /rain)",
+              "/active: Games in progress",
+              "/public [coinflip|giveaway] [TICKER]: Browse open public games",
+              "/games: Your recent games",
+              "/leaderboard: Top players in this group (or /lb)",
+              "/globalboard: Top players everywhere (or /gb)",
+              "",
+              "<b>💰 Wallet</b>",
+              "/balance: Open your wallet (or /wallet)",
+              "/deposit: Add funds (private chat)",
+              "/withdraw &lt;address&gt; &lt;amount&gt; [token]: Send to another wallet (or /wh)",
+              "/tip @user &lt;amount&gt; [token]: Tip someone, or reply to their message",
+              "",
+              "<b>⚙️ Chat</b>",
+              "/settings: Default token, players, privacy, media, timeout and buy alerts for group admins (or /config)",
+              "/oracle: Fees and game limits",
+              "",
+              "<b>💡 Amounts</b>",
+              "• Add a token after the amount: <code>/cf 100 TIMBA 2</code>",
+              "• Bet in USD: <code>/cf 12 USD</code> or <code>/cf $10 WBTC</code>",
+              "• Works for tips and withdrawals too: <code>/tip @user $5 SOL</code>",
+              "",
+              "<i>Need another SPL token? Ask the bot admin.</i>"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "3. ana says \"/HELP@timba_parity_bot\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 3 },
+            "text": [
+              "<b>🎲 How to use the bot</b>",
+              "",
+              "<b>🎮 Games</b>",
+              "/coinflip &lt;amount&gt; [token] [players]: Start a coinflip (or /cf); add one or more @users, or reply to someone, to challenge them",
+              "/giveaway &lt;amount&gt; [token] [players]: Start a giveaway (or /ga)",
+              "/faucet &lt;amount&gt; [token] [users]: First come, first served drop (or /rain)",
+              "/active: Games in progress",
+              "/public [coinflip|giveaway] [TICKER]: Browse open public games",
+              "/games: Your recent games",
+              "/leaderboard: Top players in this group (or /lb)",
+              "/globalboard: Top players everywhere (or /gb)",
+              "",
+              "<b>💰 Wallet</b>",
+              "/balance: Open your wallet (or /wallet)",
+              "/deposit: Add funds (private chat)",
+              "/withdraw &lt;address&gt; &lt;amount&gt; [token]: Send to another wallet (or /wh)",
+              "/tip @user &lt;amount&gt; [token]: Tip someone, or reply to their message",
+              "",
+              "<b>⚙️ Chat</b>",
+              "/settings: Default token, players, privacy, media, timeout and buy alerts for group admins (or /config)",
+              "/oracle: Fees and game limits",
+              "",
+              "<b>💡 Amounts</b>",
+              "• Add a token after the amount: <code>/cf 100 TIMBA 2</code>",
+              "• Bet in USD: <code>/cf 12 USD</code> or <code>/cf $10 WBTC</code>",
+              "• Works for tips and withdrawals too: <code>/tip @user $5 SOL</code>",
+              "",
+              "<i>Need another SPL token? Ask the bot admin.</i>"
+            ]
+          }
+        }
+      ]
+    },
+    { "step": "4. ana says \"/help@another_bot\" in club" },
+    { "step": "5. ana says \"hello\"" },
+    { "step": "6. ana says \"/unknown\"" },
+    {
+      "step": "7. ana says \"/balance\" in club",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20)",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+      ]
+    },
+    {
+      "step": "8. ana says \"/wallet\" in club",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "9. ana says \"/deposit\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "ephemeral_message_parameters": { "receiver_user_id": 700000001 },
+            "reply_parameters": { "message_id": 8 },
+            "text": "Open a private chat with the bot to deposit."
+          }
+        }
+      ]
+    },
+    {
+      "step": "10. ana says \"/configs\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["🪙 Default token => chat_defaults_token", "⏱️ Game timeout => chat_defaults_timeout"],
+                ["👥 Coinflip => chat_defaults_game_coinflip", "🎁 Giveaway => chat_defaults_game_giveaway"],
+                [
+                  "📢 Join notifications => chat_defaults_join_notifications",
+                  "🌐 Public game feed => chat_defaults_public_game_feed"
+                ],
+                ["🚨 Buy alerts => chat_defaults_buy_alerts"]
+              ]
+            },
+            "reply_parameters": { "message_id": 10 },
+            "text": [
+              "<b>⚙️ Chat settings</b>",
+              "<i>Admins can tap a button below to change a setting.</i>",
+              "",
+              "<b>General</b>",
+              "🪙 Token: TIMBA",
+              "🏷️ Mint: <code>{TIMBA mint}</code>",
+              "⏱️ Game timeout: 1h",
+              "",
+              "<b>Games</b>",
+              "👥 Coinflip: 2 players, Public 🌍, Default media",
+              "🎁 Giveaway: 10 players, Private 🔒, Default media",
+              "",
+              "<b>Alerts</b>",
+              "📢 Join notifications: Off, other groups Off",
+              "🌐 Public game feed: Off",
+              "🚨 Buy alerts: Off"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "11. ana says \"/start something\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 7 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    {
+      "step": "12. ana says \"/balance\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2</code> SOL ($300)",
+              "TIMBA: <code>10000</code> ($20) 0%",
+              "USDC: <code>50</code> ($50)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 9 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 7}" }
+      ]
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

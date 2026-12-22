@@ -1,0 +1,23 @@
+title = "The bot dies while it creates a game and while a person joins"
+covers = ["job: recovery", "job: creation requests", "failure: restart in a game creation", "failure: restart in a join", "failure: clean restart"]
+
+steps = [
+  { title = "The bot dies before the game is on the chain", from = "ana", chat = "club", say = "/cf 1 USDC", fault = { service = "rpc", call = "sendTransaction", kill = "request" } },
+  { restart = "start" },
+  { advance = "2m" },
+  { title = "The bot dies after the game is on the chain", from = "ana", chat = "club", say = "/cf 2 USDC", fault = { service = "rpc", call = "sendTransaction", kill = "answer" } },
+  { restart = "start" },
+  { advance = "1m" },
+  { title = "The bot dies before the join is on the chain", from = "beto", chat = "club", press = "Join", fault = { service = "rpc", call = "sendTransaction", kill = "request" } },
+  { restart = "start" },
+  { title = "The bot dies after the join is on the chain", from = "beto", chat = "club", press = "Join", fault = { service = "rpc", call = "sendTransaction", kill = "answer" } },
+  { restart = "start" },
+  { title = "The oracle draws the full game by itself", chain = { complete = "1" } },
+  { advance = "2m" },
+  { from = "ana", chat = "club", say = "/cf 3 USDC" },
+  { restart = "clean" },
+  { from = "beto", chat = "club", press = "Join" },
+  { from = "ana", say = "/games" },
+  { from = "ana", say = "/balance" },
+  { from = "beto", say = "/balance" },
+]

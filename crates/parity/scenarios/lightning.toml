@@ -1,0 +1,23 @@
+title = "A Lightning deposit: menu, a typed amount, invoice, payment and arrival"
+covers = ["prompt: lightning amount", "job: lightning tracking"]
+env = { FIXEDFLOAT_ENABLED = "true" }
+
+steps = [
+  { from = "ana", say = "/deposit" },
+  { from = "ana", press = "Lightning" },
+  { from = "ana", press = "Custom Amount" },
+  { from = "ana", reply = "1" },
+  { from = "ana", reply = "30" },
+  { from = "ana", press = "Create invoice" },
+  { from = "ana", press = "Refresh" },
+  { lightning = { status = "EXCHANGE" } },
+  { advance = "1m" },
+  { from = "ana", press = "Refresh" },
+  { lightning = { status = "DONE", pay = true } },
+  { advance = "1m" },
+  { from = "ana", press = "Refresh" },
+  { advance = "1m" },
+  { from = "ana", say = "/balance" },
+  { title = "The first deposit is over. A second one starts", from = "ana", say = "/deposit" },
+  { from = "ana", press = "Lightning" },
+]

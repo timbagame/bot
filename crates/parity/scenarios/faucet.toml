@@ -1,0 +1,18 @@
+title = "A faucet: two people collect, one tries twice, the creator closes it"
+covers = []
+
+steps = [
+  { from = "ana", chat = "club", say = "/faucet" },
+  { from = "ana", chat = "club", say = "/faucet 3 USDC 3" },
+  { from = "beto", chat = "club", press = "Collect" },
+  { from = "beto", chat = "club", press = "Collect" },
+  { from = "ana", chat = "club", press = "Collect" },
+  { from = "beto", chat = "club", press = "Cancel" },
+  { from = "caro", chat = "club", press = "Collect" },
+  { from = "ana", chat = "club", press = "Cancel" },
+  { from = "ana", chat = "club", say = "/rain 0.02 SOL 2" },
+  { from = "beto", chat = "club", press = "Collect" },
+  { from = "caro", chat = "club", press = "Collect" },
+  { from = "ana", say = "/balance" },
+  { from = "ana", say = "/faucet 1 USDC 2" },
+]

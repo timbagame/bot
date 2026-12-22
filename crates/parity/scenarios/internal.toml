@@ -1,0 +1,16 @@
+title = "The internal HTTP server: health, wrong paths, and Wrapped requests without a right signature"
+covers = []
+env = { WRAPPED_SHARE_KEY = "7061726974792d6d6164652d75702d777261707065642d6b65792d3030303030", WRAPPED_ORIGIN = "https://wrapped.parity.test" }
+
+steps = [
+  { http = { method = "GET", path = "/health" } },
+  { http = { method = "POST", path = "/health" } },
+  { http = { method = "GET", path = "/internal/completed" } },
+  { http = { method = "GET", path = "/nothing" } },
+  { title = "No signature", http = { method = "POST", path = "/internal/wrapped/identity", body = '{"initData":"","cutoff":1790000000}' } },
+  { title = "A wrong signature", http = { method = "POST", path = "/internal/wrapped/identity", body = '{"initData":"","cutoff":1790000000}', headers = { Authorization = "HMAC 0000000000000000000000000000000000000000000000000000000000000000" } } },
+  { title = "The right signature, but Telegram did not sign the user", http = { method = "POST", path = "/internal/wrapped/identity", body = '{"initData":"user=%7B%22id%22%3A700000001%7D&auth_date=1800014400&signature=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","cutoff":1790000000}', headers = { Authorization = "HMAC {hmac}" } } },
+  { title = "A time that Wrapped does not cover", http = { method = "POST", path = "/internal/wrapped/identity", body = '{"initData":"","cutoff":5}', headers = { Authorization = "HMAC {hmac}" } } },
+  { title = "A card with a wrong path", http = { method = "POST", path = "/internal/wrapped/share", body = '{"initData":"","photo":"/x.jpg","thumb":"/x.jpg","showName":true}', headers = { Authorization = "HMAC {hmac}" } } },
+  { title = "A card, but Telegram did not sign the user", http = { method = "POST", path = "/internal/wrapped/share", body = '{"initData":"user=1&signature=x","photo":"/cards/0000000000000000000000000000000000000000000000000000000000000000.jpg","thumb":"/cards/0000000000000000000000000000000000000000000000000000000000000000.jpg","showName":true}', headers = { Authorization = "HMAC {hmac}" } } },
+]

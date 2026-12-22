@@ -1,0 +1,17 @@
+title = "A giveaway for the first two people, and one that nobody else joins"
+covers = ["job: completion"]
+
+steps = [
+  { from = "ana", chat = "club", say = "/giveaway 2 USDC 2" },
+  { from = "ana", chat = "club", press = "Join" },
+  { from = "dino", chat = "club", press = "Join" },
+  { from = "dino", chat = "club", press = "Join" },
+  { from = "caro", chat = "club", press = "Join" },
+  { from = "dino", say = "/balance" },
+  { from = "ana", chat = "club", say = "/giveaway $1 USDC 3" },
+  { from = "beto", chat = "club", press = "Join" },
+  { advance = "61m" },
+  { advance = "2h" },
+  { advance = "2m" },
+  { from = "ana", say = "/balance" },
+]

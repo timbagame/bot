@@ -1,0 +1,25 @@
+title = "Tokens go to a new address and to an address that has the token already"
+
+steps = [
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "50%" },
+  { from = "ana", reply = "{outside}" },
+  { from = "ana", press = "Confirm Send", transactions = 1, expect = ["Sent 25 USDC"] },
+
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "USDC" },
+  { from = "ana", press = "Custom Amount" },
+  { from = "ana", reply = "1.234567" },
+  { from = "ana", reply = "{beto}" },
+  { from = "ana", press = "Confirm Send", transactions = 1, expect = ["Sent 1.234567 USDC"] },
+
+  { from = "ana", say = "/wallet" },
+  { from = "ana", press = "Withdraw" },
+  { from = "ana", press = "TIMBA" },
+  { from = "ana", press = "MAX" },
+  { from = "ana", reply = "{outside}" },
+  { from = "ana", press = "Confirm Send", transactions = 1, expect = ["Sent 10000 TIMBA"] },
+]

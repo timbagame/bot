@@ -1,0 +1,21 @@
+title = "A tip whose transaction has trouble: lost answer, lost request, never lands, fails, lands late"
+covers = [
+  "failure: lost send answer", "failure: dropped transaction", "failure: late transaction",
+  "failure: failed transaction", "failure: expired blockhash",
+]
+
+steps = [
+  { title = "The node takes the transaction, but its answer is lost", from = "ana", chat = "club", say = "/tip @[beto] 1 USDC", fault = { service = "rpc", call = "sendTransaction", lose = "answer" } },
+  { from = "beto", say = "/balance" },
+  { title = "The transaction does not get to the node", from = "ana", chat = "club", say = "/tip @[beto] 2 USDC", fault = { service = "rpc", call = "sendTransaction", lose = "request" } },
+  { from = "beto", say = "/balance" },
+  { title = "The node takes the transaction, and it never lands", from = "ana", chat = "club", say = "/tip @[beto] 3 USDC", chain = { next = "drop" } },
+  { advance = "2m", chain = { skip_blocks = 300 } },
+  { from = "beto", say = "/balance" },
+  { title = "The transaction fails on the chain", from = "ana", chat = "club", say = "/tip @[beto] 4 USDC", chain = { next = "fail" } },
+  { title = "The transaction waits", from = "ana", chat = "club", say = "/tip @[beto] 5 USDC", chain = { next = "wait" } },
+  { advance = "2m" },
+  { title = "The transaction lands after the bot stopped waiting", chain = { land_waiting = true } },
+  { from = "beto", say = "/balance" },
+  { from = "ana", say = "/balance" },
+]

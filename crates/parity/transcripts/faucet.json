@@ -1,0 +1,691 @@
+{
+  "scenario": "faucet",
+  "title": "A faucet: two people collect, one tries twice, the creator closes it",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ]
+    },
+    {
+      "step": "1. ana says \"/faucet\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "ephemeral_message_parameters": { "receiver_user_id": 700000001 },
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 1 },
+            "text": [
+              "Usage: <code>/faucet &lt;amount&gt; [USD|TOKEN] [users]</code>",
+              "Examples: <code>/faucet $1 4</code>, <code>/faucet 1 USD 4</code>, <code>/faucet 1 TIMBA 4</code>"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "2. ana says \"/faucet 3 USDC 3\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:1", "🚫 Cancel => faucet:cancel:1"]]
+            },
+            "reply_parameters": { "message_id": 3 },
+            "text": [
+              "🚰 <b>Collect 3 USDC</b>",
+              "",
+              "Remaining: <b>9/9 USDC</b>",
+              "Collected by: <b>0/3 users</b>",
+              "⬜⬜⬜⬜"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "3. beto presses \"Collect\" in club",
+      "presses": ["faucet:claim:1"],
+      "transactions": [
+        {
+          "transaction": "{tx 1}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            {
+              "token transfer checked": {
+                "from": "{ana's USDC account}",
+                "mint": "{USDC mint}",
+                "to": "{beto's USDC account}",
+                "authority": "{ana's wallet}",
+                "amount": 3000000,
+                "decimals": 6
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{ana's wallet}": { "lamports": -5000 },
+            "{ana's USDC account}": { "tokens": -3000000 },
+            "{beto's USDC account}": { "tokens": 3000000 }
+          }
+        }
+      ],
+      "chat beto": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "🚰 You collected <b>3 USDC</b> from <b>@ana_parity</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:1", "🚫 Cancel => faucet:cancel:1"]]
+            },
+            "text": [
+              "🚰 <b>Collect 3 USDC</b>",
+              "",
+              "Remaining: <b>6/9 USDC</b>",
+              "Collected by: <b>1/3 users</b>",
+              "Collectors: <a href=\"tg://user?id=700000002\">@beto_parity</a>",
+              "🟩⬜⬜⬜"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000001" } }]
+    },
+    {
+      "step": "4. beto presses \"Collect\" in club",
+      "presses": ["faucet:claim:1"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000002",
+            "show_alert": true,
+            "text": "You already collected from this faucet."
+          }
+        }
+      ]
+    },
+    {
+      "step": "5. ana presses \"Collect\" in club",
+      "presses": ["faucet:claim:1"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000003",
+            "show_alert": true,
+            "text": "You cannot collect your own faucet."
+          }
+        }
+      ]
+    },
+    {
+      "step": "6. beto presses \"Cancel\" in club",
+      "presses": ["faucet:cancel:1"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000004",
+            "show_alert": true,
+            "text": "Only the faucet creator can cancel it."
+          }
+        }
+      ]
+    },
+    {
+      "step": "7. caro presses \"Collect\" in club",
+      "presses": ["faucet:claim:1"],
+      "transactions": [
+        {
+          "transaction": "{tx 2}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            {
+              "create token account if missing": {
+                "payer": "{ana's wallet}",
+                "account": "{caro's USDC account}",
+                "owner": "{caro's wallet}",
+                "mint": "{USDC mint}"
+              }
+            },
+            {
+              "token transfer checked": {
+                "from": "{ana's USDC account}",
+                "mint": "{USDC mint}",
+                "to": "{caro's USDC account}",
+                "authority": "{ana's wallet}",
+                "amount": 3000000,
+                "decimals": 6
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{ana's wallet}": { "lamports": -2044280 },
+            "{ana's USDC account}": { "tokens": -3000000 },
+            "{caro's USDC account}": { "lamports": 2039280, "tokens": 3000000 }
+          }
+        }
+      ],
+      "chat caro": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "🚰 You collected <b>3 USDC</b> from <b>@ana_parity</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:1", "🚫 Cancel => faucet:cancel:1"]]
+            },
+            "text": [
+              "🚰 <b>Collect 3 USDC</b>",
+              "",
+              "Remaining: <b>3/9 USDC</b>",
+              "Collected by: <b>2/3 users</b>",
+              "Collectors: <a href=\"tg://user?id=700000002\">@beto_parity</a>, <a href=\"tg://user?id=700000003\">Caro</a>",
+              "🟩🟩🟩⬜"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }]
+    },
+    {
+      "step": "8. ana presses \"Cancel\" in club",
+      "presses": ["faucet:cancel:1"],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [] },
+            "text": [
+              "🚰 <b>Collect 3 USDC</b>",
+              "",
+              "Remaining: <b>3/9 USDC</b>",
+              "Collected by: <b>2/3 users</b>",
+              "Collectors: <a href=\"tg://user?id=700000002\">@beto_parity</a>, <a href=\"tg://user?id=700000003\">Caro</a>",
+              "🟩🟩🟩⬜",
+              "",
+              "🚫 Cancelled"
+            ]
+          }
+        }
+      ],
+      "button answers": [
+        { "answerCallbackQuery": { "callback_query_id": "9000000000000000006", "text": "Faucet cancelled." } }
+      ]
+    },
+    {
+      "step": "9. ana says \"/rain 0.02 SOL 2\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:2", "🚫 Cancel => faucet:cancel:2"]]
+            },
+            "reply_parameters": { "message_id": 5 },
+            "text": [
+              "🚰 <b>Collect 0.02 SOL</b>",
+              "",
+              "Remaining: <b>0.04/0.04 SOL</b>",
+              "Collected by: <b>0/2 users</b>",
+              "⬜⬜⬜⬜"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "10. beto presses \"Collect\" in club",
+      "presses": ["faucet:claim:2"],
+      "transactions": [
+        {
+          "transaction": "{tx 3}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{beto's wallet}", "lamports": 20000000 } }
+          ],
+          "fee": 5000,
+          "balances": { "{beto's wallet}": { "lamports": 20000000 }, "{ana's wallet}": { "lamports": -20005000 } }
+        }
+      ],
+      "chat beto": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "🚰 You collected <b>0.02 SOL</b> from <b>@ana_parity</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:2", "🚫 Cancel => faucet:cancel:2"]]
+            },
+            "text": [
+              "🚰 <b>Collect 0.02 SOL</b>",
+              "",
+              "Remaining: <b>0.02/0.04 SOL</b>",
+              "Collected by: <b>1/2 users</b>",
+              "Collectors: <a href=\"tg://user?id=700000002\">@beto_parity</a>",
+              "🟩🟩⬜⬜"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000007" } }]
+    },
+    {
+      "step": "11. caro presses \"Collect\" in club",
+      "presses": ["faucet:claim:2"],
+      "transactions": [
+        {
+          "transaction": "{tx 4}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{caro's wallet}", "lamports": 20000000 } }
+          ],
+          "fee": 5000,
+          "balances": { "{ana's wallet}": { "lamports": -20005000 }, "{caro's wallet}": { "lamports": 20000000 } }
+        }
+      ],
+      "chat caro": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "🚰 You collected <b>0.02 SOL</b> from <b>@ana_parity</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [] },
+            "text": [
+              "🚰 <b>Collect 0.02 SOL</b>",
+              "",
+              "Remaining: <b>0/0.04 SOL</b>",
+              "Collected by: <b>2/2 users</b>",
+              "Collectors: <a href=\"tg://user?id=700000002\">@beto_parity</a>, <a href=\"tg://user?id=700000003\">Caro</a>",
+              "🟩🟩🟩🟩",
+              "",
+              "✅ Completed"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000008" } }]
+    },
+    {
+      "step": "12. ana says \"/balance\"",
+      "chat ana": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>1.95794072</code> SOL ($293.69)",
+              "TIMBA: <code>10000</code> ($20)",
+              "USDC: <code>44</code> ($44)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 1 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+      ]
+    },
+    {
+      "step": "13. ana says \"/faucet 1 USDC 2\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:3", "🚫 Cancel => faucet:cancel:3"]]
+            },
+            "reply_parameters": { "message_id": 3 },
+            "text": [
+              "🚰 <b>Collect 1 USDC</b>",
+              "",
+              "Remaining: <b>2/2 USDC</b>",
+              "Collected by: <b>0/2 users</b>",
+              "⬜⬜⬜⬜"
+            ]
+          }
+        }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": []
+    },
+    "faucets.sqlite": {
+      "faucet_claims": [
+        {
+          "faucet_id": 1,
+          "telegram_id": "700000002",
+          "claimant_display_name": "@beto_parity",
+          "status": "paid",
+          "transaction_signature": "{tx 1}",
+          "last_error": null,
+          "notification_status": "sent",
+          "notification_error": null,
+          "notification_attempts": 0,
+          "notification_next_attempt_at": null,
+          "created_at": "{ms: step 3}",
+          "updated_at": "{ms: step 3}"
+        },
+        {
+          "faucet_id": 1,
+          "telegram_id": "700000003",
+          "claimant_display_name": "Caro",
+          "status": "paid",
+          "transaction_signature": "{tx 2}",
+          "last_error": null,
+          "notification_status": "sent",
+          "notification_error": null,
+          "notification_attempts": 0,
+          "notification_next_attempt_at": null,
+          "created_at": "{ms: step 7}",
+          "updated_at": "{ms: step 7}"
+        },
+        {
+          "faucet_id": 2,
+          "telegram_id": "700000002",
+          "claimant_display_name": "@beto_parity",
+          "status": "paid",
+          "transaction_signature": "{tx 3}",
+          "last_error": null,
+          "notification_status": "sent",
+          "notification_error": null,
+          "notification_attempts": 0,
+          "notification_next_attempt_at": null,
+          "created_at": "{ms: step 10}",
+          "updated_at": "{ms: step 10}"
+        },
+        {
+          "faucet_id": 2,
+          "telegram_id": "700000003",
+          "claimant_display_name": "Caro",
+          "status": "paid",
+          "transaction_signature": "{tx 4}",
+          "last_error": null,
+          "notification_status": "sent",
+          "notification_error": null,
+          "notification_attempts": 0,
+          "notification_next_attempt_at": null,
+          "created_at": "{ms: step 11}",
+          "updated_at": "{ms: step 11}"
+        }
+      ],
+      "faucets": [
+        {
+          "id": 1,
+          "creator_id": "700000001",
+          "chat_id": "-1007000000001",
+          "message_id": 4,
+          "creator_display_name": "@ana_parity",
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "is_sol": 0,
+          "amount_per_claim": "3000000",
+          "max_claims": 3,
+          "display_amount": "3 USDC",
+          "status": "cancelled",
+          "created_at": "{ms: step 2}",
+          "expires_at": "{ms: step 2 +1d}"
+        },
+        {
+          "id": 2,
+          "creator_id": "700000001",
+          "chat_id": "-1007000000001",
+          "message_id": 6,
+          "creator_display_name": "@ana_parity",
+          "token_mint": "SOL",
+          "token_ticker": "SOL",
+          "decimals": 9,
+          "is_sol": 1,
+          "amount_per_claim": "20000000",
+          "max_claims": 2,
+          "display_amount": "0.02 SOL",
+          "status": "completed",
+          "created_at": "{ms: step 9}",
+          "expires_at": "{ms: step 9 +1d}"
+        },
+        {
+          "id": 3,
+          "creator_id": "700000001",
+          "chat_id": "700000001",
+          "message_id": 4,
+          "creator_display_name": "@ana_parity",
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "is_sol": 0,
+          "amount_per_claim": "1000000",
+          "max_claims": 2,
+          "display_amount": "1 USDC",
+          "status": "active",
+          "created_at": "{ms: step 13}",
+          "expires_at": "{ms: step 13 +1d}"
+        }
+      ]
+    },
+    "games.sqlite": {
+      "chat_membership_cache": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [],
+      "game_message_deliveries": [],
+      "game_messages": [],
+      "game_participants": [],
+      "games": [],
+      "pending_game_creations": [],
+      "player_mappings": [],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "beto_parity",
+          "telegram_id": "700000002",
+          "display_name": "@beto_parity",
+          "updated_at": "{ms: step 3}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": []
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 12}" }
+      ]
+    },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{TIMBA mint}",
+          "token_ticker": "TIMBA",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{SOL mint}",
+          "token_ticker": "WSOL",
+          "decimals": 9,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDC mint}",
+          "token_ticker": "USDC",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{USDT mint}",
+          "token_ticker": "USDT",
+          "decimals": 6,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{MAGAIBA mint}",
+          "token_ticker": "MAGAIBA",
+          "decimals": 8,
+          "added_at": "{ms: step 0}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 0}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "swap_stats": [],
+      "transaction_history": []
+    }
+  }
+}

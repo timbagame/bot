@@ -1,0 +1,23 @@
+title = "Status, oracle settings and the Wrapped announcement, for an admin and for everybody else"
+covers = ["failure: non-admin"]
+
+steps = [
+  { from = "ana", say = "/status" },
+  { from = "ana", say = "/oracle" },
+  { from = "ana", say = "/finance" },
+  { from = "ana", say = "/wrappedlaunch" },
+  { from = "root", say = "/status" },
+  { from = "root", chat = "club", say = "/status" },
+  { from = "root", say = "/oracle" },
+  { from = "root", say = "/oracle something" },
+  { from = "root", say = "/wrappedlaunch" },
+  { title = "root picks the group", from = "root", fields = '{"chat_shared":{"request_id":{request},"chat_id":-1007000000001}}' },
+  { from = "root", press = "Cancel" },
+  { from = "root", say = "/wrappedlaunch" },
+  { title = "root picks an unknown group", from = "root", fields = '{"chat_shared":{"request_id":{request},"chat_id":-1007000000999}}' },
+  { from = "root", say = "/wrappedlaunch" },
+  { title = "root picks the group again", from = "root", fields = '{"chat_shared":{"request_id":{request},"chat_id":-1007000000001}}' },
+  { from = "root", press = "Publish" },
+  { title = "The button works once", from = "root", to = "Published", press = "raw:wrapped:post:00000000-0000-0000-0000-000000000000" },
+  { from = "root", chat = "club", say = "/wrappedlaunch" },
+]

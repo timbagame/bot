@@ -1,0 +1,35 @@
+title = "Lightning when FixedFloat is down, loses an answer, or the order ends badly"
+covers = ["failure: lightning service down", "failure: lost lightning order"]
+env = { FIXEDFLOAT_ENABLED = "true" }
+
+steps = [
+  { from = "ana", say = "/deposit" },
+  { title = "FixedFloat is down", from = "ana", press = "Lightning", fault = { service = "fixedfloat", times = 0, refuse = { status = 503 } } },
+  { clear_faults = true, from = "ana", say = "/deposit" },
+  { from = "ana", press = "Lightning" },
+  { from = "ana", press = "$25" },
+  { from = "ana", press = "Change amount" },
+  { from = "ana", press = "$10" },
+  { title = "The quote is too old", advance = "2m" },
+  { from = "ana", press = "Create invoice" },
+  { from = "ana", say = "/deposit" },
+  { from = "ana", press = "Lightning" },
+  { from = "ana", press = "$10" },
+  { title = "The answer to the new order is lost", from = "ana", press = "Create invoice", fault = { service = "fixedfloat", call = "/api/v2/create", lose = "answer" } },
+  { from = "ana", say = "/deposit" },
+  { from = "ana", press = "Lightning" },
+  { from = "beto", say = "/deposit" },
+  { from = "beto", press = "Lightning" },
+  { from = "beto", press = "$50" },
+  { from = "beto", press = "Create invoice" },
+  { title = "beto never pays", lightning = { status = "EXPIRED" } },
+  { advance = "1m" },
+  { from = "caro", say = "/deposit" },
+  { from = "caro", press = "Lightning" },
+  { from = "caro", press = "$50" },
+  { from = "caro", press = "Create invoice" },
+  { title = "caro pays too little", lightning = { status = "EMERGENCY" } },
+  { advance = "1m" },
+  { restart = "clean" },
+  { advance = "10m" },
+]
