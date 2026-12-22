@@ -56,7 +56,10 @@ class Telegram(http.server.BaseHTTPRequestHandler):
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except ConnectionError:
+            pass  # The bot stops without waiting for this answer.
 
     def log_message(self, *_):
         pass
