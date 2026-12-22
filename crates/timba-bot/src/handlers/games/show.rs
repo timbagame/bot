@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures::{stream, StreamExt};
 use timba_protocol::Address;
+use timba_runtime::time::now_ms;
 use timba_runtime::warn;
 
 use super::card::is_over;
@@ -44,7 +45,10 @@ pub async fn show(app: &Arc<App>, event: &GameEvent) -> anyhow::Result<()> {
             Ok(())
         }
         GameEvent::Refunded { game, .. } => {
-            update(app, game.clone());
+            // After its time, the bot pays everybody back, and the end of the game comes next.
+            if game.expires_at > now_ms() {
+                update(app, game.clone());
+            }
             Ok(())
         }
         GameEvent::Completed { game } | GameEvent::Cancelled { game } => finish(app, game).await,
@@ -163,7 +167,6 @@ fn wants_joins(app: &App, game: &GameView, chat_id: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use timba_runtime::time::now_ms;
     use tokio::time::{sleep, Instant};
 
     use super::super::testing::{app, coinflip, damage, player, save, stranger, won, GAME, GROUP};
@@ -263,8 +266,12 @@ mod tests {
         let game = coinflip(&[alice.clone(), bob.clone()]);
         tell(&test, GameEvent::Joined { game, player: bob.clone() }).await.unwrap();
         assert_eq!(test.tg.methods(), ["editMessageCaption"], "a chat asks for notices");
-        tell(&test, GameEvent::Refunded { game: coinflip(&[alice]), player: bob.clone() }).await.unwrap();
+        let left = coinflip(&[alice]);
+        tell(&test, GameEvent::Refunded { game: left.clone(), player: bob.clone() }).await.unwrap();
         assert_eq!(test.tg.methods(), ["editMessageCaption"; 2]);
+        let expired = GameView { expires_at: now_ms(), ..left };
+        tell(&test, GameEvent::Refunded { game: expired, player: bob.clone() }).await.unwrap();
+        assert_eq!(test.tg.methods().len(), 2, "the end comes next");
         tell(&test, GameEvent::Cancelled { game: GameView { stage: Stage::Cancelled, ..coinflip(&[]) } })
             .await
             .unwrap();
