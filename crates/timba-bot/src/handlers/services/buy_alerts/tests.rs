@@ -263,7 +263,9 @@ async fn new_buys_of_the_token_of_a_chat_are_posted_once() {
     tokio::time::sleep(SECOND).await;
     assert_eq!(world.posted(CHAT), ["new"], "a buy from before the start is no news");
 
-    let trades = ["old", "new", "third", "fourth"].map(|signature| trade(signature, "1", NEVER));
+    let mut trades = ["old", "new", "sale", "third", "fourth"].map(|signature| trade(signature, "1", NEVER));
+    let sale = &mut trades[2]["attributes"];
+    (sale["from_token_address"], sale["to_token_address"]) = (json!(MINT), json!(WRAPPED_SOL_MINT));
     world.trades("pool", trades);
     tokio::time::sleep(8 * SECOND).await;
     assert_eq!(world.polled(), ["pool"]);

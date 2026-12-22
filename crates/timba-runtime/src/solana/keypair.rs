@@ -147,6 +147,8 @@ pub fn load_operator_keypair(path: &str, source: &str, use_ephemeral: bool) -> R
 
 #[cfg(test)]
 mod tests {
+    use timba_protocol::contracts::{find_game_pda, PROGRAM_ID};
+
     use super::*;
 
     #[test]
@@ -157,6 +159,8 @@ mod tests {
         let signature = keypair.sign(b"hello");
         assert!(verify_signature(&keypair.address(), b"hello", &signature));
         assert!(!verify_signature(&keypair.address(), b"hellO", &signature));
+        let no_key = find_game_pda(&[1; 32], &PROGRAM_ID);
+        assert!(!verify_signature(&no_key, b"hello", &signature), "the address of a program account");
         let mut mismatched = keypair.to_bytes();
         mismatched[63] ^= 1;
         assert!(Keypair::from_bytes(&mismatched[..]).is_err());

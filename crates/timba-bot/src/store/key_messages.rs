@@ -1,7 +1,7 @@
 //! `key_messages` in `transaction-history.sqlite`: the messages that show a private key until the
 //! bot deletes them. It has their place, and never the key.
 //!
-//! The next start deletes what a crash left.
+//! The next start deletes what is left after a crash, or after Telegram refused a deletion.
 
 use std::path::Path;
 
@@ -67,6 +67,12 @@ impl KeyMessages {
         Ok(())
     }
 
+    /// Forgets the messages from before this time.
+    pub fn forget_old(&self, before: i64) -> Result<()> {
+        self.0.run("DELETE FROM key_messages WHERE shown_at < ?", [before])?;
+        Ok(())
+    }
+
     pub fn all(&self) -> Result<Vec<KeyMessage>> {
         self.0.rows("key_messages", "SELECT * FROM key_messages ORDER BY shown_at", [], read).map(readable)
     }
@@ -90,5 +96,9 @@ mod tests {
         assert_eq!(store.all().unwrap(), [message(1, 10), message(2, 20)]);
         store.remove(message(1, 0).at).unwrap();
         assert_eq!(store.all().unwrap(), [message(2, 20)]);
+        store.forget_old(20).unwrap();
+        assert_eq!(store.all().unwrap(), [message(2, 20)]);
+        store.forget_old(21).unwrap();
+        assert!(store.all().unwrap().is_empty());
     }
 }

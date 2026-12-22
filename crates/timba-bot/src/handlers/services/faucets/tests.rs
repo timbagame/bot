@@ -38,6 +38,10 @@ fn last(test: &TestApp, method: &str) -> String {
     texts(test, method).pop().unwrap_or_default()
 }
 
+async fn faucet(ctx: &Ctx) -> anyhow::Result<()> {
+    super::faucet(ctx, ctx.message().unwrap()).await
+}
+
 /// The last message after a command in the group.
 async fn answer_to(test: &TestApp, command: &str) -> String {
     faucet(&test.message(command, true)).await.unwrap();
@@ -280,6 +284,8 @@ async fn a_second_press_waits_for_the_first() {
         cancel_faucet(&press(&test, CREATOR), id as u64).await.unwrap();
         assert_eq!(alert(&test).unwrap(), "A claim is processing. Try cancelling again in a moment.");
         // The job leaves the claim to the task that pays it.
+        expire_faucets(test.app.clone()).await.unwrap();
+        assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Submitted, false));
         edit(&test, "UPDATE faucet_claims SET status = 'processing', updated_at = 1");
         expire_faucets(test.app.clone()).await.unwrap();
         assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Processing, false));
@@ -339,11 +345,44 @@ async fn a_lost_payment_frees_its_claim() {
     claim(&test, id, 8).await;
     assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Submitted, false));
     tokio::time::sleep(Duration::from_secs(60)).await;
+    // The bot was off for 23 hours.
+    edit(&test, "UPDATE faucet_claims SET updated_at = updated_at - 82800000");
     job(&test).await;
     assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
     test.chain.land(Duration::ZERO, status("confirmed", Value::Null));
     claim(&test, id, 8).await;
     assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Paid, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_payment_proves_nothing_after_a_day() {
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 1").await;
+    test.chain.lose();
+    test.chain.change(|settings| settings.blockhash_life = 200);
+    claim(&test, id, 8).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let sent = test.chain.sent().len();
+    edit(&test, "UPDATE faucet_claims SET updated_at = updated_at - 86400000");
+    job(&test).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Submitted, false), "nobody can claim twice");
+    assert_eq!(test.chain.sent().len(), sent, "an old payment is not sent again");
+
+    let signature = test.app.stores.faucets.claim(id, 8).unwrap().unwrap().transaction_signature.unwrap();
+    test.chain.set_status(&signature, status("finalized", Value::Null));
+    job(&test).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Paid, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_payment_that_the_creator_cannot_afford_on_the_chain_ends_the_faucet() {
+    let test = world();
+    let id = open(&test, "/faucet 0.1 SOL 2").await;
+    let failure = json!({ "InsufficientFundsForRent": { "account_index": 0 } });
+    test.chain.land(Duration::ZERO, status("finalized", failure));
+    claim(&test, id, 8).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
+    assert_eq!(faucet_status(&test, id), FaucetStatus::Empty);
 }
 
 #[tokio::test(start_paused = true)]
@@ -431,6 +470,17 @@ async fn a_claimant_without_sol_does_not_end_the_faucet() {
     assert_eq!(faucet_status(&test, id), FaucetStatus::Active);
     let failed = "❌ Payment failed. Your faucet slot was released; please try again.";
     assert_eq!(last(&test, "sendMessage"), failed);
+
+    // The chain says it later.
+    test.chain.lose();
+    claim(&test, id, 8).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Submitted, false));
+    let signature = test.app.stores.faucets.claim(id, 8).unwrap().unwrap().transaction_signature.unwrap();
+    let failure = json!({ "InsufficientFundsForRent": { "account_index": 1 } });
+    test.chain.set_status(&signature, status("finalized", failure));
+    job(&test).await;
+    assert_eq!(claim_state(&test, id, 8), (ClaimStatus::Failed, false));
+    assert_eq!(faucet_status(&test, id), FaucetStatus::Active);
 
     test.chain.rpc.on(move |_, method, params| {
         (method == "getBalance" && params[0] == wallet.to_base58()).then(|| Err(RpcError::json_rpc(-32602, "no")))

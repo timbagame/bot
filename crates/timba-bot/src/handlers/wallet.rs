@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use frankenstein::types::Message;
 use timba_protocol::Address;
 
 use super::swaps;
@@ -99,8 +100,8 @@ pub async fn withdraw(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 /// `/tip`
-pub async fn tip(ctx: &Ctx) -> anyhow::Result<()> {
-    tip::command(ctx).await
+pub async fn tip(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
+    tip::command(ctx, message).await
 }
 
 /// Shows one page of the wallet in place of the pressed menu.

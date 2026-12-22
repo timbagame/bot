@@ -171,7 +171,7 @@ async fn take_message(ctx: &Ctx, message: &Message) -> anyhow::Result<()> {
             Ok(())
         }
         Step::GameSetup => games::setup_reply(ctx).await,
-        Step::Command(command) => run_command(ctx, command).await,
+        Step::Command(command) => run_command(ctx, message, command).await,
         Step::WrappedGroup => launch::group_chosen(ctx).await,
         Step::Fill(prompt) => fill(ctx, message, prompt).await,
         Step::NotYours(prompt) => {
@@ -251,21 +251,21 @@ fn media_prompt(ctx: &Ctx, message: &Message, user: u64) -> Option<Prompt> {
     }
 }
 
-async fn run_command(ctx: &Ctx, command: Command) -> anyhow::Result<()> {
+async fn run_command(ctx: &Ctx, message: &Message, command: Command) -> anyhow::Result<()> {
     match command {
         Command::Balance | Command::Wallet => wallet::open(ctx).await,
         Command::Deposit => services::show_deposit_menu(ctx).await,
         Command::Withdraw => wallet::withdraw(ctx).await,
-        Command::Tip => wallet::tip(ctx).await,
-        Command::Coinflip => games::coinflip(ctx).await,
-        Command::Giveaway => games::giveaway(ctx).await,
-        Command::Faucet => services::faucet(ctx).await,
+        Command::Tip => wallet::tip(ctx, message).await,
+        Command::Coinflip => games::coinflip(ctx, message).await,
+        Command::Giveaway => games::giveaway(ctx, message).await,
+        Command::Faucet => services::faucet(ctx, message).await,
         Command::Active => games::active(ctx).await,
         Command::Public => games::public(ctx).await,
         Command::Games => games::my_games(ctx).await,
         Command::Leaderboard => games::leaderboard(ctx).await,
         Command::Globalboard => games::globalboard(ctx).await,
-        Command::Settings => services::settings(ctx).await,
+        Command::Settings => services::settings(ctx, message).await,
         Command::Help => help::help(ctx).await,
         Command::WrappedLaunch => launch::start(ctx).await,
         Command::Finance => services::finance(ctx).await,

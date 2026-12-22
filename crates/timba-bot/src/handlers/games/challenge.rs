@@ -180,8 +180,10 @@ async fn named_player(ctx: &Ctx, named: &Named, creator: u64, several: bool) -> 
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+    use timba_protocol::contracts::OracleAccount;
 
     use super::*;
+    use crate::games::testing::table;
     use crate::handlers::games::testing::{challenged, damage};
     use crate::testing::{alice, message, test_app, TestApp};
 
@@ -331,6 +333,16 @@ mod tests {
         member(&test, erin.clone());
         let named = invited(&test, "/cf 10 Dave Erin", picked(&[(7, 4, dave), (12, 4, erin)])).await;
         assert_eq!(named.unwrap().players, [challenged(10, "Dave"), challenged(11, "Erin")]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_game_for_two_has_one_opponent() {
+        let table = table();
+        let settings = OracleAccount { max_tickets: 2, ..table.chain().settings.clone() };
+        table.chain().ledger.put_oracle(&settings);
+        table.test.app.games.program.oracle().await.unwrap();
+        let two = invited(&table.test, "/cf 10 @bob @carol", json!({})).await;
+        assert_eq!(two, Err(html("You can challenge up to 1 person at once.")));
     }
 
     #[tokio::test]

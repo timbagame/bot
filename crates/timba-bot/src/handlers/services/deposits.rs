@@ -44,11 +44,12 @@ impl<'a> Lightning<'a> {
     }
 }
 
-/// The user, when this is their private chat. Anywhere else they learn that it must be.
-async fn private_owner(ctx: &Ctx) -> anyhow::Result<Option<u64>> {
-    if ctx.is_private() {
+/// The user and their message, when this is their private chat. Anywhere else they learn that it
+/// must be.
+async fn private_owner(ctx: &Ctx) -> anyhow::Result<Option<(u64, MessageRef)>> {
+    if let Some(at) = ctx.at().filter(|_| ctx.is_private()) {
         ctx.answer("").await;
-        return ctx.require_user().map(Some);
+        return Ok(Some((ctx.require_user()?, at)));
     }
     if ctx.callback().is_some() {
         ctx.refuse(text::PRIVATE_CHAT_ONLY).await;
@@ -81,7 +82,7 @@ async fn show(ctx: &Ctx, page: Outgoing, at: Option<MessageRef>) -> Result<Shown
 
 /// `/deposit`, and the button of the wallet menu.
 pub async fn show_deposit_menu(ctx: &Ctx) -> anyhow::Result<()> {
-    let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
+    let Some((owner, _)) = private_owner(ctx).await? else { return Ok(()) };
     let lightning = Lightning::new(&ctx.app);
     if let Some(Lightning { journal, .. }) = &lightning {
         if let Some(quote) = journal.active(owner, now_ms())?.filter(|deposit| deposit.state == DepositState::Quoted) {
@@ -93,8 +94,7 @@ pub async fn show_deposit_menu(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub async fn show_solana_deposit(ctx: &Ctx) -> anyhow::Result<()> {
-    let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
-    let Some(at) = ctx.at() else { return Ok(()) };
+    let Some((owner, at)) = private_owner(ctx).await? else { return Ok(()) };
     let address = ctx.app.wallet.address(owner)?;
     let page = text::solana(&address).photo_file(qr::photo(&address)?);
     ctx.app.tg.edit_media(at, &page).await?;
@@ -102,12 +102,12 @@ pub async fn show_solana_deposit(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub async fn show_lightning_deposit(ctx: &Ctx) -> anyhow::Result<()> {
-    let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
+    let Some((owner, _)) = private_owner(ctx).await? else { return Ok(()) };
     choose_amount(ctx, owner, None, None).await.map(drop)
 }
 
 pub async fn choose_lightning_amount(ctx: &Ctx, usd: &str) -> anyhow::Result<()> {
-    let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
+    let Some((owner, _)) = private_owner(ctx).await? else { return Ok(()) };
     choose_amount(ctx, owner, Some(usd), None).await.map(drop)
 }
 
@@ -118,7 +118,7 @@ pub async fn deposit_amount(ctx: &Ctx, prompt: &Prompt, text: &str) -> anyhow::R
 }
 
 pub async fn ask_lightning_amount(ctx: &Ctx) -> anyhow::Result<()> {
-    let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
+    let Some((owner, _)) = private_owner(ctx).await? else { return Ok(()) };
     let Some(lightning) = Lightning::new(&ctx.app) else {
         show(ctx, text::no_lightning(), None).await?;
         return Ok(());
@@ -185,7 +185,7 @@ async fn choose_amount(ctx: &Ctx, owner: u64, usd: Option<&str>, at: Option<Mess
 }
 
 pub async fn lightning_order(ctx: &Ctx, action: OrderAction, id: &str) -> anyhow::Result<()> {
-    let Some(owner) = private_owner(ctx).await? else { return Ok(()) };
+    let Some((owner, _)) = private_owner(ctx).await? else { return Ok(()) };
     let Some(lightning) = Lightning::new(&ctx.app) else {
         show(ctx, text::no_lightning(), None).await?;
         return Ok(());

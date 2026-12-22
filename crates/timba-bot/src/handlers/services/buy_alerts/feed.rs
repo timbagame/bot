@@ -1,7 +1,6 @@
 //! New buys from GeckoTerminal, which knows the trades of each pool.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::DateTime;
@@ -35,18 +34,25 @@ const RECOVERY: Duration = Duration::from_secs(5 * 60);
 /// Trades to remember for each pool. An answer has fewer.
 const KNOWN_TRADES: usize = 400;
 
-/// What the bot knows about the trades of one token.
-struct Watch {
+/// A pool of a token to watch.
+#[derive(Clone)]
+struct Pool {
+    mint: Address,
     /// Older buys are no news.
     since: i64,
-    /// The trades that were handled, by pool. A pool is missing until its first answer.
-    known: HashMap<String, IndexSet<String>>,
+    pair: Pair,
 }
+
+/// A token, and the address of one of its pools.
+type PoolKey = (Address, String);
 
 /// Reads one pool after another.
 pub struct Feed {
-    watches: IndexMap<Address, Watch>,
-    pools: VecDeque<(Address, Pair)>,
+    /// The tokens to watch, and since when.
+    watches: IndexMap<Address, i64>,
+    /// The trades that were handled. A pool is missing until its first answer.
+    known: HashMap<PoolKey, IndexSet<String>>,
+    pools: VecDeque<Pool>,
     pub next: Instant,
     failures: u32,
     refusals: u32,
@@ -63,6 +69,7 @@ impl Feed {
     pub fn new() -> Self {
         Self {
             watches: IndexMap::new(),
+            known: HashMap::new(),
             pools: VecDeque::new(),
             next: Instant::now(),
             failures: 0,
@@ -73,13 +80,10 @@ impl Feed {
 
     /// Changes the tokens to watch. A token that stays keeps its history.
     pub fn watch(&mut self, mints: IndexSet<Address>) {
-        let mut known = std::mem::take(&mut self.watches);
-        let mut watch = |mint| {
-            let new = || Watch { since: now_ms(), known: HashMap::new() };
-            (mint, known.swap_remove(&mint).unwrap_or_else(new))
-        };
-        self.watches = mints.into_iter().map(&mut watch).collect();
-        self.pools.retain(|(mint, _)| self.watches.contains_key(mint));
+        let since = |mint| self.watches.get(&mint).copied().unwrap_or_else(now_ms);
+        self.watches = mints.into_iter().map(|mint| (mint, since(mint))).collect();
+        self.known.retain(|(mint, _), _| self.watches.contains_key(mint));
+        self.pools.retain(|pool| self.watches.contains_key(&pool.mint));
     }
 
     /// Asks about the next pool and gives its new buys, the oldest first. Never ends while there is
@@ -90,15 +94,15 @@ impl Feed {
         }
         self.find_pools(app).await;
         self.next = Instant::now() + PAUSE;
-        let Some((mint, pair)) = self.pools.pop_front() else { return Vec::new() };
-        self.pools.push_back((mint, pair.clone()));
-        match trades(app, &pair.pool).await {
+        let Some(pool) = self.pools.pop_front() else { return Vec::new() };
+        self.pools.push_back(pool.clone());
+        match trades(app, &pool.pair.pool).await {
             Ok(trades) => {
                 self.failures = 0;
                 if self.healthy_since.get_or_insert_with(Instant::now).elapsed() >= RECOVERY {
                     self.refusals = 0;
                 }
-                self.new_buys(&mint, &pair, &trades)
+                self.new_buys(&pool, &trades)
             }
             Err(failure) => {
                 self.pause(failure);
@@ -109,23 +113,23 @@ impl Feed {
 
     /// Puts new pools at the end, and updates the ones that wait.
     async fn find_pools(&mut self, app: &App) {
-        let pools = |mint: Address| async move { (mint, pairs::of(app, &mint).await) };
-        let mut found: IndexMap<(Address, String), Pair> = IndexMap::new();
-        let answers: Vec<(Address, Arc<Vec<Pair>>)> = join_all(self.watches.keys().copied().map(pools)).await;
-        for (mint, pairs) in answers {
+        let answers = join_all(self.watches.keys().map(|mint| pairs::of(app, mint))).await;
+        let mut found: IndexMap<PoolKey, Pool> = IndexMap::new();
+        for ((&mint, &since), pairs) in self.watches.iter().zip(answers) {
             for pair in pairs.iter() {
-                found.entry((mint, pair.pool.clone())).or_insert_with(|| pair.clone());
+                let new = || Pool { mint, since, pair: pair.clone() };
+                found.entry((mint, pair.pool.clone())).or_insert_with(new);
             }
         }
-        let known = std::mem::take(&mut self.pools).into_iter();
-        self.pools = known.filter_map(|(mint, pair)| Some((mint, found.shift_remove(&(mint, pair.pool))?))).collect();
-        self.pools.extend(found.into_iter().map(|((mint, _), pair)| (mint, pair)));
+        let waiting = std::mem::take(&mut self.pools).into_iter();
+        self.pools = waiting.filter_map(|pool| found.shift_remove(&(pool.mint, pool.pair.pool))).collect();
+        self.pools.extend(found.into_values());
     }
 
-    fn new_buys(&mut self, mint: &Address, pair: &Pair, trades: &[Value]) -> Vec<Buy> {
-        let Some(watch) = self.watches.get_mut(mint) else { return Vec::new() };
-        let is_first = !watch.known.contains_key(&pair.pool);
-        let known = watch.known.entry(pair.pool.clone()).or_default();
+    fn new_buys(&mut self, Pool { mint, since, pair }: &Pool, trades: &[Value]) -> Vec<Buy> {
+        let key = (*mint, pair.pool.clone());
+        let is_first = !self.known.contains_key(&key);
+        let known = self.known.entry(key).or_default();
         let mut buys = Vec::new();
         // The newest trade comes first.
         for trade in trades.iter().rev().map(|trade| &trade["attributes"]) {
@@ -137,7 +141,7 @@ impl Feed {
                 known.shift_remove_index(0);
             }
             let time = trade["block_timestamp"].as_str().and_then(|time| DateTime::parse_from_rfc3339(time).ok());
-            if !is_first || time.is_some_and(|time| time.timestamp_millis() >= watch.since) {
+            if !is_first || time.is_some_and(|time| time.timestamp_millis() >= *since) {
                 buys.push(buy);
             }
         }

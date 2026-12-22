@@ -31,7 +31,7 @@ const REMEMBERED: i64 = 7 * 24 * 60 * MINUTE;
 /// Payments whose result is searched at the same time.
 const SEARCHES: usize = 4;
 
-const NOT_SENT: &str = "⛔ Not sent\nThe bot restarted before it sent this payment, so nothing was paid. Try again.";
+const NOT_SENT: &str = "⛔ Not sent\nThis payment did not start, so nothing was paid. Try again.";
 
 const NOTHING_WRAPPED: &str = "❌ <b>Unwrap Failed</b>\n\nYour WSOL account is already empty.";
 
@@ -173,7 +173,15 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
             Ok(at) => progress.message = Some(at),
             // Nobody would see what happens to the money.
             Err(error) => {
-                payments.release(&order.action)?;
+                if let Some(at) = progress.message {
+                    // The menu can show the text although no answer came, so it also gets the end.
+                    app.states.wallet.presses.remove(&at);
+                    progress.unclear = true;
+                    progress.ending = Some(Ending { paid: false, text: NOT_SENT.into() });
+                    payments.save(&order.action, &progress)?;
+                } else {
+                    payments.release(&order.action)?;
+                }
                 return Err(error.into());
             }
         }
@@ -518,6 +526,55 @@ mod tests {
         assert!(matches!(run(&ctx, order(&test)).await.unwrap(), Answer::Paid));
     }
 
+    /// A payment in a menu whose first edit gets these answers. Returns the press on the menu.
+    async fn not_started(test: &TestApp, answers: Vec<Result<Value, TgError>>) -> crate::telegram::Ctx {
+        fund(test, 2 * SOL, &[]);
+        answers.into_iter().for_each(|answer| test.tg.answer("editMessageText", answer));
+        let ctx = test.press("confirm", false);
+        super::super::menu_used(&ctx, ctx.at().unwrap());
+        assert!(run(&ctx, Order { in_menu: true, ..order(test) }).await.is_err());
+        assert!(!claim(test).finished);
+        ctx
+    }
+
+    fn lost() -> Result<Value, TgError> {
+        Err(TgError::NoAnswer { method: "editMessageText".into(), reason: "connection reset".into() })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_menu_says_that_its_payment_did_not_start() {
+        let refused = || Ok(json!({ "ok": false, "error_code": 400, "description": "Bad Request" }));
+        for (answers, is_refused) in [(vec![lost(), lost(), lost(), lost()], false), (vec![refused()], true)] {
+            let test = test_app();
+            if is_refused {
+                test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
+            }
+            let ctx = not_started(&test, answers).await;
+            // The same press can come again.
+            let again = run(&ctx, Order { in_menu: true, ..order(&test) }).await.unwrap();
+            assert!(matches!(again, Answer::Elsewhere));
+            let sent = test.tg.calls("sendMessage").len();
+            follow_all(&test).await;
+            let end = &test.tg.calls("editMessageCaption")[0];
+            assert_eq!((&end["caption"], &end["message_id"]), (&json!(NOT_SENT), &json!(5)));
+            assert_eq!(end["reply_markup"], json!(keyboards::back_to_wallet()));
+            assert_eq!(test.tg.calls("sendMessage").len(), sent);
+            assert!(claim(&test).finished && test.chain.sent().is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_that_did_not_start_leaves_a_newer_menu_alone() {
+        let test = test_app();
+        let ctx = not_started(&test, vec![lost(), lost(), lost(), lost()]).await;
+        super::super::menu_used(&ctx, ctx.at().unwrap());
+        follow_all(&test).await;
+        assert!(test.tg.calls("editMessageCaption").is_empty());
+        let end = &test.tg.calls("sendMessage")[0];
+        assert_eq!((&end["text"], &end["reply_parameters"]["message_id"]), (&json!(NOT_SENT), &json!(5)));
+        assert!(claim(&test).finished);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn nothing_is_paid_without_a_record() {
         let test = test_app();
@@ -617,7 +674,11 @@ mod tests {
         stopped(&test, 0, &progress);
         assert!(matches!(run(&test.message("/pay", false), order(&test)).await.unwrap(), Answer::Elsewhere));
         assert!(test.chain.sent().is_empty(), "only the search works on it now");
+        test.chain.rpc.calls.lock().unwrap().clear();
         follow_all(&test).await;
+        let calls = test.chain.rpc.calls.lock().unwrap().clone();
+        let first = calls.iter().find(|(_, method, _)| method != "getGenesisHash").unwrap();
+        assert_eq!(first.1, "sendTransaction", "the user still waits for it");
         assert_eq!(test.chain.payments(), [progress.sent.unwrap().transaction.wire]);
         assert_eq!(texts(&test, "editMessageText"), ["✅ Paid"]);
     }
@@ -977,6 +1038,17 @@ mod tests {
             assert!(claim(&test).finished);
             assert_eq!(texts(&test, "editMessageText").len(), 1, "the sender knew the result already");
         }
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_payment_runs_is_already_made() {
+        let test = test_app();
+        let ctx = test.message("/tip", false);
+        let action = command_action(&ctx).unwrap().unwrap();
+        let turn = test.app.states.wallet.running.start(&action);
+        assert_eq!(command_action(&ctx).unwrap(), None);
+        drop(turn);
+        assert_eq!(command_action(&ctx).unwrap(), Some(action));
     }
 
     #[tokio::test(start_paused = true)]

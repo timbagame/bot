@@ -160,6 +160,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_wallet_without_an_account_is_in_no_group() {
+        let test = app_with_prices();
+        name(&test, 7, "@alice");
+        let game = play(&test, 1, &[7, 8], Some(7), DAY).to_base58();
+        let games = &test.app.stores.games;
+        games.save_player("5tranger", "5tranger", None).unwrap();
+        games.save_participant(&game, "5tranger", "5tranger", None, true, DAY).unwrap();
+        answer_member(&test, 7, "member", json!({}));
+        answer_member(&test, 8, "left", json!({}));
+        leaderboard(&test.message("/lb", true)).await.unwrap();
+        assert!(sent(&test).contains("alice") && !sent(&test).contains("5tranger"), "{}", sent(&test));
+        assert_eq!(asked(&test).len(), 2, "Telegram does not know the wallet");
+        let known = games.memberships(GROUP, &["5tranger".to_string()], 0).unwrap();
+        assert_eq!(known.get("5tranger"), Some(&false));
+    }
+
+    #[tokio::test]
     async fn a_failed_check_is_not_an_answer() {
         let test = app_with_prices();
         play(&test, 1, &[7, 8], Some(7), DAY);

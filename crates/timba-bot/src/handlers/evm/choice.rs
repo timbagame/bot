@@ -184,13 +184,14 @@ fn words_of(message: &Message) -> Vec<String> {
 /// Creates the game of a command on the chain that was chosen for it.
 async fn run(ctx: &Ctx, evm: &Evm, network: Network) -> anyhow::Result<()> {
     let user = ctx.require_user()?;
-    let text = ctx.message().and_then(|message| message.text.as_deref()).unwrap_or_default();
+    let message = ctx.message().context("a command has no message")?;
+    let text = message.text.as_deref().unwrap_or_default();
     let me = ctx.app.tg.me().map(|me| me.username.as_str()).unwrap_or_default();
     let Some((Command::Game(game), args)) = shared(text, me) else { return Ok(()) };
     match (network, game) {
         (Network::Evm, game) => create::game(ctx, evm, user, game, args).await,
-        (Network::Solana, GameType::Coinflip) => games::coinflip(ctx).await,
-        (Network::Solana, GameType::Giveaway) => games::giveaway(ctx).await,
+        (Network::Solana, GameType::Coinflip) => games::coinflip(ctx, message).await,
+        (Network::Solana, GameType::Giveaway) => games::giveaway(ctx, message).await,
     }
 }
 
