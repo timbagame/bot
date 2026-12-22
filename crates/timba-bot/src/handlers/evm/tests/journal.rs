@@ -129,6 +129,44 @@ async fn a_node_that_is_behind_gives_no_nonce() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_transaction_can_pay_twice_the_base_fee() {
+    const GWEI: u64 = 1_000_000_000;
+    let test = evm();
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    let fees = |test: &TestEvm| {
+        let sent = test.chain().sent.last().unwrap().clone();
+        (sent.max_fee, sent.priority_fee)
+    };
+    assert_eq!(fees(&test), (U256::from(21 * GWEI), U256::from(GWEI)));
+    // A chain without a base fee takes the whole price, so the reserve is small.
+    let test = evm();
+    test.chain().base_fee = None;
+    test.say(1, 7, GROUP, CREATED).await;
+    test.sign().await;
+    assert_eq!(fees(&test).0, U256::from(252 * GWEI / 10));
+}
+
+/// The network takes a transaction only when the wallet can pay its highest fee.
+#[tokio::test(start_paused = true)]
+async fn a_wallet_that_cannot_pay_the_highest_fee_signs_nothing() {
+    let (amount, fee) = (U256::from(ONE), U256::from(21_000 * 21_000_000_000_u64));
+    for (coins, phase) in [(amount + fee, Transaction), (amount + fee - U256::from(1), New)] {
+        let test = evm();
+        let (owner, bob) = (test.wallet_of(7), test.wallet_of(8));
+        test.chain().state.coins.insert(owner, coins);
+        test.say(1, 7, 7, &format!("/ewithdraw ETH 0.000000000001 {bob}")).await;
+        test.press(2, 7, (7, 1001), "evm:w:1").await;
+        test.sign().await;
+        assert_eq!(test.phase("1"), phase);
+        test.age("1", TOO_LONG);
+        test.settle().await;
+        let told = test.last("editMessageText");
+        assert_eq!(told == "Withdrawal failed. Check your token and ETH balances.", phase == New, "{told}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_transaction_ends_its_action() {
     for (fates, sent) in [(vec![Fate::Fail], 1), (vec![Fate::Land, Fate::Fail], 2)] {
         let test = evm();

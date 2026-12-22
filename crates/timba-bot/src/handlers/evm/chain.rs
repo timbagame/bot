@@ -154,18 +154,19 @@ impl Chain {
         small_number(&self.request("eth_getTransactionCount", json!([owner, "pending"])).await?)
     }
 
-    /// Fees that still pay for a block when the base fee rises by a fifth.
+    /// Fees that still pay for a block when the base fee doubles. The network returns what a block
+    /// does not take. A chain without a base fee takes the whole price, so its reserve is a fifth.
     pub async fn fees(&self) -> anyhow::Result<Fees> {
-        let with_reserve = |fee: U256| fee.saturating_mul(U256::from(12)) / U256::from(10);
         let Some(base) = self.latest_block().await?.base_fee else {
-            return Ok(Fees::Legacy { price: with_reserve(self.gas_price().await?) });
+            let price = self.gas_price().await?.saturating_mul(U256::from(12)) / U256::from(10);
+            return Ok(Fees::Legacy { price });
         };
         let priority = match self.request("eth_maxPriorityFeePerGas", json!([])).await {
             Ok(fee) => number(&fee)?,
             // Not every node knows this method.
             Err(_) => self.gas_price().await?.saturating_sub(base),
         };
-        Ok(Fees::Market { most: with_reserve(base).saturating_add(priority), priority })
+        Ok(Fees::Market { most: base.saturating_mul(U256::from(2)).saturating_add(priority), priority })
     }
 
     async fn gas_price(&self) -> anyhow::Result<U256> {
