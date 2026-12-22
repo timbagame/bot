@@ -20,10 +20,13 @@ The Oracle API token must match the Oracle repository copy.
 
 ## Rootless Podman Quadlet
 
+If `~/timba/bot/games.sqlite` exists and `~/timba/bot/data/games.sqlite` does not, the host uses the old layout. Stop the bot cleanly and move its databases into `data/` before the steps below, or the bot starts with empty databases. When both exist, `data/` is the live one: never copy the old files over it.
+
 The production checkout is expected at `~/timba/bot`. Install the Oracle service first, then:
 
 ```bash
 mkdir -p ~/.config/containers/systemd
+install -d -m 700 ~/timba/bot/data
 cp deploy/quadlet/timba-bot.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start timba-bot.service
@@ -51,6 +54,8 @@ For coordinated deployment order, privileged chain commands, upgrades, and incid
 
 Bot-specific database and wallet maintenance runs inside the container with `podman exec bot bun scripts/service-admin.ts <command>`. The image has no shell, so package scripts such as `bun run service-admin` don't work there. Contract configuration does not belong to the Bot service.
 
-Keep `faucets.sqlite` alongside the other Bot databases on the host. It stores
-claim reservations and transaction signatures used to reconcile payments after
-an ambiguous RPC response.
+## Databases
+
+The bot keeps its databases in `~/timba/bot/data` (`BOT_DB_DIR=/app/data` in the container). Lightning deposits are separate, in `~/timba/bot/lightning/deposits.sqlite`. Always mount whole directories, never single files: SQLite keeps recent commits in a `-wal` file next to each database, and a file inside the container is deleted with it.
+
+`games.sqlite`, `faucets.sqlite` and `deposits.sqlite` hold pending transactions, claim reservations and orders, which reconcile payments after an ambiguous response. Stop the service, then back up both directories, including any `-wal` files.

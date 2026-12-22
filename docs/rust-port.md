@@ -41,8 +41,7 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - Updates of one user run one after another, for every button.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
-- A stop confirms the last updates with Telegram. In TypeScript, a stop that cuts off this request makes Telegram send them again after the start, so a button can run twice.
-- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for neither: `stop()` of `@grammyjs/runner` ends with the polling, and then `src/bot.ts` exits, so a payment can stop halfway.
+- A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
 
 ### Updates and answers
 
@@ -66,9 +65,33 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 - The Wrapped post for a group is sent once, also after a lost answer. In TypeScript, the retries of `@grammyjs/auto-retry` can send it twice (`src/bot/wrapped-launch.ts`).
 
+### Wallets and payments
+
+The code is in `crates/timba-bot/src/wallet` and replaces `src/utils/wallet.ts` and its helpers.
+
+- **A send is reported as failed only when no RPC can have forwarded it.** The wallet looks for the payment first, and otherwise says that the outcome is unknown.
+- **Two equal payments are two transactions.** The second one takes a new blockhash.
+- A failure counts only when it is confirmed. TypeScript also believes a failure that one node only processed, which can belong to a fork.
+- A failed status read never ends a confirmation. In TypeScript, it can replace "unknown outcome" with a common error.
+- Other RPC providers are asked for the status of every payment, from the eighth second on. TypeScript does it for some payments.
+- A payment that every RPC refused for its rate limit is reported as not sent.
+- Token decimals come from the mint or are an error. `getTokenMetadata` guesses 6 when the mint cannot be read, and keeps the guess.
+- Only a mint is read as a mint. `unpackMint` also reads a token account, with wrong numbers.
+- A token account counts only when a token program owns it and it still belongs to the wallet. In TypeScript, one that only received SOL counts as existing, and then the transfer fails.
+- Tokens that only reserve room for a transfer hook can be sent (PUMP, xStocks). TypeScript blocks them, although no hook runs.
+- "Not enough tokens" and "Not enough SOL for fees" name the right shortage. TypeScript mixes them up for a failure of a token program and for a fee payer without an account.
+- A payment that failed on the chain shows "❌ Transaction failed" instead of "Something went wrong", and a failed read no longer shows "Swaps temporarily unavailable".
+- A partial unwrap creates its account again with the instruction that also accepts an existing account.
+- An unwrap that a sponsor pays can be signed again once its transaction provably expired.
+- The fee reserves for wrapping, small payments and games come from one estimate, which is kept for a short time.
+- The tokens of a wallet come from one scan for each token program. TypeScript joins a list of known tokens, a discovery and a census.
+- A name that could not be looked up is looked up again the next time. TypeScript keeps the failure.
+- The key file of the oracle operator must be readable only by its owner, like the other keys. TypeScript accepts any permissions.
+- A proof that a game creation never landed ends after 256 blocks. In TypeScript, one that ends exactly there starts again forever.
+- Transactions of version 1 are read. Nodes refuse them to a client that asks for version 0, as all of `src` does, and most swaps on mainnet use version 1 now.
+
 ## Operation
 
 - `timba-bot` runs the bot, `timba-bot healthcheck` is the health probe, and `timba-bot --help` lists the commands that replace `scripts/`.
 - The image has the user, the directory and the databases of the TypeScript image. Its Quadlet needs `HealthCmd=["timba-bot","healthcheck"]`.
-- The Quadlet also needs `StopTimeout=80`. Podman otherwise kills a container 10 seconds after the stop signal, while the bot may still wait for a payment. The TypeScript bot has the same limit today.
 - `scripts/check-rust-coverage.py` fails when a line of `crates/*/src` never ran. `scripts/rust-mutants.sh` changes the lines of a branch and lists what no test noticed.

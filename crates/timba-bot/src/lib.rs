@@ -15,6 +15,7 @@ pub mod tasks;
 pub mod telegram;
 #[cfg(test)]
 pub mod testing;
+pub mod wallet;
 pub mod wrapped;
 
 pub use app::App;

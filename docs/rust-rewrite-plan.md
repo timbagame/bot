@@ -87,12 +87,13 @@ The files in `scripts/` that operators run become `timba-bot` subcommands. The o
 
 ### Phase 0: Prepare the TypeScript bot
 
-Ships to production before any Rust.
+Ships to production before any Rust. **Done on 22 December 2026** (PR #483).
 
-- **Fix a data-loss bug.** The Quadlet mounts each SQLite file alone, and Podman deletes the container on every restart. SQLite keeps recent writes in a second file (`-wal`) inside that container. A test with the same image and mount style lost 50 of 50 committed rows after `SIGKILL`, and none after a clean stop. `HealthOnFailure=kill` can trigger this. Mount one `data/` directory and set `BOT_DB_DIR`, as the oracle does.
-- **Keep `hold-marks.sqlite`.** The Quadlet does not mount it, so entry prices for held tokens reset on every restart. The same directory mount fixes it.
+- **Keep recent writes through a crash.** All databases live in one mounted `data/` directory with `BOT_DB_DIR`, so SQLite's second file (`-wal`) survives a new container. Before, each file was mounted alone, and a test lost 50 of 50 committed rows after `SIGKILL`.
+- **Keep `hold-marks.sqlite`.** The same directory holds the entry prices of held tokens, which were lost on every restart.
+- **Stop cleanly.** A stop waits up to 70 seconds for updates that still run, and confirms the last updates with Telegram.
 
-**Gate:** the kill test keeps every row, and production runs on the new mount.
+**Gate:** the kill test keeps every row (`scripts/smoke-databases.sh`), and production runs on the new mount.
 
 ### Phase 1: Shared crate
 

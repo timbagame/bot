@@ -135,6 +135,7 @@ jobs:
           command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
           podman build --secret=id=npm_token,env=NODE_AUTH_TOKEN --format oci --file Containerfile --tag bot:ci .
           scripts/smoke-image.sh bot:ci
+          scripts/smoke-databases.sh bot:ci
           podman build --format oci --file wrapped/Containerfile --tag wrapped:ci .
           scripts/smoke-wrapped-image.sh wrapped:ci
       - name: Upload coverage
