@@ -124,7 +124,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
 - A chat that refuses media gets the game as text.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
-- When a group becomes a supergroup, its open games get a new message there with their next change, because a supergroup numbers its messages anew.
+- When a group becomes a supergroup, its open games get one new message there with their next change or the next join from a list, because a supergroup numbers its messages anew.
 - When the bot stops after it sent a message and before it knows the number of it, it sends the message again.
 - An edit that would change nothing is not sent. After the time of a game, its message stays until the end is known.
 
