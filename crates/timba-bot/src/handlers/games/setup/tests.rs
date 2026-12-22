@@ -220,9 +220,9 @@ async fn a_forgotten_menu_creates_nothing() {
     assert_eq!(test.tg.calls("editMessageText").len(), 2);
 
     // The menu whose game is on its way stays as it is.
-    created(&test, 5);
+    created(&test, 5, None);
     assert_eq!(press_data(&test, &data(GameType::Coinflip)).await, None);
-    created(&test, 4);
+    created(&test, 4, None);
     let mut update = json!({ "id": "cb1", "from": crate::testing::alice(), "chat_instance": "1", "data": "x" });
     update["message"] = message(6, "menu", true);
     update["message"]["reply_to_message"] = message(4, "/cf", true);
@@ -232,8 +232,22 @@ async fn a_forgotten_menu_creates_nothing() {
     assert_eq!(test.tg.calls("answerCallbackQuery").len(), 4);
 }
 
-/// Saves that this message of `@alice` asked for a game.
-fn created(test: &TestApp, request: i32) {
+#[tokio::test]
+async fn a_menu_without_its_command_stays_while_its_game_is_on_its_way() {
+    let test = app();
+    let data = Press::step(7, GameType::Coinflip, Step::Amount { amount: "2".into() }).data().unwrap();
+    created(&test, 3, Some(6));
+    assert_eq!(press_data(&test, &data).await, None);
+    assert_eq!(last(&test, "editMessageText")["text"], EXPIRED, "the game of another menu");
+    created(&test, 4, Some(5));
+    for data in [data.as_str(), "cancel_game_setup_7"] {
+        assert_eq!(press_data(&test, data).await, None);
+    }
+    assert_eq!(test.tg.calls("editMessageText").len(), 1);
+}
+
+/// Saves that this message of `@alice` asked for a game, and the menu that shows its progress.
+fn created(test: &TestApp, request: i32, menu: Option<i32>) {
     let creation = NewCreation {
         game_address: &format!("game{request}"),
         creator_telegram_id: "7",
@@ -253,7 +267,7 @@ fn created(test: &TestApp, request: i32) {
         last_valid_block_height: 9,
         signed_transaction_base64: "AAEC",
         reply_to_message_id: Some(request),
-        creation_message_id: None,
+        creation_message_id: menu,
     };
     test.app.stores.games.prepare_creation(&creation, 0).unwrap();
 }
