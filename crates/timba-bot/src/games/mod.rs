@@ -3,6 +3,7 @@
 //! Nothing here writes to Telegram. Menus call these functions and draw a [`GameView`]:
 //!
 //! - [`create`] and [`join`] pay in a task of their own, so a dropped future stops no payment.
+//! - [`refusal_told`] ends a creation that was refused, once its creator read the reason.
 //! - [`view`] reads one game, and [`refresh`] first shows and saves what the bot missed.
 //! - [`active_games`], [`chat_games`] and [`public_games`] read lists.
 //! - [`minimum`], [`Program`] and [`Oracle`] know the rules of new games.
@@ -38,7 +39,7 @@ use timba_protocol::contracts::ContractVersion;
 use timba_protocol::Address;
 
 pub use completion::{completed, CompletedGame};
-pub use create::{create, minimum};
+pub use create::{create, minimum, refusal_told};
 pub use events::follow;
 pub use expiry::{clean_up, expire, KEPT_DAYS};
 pub use join::join;
@@ -64,8 +65,8 @@ use crate::wallet::Wallet;
 pub struct Games {
     pub oracle: Oracle,
     pub program: Program,
-    /// The work on each game. The router keeps its own order for button presses, so that a press
-    /// can wait here while it holds its place there.
+    /// The work on each game. The updates of each user have an order of their own, so a press waits
+    /// here for the presses of other people.
     order: Sequencer,
     public: public::PublicList,
     /// Payments whose result nobody knows yet.
@@ -100,7 +101,7 @@ impl Games {
 
     /// The next place in the work on a game.
     fn line(&self, game: &Address) -> Turn {
-        self.order.enqueue(vec![game.to_base58()])
+        self.order.enqueue(game.to_base58())
     }
 
     /// Forgets a game that is over.

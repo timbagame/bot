@@ -14,12 +14,13 @@ use crate::app::App;
 use crate::game_text;
 use crate::games::{GameView, Stage};
 use crate::store::games::{DeliveryReservation, GameMessage};
+use crate::telegram::order::Turn;
 use crate::telegram::{Media, MessageRef, Outgoing, Telegram, TgError};
 
 /// How many chats of a game get a message at the same time.
 pub const CHATS_AT_ONCE: usize = 4;
-/// Tries to edit a message while Telegram has problems.
-const TRIES: u32 = 5;
+/// Tries to send or edit a message while Telegram has problems.
+pub const TRIES: u32 = 5;
 
 /// Whether the same request will never work, or already did.
 pub fn is_final(error: &anyhow::Error) -> bool {
@@ -29,15 +30,32 @@ pub fn is_final(error: &anyhow::Error) -> bool {
     )
 }
 
+/// Whether the same request can work once Telegram has no problems any more.
+pub fn is_outage(error: &anyhow::Error) -> bool {
+    error.downcast_ref().is_some_and(TgError::is_outage)
+}
+
 /// The message of a game in a chat. It can be lost.
 pub fn message_in(app: &App, game: &Address, chat_id: i64) -> anyhow::Result<Option<GameMessage>> {
     let messages = app.stores.games.messages(&game.to_base58())?;
     Ok(messages.into_iter().find(|message| message.chat_id == chat_id))
 }
 
+/// Waits until nobody else sends the message of this game to this chat.
+async fn turn_to_send(app: &App, game: &Address, chat_id: i64) -> Turn {
+    let turn = app.states.games.sends.enqueue(format!("{game} {chat_id}"));
+    turn.ready().await;
+    turn
+}
+
 /// Sends the message of a game to a chat, unless the chat has it.
 pub async fn deliver(app: &App, game: &GameView, chat_id: i64, reply_to: Option<i32>) -> anyhow::Result<()> {
     let (games, address) = (&app.stores.games, game.address.to_base58());
+    // A chat that has the message does not wait for a slow edit.
+    if message_in(app, &game.address, chat_id)?.is_some_and(|message| !message.is_lost()) {
+        return Ok(());
+    }
+    let _turn = turn_to_send(app, &game.address, chat_id).await;
     match games.reserve_delivery(&address, chat_id, now_ms())? {
         DeliveryReservation::Acquired => {}
         DeliveryReservation::AlreadySent(_) => return Ok(()),
@@ -55,20 +73,18 @@ pub async fn deliver(app: &App, game: &GameView, chat_id: i64, reply_to: Option<
 }
 
 /// Shows an open game in a chat that did not see its start, for example a chat that follows public
-/// games.
-pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: Option<i32>) {
+/// games. An error means that the chat has no message.
+pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: Option<i32>) -> anyhow::Result<()> {
     let newest = || app.states.games.board.newest(&game.address);
     let before = newest();
     let game = before.as_ref().map_or(game, |version| &version.game);
     if is_over(game) {
-        return;
+        return Ok(());
     }
-    if let Err(error) = deliver(app, game, chat_id, reply_to).await {
-        return warn!("Could not show game {} in chat {chat_id}: {error:#}", game.address);
-    }
+    deliver(app, game, chat_id, reply_to).await?;
     // While the message was on its way, other edits did not know about it.
     let Some(after) = newest().filter(|after| before.is_none_or(|before| before.number != after.number)) else {
-        return;
+        return Ok(());
     };
     if !is_over(&after.game) {
         let card = Card::draw(app, &after.game).await;
@@ -76,6 +92,7 @@ pub async fn introduce(app: &Arc<App>, game: &GameView, chat_id: i64, reply_to: 
     } else if let Err(error) = End::read(app, &after.game).await.show(app, chat_id).await {
         warn!("Chat {chat_id} does not see the end of game {}: {error:#}", after.game.address);
     }
+    Ok(())
 }
 
 async fn send(
@@ -142,14 +159,11 @@ pub async fn edit_current(app: &Arc<App>, version: &Version, card: &Card, chat_i
     let edit = async {
         for _ in 0..TRIES {
             let Err(error) = refresh(app, &tg, &version.game, card, chat_id).await else { return };
-            let has_problems = match error.downcast_ref() {
-                Some(TgError::Unwanted { .. }) => return,
-                Some(TgError::NoAnswer { .. }) => true,
-                Some(error) => error.code().is_some_and(|code| code >= 500),
-                None => false,
-            };
+            if matches!(error.downcast_ref(), Some(TgError::Unwanted { .. })) {
+                return;
+            }
             warn!("Could not update the message of game {address} in chat {chat_id}: {error:#}");
-            if !has_problems {
+            if !is_outage(&error) {
                 return;
             }
             tokio::time::sleep(PAUSE).await;
@@ -160,6 +174,7 @@ pub async fn edit_current(app: &Arc<App>, version: &Version, card: &Card, chat_i
 
 /// Edits the message of a chat, or sends it again when somebody deleted it.
 async fn refresh(app: &App, tg: &Telegram, game: &GameView, card: &Card, chat_id: i64) -> anyhow::Result<()> {
+    let _turn = turn_to_send(app, &game.address, chat_id).await;
     let Some(message) = message_in(app, &game.address, chat_id)? else { return Ok(()) };
     if !message.is_lost() {
         let at = MessageRef { chat_id, message_id: message.message_id };
@@ -338,6 +353,46 @@ mod tests {
         test.app.stores.games.reserve_delivery(&GAME.to_base58(), FEED, now_ms()).unwrap();
         let error = deliver(&test.app, &game, FEED, None).await.unwrap_err();
         assert!(error.to_string().ends_with(" is on its way") && !is_final(&error));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_message_comes_once() {
+        let lost = || {
+            let test = app();
+            save(&test, &coinflip(&[]), &[]);
+            let message = GameMessage { chat_id: GROUP, message_id: 0 };
+            test.app.stores.games.save_message(&GAME.to_base58(), message, now_ms()).unwrap();
+            test.tg.delay("sendVideo", Duration::from_secs(1));
+            test
+        };
+        let (test, old, new, end) = (lost(), coinflip(&players(1)), coinflip(&players(2)), end());
+        let (sent, shown) = tokio::join!(deliver(&test.app, &old, GROUP, None), finish(&test.app, &end));
+        assert!(sent.is_ok() && shown.is_ok());
+        assert_eq!(test.tg.methods(), ["sendVideo", "editMessageMedia", "sendMessage"]);
+        assert_eq!(test.tg.calls("editMessageMedia")[0]["message_id"], 1001);
+        assert_eq!(test.tg.calls("sendMessage")[0]["reply_parameters"], json!({ "message_id": 1001 }));
+
+        let test = lost();
+        let (shown, sent) = tokio::join!(redraw(&test.app, &new, GROUP), deliver(&test.app, &old, GROUP, None));
+        assert!(shown.is_ok() && sent.is_ok());
+        assert_eq!((test.tg.methods(), sent_id(&test, GROUP)), (vec!["sendVideo".to_string()], Some(1001)));
+        assert_eq!(joined(&test.tg.calls("sendVideo")[0]), "2/3");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_with_the_message_does_not_wait_for_an_edit() {
+        let (test, game) = (app(), coinflip(&players(1)));
+        save(&test, &game, &[GROUP]);
+        test.tg.delay("editMessageCaption", Duration::from_secs(30));
+        let start = Instant::now();
+        let join = async {
+            deliver(&test.app, &game, GROUP, None).await.unwrap();
+            start.elapsed()
+        };
+        let (edited, waited) = tokio::join!(redraw(&test.app, &game, GROUP), join);
+        assert!(edited.is_ok());
+        assert_eq!((waited, start.elapsed()), (Duration::ZERO, Duration::from_secs(30)));
+        assert_eq!(test.tg.methods(), ["editMessageCaption"]);
     }
 
     #[tokio::test]

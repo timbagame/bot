@@ -1022,8 +1022,3 @@ reason = "A command that arrives twice makes one proposal"
 scenario = "evm-withdraw"
 place = "step 27. * > chat ana > * > message_id"
 reason = "The proposal is the only one"
-
-[[difference]]
-scenario = "evm-withdraw"
-place = "database > evm.sqlite > actions > * > message"
-reason = "The proposal is the only one"

@@ -38,6 +38,7 @@ pub use show::show;
 use crate::app::App;
 use crate::cache::Cache;
 use crate::limits::RateLimiter;
+use crate::telegram::order::Sequencer;
 use crate::telegram::timed::Timed;
 use crate::telegram::{EditQueue, MessageRef};
 use board::Board;
@@ -47,6 +48,9 @@ pub struct State {
     board: Board,
     /// The edits of the message of a game in a chat.
     edits: EditQueue<(Address, i64)>,
+    /// The turns to send the message of a game to a chat, or to edit it. Unlike in `edits`, a newer
+    /// one does not replace those that wait.
+    sends: Sequencer,
     /// The people whose name the bot asked for.
     asked_names: Timed<u64, ()>,
     /// The messages about new players in each chat.
@@ -65,6 +69,7 @@ impl Default for State {
         Self {
             board: Board::default(),
             edits: EditQueue::default(),
+            sends: Sequencer::default(),
             asked_names: Timed::default(),
             join_notices: RateLimiter::new(Duration::from_secs(60)),
             setups: Timed::default(),

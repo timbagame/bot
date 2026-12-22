@@ -8,11 +8,18 @@ use timba_runtime::{error, warn, Shutdown};
 
 use super::{parse, Ctx, TgError};
 use crate::app::App;
+use crate::limits::RateLimiter;
 use crate::router;
 
 const ALLOWED_UPDATES: &[&str] = &["message", "callback_query"];
-/// Updates handled at the same time, as in the grammY runner.
-const MAX_RUNNING: usize = 500;
+/// The bot fetches no updates while so many people wait for the end of theirs. Other work of the
+/// bot does not count.
+const MAX_BUSY: usize = 500;
+/// The updates of one person that can be in progress or waiting. More of them are dropped, so that
+/// a few people cannot fill the memory.
+const MAX_WAITING: usize = 20;
+/// How often the log says that updates of someone are dropped.
+const DROP_NOTICE: Duration = Duration::from_secs(60);
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 const CONFIRM_LIMIT: Duration = Duration::from_secs(5);
@@ -23,8 +30,9 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
     // The ID after the last update. Asking for it confirms all updates before it.
     let mut offset: i64 = 0;
     let mut retry = FIRST_RETRY;
+    let notices = RateLimiter::new(DROP_NOTICE);
     while !shutdown.is_triggered() {
-        let free = MAX_RUNNING.saturating_sub(app.tasks.running());
+        let free = MAX_BUSY.saturating_sub(app.order.keys());
         if free == 0 {
             shutdown.sleep(50).await;
             continue;
@@ -33,7 +41,7 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
             "timeout": 30, "offset": offset, "limit": free.min(100), "allowed_updates": ALLOWED_UPDATES,
         });
         let updates = tokio::select! {
-            updates = app.tg.updates(params) => updates,
+            updates = fetch(app, params) => updates,
             () = shutdown.wait() => break,
         };
         let error = match updates {
@@ -45,7 +53,9 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
                     if let Some(id) = update.get("update_id").and_then(Value::as_i64) {
                         offset = id + 1;
                     }
-                    handle(app, update);
+                    handle(app, update, &notices);
+                    // Most updates need no work. Those end here, before the next one gets in line.
+                    tokio::task::yield_now().await;
                 }
                 continue;
             }
@@ -73,7 +83,15 @@ pub async fn run(app: &Arc<App>, shutdown: &Shutdown) -> Result<(), TgError> {
     Ok(())
 }
 
-fn handle(app: &Arc<App>, update: Value) {
+/// Asks for updates, and first who the bot is, because commands can name it.
+async fn fetch(app: &App, params: Value) -> Result<Vec<Value>, TgError> {
+    if app.tg.me().is_none() {
+        app.tg.identify().await?;
+    }
+    app.tg.updates(params).await
+}
+
+fn handle(app: &Arc<App>, update: Value, notices: &RateLimiter<String>) {
     let id = update.get("update_id").cloned().unwrap_or_default();
     let update = match parse::update(update) {
         Ok(update) => update,
@@ -83,10 +101,20 @@ fn handle(app: &Arc<App>, update: Value) {
         }
     };
     let ctx = Ctx::new(app.clone(), update);
-    let turn = app.order.enqueue(router::order_keys(&ctx));
+    let key = router::order_key(&ctx);
+    if let Some(key) = key.as_ref().filter(|key| app.order.length(key) >= MAX_WAITING) {
+        if notices.call(key.clone(), 1).is_ok() {
+            warn!("Dropping updates of {key}, too many wait already");
+        }
+        return;
+    }
+    let turn = key.map(|key| app.order.enqueue(key));
     drop(app.tasks.spawn(format!("update {id}"), async move {
-        turn.ready().await;
-        router::route(&ctx).await;
+        if let Some(turn) = &turn {
+            turn.ready().await;
+        }
+        // On the heap, so that an update needs little memory while it waits.
+        Box::pin(router::route(&ctx)).await;
         drop(turn);
     }));
 }
@@ -148,6 +176,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn asks_who_the_bot_is_until_telegram_answers() {
+        let test = test_app();
+        (0..4).for_each(|_| test.tg.refuse("getMe", 502, "Bad Gateway"));
+        answer(&test, json!([]));
+        test.tg.refuse("getUpdates", 401, "Unauthorized");
+        assert_eq!(run(&test.app, &Shutdown::new()).await.unwrap_err().code(), Some(401));
+        assert_eq!(test.tg.methods(), ["getMe", "getMe", "getMe", "getMe", "getMe", "getUpdates", "getUpdates"]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_shutdown_confirms_what_was_handled() {
         let test = test_app();
         let shutdown = Shutdown::new();
@@ -193,25 +231,115 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn waits_while_too_many_updates_run() {
+    async fn waits_while_too_many_people_are_busy() {
         let test = test_app();
-        let shutdown = Shutdown::new();
-        let (release, released) = tokio::sync::watch::channel(false);
-        for _ in 0..MAX_RUNNING - 1 {
-            let mut released = released.clone();
-            drop(test.app.tasks.spawn("busy", async move { drop(released.wait_for(|released| *released).await) }));
+        test.app.tg.identify().await.unwrap();
+        let mut busy: Vec<_> = (1..MAX_BUSY).map(|user| test.app.order.enqueue(user.to_string())).collect();
+        busy.push(test.app.order.enqueue("1"));
+        for _ in 0..MAX_BUSY {
+            drop(test.app.tasks.spawn("other work", std::future::pending::<()>()));
         }
         test.tg.hang("getUpdates");
-        let limited = tokio::time::timeout(Duration::from_secs(1), run(&test.app, &shutdown)).await;
-        assert!(limited.is_err());
+        let poll = async || tokio::time::timeout(Duration::from_secs(1), run(&test.app, &Shutdown::new())).await;
+        assert!(poll().await.is_err());
         assert_eq!(test.tg.calls("getUpdates")[0]["limit"], 1, "only one more fits");
-        let mut last = released.clone();
-        drop(test.app.tasks.spawn("busy", async move { drop(last.wait_for(|released| *released).await) }));
-        let full = tokio::time::timeout(Duration::from_secs(1), run(&test.app, &shutdown)).await;
-        assert!(full.is_err());
+        busy.push(test.app.order.enqueue("another"));
+        assert!(poll().await.is_err());
         assert_eq!(test.tg.calls("getUpdates").len(), 1);
-        release.send(true).unwrap();
+        drop(busy);
         test.tg.refuse("getUpdates", 401, "Unauthorized");
-        run(&test.app, &shutdown).await.unwrap_err();
+        assert!(poll().await.unwrap().is_err());
+    }
+
+    fn wrote(user: u64, text: &str) -> Value {
+        let mut message = message(5, text, true);
+        message["from"]["id"] = json!(user);
+        json!({ "update_id": 1, "message": message })
+    }
+
+    fn pressed(user: u64, data: &str) -> Value {
+        let from = json!({ "id": user, "is_bot": false, "first_name": "A" });
+        json!({ "update_id": 1, "callback_query": {
+            "id": format!("press of {user}"), "from": from, "chat_instance": "1", "data": data,
+            "message": message(5, "menu", true),
+        }})
+    }
+
+    /// Takes these updates at once, and works on them for some seconds.
+    async fn take(test: &TestApp, updates: Vec<Value>, seconds: u64) {
+        answer(test, json!(updates));
+        test.tg.hang("getUpdates");
+        let polling = tokio::time::timeout(Duration::from_secs(seconds), run(&test.app, &Shutdown::new())).await;
+        assert!(polling.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_update_holds_up_only_its_own_user() {
+        let test = test_app();
+        test.tg.hang("sendMessage");
+        let game = |action: &str| format!("{action}_11111111111111111111111111111111");
+        let updates = vec![
+            wrote(8, "/help"),
+            pressed(8, &game("join")),
+            pressed(8, &game("refresh")),
+            pressed(9, &game("refresh")),
+            pressed(10, &game("join")),
+        ];
+        take(&test, updates, 30).await;
+        let answered: Vec<_> =
+            test.tg.calls("answerCallbackQuery").iter().map(|call| call["callback_query_id"].clone()).collect();
+        assert_eq!(answered, ["press of 9", "press of 10"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_user_has_a_limited_number_of_updates_in_the_line() {
+        let test = test_app();
+        test.tg.delay("sendMessage", Duration::from_secs(100));
+        let updates = std::iter::repeat_n(wrote(8, "/help"), MAX_WAITING + 2).chain([wrote(9, "/help")]).collect();
+        take(&test, updates, 1).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), 2, "one for each user");
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), MAX_WAITING + 1);
+        take(&test, vec![wrote(8, "/help")], 1).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), MAX_WAITING + 2, "the line is short again");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_full_line_is_one_line_in_the_log() {
+        let test = test_app();
+        let turns: Vec<_> = (0..MAX_WAITING).map(|_| test.app.order.enqueue("8")).collect();
+        let notices = RateLimiter::new(DROP_NOTICE);
+        (0..5).for_each(|_| handle(&test.app, wrote(8, "/help"), &notices));
+        assert_eq!(test.app.order.length("8"), MAX_WAITING);
+        assert!(notices.call("8".into(), 1).is_err(), "the first one said so");
+        tokio::time::sleep(DROP_NOTICE).await;
+        assert!(notices.call("8".into(), 1).is_ok(), "the others did not");
+        drop(turns);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_move_of_a_group_does_not_wait() {
+        let test = test_app();
+        let (old, new) = (-100, -200);
+        test.app
+            .stores
+            .chats
+            .update_game_settings(old, 1, |settings| settings.global_public_game_feed = Some(true))
+            .unwrap();
+        let mut moved = wrote(7, "");
+        moved["message"]["migrate_to_chat_id"] = json!(new);
+        let turns: Vec<_> = (0..MAX_WAITING).map(|_| test.app.order.enqueue("7")).collect();
+        take(&test, vec![moved], 1).await;
+        drop(turns);
+        let settings = test.app.stores.chats.game_settings(new).unwrap().unwrap();
+        assert_eq!(settings.global_public_game_feed, Some(true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn updates_that_need_no_work_take_no_place() {
+        let test = test_app();
+        let updates = std::iter::repeat_n(wrote(8, "hi"), 2 * MAX_WAITING).chain([wrote(8, "/help")]).collect();
+        take(&test, updates, 1).await;
+        assert_eq!(test.tg.calls("sendMessage").len(), 1);
     }
 }

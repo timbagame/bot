@@ -24,6 +24,8 @@ use crate::wallet::{GameTransaction, PaymentProblem, Prepared, WalletError};
 
 /// How long one sender owns the transaction. A sender that crashed loses it after this time.
 pub(super) const LEASE_MS: i64 = 120_000;
+/// The time for a menu to tell why there is no game. After it, recovery does.
+const TELLING_MS: i64 = 300_000;
 const ACCOUNT_WAITS: [Duration; 5] = [
     Duration::ZERO,
     Duration::from_millis(400),
@@ -55,7 +57,7 @@ pub async fn minimum(app: &Arc<App>, mint: &Address) -> Result<u64, PolicyProble
 /// limits of the user, the rules of the oracle and the balances.
 pub async fn create(app: &Arc<App>, game: NewGame) -> Result<GameView, CreateError> {
     // The limits and the balances of a user count for one new game after another.
-    let turn = app.games.order.enqueue(vec![format!("creator {}", game.creator.telegram_id)]);
+    let turn = app.games.order.enqueue(format!("creator {}", game.creator.telegram_id));
     let bot = app.clone();
     let work = async move {
         turn.ready().await;
@@ -63,6 +65,14 @@ pub async fn create(app: &Arc<App>, game: NewGame) -> Result<GameView, CreateErr
     };
     let result = app.tasks.spawn("create a game", work).await;
     result.ok().flatten().unwrap_or_else(|| Err(CreateError::Refused(GENERIC_ERROR.into())))
+}
+
+/// The creator read why [`create`] made no game. Now the same message can ask for a game again,
+/// for example with the button of its menu. Without this call, recovery tells the creator, also
+/// after a restart.
+pub fn refusal_told(app: &App, creator: u64, chat_id: i64, request: i32) -> anyhow::Result<()> {
+    app.stores.games.forget_refused_request(&creator.to_string(), chat_id, request)?;
+    Ok(())
 }
 
 async fn create_now(app: &Arc<App>, game: &NewGame) -> Result<GameView, CreateError> {
@@ -253,13 +263,10 @@ async fn submit(app: &Arc<App>, game: &Address, prepared: &Prepared) -> Result<G
     match app.wallet.send(prepared).await {
         Ok(()) => drop(games.finish_submission(&address, &lease, CreationState::Submitted, None, now_ms())?),
         Err(refusal @ WalletError::Refused { .. }) => {
-            let reason = refusal.to_string();
-            if games.finish_submission(&address, &lease, CreationState::Failed, Some(&reason), now_ms())? {
-                // The user reads the reason now, so recovery has nothing to tell.
-                games.clear_creation_in(&address, &[CreationState::Failed])?;
-                return Err(Failure::NotSent(refusal));
-            }
-            return Err(refusal.into());
+            // The row stays until the creator knows, see `refusal_told`.
+            let (reason, now) = (refusal.to_string(), now_ms());
+            let is_over = games.refuse_submission(&address, &lease, &reason, now + TELLING_MS, now)?;
+            return Err(if is_over { Failure::NotSent(refusal) } else { refusal.into() });
         }
         Err(unclear) => {
             let reason = unclear.to_string();
@@ -459,14 +466,29 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_refusal_of_the_network_leaves_nothing_behind() {
+    async fn a_refused_request_can_ask_again_once_its_creator_knows() {
         let table = table();
         table.user(7, SOL, 9 * ONE);
-        let wish = NewGame { amount: ONE - 1, ..table.wish(GameType::Coinflip) };
-        let refused = create(&table.test.app, wish.clone()).await;
+        let (app, wish) = (&table.test.app, table.wish(GameType::Coinflip));
+        let small = NewGame { amount: ONE - 1, ..wish.clone() };
+        let refused = create(app, small).await;
         assert!(matches!(refused, Err(CreateError::Refused(_))), "{refused:?}");
-        assert_eq!((state(&table), table.shown().len()), (None, 0));
-        assert_eq!(text(create(&table.test.app, wish).await), "This game request has already been submitted.");
+        assert_eq!((state(&table), table.shown().len()), (Some(CreationState::Failed), 0));
+        assert_eq!(text(create(app, wish.clone()).await), "This game request has already been submitted.");
+        let request = wish.place.request.unwrap();
+        refusal_told(app, 7, wish.place.chat_id, request).unwrap();
+        assert_eq!(state(&table), None);
+        table.play(wish.clone()).await;
+        // A game that exists keeps its request.
+        refusal_told(app, 7, wish.place.chat_id, request).unwrap();
+        assert_eq!(text(create(app, wish).await), "This game request has already been submitted.");
+        assert_eq!(table.payments().len(), 2, "the refused one and the game");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_says_what_is_missing() {
+        let table = table();
+        table.user(7, SOL, 9 * ONE);
 
         // The wallet had enough before, and spent it meanwhile.
         let wish = table.wish(GameType::Coinflip);
@@ -475,7 +497,6 @@ mod tests {
         let Err(Failure::NotSent(error)) = submit(&table.test.app, &address, &prepared).await else { panic!("sent") };
         let problem = "💰 Not enough tokens\nCheck your balance with /balance and top up before trying again.";
         assert_eq!(not_sent(&table.test.app, &error), CreateError::NotEnough(problem.into()));
-        assert_eq!(state(&table), None);
     }
 
     #[tokio::test(start_paused = true)]

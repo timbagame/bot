@@ -58,15 +58,17 @@ async fn finish(app: &App, jobs: &Jobs, ran: anyhow::Result<()>) -> anyhow::Resu
     Ok(())
 }
 
-/// A shutdown can stop this at any `await`, so payments run as jobs.
+/// Never waits for Telegram: also during an outage, payments get their checks and the bot answers
+/// the health probe. A shutdown can stop this at any `await`, so payments run as jobs.
 async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Result<()> {
-    app.tg.identify().await.context("Could not ask Telegram who the bot is")?;
     games::start(app).await.context("Failed to set up the program client")?;
     info!("Starting bot...");
     jobs.run("verified tokens", follow_verified_tokens(app.clone(), shutdown.clone()));
     evm::start(app, jobs, shutdown)?;
     jobs.run("Lightning deposits", services::follow_deposits(app.clone(), shutdown.clone()));
-    publish_menu(&app.tg).await;
+    let tg = app.tg.clone();
+    // Not even a stop waits for it.
+    drop(tokio::spawn(async move { publish_menu(&tg).await }));
     jobs.now_and_every("payments of users", PAYMENT_CHECKS, repeat(app, wallet::follow_payments));
 
     handlers::games::start(app)?;
@@ -79,9 +81,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     info!("Finance history backfill worker scheduled");
     jobs.run("buy alerts", services::follow_buys(app.clone(), shutdown.clone()));
     info!("Buy alert feed synchronized");
-    // Nobody can claim from an old faucet after a long stop.
-    jobs.once("faucet expiry", services::expire_faucets(app.clone())).await;
-    jobs.every("faucet expiry", FAUCET_EXPIRY, repeat(app, services::expire_faucets));
+    jobs.now_and_every("faucet expiry", FAUCET_EXPIRY, repeat(app, services::expire_faucets));
     let sweep = &app.config.fee_sweep;
     if sweep.enabled {
         info!("🧹 Automated fee sweeper enabled (interval: {} min)", (sweep.interval.as_secs_f64() / 60.0).round());
@@ -126,6 +126,7 @@ where
 mod tests {
     use super::*;
     use crate::testing::{test_app, test_app_with, TestApp};
+    use crate::wallet::testing::OWN_RPC;
 
     fn on_free_port(sweep: bool) -> TestApp {
         test_app_with(|config| {
@@ -134,29 +135,43 @@ mod tests {
         })
     }
 
+    async fn stop_once_polling(test: &TestApp, shutdown: &Shutdown) {
+        while test.tg.calls("getUpdates").is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        shutdown.trigger();
+    }
+
     #[tokio::test]
     async fn runs_until_the_shutdown() {
         for sweep in [true, false] {
             let test = on_free_port(sweep);
             test.tg.hang("getUpdates");
             let shutdown = Shutdown::new();
-            let stop = async {
-                while test.tg.calls("getUpdates").is_empty() {
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-                shutdown.trigger();
-            };
-            let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop);
+            let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop_once_polling(&test, &shutdown));
             ran.unwrap();
-            assert_eq!(test.tg.methods()[..2], ["getMe", "setMyCommands"]);
+            assert_eq!(test.tg.calls("getMe").len(), 1);
+            assert!(!test.tg.calls("setMyCommands").is_empty());
             assert_eq!(test.app.tasks.running(), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn telegram_does_not_hold_up_the_start() {
+        let test = on_free_port(false);
+        test.tg.hang("setMyCommands");
+        test.tg.hang("getUpdates");
+        let shutdown = Shutdown::new();
+        let work = async { tokio::join!(run(test.app.clone(), shutdown.clone()), stop_once_polling(&test, &shutdown)) };
+        let (ran, ()) = tokio::time::timeout(Duration::from_secs(5), work).await.unwrap();
+        ran.unwrap();
+        assert_eq!(test.app.tasks.running(), 0, "a stop does not wait for the menu");
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_shutdown_ends_a_start_that_hangs() {
         let test = test_app();
-        test.tg.hang("getMe");
+        test.chain.rpc.delay(OWN_RPC, Duration::from_secs(5));
         let shutdown = Shutdown::new();
         let stop = async {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -164,7 +179,8 @@ mod tests {
         };
         let (ran, ()) = tokio::join!(run(test.app.clone(), shutdown.clone()), stop);
         ran.unwrap();
-        assert_eq!(test.tg.methods(), ["getMe"]);
+        assert!(!test.chain.rpc.calls.lock().unwrap().is_empty());
+        assert!(test.tg.methods().is_empty());
     }
 
     #[tokio::test]
@@ -172,7 +188,8 @@ mod tests {
         let test = on_free_port(false);
         test.tg.refuse("getMe", 401, "Unauthorized");
         let error = run(test.app.clone(), Shutdown::new()).await.unwrap_err();
-        assert!(format!("{error:#}").starts_with("Could not ask Telegram who the bot is: "), "{error:#}");
+        assert!(format!("{error:#}").starts_with("Could not fetch updates: "), "{error:#}");
+        assert!(test.tg.calls("getUpdates").is_empty());
 
         let test = on_free_port(false);
         test.tg.refuse("getUpdates", 409, "Conflict: terminated by other getUpdates request");

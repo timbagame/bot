@@ -14,9 +14,12 @@ use crate::games::testing::{table_with, Fate, Table, ONE, SOL, TIMBA};
 use crate::games::{self, GameEvent, GameView, Place, Stage};
 use crate::store::chats::ChatToken;
 use crate::telegram::Ctx;
+use crate::wallet::testing::refusal;
 
 /// A private chat of user 8.
 const BOB: i64 = 8;
+/// How often the wallet sends a transaction that every RPC refuses.
+const SEND_TRIES: usize = 3;
 /// The first message that the bot sends in a test.
 const FIRST: i64 = 1001;
 
@@ -317,13 +320,21 @@ async fn a_menu_without_a_game_comes_back_with_the_reason() {
         format!("<b>❌ Not enough TIMBA. Add more TIMBA or try a smaller amount.</b>\n\n{}", card("21", "Private"))
     );
     assert_ne!(button(&table, "🔒 Private"), "noop", "a group can still change the visibility");
-    // The network refuses the game, and the wallet does not appear in the group.
+    // There is no SOL for the fees, and the wallet does not appear in the group.
     table.test.http.json("/swap/v2/order", 400, json!({ "error": "No routes found" }));
     table.user(7, 10_000, 20 * ONE);
     let refused = shown(confirm("5", true)).await;
     assert!(refused.starts_with("<b>❌ Failed to create game: insufficient funds."), "{refused}");
     table.user(7, SOL, 20 * ONE);
     table.wait(Duration::from_secs(60)).await;
+    // The network refuses the game itself. The same menu can try again.
+    let failure = json!({ "InstructionError": [0, { "Custom": 1 }] });
+    for _ in 0..SEND_TRIES {
+        table.test.chain.rpc.push("sendTransaction", Err(refusal(failure.clone(), &[])));
+    }
+    let refused = shown(confirm("5", true)).await;
+    assert!(refused.starts_with("<b>❌ Failed to create game"), "{refused}");
+    assert!(table.payments().is_empty() && table.test.app.stores.games.all_creations().unwrap().is_empty());
     let data = button(&table, "Create Game");
     setup_press(&pressed(&table, FIRST, 7, GROUP, &data), &data).await.unwrap();
     table.idle().await;
@@ -436,6 +447,17 @@ async fn a_game_from_a_list_comes_to_the_chat_of_the_player() {
     let chats: Vec<_> = edits.iter().map(|edit| edit["chat_id"].as_i64().unwrap()).collect();
     assert!(chats.contains(&GROUP) && chats.contains(&BOB), "{chats:?}");
     assert!(edits.iter().all(|edit| edit["caption"].as_str().unwrap().contains("2/3 players")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_player_joins_also_when_the_message_does_not_arrive() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
+    table.idle().await;
+    (0..4).for_each(|_| table.test.tg.refuse("sendVideo", 502, "Bad Gateway"));
+    press_join(&table, 8, BOB, 6, &game(&table)).await;
+    assert_eq!(table.test.tg.calls("sendVideo").len(), 1 + 4);
+    assert_eq!(table.payments().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

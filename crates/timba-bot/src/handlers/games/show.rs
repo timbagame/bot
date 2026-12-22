@@ -8,8 +8,9 @@ use timba_protocol::Address;
 use timba_runtime::time::now_ms;
 use timba_runtime::warn;
 
+use super::board::PAUSE;
 use super::card::is_over;
-use super::messages::{deliver, finish, introduce, is_final, update, CHATS_AT_ONCE};
+use super::messages::{deliver, finish, introduce, is_final, is_outage, update, CHATS_AT_ONCE, TRIES};
 use super::names::Named;
 use crate::app::App;
 use crate::games::{self, GameEvent, GameView, Place, Player, Stage};
@@ -67,7 +68,7 @@ async fn created(app: &Arc<App>, game: &GameView, place: &Place) -> anyhow::Resu
     Ok(())
 }
 
-fn delete_placeholder(app: &App, place: &Place) {
+pub fn delete_placeholder(app: &App, place: &Place) {
     let Some(message_id) = place.placeholder else { return };
     let (tg, at) = (app.tg.clone(), MessageRef { chat_id: place.chat_id, message_id });
     let clean_up = async move {
@@ -125,7 +126,17 @@ async fn announce(app: Arc<App>, game: GameView) {
         Err(error) => return warn!("Could not find the chats that follow public games: {error}"),
     };
     let others = chats.into_iter().filter(|chat_id| Some(*chat_id) != game.chat_id);
-    stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, |chat_id| introduce(&app, &game, chat_id, None)).await;
+    let show = async |chat_id: i64| {
+        for _ in 0..TRIES {
+            let Err(error) = introduce(&app, &game, chat_id, None).await else { return };
+            warn!("Could not show game {} in chat {chat_id}: {error:#}", game.address);
+            if !is_outage(&error) {
+                return;
+            }
+            tokio::time::sleep(PAUSE).await;
+        }
+    };
+    stream::iter(others).for_each_concurrent(CHATS_AT_ONCE, show).await;
 }
 
 /// Tells the chats that want to know who joined.
@@ -193,9 +204,9 @@ mod tests {
         test.app.stores.chats.update_game_settings(chat_id, 1, change).unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_new_game_replaces_the_placeholder_once() {
-        let test = app();
+        let (test, start) = (app(), Instant::now());
         let game = coinflip(&[player(7, "@alice")]);
         save(&test, &game, &[]);
         let created = GameEvent::Created { game, place: PLACE };
@@ -206,6 +217,7 @@ mod tests {
         test.tg.refuse("deleteMessage", 400, "Bad Request: message to delete not found");
         tell(&test, created).await.unwrap();
         assert_eq!(test.tg.methods()[2..], ["deleteMessage"]);
+        assert_eq!(start.elapsed(), Duration::ZERO, "the bot could read the game");
     }
 
     #[tokio::test]
@@ -347,6 +359,20 @@ mod tests {
         let chats: Vec<_> = calls.iter().map(|call| call["chat_id"].as_i64().unwrap()).collect();
         assert_eq!(chats, [-300, FEED, -300], "one refused the first message");
         assert_eq!(calls[0].get("reply_parameters"), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_announcement_comes_after_an_outage_of_minutes() {
+        const CALLS: usize = 4;
+        let game = coinflip(&[player(7, "@alice")]);
+        for (lost, calls) in [(CALLS, CALLS + 1), (100, CALLS * TRIES as usize)] {
+            let test = app();
+            save(&test, &game, &[]);
+            change(&test, FEED, |settings| settings.global_public_game_feed = Some(true));
+            (0..lost).for_each(|_| test.tg.refuse("sendVideo", 502, "Bad Gateway"));
+            tell(&test, GameEvent::Announced { game: game.clone() }).await.unwrap();
+            assert_eq!(test.tg.calls("sendVideo").len(), calls);
+        }
     }
 
     #[tokio::test(start_paused = true)]

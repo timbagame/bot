@@ -30,14 +30,17 @@ Reply to the prompt to try again.";
 /// How long a refused reply waits for Telegram, so that an outage does not hold up the prompt.
 const REFUSAL_LIMIT: Duration = Duration::from_secs(2);
 
-/// Keys that must not run at the same time: one user's updates, and actions on one game.
-pub fn order_keys(ctx: &Ctx) -> Vec<String> {
-    let Some(user) = ctx.user_id() else { return Vec::new() };
-    let game = match ctx.callback_data().and_then(Button::parse) {
-        Some(Button::JoinGame(address) | Button::RefreshGame(address)) => Some(format!("game_{address}")),
-        _ => None,
-    };
-    std::iter::once(user.to_string()).chain(game).collect()
+/// Whose updates run one after another: those of a person, or of the group or channel in whose
+/// name a message is. The move of a group belongs to nobody, so it never waits and is never
+/// dropped.
+///
+/// What needs an order beyond that, such as the work on a game, has a line of its own.
+pub fn order_key(ctx: &Ctx) -> Option<String> {
+    match ctx.message() {
+        Some(message) if message.migrate_to_chat_id.is_some() => None,
+        Some(Message { sender_chat: Some(chat), .. }) => Some(chat.id.to_string()),
+        _ => ctx.user_id().map(|user| user.to_string()),
+    }
 }
 
 /// Handles one update to its end, including what the user reads when it fails.
@@ -465,16 +468,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn updates_of_one_user_and_one_game_share_a_key() {
+    async fn everyone_has_their_own_line() {
         let test = test_app();
-        assert_eq!(order_keys(&test.message("hi", true)), ["7"]);
-        assert_eq!(order_keys(&test.press("join_abc_x", true)), ["7", "game_abc"]);
-        assert_eq!(order_keys(&test.press("refresh_abc", true)), ["7", "game_abc"]);
-        assert_eq!(order_keys(&test.press("cg|abc", true)), ["7"]);
-        let nobody = json!({ "update_id": 1, "message": {
-            "message_id": 5, "date": 1, "chat": { "id": -5, "type": "channel" }, "text": "hi",
-        }});
-        assert!(order_keys(&test.ctx(nobody)).is_empty());
+        assert_eq!(order_key(&test.message("hi", true)).as_deref(), Some("7"));
+        assert_eq!(order_key(&test.press("join_abc_x", true)).as_deref(), Some("7"));
+        let as_channel = json!({ "sender_chat": { "id": -5, "type": "channel", "title": "News" } });
+        assert_eq!(order_key(&with(&test, message(6, "hi", true), as_channel)).as_deref(), Some("-5"));
+        let moved = json!({ "migrate_to_chat_id": -200 });
+        assert_eq!(order_key(&with(&test, message(6, "", true), moved)), None);
     }
 
     #[test]
@@ -491,6 +492,9 @@ mod tests {
         assert_eq!(step(&reply(&test, "10", false, 5)), Step::DepositAmount(deposit.clone()));
         assert_eq!(step(&reply(&test, "10", false, 4)), Step::Nothing, "a reply to something else");
         assert_eq!(step(&test.message("10", true)), Step::Nothing, "another chat");
+        let mut picture = message(6, "", false);
+        picture.as_object_mut().unwrap().remove("text");
+        assert_eq!(step(&with(&test, picture, json!({ "photo": photo() }))), Step::Nothing, "no amount");
         open(&test, at(GROUP, 5), 7, PromptKind::WrapAmount);
         assert_eq!(step(&test.message("10", false)), Step::DepositAmount(deposit.clone()), "a prompt elsewhere");
         let late = with(&test, old(message(6, "10", false), 3600), json!({}));

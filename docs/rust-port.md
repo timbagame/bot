@@ -39,12 +39,15 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 
 ## Deliberate differences
 
-- Updates of one user run one after another, for every button.
+- Updates of one user run one after another, for every button. Messages in the name of a group or channel have an order of their own for each group or channel. Nobody waits for the updates of others: the work on one game has its own order.
+- At most 20 updates of one user wait. The bot drops the updates after that, without an answer.
+- The bot starts without an answer of Telegram: payments, swaps and games go on at once, and the polling asks who the bot is.
 - An update that cannot be parsed is logged and skipped. In TypeScript it stops the polling.
 - A stop waits up to 70 seconds for everything in `app.tasks`: the updates that still run, and payments in background jobs. The process ends with an error when something still runs after that. The TypeScript bot waits for updates only, and ends without an error.
 
 ### Updates and answers
 
+- When Telegram does not answer, a call ends within 50 seconds. Payment notices, swap results, claims and messages of games are sent later. The answer to a command is not: the user repeats the command.
 - After an outage, polling tries again within 60 seconds. In TypeScript, the wait grows up to an hour (`@grammyjs/runner`).
 - A start that fails, a polling that Telegram refuses (401, 404, 409) and a background job that dies end the process with an error, so systemd starts it again. In TypeScript, the process stays up and does nothing.
 - An unknown detail in an update no longer costs the whole update. Only the parts that the bot uses must have the right type.
@@ -124,14 +127,14 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
 - A chat that refuses media gets the game as text.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
-- When a group becomes a supergroup, its open games get a new message there with their next change, because a supergroup numbers its messages anew.
+- When a group becomes a supergroup, its open games get one new message there with their next change or the next join from a list, because a supergroup numbers its messages anew.
 - When the bot stops after it sent a message and before it knows the number of it, it sends the message again.
 - An edit that would change nothing is not sent. After the time of a game, its message stays until the end is known.
 
 ### New games
 
 - One message creates one game. The message ID of the command is the key, also for the menu that the command opens.
-- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired.
+- The bot remembers the token of a setup menu for 15 minutes after the last press. A menu that it no longer remembers creates no game and says that the setup expired, unless its game is already on its way.
 - A setup menu takes presses and typed answers only from the person who opened it. The answer of another person gets a reply of its own, and the question stays open.
 - When a menu cannot create its game, it comes back with all choices and with the reason.
 - Typed amounts are plain numbers such as `1.5`, `$10` and `10 USD`. Anything else is a mistake that the menu explains.
@@ -201,10 +204,13 @@ The code is in `crates/timba-bot/src/games`. It never writes to Telegram: menus 
 - **While the result of a join, a refund or a close is not known, the bot signs no second one.** The player reads that the join is still confirming.
 - **The database knows what the chats have seen.** Players and results from the time of a stop or a lost connection reach the chat with the next look at the game. A game stays open in the database until its chats have the result, for up to a day.
 - `/internal/completed` takes the address of a game and a transaction. The result comes from the chain.
+- When the network refuses a creation, its row and its request stay until the creator read the reason. Then the same menu can ask for the game again. After a stop in between, the chat reads that the creation failed.
+- While the result of a wrap for a stake in SOL is not known, the wallet starts no second one.
+- `games.sqlite` keeps every commit after a power cut (`synchronous = FULL`).
 - Refunds wait about a minute after a start, until every payment from before it is on the chain or expired.
 - The creator of a game can approve the refunds of players who joined with another app.
 - A game that could not be settled is tried again after a pause, which grows from one minute to one hour.
-- The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed.
+- The daily clean-up first settles games that are on the chain and not open in the database. `close-orphaned-games` does the same and prints how many games it closed. It needs a stopped bot, because only one process at a time can swap tokens for the fees of a refund.
 - Recovery shows a new game as soon as it is on the chain, also when it already waits for the oracle. A game that ended before its chat saw it is shown with its end.
 - The decision of an operator about a creation stays in the database as a record.
 - A new game saves the name of its creator, like a join does for a player.

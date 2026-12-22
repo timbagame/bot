@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use timba_runtime::{http_client, warn};
+use tokio::time::Instant;
 
 use super::error::TgError;
 use super::guard::guard_payload;
@@ -19,12 +20,19 @@ use super::parse;
 
 pub const OFFICIAL_API_ROOT: &str = "https://api.telegram.org";
 const GET_MEMBER: &str = "getChatMember";
+const GET_UPDATES: &str = "getUpdates";
+/// How long one request waits for its answer.
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// Longer than the 30 seconds a `getUpdates` call may stay open.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_RETRIES: u32 = 3;
+const UPDATES_LIMIT: Duration = Duration::from_secs(60);
+/// How often a call waits out a rate limit, and the longest one that it waits for.
+const MAX_RATE_LIMITS: u32 = 3;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 const FIRST_BACKOFF: Duration = Duration::from_secs(3);
-const MAX_BACKOFF: Duration = Duration::from_secs(3600);
+/// No request is repeated later than this after the start of an outage. With [`ANSWER_LIMIT`], a
+/// call ends in less than a minute, because a payment must not start long after its command, and a
+/// stop waits only 70 seconds.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The bot's own account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +76,7 @@ pub struct HttpBotTransport {
 
 impl HttpBotTransport {
     pub fn new(root: &str, token: &str) -> anyhow::Result<Self> {
-        let client = http_client::client_builder().timeout(REQUEST_TIMEOUT).build()?;
+        let client = http_client::client_builder().build()?;
         Ok(Self { client, base: format!("{}/bot{token}", root.trim_end_matches('/')) })
     }
 
@@ -91,7 +99,8 @@ impl BotTransport for HttpBotTransport {
                 method: method.to_string(),
                 reason: error.without_url().to_string(),
             };
-            let request = self.client.post(format!("{}/{method}", self.base));
+            let limit = if method == GET_UPDATES { UPDATES_LIMIT } else { ANSWER_LIMIT };
+            let request = self.client.post(format!("{}/{method}", self.base)).timeout(limit);
             let request = match body {
                 Body::Json(params) => request.json(params),
                 Body::Form { fields, files } => request.multipart(Self::form(fields, files)),
@@ -127,53 +136,44 @@ impl Telegram {
         Self { wanted: Some(Arc::new(wanted)), ..self.clone() }
     }
 
-    /// Sends a request and repeats it like grammY's auto-retry with 3 attempts and 60 seconds:
-    /// after a rate limit, a Telegram server error, or no answer at all.
+    /// Sends a request, and repeats it after a rate limit and during a short outage. Who must reach
+    /// Telegram later than that keeps the work and calls again.
     async fn call(&self, method: &str, body: Body) -> Result<Value, TgError> {
-        let mut retries = MAX_RETRIES;
-        let mut backoff = FIRST_BACKOFF;
+        let mut rate_limits = 0;
+        let (mut outage_start, mut backoff) = (Instant::now(), FIRST_BACKOFF);
         loop {
             if self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
                 return Err(TgError::Unwanted { method: method.to_string() });
             }
-            let answer = match self.transport.send(method, &body).await {
-                Ok(answer) => answer,
-                Err(error @ TgError::NoAnswer { .. }) if self.wanted.is_none() => {
-                    warn!("{error}; trying again in {}s", backoff.as_secs());
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            let refused = match result(method, answer) {
-                Err(refused @ TgError::Refused { .. }) => refused,
+            let error = match self.transport.send(method, &body).await.and_then(|answer| result(method, answer)) {
+                Err(error) => error,
                 done => return done,
             };
-            let (wait, next_backoff) = match refused.retry_after() {
-                Some(wait) if wait <= MAX_RETRY_AFTER && (self.wanted.is_none() || refused.is_rate_limited()) => {
-                    (wait, FIRST_BACKOFF)
+            match error.retry_after() {
+                Some(wait)
+                    if wait <= MAX_RETRY_AFTER
+                        && rate_limits < MAX_RATE_LIMITS
+                        && (self.wanted.is_none() || error.is_rate_limited()) =>
+                {
+                    rate_limits += 1;
+                    tokio::time::sleep(wait).await;
+                    (outage_start, backoff) = (Instant::now(), FIRST_BACKOFF);
                 }
-                _ if self.wanted.is_none() && refused.code().is_some_and(|code| code >= 500) => {
-                    (backoff, (backoff * 2).min(MAX_BACKOFF))
+                _ if self.wanted.is_none() && error.is_outage() && outage_start.elapsed() + backoff <= PATIENCE => {
+                    warn!("{error}; trying again in {}s", backoff.as_secs());
+                    tokio::time::sleep(backoff).await;
+                    backoff *= 2;
                 }
-                _ => return Err(refused),
-            };
-            if retries == 0 {
-                return Err(refused);
+                _ => return Err(error),
             }
-            retries -= 1;
-            backoff = next_backoff;
-            tokio::time::sleep(wait).await;
         }
     }
 
     /// Asks for updates once. The polling loop decides about failures and waits.
     pub async fn updates(&self, params: Value) -> Result<Vec<Value>, TgError> {
-        let method = "getUpdates";
-        match result(method, self.transport.send(method, &Body::Json(params)).await?)? {
+        match result(GET_UPDATES, self.transport.send(GET_UPDATES, &Body::Json(params)).await?)? {
             Value::Array(updates) => Ok(updates),
-            _ => Err(TgError::decode(method, "the result is not a list")),
+            _ => Err(TgError::decode(GET_UPDATES, "the result is not a list")),
         }
     }
 
@@ -345,6 +345,31 @@ mod tests {
         let start = Instant::now();
         tg.send(5, "hi").await.unwrap();
         assert_eq!(start.elapsed().as_secs(), 3 + 6 + 12 + 1 + 3, "a rate limit starts the backoff again");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_when_telegram_stays_silent() {
+        let (tg, fake) = telegram();
+        (0..5).for_each(|_| fake.answer("sendMessage", Err(lost())));
+        let start = Instant::now();
+        assert_eq!(tg.send(5, "hi").await.unwrap_err(), lost());
+        assert_eq!((fake.calls("sendMessage").len(), start.elapsed().as_secs()), (4, 3 + 6 + 12));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeats_nothing_half_a_minute_after_the_start_of_an_outage() {
+        for (seconds, calls) in [(27, 2), (28, 1)] {
+            let (tg, fake) = telegram();
+            fake.delay("sendMessage", Duration::from_secs(seconds));
+            fake.answer("sendMessage", Err(lost()));
+            assert_eq!(tg.send(5, "hi").await.is_ok(), calls == 2);
+            assert_eq!(fake.calls("sendMessage").len(), calls);
+        }
+        let (tg, fake) = telegram();
+        fake.answer("sendMessage", Ok(limited(60)));
+        fake.answer("sendMessage", Err(lost()));
+        tg.send(5, "hi").await.unwrap();
+        assert_eq!(fake.calls("sendMessage").len(), 3, "the wait for Telegram is no outage");
     }
 
     #[tokio::test(start_paused = true)]
