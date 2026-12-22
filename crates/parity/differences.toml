@@ -826,6 +826,12 @@ reason = "A faucet whose update comes again after a restart is not started again
 
 [[difference]]
 scenario = "updates-again"
+place = "step * bot: start > chat club > 1 editMessageCaption"
+candidate = "1/2 players"
+reason = "After a start, the bot draws each open game once more"
+
+[[difference]]
+scenario = "updates-again"
 place = "step 16. * > *"
 reference = "faucet:"
 candidate = "faucet:"

@@ -585,6 +585,7 @@ mod tests {
         let prompt = open(&test, at(GROUP, 5), 7, setting.clone());
         assert_eq!(step(&media(&test, photo())), Step::Fill(prompt.clone()));
         assert_eq!(step(&media(&test, json!({ "animation": animation() }))), Step::Fill(prompt.clone()));
+        assert_eq!(step(&media(&test, json!({ "video": animation() }))), Step::Fill(prompt.clone()));
         assert_eq!(step(&media(&test, json!({ "document": document() }))), Step::Fill(prompt.clone()));
         assert_eq!(step(&media(&test, json!({ "dice": { "emoji": "🎲", "value": 1 } }))), Step::Nothing);
         let replying =
@@ -595,7 +596,8 @@ mod tests {
         assert_eq!(step(&replying(3)), Step::Fill(prompt.clone()));
         let other = open(&test, at(GROUP, 2), 8, setting);
         assert_eq!(step(&replying(2)), Step::NotYours(other));
-        assert_eq!(step(&media(&test, photo())), Step::Fill(prompt), "the one of someone else is newer");
+        open(&test, at(-200, 1), 7, PromptKind::ChatSetting(ChatSetting::GiveawayMedia));
+        assert_eq!(step(&media(&test, photo())), Step::Fill(prompt), "the newer ones wait for others or elsewhere");
     }
 
     #[tokio::test]
