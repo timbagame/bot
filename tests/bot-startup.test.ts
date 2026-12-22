@@ -263,14 +263,30 @@ describe("startBot", () => {
     expect(steps.slice(2)).toEqual(["payment finished", "exit 0"]);
   });
 
-  test("a stop still ends the bot when Telegram does not take the confirmation", async () => {
-    failApiMethod("getUpdates", "Internal Server Error", 500);
+  test("a stop waits for the confirmation, also when Telegram refuses it", async () => {
+    const { promise: answer, resolve: refuse } = Promise.withResolvers<unknown>();
+    overrideApiMethod("getUpdates", () => answer);
     const env = createRuntime();
     await botModule.startBot(env.runtime);
     env.signals.get("SIGTERM")!();
     await Bun.sleep(20);
+    expect(logged(logSpy, "Telling Telegram which updates arrived")).toBe(true);
+    expect(env.exits).toEqual([]);
+    refuse({ ok: false, error_code: 500, description: "Internal Server Error" });
+    await Bun.sleep(20);
     expect(callsTo("getUpdates")).toHaveLength(1);
     expect(logged(errorSpy, "Could not confirm the last updates with Telegram")).toBe(true);
+    expect(env.exits).toEqual([0]);
+  });
+
+  test("a stop leaves Telegram alone after another bot took over the polling", async () => {
+    const env = createRuntime({
+      runBot: () => ({ stop: async () => {}, task: () => undefined, size: () => 0 }),
+    });
+    await botModule.startBot(env.runtime);
+    env.signals.get("SIGTERM")!();
+    await Bun.sleep(20);
+    expect(callsTo("getUpdates")).toEqual([]);
     expect(env.exits).toEqual([0]);
   });
 

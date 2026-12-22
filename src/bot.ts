@@ -6415,6 +6415,7 @@ const UPDATE_DRAIN_CHECK_MS = 100;
  * makes no such request when it stops. Without it, a restart could pay the same tip twice.
  */
 const confirmUpdates = async (): Promise<void> => {
+  console.log("Telling Telegram which updates arrived...");
   try {
     await bot.api.getUpdates({ offset: nextUpdateId, limit: 1, timeout: 0 });
   } catch (error) {
@@ -6428,9 +6429,11 @@ const confirmUpdates = async (): Promise<void> => {
  */
 const stopUpdates = async (handle: ReturnType<BotStartupRuntime["runBot"]>): Promise<void> => {
   let late = false;
+  // Polling ends early when another bot uses the token. A request would then end its polling.
+  const polling = handle.task() !== undefined;
   const finishUpdates = async () => {
     await handle.stop();
-    await confirmUpdates();
+    if (polling) await confirmUpdates();
     while (!late && handle.size() > 0) await sleep(UPDATE_DRAIN_CHECK_MS);
   };
   const limit = sleep(UPDATE_DRAIN_LIMIT_MS).then(() => {
