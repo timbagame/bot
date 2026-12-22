@@ -338,6 +338,25 @@ async fn a_player_joins_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_join_is_paid_again_only_after_the_earlier_one_can_no_longer_land() {
+    let table = table();
+    coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA 3")).await.unwrap();
+    table.idle().await;
+    let game = game(&table);
+    table.chain().fates.push_back(Fate::Lost);
+    for press in 1..=2 {
+        press_join(&table, 8, GROUP, FIRST + 1, &game).await;
+        let answers = [toasts(&table), told(&table)].concat();
+        let checked = answers.iter().filter(|text| text.contains("Your join is still confirming on Solana."));
+        assert_eq!((checked.count(), table.payments().len()), (press, 2), "{answers:?}");
+    }
+    table.wait(Duration::from_secs(90)).await;
+    press_join(&table, 8, GROUP, FIRST + 1, &game).await;
+    assert_eq!(table.payments().len(), 3);
+    assert!(told(&table).pop().unwrap().contains("2/3 players"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_second_tap_after_a_join_changes_nothing() {
     let table = table();
     coinflip(&said(&table, 5, 7, GROUP, "/cf 5 TIMBA")).await.unwrap();
