@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::{error, info, warn};
+use crate::{info, warn};
 use base64::Engine;
 use serde_json::{json, Value};
 use timba_protocol::Address;
@@ -391,11 +391,7 @@ impl RpcPool {
             // A provider that limits the rate did not pass the request on.
             maybe_forwarded |= error.status != Some(429);
             let retryable = error.is_retryable();
-            if retryable && attempt + 1 < total {
-                warn!("RPC call sendTransaction failed on {label}; trying next endpoint ({}/{total}).", attempt + 1);
-            } else {
-                error!("RPC call sendTransaction failed on {label} without fallback: {error}");
-            }
+            warn!("RPC call sendTransaction failed on {label} ({}/{total}): {error}", attempt + 1);
             last_error = error;
             if !retryable {
                 break;
@@ -412,10 +408,10 @@ impl RpcPool {
             .endpoints
             .iter()
             .map(|endpoint| self.request_on(endpoint, "sendTransaction", params.clone(), READ_ATTEMPT_LIMIT));
-        let results = futures::future::join_all(sends).await;
-        let failures = results.iter().filter(|result| result.is_err()).count();
-        if failures > 0 {
-            warn!("⚠️ Rebroadcast failed on {failures}/{} RPC endpoints", results.len());
+        for (endpoint, result) in self.endpoints.iter().zip(futures::future::join_all(sends).await) {
+            if let Err(error) = result {
+                warn!("⚠️ Rebroadcast failed on {}: {error}", self.endpoint_label(endpoint));
+            }
         }
     }
 
@@ -997,6 +993,28 @@ mod tests {
         assert_eq!(pool.get_slot().await.unwrap(), 5);
         assert_eq!(endpoints_of(&transport, "getGenesisHash"), [A], "a cluster never changes");
         assert_eq!(pool.active_endpoint(), A, "the fallback is never promoted");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_own_rpc_gets_another_try_when_the_public_fallback_fails() {
+        for (failure, asked) in
+            [(down(), vec![A, PUBLIC, A]), (RpcError::json_rpc(-32602, "Invalid params"), vec![A, PUBLIC])]
+        {
+            let transport = FakeTransport::new();
+            let answer = failure.clone();
+            transport.on(move |endpoint, method, _| {
+                Some(match (endpoint, method) {
+                    (_, "getGenesisHash") => Ok(json!(MAINNET_GENESIS_HASH)),
+                    (PUBLIC, _) => Err(answer.clone()),
+                    _ => Err(down()),
+                })
+            });
+            let error = pool(&[A], &transport).with_mainnet_fallback(PUBLIC).get_slot().await.unwrap_err();
+            assert_eq!(
+                (error, endpoints_of(&transport, "getSlot")),
+                (failure, asked.into_iter().map(String::from).collect())
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]
