@@ -42,6 +42,9 @@ const OPERATOR_PROGRAMS: [Address; 5] =
     [SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, JUPITER_PROGRAM];
 /// Enough of an account to see whose tokens it holds.
 const ACCOUNT_START: usize = TOKEN_ACCOUNT_BYTES + 1;
+/// Blocks after the end of the newest blockhash. An author can know a newer one than our node,
+/// but none lives for this much longer.
+const LATER_BLOCKS: u64 = 150;
 /// The code of a node that refuses a transaction because its simulation failed.
 const SIMULATION_FAILED: i64 = -32_002;
 
@@ -331,7 +334,8 @@ impl Wallet {
         let newest = self.rpc.get_latest_blockhash().await?.last_valid_block_height;
         let keys: Vec<&Keypair> = terms.sponsor.into_iter().chain([terms.taker]).map(Arc::as_ref).collect();
         sign(&mut transaction, &keys)?;
-        let last_valid_block_height = deadline.map_or(newest, |deadline| deadline.max(newest));
+        let latest = newest.saturating_add(LATER_BLOCKS);
+        let last_valid_block_height = deadline.map_or(newest, |deadline| deadline.clamp(newest, latest));
         let lifetime = LatestBlockhash { blockhash: contents.blockhash, last_valid_block_height };
         let prepared = Prepared::new(&transaction, &lifetime)?;
         // Two swaps with the same bytes would be one swap.
@@ -557,10 +561,18 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_later_deadline_counts() {
+    async fn the_later_deadline_counts_up_to_a_limit() {
         let world = world();
         world.leaves_sol(&world.taker.address(), 2 * SOL);
-        for (blockhash, claimed, deadline) in [(1, None, 1_150), (2, Some(1_149), 1_150), (3, Some(1_151), 1_151)] {
+        for (blockhash, claimed, deadline) in [
+            (1, None, 1_150),
+            (2, Some(1_149), 1_150),
+            (3, Some(1_151), 1_151),
+            // The newest block is 1,000, and no blockhash lives for 300 blocks.
+            (4, Some(1_300), 1_300),
+            (5, Some(1_301), 1_300),
+            (6, Some(u64::MAX), 1_300),
+        ] {
             let hash = Address([blockhash; 32]);
             let payer = world.taker.address();
             let transaction = MessageV0::compile(&payer, &hash, &[world.swap()], &[]).unwrap().into_transaction();
