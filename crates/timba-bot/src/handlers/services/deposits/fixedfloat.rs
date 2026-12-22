@@ -223,17 +223,12 @@ fn sign(secret: &str, body: &[u8]) -> Result<String, Problem> {
 
 /// FixedFloat writes an amount as text or as a number. Only text keeps every digit.
 fn write_amounts(answer: &mut Value) {
-    match answer {
-        Value::Object(fields) => {
-            for (name, field) in fields {
-                if field.is_number() && ["amount", "min", "max", "usd"].contains(&name.as_str()) {
-                    *field = json!(field.to_string());
-                }
-                write_amounts(field);
-            }
+    for (name, field) in answer.as_object_mut().into_iter().flatten() {
+        let number = field.as_f64().filter(|_| ["amount", "min", "max", "usd"].contains(&name.as_str()));
+        match number {
+            Some(number) => *field = json!(number.to_string()),
+            None => write_amounts(field),
         }
-        Value::Array(items) => items.iter_mut().for_each(write_amounts),
-        _ => {}
     }
 }
 

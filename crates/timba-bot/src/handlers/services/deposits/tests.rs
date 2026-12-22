@@ -391,6 +391,9 @@ async fn a_market_that_makes_no_sense_gives_no_quote() {
         show_lightning_deposit(&world.press("x", false)).await.unwrap();
         assert!(world.card().ends_with("Limits: $5.00 to $10,000.00"), "{error}");
     }
+    world.provider(|provider| provider.price = json!({ "from": { "min": 0.000005 } }));
+    show_lightning_deposit(&world.press("x", false)).await.unwrap();
+    assert!(world.card().ends_with("Limits: $0.50 to $10,000.00"), "{}", world.card());
     let on = || json!(1);
     for is_open in [[json!(0), on()], [on(), json!(0)], [json!(false), on()], [on(), json!("1")], [json!(null), on()]] {
         world.provider(|provider| provider.is_open = is_open);
@@ -521,7 +524,7 @@ async fn a_chosen_amount_becomes_a_quote() {
     world.quote().await;
     let deposit = world.deposit();
     assert_eq!((deposit.owner, deposit.sats, deposit.destination), (OWNER, 20_000, world.wallet()));
-    assert_eq!((deposit.quoted_sol.as_str(), deposit.pay_usd.as_deref()), ("0.13200000", Some("20.0")));
+    assert_eq!((deposit.quoted_sol.as_str(), deposit.pay_usd.as_deref()), ("0.13200000", Some("20")));
     assert_eq!(deposit.message_id, Some(5));
     assert!(world.card().contains("You pay: 20,000 sats (≈ $20.00)\nYou receive: ≈ 0.13200000 SOL\n"));
 
