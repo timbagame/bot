@@ -92,12 +92,19 @@ jobs:
           tool: cargo-mutants@27.1.0
       - name: Mutate the changed code
         run: scripts/rust-mutants.sh HEAD^1 "${{ matrix.part }}"
+      - name: Name the results after the part
+        if: always()
+        env:
+          INDEX: ${{ strategy.job-index }}
+        run: |
+          mkdir -p build/parts
+          [[ ! -d build/rust-mutants ]] || mv build/rust-mutants "build/parts/$INDEX"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-${{ strategy.job-index }}
-          path: build/rust-mutants
+          path: build/parts
           retention-days: 14
           if-no-files-found: ignore
 
@@ -116,14 +123,12 @@ jobs:
         with:
           pattern: mutants-*
           path: results
+          # Without this, the folders are different when there is only one artifact.
+          merge-multiple: true
       - name: Merge the parts
         env:
           PARTS: ${{ needs.plan.outputs.parts }}
-        run: |
-          for part in results/mutants-*; do
-            [[ ! -d $part ]] || mv "$part" "results/${part##*-}"
-          done
-          scripts/merge-rust-mutants.sh results "$PARTS" build/all
+        run: scripts/merge-rust-mutants.sh results "$PARTS" build/all
       - name: Comment what lived
         # A fork's token can't comment; its run page has the summary.
         env:
