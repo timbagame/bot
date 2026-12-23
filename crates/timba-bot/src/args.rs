@@ -2,7 +2,8 @@
 
 use timba_runtime::env::js_trim;
 
-/// The highest whole number that a JavaScript number, as in the data of older buttons and rows, holds exactly.
+/// Nothing that people type here needs a larger number. Up to here, a number is also exact as a
+/// floating point number.
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// A whole number such as `12` or `-3`. Refuses everything else, for example `12 players`.

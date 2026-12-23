@@ -151,20 +151,23 @@ jobs:
           podman build --format oci --file wrapped/Containerfile --tag wrapped:ci .
           scripts/smoke-wrapped-image.sh wrapped:ci
 
+  # Two jobs with the same steps, so that a problem of one service does not hold up the other.
   publish:
-    name: Publish OCI images
+    name: Publish the bot
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
-      (needs.bot.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.bot.result == 'skipped')) &&
-      (needs.wrapped.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.wrapped.result == 'skipped'))
-    needs: [reviewed, bot, wrapped]
+      (needs.bot.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.bot.result == 'skipped'))
+    needs: [reviewed, bot]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
       contents: read
       packages: write
       id-token: write
-    steps:
+    env:
+      FILE: Containerfile
+      SUFFIX: ""
+    steps: &publish
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -179,7 +182,7 @@ jobs:
       - name: Select image tag
         shell: bash
         run: |
-          image="${REGISTRY}/${GITHUB_REPOSITORY,,}"
+          image="${REGISTRY}/${GITHUB_REPOSITORY,,}${SUFFIX}"
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             tag="${GITHUB_REF_NAME}"
           else
@@ -187,8 +190,6 @@ jobs:
           fi
           echo "IMAGE=${image}" >> "${GITHUB_ENV}"
           echo "IMAGE_TAG=${image}:${tag}" >> "${GITHUB_ENV}"
-          echo "WRAPPED_IMAGE=${image}-wrapped" >> "${GITHUB_ENV}"
-          echo "WRAPPED_IMAGE_TAG=${image}-wrapped:${tag}" >> "${GITHUB_ENV}"
 
       - name: Log into registry
         shell: bash
@@ -199,35 +200,41 @@ jobs:
           printf '%s' "${REGISTRY_TOKEN}" | podman login --authfile "${HOME}/.docker/config.json" "${REGISTRY}" --username "${GITHUB_ACTOR}" --password-stdin
           echo "REGISTRY_AUTH_FILE=${HOME}/.docker/config.json" >> "${GITHUB_ENV}"
 
-      - name: Build OCI images
-        run: |
-          podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file Containerfile --tag "${IMAGE_TAG}" .
-          podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file wrapped/Containerfile --tag "${WRAPPED_IMAGE_TAG}" .
+      - name: Build OCI image
+        run: podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file "${FILE}" --tag "${IMAGE_TAG}" .
 
-      - name: Push OCI images
-        run: |
-          podman push --digestfile /tmp/image-digest "${IMAGE_TAG}"
-          podman push --digestfile /tmp/wrapped-image-digest "${WRAPPED_IMAGE_TAG}"
+      - name: Push OCI image
+        run: podman push --digestfile /tmp/image-digest "${IMAGE_TAG}"
 
-      - name: Sign published images
+      - name: Sign published image
         env:
           COSIGN_YES: "true"
         shell: bash
         run: |
-          sign_image() {
-            local image_ref="$1"
-            for attempt in 1 2 3 4 5; do
-              if cosign sign "${image_ref}"; then
-                return 0
-              fi
-              if [[ "${attempt}" == "5" ]]; then
-                return 1
-              fi
-              sleep "$((attempt * 5))"
-            done
-          }
-          sign_image "${IMAGE}@$(cat /tmp/image-digest)"
-          sign_image "${WRAPPED_IMAGE}@$(cat /tmp/wrapped-image-digest)"
+          for attempt in 1 2 3 4 5; do
+            if cosign sign "${IMAGE}@$(cat /tmp/image-digest)"; then
+              exit 0
+            fi
+            sleep "$((attempt * 5))"
+          done
+          exit 1
+
+  publish-wrapped:
+    name: Publish Wrapped
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      (needs.wrapped.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.wrapped.result == 'skipped'))
+    needs: [reviewed, wrapped]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      FILE: wrapped/Containerfile
+      SUFFIX: -wrapped
+    steps: *publish
 
   required-ci:
     name: CI / Required

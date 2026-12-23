@@ -1,5 +1,6 @@
-import { createHmac } from "node:crypto";
+import { createHmac, createPublicKey } from "node:crypto";
 import { expect, spyOn, test } from "bun:test";
+import bridge from "../../crates/timba-bot/fixtures/wrapped/bridge.json";
 import { signed, publicKey } from "./fixture.mjs";
 import { verifyInitData } from "../auth.mjs";
 import { identityClient, shareClient } from "./telegram.mjs";
@@ -31,7 +32,44 @@ test("Telegram signs the bot, user and timestamp. Unsigned hash cannot bypass re
   expect(() => verifyInitData(raw, "123", now)).toThrow();
 });
 
-// The bot's side is in crates/timba-bot/src/wrapped/share.rs, with tests of the same fields.
+// The tests of the bot in crates/timba-bot/src/wrapped/share.rs read and answer the same bytes.
+test("web service and bot agree on the launch, both requests and both answers", async () => {
+  const { key, botId, launch, identity, share } = bridge;
+  const telegramKey = createPublicKey({
+    key: Buffer.from(bridge.telegramKey, "hex"),
+    format: "der",
+    type: "spki",
+  });
+  const visitor = verifyInitData(launch.initData, String(botId), launch.at, 300, telegramKey);
+  expect(visitor).toMatchObject({ id: String(launch.id), displayName: launch.name });
+
+  const sent = [];
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (url, opts) => {
+    const { pathname } = new URL(url);
+    sent.push({ path: pathname, body: opts.body, authorization: opts.headers.Authorization });
+    return new Response([identity, share].find((call) => call.path === pathname).answer);
+  });
+  try {
+    const { cutoff } = JSON.parse(identity.body);
+    const { photo, thumb } = JSON.parse(share.body);
+    expect(await identityClient(key)(String(launch.id), cutoff, launch.initData)).toEqual(
+      JSON.parse(identity.answer).identity,
+    );
+    const card = {
+      initData: launch.initData,
+      photoUrl: "https://wrapped.example" + photo,
+      thumbnailUrl: "https://wrapped.example" + thumb,
+      displayName: launch.name,
+    };
+    expect(await shareClient(key)(card)).toBe(JSON.parse(share.answer).id);
+    expect(sent).toEqual(
+      [identity, share].map(({ path, body, authorization }) => ({ path, body, authorization })),
+    );
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
 test("web service submits signed share and identity requests to bot internal bridge", async () => {
   const key = "1".repeat(64);
   const origin = "https://wrapped.example";

@@ -91,8 +91,7 @@ mod tests {
         Address::parse(value.as_str().unwrap()).unwrap()
     }
 
-    /// Recorded from the TypeScript bot, whose bytes the oracle
-    /// checks today.
+    /// Recorded from the TypeScript bot. The oracle accepts these transactions.
     fn games() -> Vec<(Value, Keypair, GameTransaction)> {
         let fixture: Value =
             serde_json::from_str(include_str!("../../fixtures/wallet/game-transactions.json")).unwrap();

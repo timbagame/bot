@@ -64,8 +64,8 @@ pub fn shared<'a>(text: &'a str, me: &str) -> Option<(Command, &'a str)> {
     bot.eq_ignore_ascii_case(me).then_some((command, args))
 }
 
-/// A command of this chain, as the other commands have it: Telegram marks it at the start of the text,
-/// and its name has no capital letters.
+/// A command of this chain. Unlike the other commands, Telegram must mark it at the start of the
+/// text, and its name has no capital letters.
 fn own<'a>(message: &'a Message, me: &str) -> Option<(Command, &'a str)> {
     let text = message.text.as_deref()?;
     let is_command = |entity: &&MessageEntity| entity.type_field == MessageEntityType::BotCommand && entity.offset == 0;

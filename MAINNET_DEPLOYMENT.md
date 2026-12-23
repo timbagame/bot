@@ -28,11 +28,15 @@ The production checkout is expected at `~/timba/bot`. Install the Oracle service
 mkdir -p ~/.config/containers/systemd
 install -d -m 700 ~/timba/bot/data
 cp deploy/quadlet/timba-bot.container ~/.config/containers/systemd/
+podman pull ghcr.io/timbagame/bot:main
+podman image inspect ghcr.io/timbagame/bot:main --format '{{index .Labels "org.opencontainers.image.revision"}}'
 systemctl --user daemon-reload
 systemctl --user start timba-bot.service
 systemctl --user enable --now podman-auto-update.timer
 loginctl enable-linger "$USER"
 ```
+
+A start uses the image that is already on the host, also an old one. So pull first, and check that the printed revision is the commit that you want. The same steps change an installed Quadlet to another tag, with `restart` in place of `start`.
 
 The Quadlet uses `AutoUpdate=registry`. Inspect updates and logs with:
 
@@ -56,15 +60,19 @@ Bot-specific database and wallet maintenance runs inside the container with `pod
 
 ## Going back to an earlier image
 
-The registry keeps the image of every build. To go back, write its digest in the installed Quadlet and restart the service. Keep the current database files: a backup is older than the payments after it.
+The registry keeps the image of every build. The [package page](https://github.com/orgs/timbagame/packages/container/package/bot) lists their digests and dates for members. To go back, write a digest in the installed Quadlet, pull it, check its revision and restart the service. Keep the current database files: a backup is older than the payments after it.
 
 ```bash
 # Image=ghcr.io/timbagame/bot@sha256:<digest>
+podman pull ghcr.io/timbagame/bot@sha256:<digest>
+podman image inspect ghcr.io/timbagame/bot@sha256:<digest> --format '{{index .Labels "org.opencontainers.image.revision"}}'
 systemctl --user daemon-reload
 systemctl --user restart timba-bot.service
 ```
 
-A digest gets no updates. Change it back to `ghcr.io/timbagame/bot:main` once the problem is fixed.
+The first images of the tag `main`, up to December 2026, are the earlier TypeScript bot. They do not fit this Quadlet, because they have no `timba-bot healthcheck`.
+
+A digest gets no updates. Change it back to `ghcr.io/timbagame/bot:main` once the problem is fixed, and pull that first.
 
 ## Databases
 

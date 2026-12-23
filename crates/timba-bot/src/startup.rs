@@ -265,6 +265,8 @@ mod tests {
         let seconds = |key: &str| quadlet.lines().find_map(|line| line.strip_prefix(key)?.parse().ok()).unwrap();
         let (podman, systemd): (u64, u64) = (seconds("StopTimeout="), seconds("TimeoutStopSec="));
         assert!(FINISH_LIMIT.as_secs() < podman && podman < systemd, "{podman} {systemd}");
+        // Without the init process, a stop during the start waits until Podman kills the bot.
+        assert!(quadlet.lines().any(|line| line == "RunInit=true"));
     }
 
     #[tokio::test(start_paused = true)]

@@ -1,0 +1,23 @@
+{
+  "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "botId": 99,
+  "telegramKey": "302a300506032b6570032100ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+  "launch": {
+    "initData": "auth_date=1797600000&start_param=wrapped_2026&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ana+%26+%3CB%3E%22%7D&signature=sCSXUWReEUd14JPbN-ZcZ5s95gHPaUubFrUP1Rjb9Q2Hp-7F57qY6tHkf5Kn2UFa2vPZR3tyLpkM1fUW1-JmCw&hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "at": 1797600000,
+    "id": 42,
+    "name": "Ana & <B>"
+  },
+  "identity": {
+    "path": "/internal/wrapped/identity",
+    "body": "{\"initData\":\"auth_date=1797600000&start_param=wrapped_2026&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ana+%26+%3CB%3E%22%7D&signature=sCSXUWReEUd14JPbN-ZcZ5s95gHPaUubFrUP1Rjb9Q2Hp-7F57qY6tHkf5Kn2UFa2vPZR3tyLpkM1fUW1-JmCw&hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"cutoff\":1797600000}",
+    "authorization": "HMAC a52c6fcb995518914d92182015a586321558ba85e7474b4b5128fd62759972a6",
+    "answer": "{\"identity\":{\"wallet\":\"w\",\"tips\":{\"sent\":1,\"received\":2},\"tokens\":{\"mint\":[\"TIMBA\",6]}}}"
+  },
+  "share": {
+    "path": "/internal/wrapped/share",
+    "body": "{\"initData\":\"auth_date=1797600000&start_param=wrapped_2026&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Ana+%26+%3CB%3E%22%7D&signature=sCSXUWReEUd14JPbN-ZcZ5s95gHPaUubFrUP1Rjb9Q2Hp-7F57qY6tHkf5Kn2UFa2vPZR3tyLpkM1fUW1-JmCw&hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"photo\":\"/cards/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg\",\"thumb\":\"/cards/0000000000000000000000000000000000000000000000000000000000000000.jpg\",\"showName\":true}",
+    "authorization": "HMAC 10ca6c5ede804282e0e2a0b8d61e88613a1f444f7ea5ad53195a35a65d631256",
+    "answer": "{\"id\":\"prepared-1\"}"
+  }
+}

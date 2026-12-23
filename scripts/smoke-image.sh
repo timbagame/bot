@@ -135,6 +135,10 @@ PYTHON
   done
   return 1
 }
+# No database is in the container, where the next start would lose it.
+only_in_the_mount() {
+  [[ -s $work/data/transaction-history.sqlite ]] && ! podman diff "$bot" | grep -F .sqlite
+}
 # stops <exit codes> <seconds>: a stop ends with one of these codes, in less than that time.
 stops() {
   local began=$SECONDS code
@@ -146,6 +150,7 @@ stops() {
 start
 check "a bot with the settings of the Quadlet is healthy" healthy
 check "it saves who wrote" knows_ana
+check "every database is in the mounted folder" only_in_the_mount
 podman kill --signal KILL "$bot" >/dev/null
 podman wait "$bot" >/dev/null
 start

@@ -39,7 +39,7 @@ The host needs Linux on x86-64, podman with pasta, and `cc`.
 
 - The image needs a glibc binary that is linked dynamically. The preloaded library cannot control a static musl binary.
 - The library controls `clock_gettime`, `epoll_wait`, `epoll_pwait`, `epoll_pwait2`, timed waits of threads and `clock_nanosleep`. Tokio timers work, because they end in `epoll_wait`.
-- `advance` jumps over many ticks of an interval. A tokio `interval` runs all missed ticks at once by default, so the bot sets `MissedTickBehavior::Delay` or `Skip`.
+- `advance` jumps over many ticks of an interval. A tokio `interval` runs all missed ticks at once by default, so a job that works in every tick sets `MissedTickBehavior::Delay` or `Skip`.
 - The environment of the bot is the list in `src/bot.rs`. The harness reads the databases in `/state` after the bot ends.
 - The recorder joins calls that mean the same: `reply_to_message_id` and `reply_parameters`, JSON and multipart, empty rows of buttons, and the order of fields.
 

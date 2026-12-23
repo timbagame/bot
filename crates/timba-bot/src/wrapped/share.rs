@@ -177,6 +177,11 @@ mod tests {
     const SHARE_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const CUTOFF: i64 = YEAR_START + 1;
 
+    /// What the Wrapped server sends and reads. Its own tests (`wrapped/telegram`) use the same file.
+    fn bridge() -> Value {
+        serde_json::from_str(include_str!("../../fixtures/wrapped/bridge.json")).unwrap()
+    }
+
     async fn wrapped_app() -> TestApp {
         let test = test_app_with(|config| {
             config.wrapped.share_key = Some(SHARE_KEY.into());
@@ -257,6 +262,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_requests_of_the_server_are_understood() {
+        let (test, bridge) = (wrapped_app().await, bridge());
+        let (launch, at) = (&bridge["launch"], bridge["launch"]["at"].as_i64().unwrap());
+        assert!(bridge["telegramKey"].as_str().unwrap().ends_with(&hex::encode(key())));
+        let read = |call: &str| {
+            let text = |field: &str| bridge[call][field].as_str().unwrap();
+            let mut headers = headers(text("body").as_bytes());
+            headers.insert(header::AUTHORIZATION, text("authorization").parse().unwrap());
+            assert_eq!(authenticate(&test.app, &headers, text("body").as_bytes()), Ok(()), "{call}");
+            text("body").to_string()
+        };
+        let identity: IdentityRequest = serde_json::from_str(&read("identity")).unwrap();
+        let card: CardRequest = serde_json::from_str(&read("share")).unwrap();
+        for init_data in [&identity.init_data, &card.init_data] {
+            let visitor = verify(init_data, bridge["botId"].as_u64().unwrap(), at, IDENTITY_AGE, &key()).unwrap();
+            assert_eq!((json!(visitor.id), json!(visitor.name)), (launch["id"].clone(), launch["name"].clone()));
+        }
+        assert_eq!((identity.cutoff, card.show_name), (at, json!(true)));
+        assert!(is_card(&card.photo) && is_card(&card.thumb) && card.photo != card.thumb);
+    }
+
+    #[tokio::test]
     async fn an_identity_needs_a_fresh_launch_and_a_moment_of_the_year() {
         let test = wrapped_app().await;
         let body = |age, cutoff| json!({ "initData": init_data(age), "cutoff": cutoff }).to_string();
@@ -285,9 +312,8 @@ mod tests {
             tips: Tips { sent: 1, received: 2 },
             tokens: [("mint".to_string(), ("TIMBA".to_string(), 6))].into(),
         };
-        let fields = r#"{"wallet":"w","tips":{"sent":1,"received":2},"tokens":{"mint":["TIMBA",6]}}"#;
         let answer = read(identity_answer(Ok(Some(identity)))).await;
-        assert_eq!(answer, (200, format!(r#"{{"identity":{fields}}}"#)));
+        assert_eq!((answer.0, answer.1.as_str()), (200, bridge()["identity"]["answer"].as_str().unwrap()));
         assert_eq!(read(identity_answer(Ok(None))).await, (200, r#"{"identity":null}"#.into()));
     }
 
@@ -295,7 +321,8 @@ mod tests {
     async fn a_card_is_prepared_for_every_chat_but_bots() {
         let test = wrapped_app().await;
         prepared(&test, "prepared-1", 60);
-        assert_eq!(share(&test, &card(1_490, json!(true))).await, (200, r#"{"id":"prepared-1"}"#.into()));
+        let answer = share(&test, &card(1_490, json!(true))).await;
+        assert_eq!((answer.0, answer.1.as_str()), (200, bridge()["share"]["answer"].as_str().unwrap()));
         let mut call = test.tg.calls("savePreparedInlineMessage").remove(0);
         let id = call["result"]["id"].take();
         assert_eq!(id.as_str().unwrap().len(), 32);

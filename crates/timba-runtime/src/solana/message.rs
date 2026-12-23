@@ -1,5 +1,5 @@
 //! Version 0 messages with address lookup tables, compiled the way `@solana/web3.js`
-//! compiles them, so that both bots build the same bytes from the same instructions.
+//! compiles them, so that every program builds the same bytes from the same instructions.
 //!
 //! [`timba_protocol::transaction::Transaction`] carries the signatures of a message of any
 //! version. Bytes that another service built (Jupiter) are signed as they arrived.
