@@ -2,13 +2,13 @@
 
 Status, 22 December 2026:
 
-| Phase                                | State                                                                                                                         |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| 0. Prepare the TypeScript bot        | In production since 22 December 2026                                                                                          |
-| 1 to 4. Shared crate, port, features | Done in this repository. Production still runs the TypeScript bot. [rust-port.md](rust-port.md) lists the wanted differences. |
-| 5. Cutover                           | The automatic checks of steps 1, 2 and 4 pass. The test bot and the approval are open.                                        |
-| 6. Wrapped service                   | After the 2026 campaign                                                                                                       |
-| 7. Remove the TypeScript             | After 14 days of Rust in production                                                                                           |
+| Phase                                | State                                                                                                                                              |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0. Prepare the TypeScript bot        | In production since 22 December 2026                                                                                                               |
+| 1 to 4. Shared crate, port, features | Done in this repository. Production still runs the TypeScript bot. [rust-port.md](rust-port.md) lists the wanted differences.                      |
+| 5. Cutover                           | The automatic checks of steps 1, 2 and 4 pass. There is no test bot (step 3), so step 7 is the first use with real Telegram. The approval is open. |
+| 6. Wrapped service                   | After the 2026 campaign                                                                                                                            |
+| 7. Remove the TypeScript             | After 14 days of Rust in production                                                                                                                |
 
 The sections below are the plan as it was written on 21 December 2026.
 
@@ -146,7 +146,7 @@ The 6,577 lines of `bot.ts` split across these parts.
 
 1. Run the operations integration suite with the Rust image, on contract v0.2.0 and v0.3.0: `bun run test:integration --bot-image <image> --contract-version <version> --program <file>`.
 2. Run crash tests in both directions: kill TypeScript in the middle of a creation and recover with Rust, then the reverse. Repeat for faucet, tip and Lightning.
-3. Run a test bot with its own token and test wallets. Try each flow by hand.
+3. No test bot, decided on 22 December 2026. The flows are tried by hand in step 7, right after the start and with the rollback ready.
 4. On the server, run `verify-state` on copies of the production databases. Keys and data never leave the server.
 5. Pause auto-update and stop the TypeScript bot. Telegram allows one poller per token, so there is no gradual rollout.
 6. Back up `data/`, install the Rust Quadlet and start it.
@@ -173,16 +173,16 @@ The 6,577 lines of `bot.ts` split across these parts.
 
 These are agent hours, not calendar days. The basis is the oracle port: about 53 minutes per 1,000 TypeScript lines, including tests and fixes. Phases 0 to 2 have no measured basis, so those are guesses.
 
-| Phase              | Agent hours     | Runs on    | Waits for                                          |
-| ------------------ | --------------- | ---------- | -------------------------------------------------- |
-| 0. Prepare         | 1               | mr         | Merge, then a production restart                   |
-| 1. Shared crates   | 3               | mr         | Protocol release, oracle merge                     |
-| 2. Record behavior | 6               | mr         | Phase 0                                            |
-| 3. Foundation      | 11              | mr         | Phases 1 and 2                                     |
-| 4. Features        | 41              | mr         | Phase 3                                            |
-| 5. Cutover         | 3, plus 14 days | mr, server | Test bot token, server access and cutover approval |
-| 6. Wrapped         | 2               | mr         | End of the campaign                                |
-| 7. Cleanup         | 1               | mr         | End of the 14 days                                 |
+| Phase              | Agent hours     | Runs on    | Waits for                          |
+| ------------------ | --------------- | ---------- | ---------------------------------- |
+| 0. Prepare         | 1               | mr         | Merge, then a production restart   |
+| 1. Shared crates   | 3               | mr         | Protocol release, oracle merge     |
+| 2. Record behavior | 6               | mr         | Phase 0                            |
+| 3. Foundation      | 11              | mr         | Phases 1 and 2                     |
+| 4. Features        | 41              | mr         | Phase 3                            |
+| 5. Cutover         | 3, plus 14 days | mr, server | Server access and cutover approval |
+| 6. Wrapped         | 2               | mr         | End of the campaign                |
+| 7. Cleanup         | 1               | mr         | End of the 14 days                 |
 
 Total: **about 70 agent hours**. With two or three agents in parallel, phases 0 to 4 take about 40 hours of elapsed time, plus the time PRs wait for a merge.
 
