@@ -438,7 +438,7 @@ async fn a_node_that_is_behind_gives_no_nonce() {
     }
 }
 
-/// The journal of the TypeScript bot has the same signed transactions.
+/// The journal of an older version has the same signed transactions.
 #[tokio::test(start_paused = true)]
 async fn the_signed_transactions_of_the_journal_count() {
     let mut test = evm();

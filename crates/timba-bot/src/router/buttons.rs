@@ -1,6 +1,6 @@
 //! What each button means. Anyone can send any callback data, so nothing in it is trusted.
 //!
-//! The patterns are the ones the TypeScript bot registers. No two of them match the same data,
+//! Old messages keep their buttons, so the patterns must stay. No two of them match the same data,
 //! so their order does not matter, except for [`Button::Unknown`].
 
 use crate::error::GENERIC_ERROR;
@@ -248,8 +248,7 @@ impl<'a> Button<'a> {
         }
     }
 
-    /// Whether the button works on old messages without an answer about its age, like the
-    /// handlers that the TypeScript bot registers before its age check.
+    /// Whether the button works on old messages without an answer about its age.
     pub fn ignores_age(self) -> bool {
         if let Self::Evm(data) = self {
             // The chain decides about a game, and a proposal for a withdrawal has its own end.

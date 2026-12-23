@@ -1,4 +1,4 @@
-//! Compares every function with what the TypeScript bot wrote, see `fixtures/format/generate.ts`.
+//! Compares every function with what the TypeScript bot wrote, see `fixtures/format`.
 
 use std::cmp::Ordering;
 

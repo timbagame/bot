@@ -1,8 +1,8 @@
 # parity
 
-Proves that two builds of the bot behave the same. The tool starts fake services, starts a bot image in a container without a route to the internet, plays scenarios, and writes one transcript per scenario. A second mode compares transcripts and explains the differences.
+Shows what a change does to the behavior of the whole bot. The tool starts fake services, starts a bot image in a container without a route to the internet, plays scenarios, and writes one transcript per scenario. Then it compares them with the committed ones and names every difference.
 
-The transcripts of the TypeScript bot are in [transcripts](transcripts). They are the reference. [COVERAGE.md](COVERAGE.md) lists what has a scenario.
+The committed transcripts are in [transcripts](transcripts). They are the reference. [COVERAGE.md](COVERAGE.md) lists what has a scenario.
 
 ## Run it
 
@@ -10,10 +10,10 @@ This command records every scenario with an image and compares the result with t
 
 ```sh
 cargo build -p parity
-target/debug/parity check --image localhost/timba-bot:rust
+target/debug/parity check --image localhost/timba-bot:smoke
 ```
 
-It ends with an error when a scenario fails or when there is a difference that [differences.toml](#deliberate-differences) does not explain. A name after the options plays only that scenario.
+It ends with an error when a scenario fails or when there is a difference. A name after the options plays only that scenario.
 
 | Command                          | What it does                                                              |
 | -------------------------------- | ------------------------------------------------------------------------- |
@@ -22,24 +22,24 @@ It ends with an error when a scenario fails or when there is a difference that [
 | `parity compare REFERENCE OTHER` | Compares two folders with transcripts                                     |
 | `parity coverage`                | Writes `COVERAGE.md` and prints what has no scenario                      |
 
-`--image` is the bot image (`localhost/timba-bot:smoke`), `--jobs` how many scenarios run at once, and `--work` the folder for files of the run (`target/parity`). All scenarios take 3 to 6 minutes with `--jobs 8`. Two runs at the same time need different `--work` folders. `--after-restart` is another image that takes over at each restart of a scenario, to check that one bot can finish what the other began. After a run, `target/parity/<scenario>/` has the log of the bot (`bot.log`), every request and answer (`events.jsonl`) and the databases (`state/`).
+`--image` is the bot image (`localhost/timba-bot:smoke`), `--jobs` how many scenarios run at once, and `--work` the folder for files of the run (`target/parity`). All scenarios take 3 to 6 minutes with `--jobs 8`. Two runs at the same time need different `--work` folders. `--after-restart` is another image that takes over at each restart of a scenario, to check that a new version can finish what the old one began. After a run, `target/parity/<scenario>/` has the log of the bot (`bot.log`), every request and answer (`events.jsonl`) and the databases (`state/`).
 
 The host needs Linux on x86-64, podman with pasta, and `cc`.
 
 ## How it works
 
 - **Network.** The fakes listen on loopback ports of the host. The bot container uses a pasta network that forwards three ports to them and binds every other connection to its own loopback device, so nothing in the container can reach the internet. `--add-host` sends the names of all services to the fakes. The hosts file of the host is not copied.
-- **TLS.** The bot calls some hosts with fixed names (`api.jup.ag`, `api.geckoterminal.com`, `api.dexscreener.com`, `ff.io`, `api.mainnet-beta.solana.com`). Each run makes a new certificate authority. The bot trusts it through `NODE_EXTRA_CA_CERTS` (Bun) or `SSL_CERT_FILE` (Rust).
+- **TLS.** The bot calls some hosts with fixed names (`api.jup.ag`, `api.geckoterminal.com`, `api.dexscreener.com`, `ff.io`, `api.mainnet-beta.solana.com`). Each run makes a new certificate authority. The bot trusts it through `SSL_CERT_FILE`.
 - **Chain.** The Solana fake keeps accounts in memory and runs the instructions that the bot uses: system, token, Token-2022, associated token account, and the Timba program in contracts 0.2.0 and 0.3.0. Transactions need valid signatures, a fresh blockhash and enough money for the fee.
 - **EVM chain.** Only for scenarios with `[evm]`, whose bot gets an `EVM_BOT_CONFIG_FILE`. The fake keeps balances, tokens and the Timba contract in memory, makes a block every 2 seconds, and checks signatures, nonces and fees of transactions. It also answers the `/evm/` routes of the oracle.
 - **Clock.** `clock/clock.c` is preloaded into the bot. The clock stands still while the bot works. When the bot only waits for timers, the harness moves the clock to the end of the shortest wait. A timer of 3 seconds ends after exactly 3 seconds, one day passes in moments, and a slow machine gives the same transcript.
 - **Steps.** A step starts about 10 seconds after the one before and ends after 7 seconds of bot time without work. The exact times are odd (10.257 s, 20.264 s, …), so that no timer of the bot ends at the start of a step.
 
-## Notes for the Rust bot
+## What the bot must keep
 
 - The image needs a glibc binary that is linked dynamically. The preloaded library cannot control a static musl binary.
 - The library controls `clock_gettime`, `epoll_wait`, `epoll_pwait`, `epoll_pwait2`, timed waits of threads and `clock_nanosleep`. Tokio timers work, because they end in `epoll_wait`.
-- `advance` jumps over many ticks of an interval. A tokio `interval` runs all missed ticks at once by default. Set `MissedTickBehavior::Delay` or `Skip`.
+- `advance` jumps over many ticks of an interval. A tokio `interval` runs all missed ticks at once by default, so the bot sets `MissedTickBehavior::Delay` or `Skip`.
 - The environment of the bot is the list in `src/bot.rs`. The harness reads the databases in `/state` after the bot ends.
 - The recorder joins calls that mean the same: `reply_to_message_id` and `reply_parameters`, JSON and multipart, empty rows of buttons, and the order of fields.
 
@@ -112,7 +112,7 @@ A fault that no request used is an error of the scenario.
 
 Each step shows the transactions with their effect on balances, the calls to Telegram for each chat, and the calls to other services (`writes` in order, `reads` and `lookups` as sorted sets). At the end come the money and the games on the EVM chain, if the scenario has one, and the rows of every SQLite table.
 
-Reads from the nodes, and the question of which tokens games on the EVM chain take, are not in the transcript, because two libraries ask in different ways. `events.jsonl` has them.
+Reads from the nodes, and the question of which tokens games on the EVM chain take, are not in the transcript, because they change with the code and not with the behavior. `events.jsonl` has them.
 
 Values that differ between two runs become labels. The same value has the same label in the whole transcript:
 
@@ -130,19 +130,6 @@ The order of calls to different chats is chance, so every chat has its own list.
 
 `compare` pairs the calls of both sides, and names the scenario, the step, the place and the kind of each difference: missing, extra, moved or changed. A label may have another number when it has it everywhere. Differences in transactions are marked `[MONEY]`.
 
-### Deliberate differences
-
-`differences.toml` in this folder explains differences that are wanted, so that `check` accepts them:
-
-```toml
-[[difference]]
-scenario = "tip-same-twice"
-place = "step 2*"           # `*` stands for any text
-reference = "sent"          # optional: text of the TypeScript bot
-candidate = "already sent"  # optional: text of the Rust bot
-reason = "Two equal tips must not share one transaction"
-```
-
 ## Noise
 
 Two recordings of one image are equal. These sources of noise were removed:
@@ -159,4 +146,4 @@ A difference that shows only sometimes is a bug of the harness or a real race of
 
 ## Update the reference
 
-After a wanted change of the TypeScript bot, build its image and run `parity record --image <image>` and `parity coverage`. Review the diff of `transcripts/` like code. Format the files of this folder with Prettier.
+A wanted change of the behavior also changes the transcripts. Build the image, run `parity check` and read every difference. Then run `parity record --image <image>` and `parity coverage`, and commit the result with the change. The diff of `transcripts/` shows a reviewer what people will see. Format the files of this folder with Prettier.

@@ -6,7 +6,6 @@ COPY wrapped/package.json wrapped/bun.lock ./wrapped/
 RUN cd wrapped && bun install --production --ignore-scripts --frozen-lockfile
 
 COPY wrapped ./wrapped
-COPY src/bot/wrapped-auth.ts ./src/bot/wrapped-auth.ts
 
 # Copy only non-glibc runtime libraries required by @napi-rs/canvas (e.g. libgcc_s.so.1)
 # so the distroless stage keeps its own glibc and dynamic loader intact.

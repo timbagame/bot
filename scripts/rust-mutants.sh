@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mutation testing of the Rust crates: cargo-mutants changes the code in small ways, such as
 # flipping a comparison or emptying a function, and runs the tests for each change. A change no
-# test notices is code whose behavior nothing checks. scripts/mutants.ts does the same for src/.
+# test notices is code whose behavior nothing checks.
 # Usage: scripts/rust-mutants.sh BASE         mutants in the lines of crates/*/src changed since BASE
 #        scripts/rust-mutants.sh BASE K/N     part K of N of them, counted from 0
 #        scripts/rust-mutants.sh BASE parts   the parts to run, as a JSON list such as ["0/2","1/2"].

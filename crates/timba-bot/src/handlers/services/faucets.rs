@@ -113,7 +113,6 @@ async fn create(ctx: &Ctx, creator: u64, message: &Message) -> anyhow::Result<Re
         Ok(claims) => claims,
         Err(problem) => return Ok(Err(format!("❌ Faucet {problem}").into())),
     };
-    // The TypeScript bot reads these amounts as `Number`, from the same database.
     let total = amount.units.checked_mul(claims.into()).filter(|total| *total <= MAX_GAME_AMOUNT);
     let Some(total) = total else { return Ok(Err("❌ The total faucet amount is too large.".into())) };
 

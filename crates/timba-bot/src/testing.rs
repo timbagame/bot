@@ -250,7 +250,7 @@ pub fn message(id: i64, text: &str, group: bool) -> Value {
     json!({ "message_id": id, "date": timba_runtime::time::now_secs(), "from": alice(), "chat": chat, "text": text })
 }
 
-/// The rows of one section of a fixture that Bun wrote, see `fixtures/`.
+/// The rows of one section of a fixture that the TypeScript bot wrote, see `fixtures/`.
 pub fn section(fixture: &str, name: &str) -> Vec<Value> {
     let fixture: Value = serde_json::from_str(fixture).unwrap();
     fixture[name].as_array().unwrap().clone()

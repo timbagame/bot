@@ -19,7 +19,7 @@ use crate::telegram::api::Upload;
 use crate::telegram::{Ctx, Outgoing, TgError};
 
 const STEP_TIME: Duration = Duration::from_secs(300);
-const PHOTO: &[u8] = include_bytes!("../../../../src/bot/wrapped-2026.png");
+const PHOTO: &[u8] = include_bytes!("../../assets/wrapped-2026.png");
 const CAPTION: &str = "<b>Timba Wrapped 2026</b>\n\n\
     Who in this chat played the most coinflips this year?\n\n\
     <i>Make your pick before anyone posts a card.</i>\n\n\

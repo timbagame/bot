@@ -702,7 +702,7 @@ async fn a_claim_that_stopped_before_its_payment_is_free_again() {
     assert!(test.chain.sent().is_empty());
 }
 
-/// Rows of the TypeScript bot have a signature without its transaction.
+/// Rows from before `faucet_transactions` have a signature without its transaction.
 #[tokio::test(start_paused = true)]
 async fn a_signature_alone_is_looked_up() {
     let test = world();

@@ -1,12 +1,10 @@
-//! Compares two transcripts of one scenario and explains every difference.
+//! Compares two transcripts of one scenario and names every difference.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
-use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use regex::{Captures, Regex};
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /// Cost of an entry that only one side has. Two of them cost more than any change of one entry,
@@ -27,65 +25,6 @@ pub struct Difference {
     pub candidate: Option<String>,
     /// The difference is in a transaction.
     pub money: bool,
-    /// Why this difference is fine, from the list of expected differences.
-    pub reason: Option<String>,
-}
-
-/// A deliberate difference between the two bots.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Expected {
-    /// Name of the scenario. `*` stands for any text here and in `place`.
-    pub scenario: String,
-    pub place: String,
-    /// Text that the reference shows.
-    #[serde(default)]
-    pub reference: Option<String>,
-    /// Text that the candidate shows.
-    #[serde(default)]
-    pub candidate: Option<String>,
-    pub reason: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExpectedFile {
-    #[serde(default)]
-    difference: Vec<Expected>,
-}
-
-pub fn load_expected(path: &Path) -> Result<Vec<Expected>> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let text = std::fs::read_to_string(path)?;
-    let file: ExpectedFile = toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-    Ok(file.difference)
-}
-
-fn glob(pattern: &str, text: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = text.strip_prefix(first) else { return false };
-    let mut parts: Vec<&str> = parts.collect();
-    let Some(last) = parts.pop() else { return rest.is_empty() };
-    for part in parts {
-        let Some(at) = rest.find(part) else { return false };
-        rest = rest.get(at + part.len()..).unwrap_or_default();
-    }
-    rest.ends_with(last)
-}
-
-impl Expected {
-    fn fits(&self, difference: &Difference) -> bool {
-        let has = |wanted: &Option<String>, shown: &Option<String>| {
-            wanted.as_ref().is_none_or(|wanted| shown.as_ref().is_some_and(|shown| shown.contains(wanted.as_str())))
-        };
-        glob(&self.scenario, &difference.scenario)
-            && glob(&self.place, &difference.place)
-            && has(&self.reference, &difference.reference)
-            && has(&self.candidate, &difference.candidate)
-    }
 }
 
 /// Numbered labels of both sides that mean the same thing.
@@ -254,7 +193,6 @@ impl Comparison {
             reference: left.map(shown),
             candidate: right.map(shown),
             money: place.contains("> transactions") || place.starts_with(EVM),
-            reason: None,
         });
     }
 
@@ -389,22 +327,6 @@ pub fn compare(reference: &Value, candidate: &Value) -> Result<Vec<Difference>> 
     Ok(comparison.found)
 }
 
-/// Gives every expected difference its reason. Returns the entries of the list that fit nothing.
-pub fn explain<'a>(found: &mut [Difference], expected: &'a [Expected]) -> Vec<&'a Expected> {
-    let mut unused = Vec::new();
-    for entry in expected {
-        let mut used = false;
-        for difference in found.iter_mut().filter(|difference| entry.fits(difference)) {
-            difference.reason = Some(entry.reason.clone());
-            used = true;
-        }
-        if !used {
-            unused.push(entry);
-        }
-    }
-    unused
-}
-
 /// The report for people.
 pub fn report(found: &[Difference]) -> String {
     let mut out = String::new();
@@ -416,20 +338,13 @@ pub fn report(found: &[Difference]) -> String {
             out += &format!("\n{title}\n");
             heading = title;
         }
-        let mark = match (&difference.reason, difference.money) {
-            (Some(_), _) => "expected",
-            (None, true) => "MONEY",
-            (None, false) => "different",
-        };
+        let mark = if difference.money { "MONEY" } else { "different" };
         // Writing to a String cannot fail.
         let _ = writeln!(out, "  [{mark}] {rest}: {}", difference.what);
         for (sign, side) in [('-', &difference.reference), ('+', &difference.candidate)] {
             for line in side.iter().flat_map(|text| text.lines()) {
                 let _ = writeln!(out, "      {sign} {line}");
             }
-        }
-        if let Some(reason) = &difference.reason {
-            let _ = writeln!(out, "      because {reason}");
         }
     }
     out
@@ -498,27 +413,8 @@ mod tests {
         let transfer = |amount: u64| json!([{ "transaction": "{tx 1}", "instructions": [{ "sol transfer": { "lamports": amount } }] }]);
         let left = transcript(json!([]), transfer(5), json!([]));
         let right = transcript(json!([]), transfer(6), json!([]));
-        let mut differences = compare(&left, &right).unwrap();
+        let differences = compare(&left, &right).unwrap();
         assert!(differences.len() == 1 && differences[0].money);
         assert!(report(&differences).contains("[MONEY] transactions > 1 > instructions > 1 > sol transfer"));
-
-        let entry = Expected {
-            scenario: "*".into(),
-            place: "step * > transactions > * > lamports".into(),
-            reference: Some("5".into()),
-            candidate: None,
-            reason: "a test".into(),
-        };
-        let other = Expected { place: "nothing".into(), ..entry.clone() };
-        let expected = [entry, other];
-        let unused = explain(&mut differences, &expected);
-        assert_eq!((unused.len(), unused[0].place.as_str()), (1, "nothing"));
-        assert_eq!(differences[0].reason.as_deref(), Some("a test"));
-    }
-
-    #[test]
-    fn stars_stand_for_any_text() {
-        assert!(glob("*", "") && glob("a*c", "abc") && glob("a", "a") && glob("*b*", "abc"));
-        assert!(!glob("a*c", "abd") && !glob("a", "ab") && !glob("ab*b", "ab"));
     }
 }

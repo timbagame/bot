@@ -11,7 +11,7 @@ repo="$work/repo"
 mkdir -p "$repo/scripts" "$repo/crates/a/src/nested" "$repo/crates/a/tests" "$repo/src" "$work/bin"
 cp scripts/rust-mutants.sh "$repo/scripts/"
 printf 'fn a() {}\n' | tee "$repo/crates/a/src/a.rs" "$repo/crates/a/src/nested/n.rs" "$repo/crates/a/tests/t.rs" >/dev/null
-printf 'a\n' > "$repo/src/a.ts"
+printf 'a\n' > "$repo/src/a.js"
 cat > "$work/bin/cargo" <<'CARGO'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$CALLS"
@@ -42,8 +42,8 @@ mutants() {
 }
 out="$repo/build/rust-mutants"
 
-# TypeScript and test files are not for cargo-mutants.
-printf 'b\n' >> "$repo/src/a.ts"
+# Files of other languages and tests are not for cargo-mutants.
+printf 'b\n' >> "$repo/src/a.js"
 printf 'fn b() {}\n' >> "$repo/crates/a/tests/t.rs"
 commit other
 mutants 0 0
@@ -57,7 +57,7 @@ commit rust
 mutants 0 0
 grep -q 'a/crates/a/src/a.rs' "$out/changes.diff" || fail 'a changed file is missing'
 grep -q 'a/crates/a/src/nested/n.rs' "$out/changes.diff" || fail 'a nested file is missing'
-grep -Eq 'tests/t.rs|a.ts' "$out/changes.diff" && fail 'another file in the diff'
+grep -Eq 'tests/t.rs|a.js' "$out/changes.diff" && fail 'another file in the diff'
 grep -Fq -- '--in-diff build/rust-mutants/changes.diff' "$work/calls" || fail 'no --in-diff'
 grep -Fq -- '--in-place' "$work/calls" && fail 'in place outside CI'
 [[ $(<"$out/tally.txt") == '2 of 2' && ! -s $out/lived.txt ]] || fail 'wrong result when all are caught'

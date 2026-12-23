@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # Keep one comment on the pull request listing the changes no test caught (what
-# scripts/mutants.ts or scripts/rust-mutants.sh wrote to DIR), and delete it once
-# every one is caught. Each language has its own comment.
-# Usage: scripts/mutants-comment.sh DIR [LANGUAGE]
+# scripts/rust-mutants.sh wrote to DIR), and delete it once every one is caught.
+# Usage: scripts/mutants-comment.sh DIR
 # Needs GH_TOKEN, GITHUB_REPOSITORY, PR and RUN; FORK=true only summarizes.
 set -euo pipefail
-results=${1:?Usage: scripts/mutants-comment.sh DIR [LANGUAGE]}
-language=${2:-}
-marker="<!-- mutants${language:+ $language} -->"
+results=${1:?Usage: scripts/mutants-comment.sh DIR}
+marker="<!-- mutants -->"
 lived=$(cat "$results/lived.txt" 2>/dev/null || true)
 tally=$(cat "$results/tally.txt" 2>/dev/null || echo "0 of 0")
 body="$marker
-**Mutation testing${language:+ of $language}:** $tally changes caught by a test.
+**Mutation testing:** $tally changes caught by a test.
 
 \`\`\`
 $lived

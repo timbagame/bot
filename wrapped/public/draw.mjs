@@ -4,7 +4,6 @@ export function draw(c, chip, data, scene, progress = 1) {
     gold = "#ffdb50",
     mint = "#66efc7",
     lilac = "#b99bff",
-    pink = "#ff99b1",
     fmt = (x) => x.toLocaleString("en-US");
   function box(x, y, w, h, color, r = 0) {
     c.fillStyle = color;

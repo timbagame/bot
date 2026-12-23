@@ -1,8 +1,9 @@
 //! The bot's SQLite files.
 //!
-//! The TypeScript bot opens the same files, so tables, columns, stored values and pragmas must
-//! stay as they are. JavaScript has one number type: a column can hold a whole number as REAL,
-//! and values from 2^53 up were rounded before they were stored.
+//! The files are older than this program, and an earlier image must be able to open them again. So
+//! tables, columns and stored values stay as they are. The first bot was written in TypeScript,
+//! which has one number type: a column can hold a whole number as REAL, and values from 2^53 up
+//! were rounded before they were stored.
 
 /// An enum that a column stores as text.
 macro_rules! names {
@@ -165,8 +166,8 @@ impl Db {
             Durability::Full => "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;",
             Durability::FullRollback => "PRAGMA synchronous = FULL;",
         })?;
-        // Bun leaves foreign keys off, and this SQLite build turns them on. The TypeScript bot
-        // stores rows before the game they point to, so the check would refuse them.
+        // This SQLite build turns foreign keys on. Older files have rows without the game they
+        // point to, so the check would refuse them.
         conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = OFF;")?;
         conn.set_prepared_statement_cache_capacity(256);
         let db = Self(Mutex::new(conn));
@@ -412,8 +413,7 @@ impl Record<'_> {
     }
 }
 
-/// An amount as a column value. SQLite integers end at 2^63 - 1; above that the TypeScript bot
-/// stores a REAL, and so does this.
+/// An amount as a column value. SQLite integers end at 2^63 - 1. Above that it is a REAL.
 pub(crate) struct Amount(pub u64);
 
 impl ToSql for Amount {

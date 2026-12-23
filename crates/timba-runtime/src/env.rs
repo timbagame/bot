@@ -1,4 +1,4 @@
-//! Environment helpers (port of `env.ts`).
+//! Environment helpers.
 
 /// `String.prototype.trim` as Bun runs it: Unicode whitespace plus the byte order
 /// mark (U+FEFF), which `str::trim` keeps. Editors on Windows add one to saved files.
@@ -48,7 +48,7 @@ pub fn should_use_ephemeral_keypair() -> bool {
     is_test_environment() || is_ci_environment()
 }
 
-/// Integer parsing with the same warnings and fallbacks as `config.ts`.
+/// A whole number in a range. Anything else is the default, with a warning.
 pub fn parse_integer(value: Option<&str>, default: i64, min: Option<i64>, max: Option<i64>, key: &str) -> i64 {
     let Some(value) = value else { return default };
     let parsed: f64 = match js_trim(value).parse::<f64>() {

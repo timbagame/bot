@@ -311,7 +311,7 @@ mod tests {
     use serde_json::{json, Value};
     use std::sync::Mutex;
 
-    /// The answer of the TypeScript bot for someone, see `fixtures/mentions.ts`.
+    /// The answer of the TypeScript bot for someone, see `fixtures/mentions.json`.
     fn person(named: &Named) -> Value {
         let user = match &named.who {
             Who::Picked(user) => Some(user.id),

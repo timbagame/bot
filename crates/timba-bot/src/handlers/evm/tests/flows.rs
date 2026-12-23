@@ -1,4 +1,4 @@
-//! What the TypeScript bot does, step by step, see `fixtures/evm/generate.ts`.
+//! What the TypeScript bot did, step by step, see `fixtures/evm`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

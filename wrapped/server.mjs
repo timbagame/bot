@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { verifyInitData } from "../src/bot/wrapped-auth.ts";
+import { verifyInitData } from "./auth.mjs";
 import { image } from "./image.mjs";
 import { summary } from "./public/story.mjs";
 

@@ -101,8 +101,7 @@ pub fn build_clock(directory: &Path) -> Result<PathBuf> {
     let library = directory.join("clock.so");
     fs::write(&source, CLOCK_SOURCE)?;
     let status = std::process::Command::new("cc")
-        // A signal handler of the library uses thread variables, so they must need no memory later.
-        .args(["-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-ftls-model=initial-exec", "-o"])
+        .args(["-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-o"])
         .arg(&library)
         .arg(&source)
         .status()
@@ -154,7 +153,6 @@ impl Bot {
             // Most scenarios do not want the sweeper. Its own scenario turns it on.
             ("ENABLE_FEE_SWEEPER", "false".to_owned()),
             ("LD_PRELOAD", "/parity/clock.so".to_owned()),
-            ("NODE_EXTRA_CA_CERTS", "/parity/ca.pem".to_owned()),
             ("SSL_CERT_FILE", "/parity/ca.pem".to_owned()),
         ]
         .into_iter()

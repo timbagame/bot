@@ -1,4 +1,4 @@
-//! Text for people, exactly as the TypeScript bot writes it.
+//! Text for people: amounts, names and times.
 
 mod amount;
 mod number;

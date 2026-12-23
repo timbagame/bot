@@ -6,10 +6,10 @@
 This bot is the Telegram side: [@playtimbabot](https://t.me/playtimbabot).
 Players get an in-bot wallet, create and join games in their groups, and the contracts pay the winner.
 
-| Chain  | Status                            | Docs                                   |
-| ------ | --------------------------------- | -------------------------------------- |
-| Solana | Live                              | This README                            |
-| EVM    | Opt-in, needs its own config file | [src/evm/README.md](src/evm/README.md) |
+| Chain  | Status                            | Docs                     |
+| ------ | --------------------------------- | ------------------------ |
+| Solana | Live                              | This README              |
+| EVM    | Opt-in, needs its own config file | [EVM guide](docs/evm.md) |
 
 ## Trust model
 
@@ -76,12 +76,13 @@ The wallet mnemonic and the oracle API token are read from `secrets/bot-mnemonic
 
 ## Run it locally
 
-Use the Bun version in `package.json` (`packageManager`).
+You need the Rust toolchain in `rust-toolchain.toml`, which `rustup` installs by itself. The bot reads its settings from the environment, so load `.env` before you start it.
 
 ```bash
 cp .env.example .env
-bun install
-bun run start
+set -a; . ./.env; set +a
+export MNEMONIC_FILE=secrets/bot-mnemonic ORACLE_API_TOKEN_FILE=secrets/oracle-api-token
+cargo run --release --bin timba-bot
 ```
 
 ## Deployment
@@ -103,40 +104,44 @@ See [MAINNET_DEPLOYMENT.md](MAINNET_DEPLOYMENT.md) for the rootless Podman setup
 
 ## Development
 
+[How the bot works](docs/architecture.md) has the rules for the code and the behavior that is easy to break.
+
 <details>
 <summary>Checks and code layout</summary>
 
 Run the same checks as CI:
 
 ```bash
-bun run format:check
-bun run lint
-bun run typecheck
-bun run test --coverage
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+mkdir -p coverage && cargo llvm-cov --workspace --locked --lcov --output-path coverage/rust-lcov.info
+python3 scripts/check-rust-coverage.py coverage/rust-lcov.info rust-coverage-scope.json
 ```
 
-`bun run test` runs each test file in isolation (`bun test --isolate`), so a stub one file leaves behind cannot change another. Plain `bun test` shares modules across files, and file order differs between machines.
-
-CI runs the tests once per contract version (`CONTRACT_VERSION=0.2.0` and `0.3.0`) and requires full line coverage of the files in `coverage-scope.json`.
-
-Mutation testing checks that the tests notice when that code changes. Stryker changes a line a little, one change at a time, and runs the tests that reach it:
+CI requires full line coverage of the bot. Mutation testing checks that the tests notice when the code changes. It changes the lines of a branch a little, one change at a time, and runs the tests:
 
 ```bash
-bun run scripts/mutants.ts diff origin/main   # the lines this branch changed
-bun run scripts/mutants.ts part 3 64          # the 4th of 64 equal parts of all source lines
+scripts/rust-mutants.sh origin/main
 ```
 
-It never blocks a merge. On a pull request, one comment lists the changes no test noticed. Every Saturday a quarter of the 64 parts runs, and what lived goes in the open "Missed mutants" issue.
+It never blocks a merge. On a pull request, one comment lists the changes no test noticed.
+
+[parity](crates/parity/README.md) plays whole scenarios with an image of the bot against fake services, and compares every message, transaction and database row with the recorded ones.
 
 ```
-src/
-├── bot.ts      # entry point: commands, callbacks and startup
-├── bot/        # background flows and scans
-├── handlers/   # commands, menus and callbacks
-├── services/   # finance, buy alerts, Lightning, positions
-├── evm/        # opt-in EVM games
-├── types/      # shared types and environment variables
-└── utils/      # games, wallets, oracle client, databases, formatting
+crates/
+├── timba-bot/      # the bot
+│   └── src/
+│       ├── router/     # which handler takes an update
+│       ├── handlers/   # commands, menus and buttons
+│       ├── games/      # creation, joins, refunds, recovery
+│       ├── wallet/     # keys, payments, balances
+│       ├── tokens/     # token names, amounts, checks
+│       ├── store/      # the SQLite databases
+│       └── telegram/   # calls to Telegram
+├── timba-runtime/  # Solana RPC, transactions, HTTP server, logging
+└── parity/         # the scenarios
+wrapped/            # Timba Wrapped, a separate web service (JavaScript)
 ```
 
 </details>

@@ -1,41 +1,33 @@
-FROM docker.io/oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS build
+# Keep this on the runtime image's Debian release (trixie is Debian 13): the binary links
+# against its glibc.
+FROM docker.io/library/rust:1.100-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS build
 
+WORKDIR /src
+
+COPY Cargo.toml Cargo.lock rustfmt.toml rust-toolchain.toml ./
+COPY crates crates
+
+# Cargo compares the dates of files, and another worktree can have filled the cache with newer ones.
+# With `locked`, a build of another worktree waits, so that it cannot replace this binary.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,sharing=locked \
+    find crates -name '*.rs' -exec touch {} + && \
+    cargo build --release --locked --bin timba-bot && \
+    install -D -m 0755 -t /out target/release/timba-bot
+
+# Distroless: glibc, libgcc, CA roots and tzdata only. No shell or package manager, so an
+# exploit gets no tools, and health checks must use the exec form.
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
+
+# The databases are here without BOT_DB_DIR, for example /app/games.sqlite.
 WORKDIR /app
 
-# Copy dependency manifests first for better caching
-COPY package.json bun.lock bunfig.toml .npmrc ./
+COPY --from=build /out/ /usr/local/bin/
 
-# Install the runtime dependencies from the exact lockfile
-RUN --mount=type=secret,id=npm_token \
-    NODE_AUTH_TOKEN="$(cat /run/secrets/npm_token)" bun install --frozen-lockfile --production
-
-# Optional candidate package for cross-repository protocol PR validation.
-# The default production build uses only the frozen registry dependency.
-RUN --mount=type=secret,id=protocol_package --mount=type=secret,id=npm_token \
-    if [ -s /run/secrets/protocol_package ]; then \
-      cp /run/secrets/protocol_package /tmp/protocol.tgz && \
-      NODE_AUTH_TOKEN="$(cat /run/secrets/npm_token)" bun add --production /tmp/protocol.tgz && rm /tmp/protocol.tgz; \
-    fi
-
-# Copy the rest of the application source
-COPY tsconfig.json ./tsconfig.json
-COPY src ./src
-COPY scripts ./scripts
-
-# Distroless: Bun and glibc only. No shell or package manager, so an exploit gets no tools,
-# health checks must use the exec form, and package scripts (`bun run <name>`) can't run:
-# run files instead, such as `bun scripts/service-admin.ts`.
-FROM docker.io/oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a
-
-WORKDIR /app
-
-COPY --from=build /app /app
-
-# Expose the bot HTTP port
-EXPOSE 3000
+EXPOSE 3000 3002
 
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.revision="${VCS_REF}"
 
-# The entrypoint is bun: start the bot
-CMD ["src/bot.ts"]
+# The health probe is `timba-bot healthcheck`.
+CMD ["timba-bot", "serve"]

@@ -1,7 +1,7 @@
-//! Proves that two bot images behave the same.
+//! Shows what a bot image does differently.
 //!
-//! `parity record` plays scenarios against an image and writes transcripts, `parity compare`
-//! explains the differences between two sets of transcripts, and `parity check` does both.
+//! `parity record` plays scenarios against an image and writes transcripts, `parity compare` names
+//! the differences between two sets of transcripts, and `parity check` does both.
 
 mod bot;
 mod clock;
@@ -37,7 +37,7 @@ const DEFAULT_IMAGE: &str = "localhost/timba-bot:smoke";
 #[derive(Parser)]
 #[command(about = "Records what a bot image does against fake services and compares two recordings")]
 struct Command {
-    /// Folder with `scenarios`, `transcripts` and `differences.toml`.
+    /// Folder with `scenarios` and `transcripts`.
     #[arg(long, default_value = "crates/parity", global = true)]
     home: PathBuf,
     #[command(subcommand)]
@@ -164,9 +164,8 @@ fn read_transcripts(folder: &Path) -> Result<Vec<(String, serde_json::Value)>> {
     Ok(out)
 }
 
-/// Prints the report. Returns true when every difference is expected.
-fn compare_folders(home: &Path, reference: &Path, candidate: &Path, wanted: &[String]) -> Result<bool> {
-    let expected = compare::load_expected(&home.join("differences.toml"))?;
+/// Prints the report. Returns true when there is no difference.
+fn compare_folders(reference: &Path, candidate: &Path, wanted: &[String]) -> Result<bool> {
     let chosen = |name: &str| wanted.is_empty() || wanted.iter().any(|wanted| wanted == name);
     let (reference, candidate) = (read_transcripts(reference)?, read_transcripts(candidate)?);
     let mut found = Vec::new();
@@ -183,23 +182,13 @@ fn compare_folders(home: &Path, reference: &Path, candidate: &Path, wanted: &[St
     }
     let extra = candidate.iter().filter(|(name, _)| chosen(name) && !reference.iter().any(|(other, _)| other == name));
     missing.extend(extra.map(|(name, _)| name.clone()));
-    let unused = compare::explain(&mut found, &expected);
     print!("{}", compare::report(&found));
     for name in &missing {
         println!("only one side has a transcript of {name}");
     }
-    if wanted.is_empty() {
-        for entry in unused {
-            println!("an expected difference did not happen: {} at {}", entry.scenario, entry.place);
-        }
-    }
-    let open = found.iter().filter(|difference| difference.reason.is_none()).count();
-    let money = found.iter().filter(|difference| difference.reason.is_none() && difference.money).count();
-    println!(
-        "\n{compared} scenarios compared: {open} differences ({money} about money), {} expected differences",
-        found.len() - open
-    );
-    Ok(open == 0 && missing.is_empty())
+    let money = found.iter().filter(|difference| difference.money).count();
+    println!("\n{compared} scenarios compared: {} differences ({money} about money)", found.len());
+    Ok(found.is_empty() && missing.is_empty())
 }
 
 async fn run(command: Command) -> Result<bool> {
@@ -214,14 +203,14 @@ async fn run(command: Command) -> Result<bool> {
             Ok(record(&home, &run, &out).await?.is_empty())
         }
         Action::Coverage => coverage::write(&home).map(|()| true),
-        Action::Compare { reference, candidate } => compare_folders(&home, &reference, &candidate, &[]),
+        Action::Compare { reference, candidate } => compare_folders(&reference, &candidate, &[]),
         Action::Check { run } => {
             let out = run.work.join("transcripts");
             if out.exists() {
                 std::fs::remove_dir_all(&out)?;
             }
             let failed = record(&home, &run, &out).await?;
-            let same = compare_folders(&home, &transcripts, &out, &run.scenarios)?;
+            let same = compare_folders(&transcripts, &out, &run.scenarios)?;
             if !failed.is_empty() {
                 println!("scenarios that failed: {}", failed.join(", "));
             }

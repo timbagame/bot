@@ -176,7 +176,7 @@ mod tests {
     use super::super::testing::{in_child, FakeChain};
     use super::*;
 
-    /// Written by `fixtures/wallet/generate.ts` with the TypeScript fee budget.
+    /// Recorded from the TypeScript bot.
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../../fixtures/wallet/fee-budgets.json")).unwrap()
     }

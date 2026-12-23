@@ -4,7 +4,7 @@ covers = ["job: expired games"]
 steps = [
   { from = "ana", chat = "club", say = "/coinflip 5 USDC 3" },
   { from = "beto", chat = "club", press = "Join" },
-  # Far from the end of a minute: both bots show the same time, also when one works a few seconds more.
+  # Far from the end of a minute, so that a few seconds more do not change the time that the bot shows.
   { advance = "280s" },
   { from = "ana", chat = "club", press = "Refresh", expect = ["Expires in: 54m"] },
   # The oracle gets one hour to draw a game with enough players. Then the players get their money.

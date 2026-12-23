@@ -91,7 +91,7 @@ mod tests {
         Address::parse(value.as_str().unwrap()).unwrap()
     }
 
-    /// Written by `fixtures/wallet/generate.ts` with the TypeScript bot, whose bytes the oracle
+    /// Recorded from the TypeScript bot, whose bytes the oracle
     /// checks today.
     fn games() -> Vec<(Value, Keypair, GameTransaction)> {
         let fixture: Value =

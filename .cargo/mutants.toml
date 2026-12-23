@@ -1,5 +1,5 @@
 # cargo-mutants settings, used by scripts/rust-mutants.sh.
 # Build and test with the lock file, as CI does.
 additional_cargo_args = ["--locked"]
-# The harness that compares both bots is not in the image, and its real test needs containers.
+# The tool that plays the scenarios is not in the image, and its real test needs containers.
 exclude_globs = ["crates/parity/**"]

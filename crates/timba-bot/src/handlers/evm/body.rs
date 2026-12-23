@@ -1,5 +1,5 @@
-//! What an action is about: the JSON next to it in the database. The TypeScript bot reads and
-//! writes the same fields, so that each bot can finish what the other one started.
+//! What an action is about: the JSON next to it in the database. The names of the fields must
+//! stay, so that the bot can finish what an earlier version started.
 
 use alloy_primitives::{Address, Bytes, B256};
 use anyhow::Context;
@@ -86,8 +86,7 @@ pub struct Body {
     pub approval_amount: Option<Decimal>,
     /// The signed transaction only pays the first player back. The game closes after it.
     pub refunding_player: Option<bool>,
-    /// The nonce after a transaction that is confirmed and no longer stored. The TypeScript bot
-    /// keeps the fields that it does not know.
+    /// The nonce after a transaction that is confirmed and no longer stored.
     pub next_nonce: Option<u64>,
     /// Since when all nodes say that the nonce is used and that there is no receipt, in milliseconds.
     /// A failed action keeps it when nobody knows whether its transaction did land.

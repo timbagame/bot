@@ -1,4 +1,4 @@
-//! Compares the buttons and texts with those of the TypeScript bot, see `fixtures/setup/generate.ts`.
+//! Compares the buttons and texts with those of the TypeScript bot, see `fixtures/setup`.
 
 use serde_json::{json, Value};
 

@@ -10,7 +10,7 @@ use crate::error::GENERIC_ERROR;
 
 const DIAGNOSTIC_KEYS: &[&str] = &["cause", "errormessage", "message", "stack", "status", "statustext"];
 
-/// Same patterns as `src/utils/outbound-error-guard.ts`, then the ones Rust errors add.
+/// Text of errors, which people must not see. Services answer with the errors of other languages.
 const DIAGNOSTICS: &[&str] = &[
     r"(?i)\b(?:Aggregate|Assertion|Eval|Internal|ProtocolHttp|ProtocolResponse|Range|Reference|Syntax|Type|URI|Zod)?Error\b|\bException\b",
     r"(?im)^\s*(?:at\s+\S|caused by\s*:)",

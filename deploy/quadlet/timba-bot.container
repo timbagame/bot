@@ -5,7 +5,7 @@ After=network-online.target timba-oracle.service
 Requires=timba-oracle.service
 
 [Container]
-Image=ghcr.io/timbagame/bot:rust
+Image=ghcr.io/timbagame/bot:main
 ContainerName=bot
 AutoUpdate=registry
 Network=timba.network

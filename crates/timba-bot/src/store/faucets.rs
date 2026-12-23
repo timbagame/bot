@@ -4,7 +4,8 @@
 //! chain decides that a `submitted` payment failed: a claim that is released too early is paid
 //! twice. Times are in milliseconds.
 //!
-//! `faucet_commands` and `faucet_transactions` are tables that the TypeScript bot does not have.
+//! `faucet_commands` and `faucet_transactions` are younger than the other tables. A claim from
+//! before them has a signature without its transaction.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -468,7 +469,7 @@ impl Faucets {
         })
     }
 
-    /// The signed transaction of a claim. The TypeScript bot keeps only its signature.
+    /// The signed transaction of a claim. Old claims have only its signature.
     pub fn transaction(&self, claim: &Claim) -> Result<Option<Prepared>> {
         let sql = "SELECT * FROM faucet_transactions WHERE faucet_id = ? AND telegram_id = ? AND signature = ?";
         let key = params![claim.faucet_id, claim.telegram_id.to_string(), claim.transaction_signature];

@@ -54,13 +54,17 @@ For coordinated deployment order, privileged chain commands, upgrades, and incid
 
 Bot-specific database and wallet maintenance runs inside the container with `podman exec bot timba-bot <command>`, and `podman exec bot timba-bot --help` lists the commands. The image has no shell. Contract configuration does not belong to the Bot service.
 
-## Going back to the TypeScript bot
+## Going back to an earlier image
 
-Production runs the Rust bot (`ghcr.io/timbagame/bot:rust`) since 23 December 2026. The TypeScript bot (`:main`) works on the same database files until its code is removed:
+The registry keeps the image of every build. To go back, write its digest in the installed Quadlet and restart the service. Keep the current database files: a backup is older than the payments after it.
 
-1. Stop `timba-bot.service`.
-2. Install the Quadlet from before the switch: `git show 1f64fa67:deploy/quadlet/timba-bot.container`. It has the image `:main` and the health check of that image.
-3. Run `systemctl --user daemon-reload` and start the service. Keep the current database files. The backup from the switch is older than the payments after it.
+```bash
+# Image=ghcr.io/timbagame/bot@sha256:<digest>
+systemctl --user daemon-reload
+systemctl --user restart timba-bot.service
+```
+
+A digest gets no updates. Change it back to `ghcr.io/timbagame/bot:main` once the problem is fixed.
 
 ## Databases
 

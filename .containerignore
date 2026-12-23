@@ -1,22 +1,11 @@
-.env
-.env.*
-.git
-.github
-node_modules
-tests
-coverage
-*.log
-*.sqlite
-data
-docs
-tmp
-scripts/smoke-image.sh
-scripts/smoke-databases.sh
-
+# Only what the Containerfiles of the bot and of Wrapped copy.
+*
+!Cargo.toml
+!Cargo.lock
+!rustfmt.toml
+!rust-toolchain.toml
+!crates
+!wrapped
+crates/*/fixtures
+crates/*/tests
 wrapped/node_modules
-
-# Rust workspace, built into its own image
-crates
-target
-Cargo.toml
-Cargo.lock

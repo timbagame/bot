@@ -53,7 +53,7 @@ struct Position {
     height: u64,
 }
 
-/// The TypeScript bot stores the same JSON in the same column.
+/// Stored as JSON. Older rows have the same names, so they must stay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Checkpoint {
@@ -287,7 +287,7 @@ mod tests {
     use super::*;
     use timba_runtime::solana::pool::MAINNET_GENESIS_HASH;
 
-    /// Written by `fixtures/wallet/generate.ts` with the TypeScript proof.
+    /// Recorded from the TypeScript bot.
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../../fixtures/wallet/absence-proofs.json")).unwrap()
     }

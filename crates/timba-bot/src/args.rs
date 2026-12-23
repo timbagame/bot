@@ -2,7 +2,7 @@
 
 use timba_runtime::env::js_trim;
 
-/// Larger numbers are not exact in the TypeScript bot, which shares the databases.
+/// The highest whole number that a JavaScript number, as in the data of older buttons and rows, holds exactly.
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// A whole number such as `12` or `-3`. Refuses everything else, for example `12 players`.

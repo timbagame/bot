@@ -9,6 +9,8 @@ From `wrapped/`:
 ```bash
 bun install --frozen-lockfile --ignore-scripts
 bun test
+bun run lint
+bun run format:check
 bun audit
 ```
 

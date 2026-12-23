@@ -64,7 +64,7 @@ pub fn shared<'a>(text: &'a str, me: &str) -> Option<(Command, &'a str)> {
     bot.eq_ignore_ascii_case(me).then_some((command, args))
 }
 
-/// A command of this chain, with the rules of grammY: Telegram marks it at the start of the text,
+/// A command of this chain, as the other commands have it: Telegram marks it at the start of the text,
 /// and its name has no capital letters.
 fn own<'a>(message: &'a Message, me: &str) -> Option<(Command, &'a str)> {
     let text = message.text.as_deref()?;

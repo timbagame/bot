@@ -1,5 +1,5 @@
-//! Decides which handler takes an update. The order is the one in which the TypeScript bot
-//! registers its handlers, because the first match wins.
+//! Decides which handler takes an update. The first match wins, so the order is part of the
+//! behavior.
 
 pub mod buttons;
 pub mod commands;

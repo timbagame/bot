@@ -50,7 +50,7 @@ pending-record cleanup. Existing pending rows are migrated into receipts. Normal
 active-game and creation-rate limits still apply. Interactive confirmation checks
 receipts before showing progress and associates its placeholder with recovery.
 
-Recovery scheduling belongs to GameManager, so command, menu, and sweep calls
+Recovery scheduling has one owner, so command, menu, and sweep calls
 persist the same continuation time. Background recovery yields while foreground
 creation owns the game, and concurrent recovery callers share one attempt. Startup advances legacy backoffs while
 preserving persisted cooldowns and checkpoints. Automatic recovery has a
@@ -93,8 +93,8 @@ Game creation recovery is fail-closed. The exact signed transaction is saved as 
 For a legacy record without reusable signed bytes, an expired submitted/unknown intent, or another genuinely inconclusive case, an operator must resolve it explicitly after checking the exact signature and game address against trusted Solana evidence:
 
 ```bash
-podman exec bot bun scripts/service-admin.ts list-pending-game-creations [game_address]
-podman exec bot bun scripts/service-admin.ts resolve-pending-game-creation <game_address> \
+podman exec bot timba-bot list-pending-game-creations [game_address]
+podman exec bot timba-bot resolve-pending-game-creation <game_address> \
   --state <prepared|submitted|unknown|confirmed> --confirm \
   --reason "<evidence and decision>" --actor <operator>
 ```

@@ -8,7 +8,8 @@ use crate::format;
 use crate::prices::Prices;
 use crate::store::chats::ChatToken;
 
-/// The TypeScript bot reads the amounts of games as `Number`, from the same database.
+/// No game or faucet has more than this. Amounts up to here are also exact as a floating point
+/// number, which some rows of the databases hold.
 pub const MAX_GAME_AMOUNT: u64 = (1 << 53) - 1;
 /// Nobody can trade at a lower price in dollars.
 const MIN_PRICE: f64 = 5e-16;
@@ -247,7 +248,7 @@ mod tests {
             let read = world.tokens.amount(&prices, purpose, chat.as_ref(), &args, 1).await;
             let expected = row["error"].as_str();
             if purpose == Purpose::Transfer && expected.is_some_and(|error| error.starts_with("Amount is too large")) {
-                // A payment can be larger here than in TypeScript.
+                // The recorded bot refused payments above the limit of a game.
                 assert!(read.map_or(true, |amount| amount.units > MAX_GAME_AMOUNT), "{row}");
                 continue;
             }

@@ -259,6 +259,14 @@ mod tests {
         assert!(test.tg.calls("getUpdates").is_empty());
     }
 
+    #[test]
+    fn the_quadlet_lets_the_bot_end_by_itself() {
+        let quadlet = include_str!("../../../deploy/quadlet/timba-bot.container");
+        let seconds = |key: &str| quadlet.lines().find_map(|line| line.strip_prefix(key)?.parse().ok()).unwrap();
+        let (podman, systemd): (u64, u64) = (seconds("StopTimeout="), seconds("TimeoutStopSec="));
+        assert!(FINISH_LIMIT.as_secs() < podman && podman < systemd, "{podman} {systemd}");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_end_waits_for_work_and_reports_a_dead_job() {
         let test = test_app();

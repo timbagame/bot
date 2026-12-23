@@ -2,7 +2,7 @@
 //! from before the bot pays until its user saw the result.
 //!
 //! Telegram can send an update again, also after a crash. An action is claimed once, so the second
-//! update finds what became of the first. The TypeScript bot does not know this table.
+//! update finds what became of the first.
 
 use std::path::Path;
 

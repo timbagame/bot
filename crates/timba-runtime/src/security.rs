@@ -1,5 +1,4 @@
-//! Bearer authentication and per-route fixed-window rate limiting
-//! (port of `api-security.ts`).
+//! Bearer authentication and per-route fixed-window rate limiting.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

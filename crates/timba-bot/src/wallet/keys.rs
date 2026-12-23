@@ -2,8 +2,8 @@
 //!
 //! The Telegram ID, as decimal text, is the BIP-39 passphrase. Solana uses the first 32
 //! bytes of the seed as its key. EVM uses the BIP-44 path `m/44'/60'/0'/0/0`. A change here
-//! would lose every wallet, so `fixtures/wallet/addresses.json` holds addresses that the
-//! TypeScript libraries derived.
+//! would lose every wallet, so `fixtures/wallet/addresses.json` holds addresses that other
+//! libraries derived.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,8 +41,8 @@ impl Mnemonic {
     pub fn parse(phrase: &str) -> anyhow::Result<Self> {
         // The parser's error can quote a word of the phrase.
         let mnemonic = bip39::Mnemonic::parse_in(bip39::Language::English, phrase).ok();
-        // The parser accepts other spacing and case, for which the TypeScript bot would have
-        // derived other wallets. It refused such a phrase, and so does this.
+        // The parser accepts other spacing and case, from which other programs derive other
+        // wallets. Such a phrase is refused.
         let same = |mnemonic: &bip39::Mnemonic| *Zeroizing::new(mnemonic.to_string()) == phrase;
         mnemonic.filter(same).map(Self).ok_or_else(|| anyhow::anyhow!("Wallet mnemonic is not valid BIP-39"))
     }
@@ -153,7 +153,7 @@ mod tests {
     use super::super::testing::{in_child, write_secret, PHRASE};
     use super::*;
 
-    /// Written by `fixtures/wallet/generate.ts` with the TypeScript wallet.
+    /// Recorded from the TypeScript bot.
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../../fixtures/wallet/addresses.json")).unwrap()
     }

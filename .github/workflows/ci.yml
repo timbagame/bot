@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 env:
   REGISTRY: ghcr.io
@@ -48,123 +47,10 @@ jobs:
             echo "tested=false" >> "$GITHUB_OUTPUT"
           fi
 
-  checks:
+  bot:
     needs: reviewed
     if: ${{ !cancelled() && needs.reviewed.outputs.tested != 'true' }}
-    name: Static checks
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
-      - name: Restore Bun cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
-          restore-keys: |
-            bun-install-${{ runner.os }}-
-      - name: Install dependencies
-        env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
-        run: bun install --frozen-lockfile
-      - name: Verify Wrapped tests and audit dependencies
-        working-directory: wrapped
-        run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun test
-          bun audit
-      - name: Audit dependencies
-        run: bun run audit
-      - name: Check formatting
-        run: bun run format:check
-      - name: Lint
-        run: bun run lint
-      - name: Typecheck
-        run: bun x tsc -p tsconfig.json --noEmit
-
-  validate:
-    needs: reviewed
-    if: ${{ !cancelled() && needs.reviewed.outputs.tested != 'true' }}
-    name: Validate
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
-      - name: Restore Bun cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json') }}
-          restore-keys: |
-            bun-install-${{ runner.os }}-
-      - name: Install dependencies
-        env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
-        run: bun install --frozen-lockfile
-      # Both contract versions run at once: each test process is mostly
-      # single-threaded and uses its own temp BOT_DB_DIR (tests/setup-env.ts).
-      # scripts/check-coverage.test.ts is part of these runs.
-      - name: Tests (contract v0.3.0 and v0.2.0)
-        shell: bash
-        run: |
-          run_tests() {
-            CONTRACT_VERSION="$1" bun run test --coverage --coverage-reporter=lcov \
-              --coverage-dir="coverage/$2" > "test-$2.log" 2>&1
-          }
-          run_tests 0.3.0 v03 & pid_v03=$!
-          run_tests 0.2.0 v02 & pid_v02=$!
-          status_v03=0; wait "$pid_v03" || status_v03=$?
-          status_v02=0; wait "$pid_v02" || status_v02=$?
-          echo "===== Tests (contract v0.3.0): exit ${status_v03} ====="
-          cat test-v03.log
-          echo "===== Tests (contract v0.2.0): exit ${status_v02} ====="
-          cat test-v02.log
-          [[ "$status_v03" == 0 && "$status_v02" == 0 ]]
-      - name: Enforce 100% line coverage
-        run: bun run scripts/check-coverage.ts coverage-scope.json coverage/v03/lcov.info coverage/v02/lcov.info
-      - name: Build and smoke-test the OCI images
-        env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
-        run: |
-          command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
-          podman build --secret=id=npm_token,env=NODE_AUTH_TOKEN --format oci --file Containerfile --tag bot:ci .
-          scripts/smoke-image.sh bot:ci
-          scripts/smoke-databases.sh bot:ci
-          podman build --format oci --file wrapped/Containerfile --tag wrapped:ci .
-          scripts/smoke-wrapped-image.sh wrapped:ci
-      - name: Upload coverage
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage
-          path: coverage/
-          if-no-files-found: error
-
-      - name: Record the tree that passed validation
-        if: github.event_name == 'pull_request'
-        run: |
-          mkdir -p tested-source-tree
-          git rev-parse 'HEAD^{tree}' > tested-source-tree/tree
-      - name: Upload tested source tree
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tested-source-tree
-          path: tested-source-tree/tree
-          if-no-files-found: error
-          retention-days: 90
-
-  rust:
-    # The Rust bot (crates/), which replaces the TypeScript one later.
-    needs: reviewed
-    if: ${{ !cancelled() && needs.reviewed.outputs.tested != 'true' }}
-    name: Rust
+    name: Bot
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -194,11 +80,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test the Rust scripts
+      - name: Test the scripts
         run: |
-          shellcheck scripts/*rust*.sh scripts/mutants-comment.sh
+          shellcheck scripts/*.sh
           scripts/test-rust-mutants.sh
           python3 scripts/test-check-rust-coverage.py
+          python3 scripts/test-mutants-comment.py
       - name: Tests with coverage
         id: tests
         run: |
@@ -211,24 +98,68 @@ jobs:
         if: ${{ always() && steps.tests.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rust-coverage
+          name: coverage
           path: coverage/
           if-no-files-found: error
       - name: Build and smoke-test the OCI image
         run: |
           command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
-          podman build --build-arg VCS_REF="${GITHUB_SHA}" --format oci --file Containerfile.rust --ignorefile Containerfile.rust.containerignore --tag bot-rust:ci .
-          scripts/smoke-rust-image.sh bot-rust:ci
+          podman build --build-arg VCS_REF="${GITHUB_SHA}" --format oci --file Containerfile --tag bot:ci .
+          scripts/smoke-image.sh bot:ci
+      - name: Record the tree that passed validation
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p tested-source-tree
+          git rev-parse 'HEAD^{tree}' > tested-source-tree/tree
+      - name: Upload tested source tree
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-source-tree
+          path: tested-source-tree/tree
+          if-no-files-found: error
+          retention-days: 90
+
+  wrapped:
+    needs: reviewed
+    if: ${{ !cancelled() && needs.reviewed.outputs.tested != 'true' }}
+    name: Wrapped
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: wrapped
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: wrapped/package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Audit dependencies
+        run: bun audit
+      - name: Check the formatting of the whole repository
+        run: bun run format:check
+      - name: Lint
+        run: bun run lint
+      - name: Test
+        run: bun test
+      - name: Build and smoke-test the OCI image
+        working-directory: .
+        run: |
+          command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
+          podman build --format oci --file wrapped/Containerfile --tag wrapped:ci .
+          scripts/smoke-wrapped-image.sh wrapped:ci
 
   publish:
-    name: Publish OCI image
+    name: Publish OCI images
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
-      (needs.checks.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.result == 'skipped')) &&
-      (needs.validate.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.validate.result == 'skipped'))
-    needs: [reviewed, checks, validate]
+      (needs.bot.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.bot.result == 'skipped')) &&
+      (needs.wrapped.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.wrapped.result == 'skipped'))
+    needs: [reviewed, bot, wrapped]
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
@@ -269,10 +200,8 @@ jobs:
           echo "REGISTRY_AUTH_FILE=${HOME}/.docker/config.json" >> "${GITHUB_ENV}"
 
       - name: Build OCI images
-        env:
-          PACKAGE_TOKEN: ${{ github.token }}
         run: |
-          podman build --build-arg VCS_REF="${GITHUB_SHA}" --secret=id=npm_token,env=PACKAGE_TOKEN --platform linux/amd64 --format oci --file Containerfile --tag "${IMAGE_TAG}" .
+          podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file Containerfile --tag "${IMAGE_TAG}" .
           podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file wrapped/Containerfile --tag "${WRAPPED_IMAGE_TAG}" .
 
       - name: Push OCI images
@@ -300,72 +229,14 @@ jobs:
           sign_image "${IMAGE}@$(cat /tmp/image-digest)"
           sign_image "${WRAPPED_IMAGE}@$(cat /tmp/wrapped-image-digest)"
 
-  publish-rust:
-    # Only from main: production follows `:rust`. `:main` is the TypeScript bot, for a rollback.
-    name: Publish Rust OCI image
-    if: >-
-      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      (needs.rust.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && needs.rust.result == 'skipped'))
-    needs: [reviewed, rust]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 40
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Install Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes podman
-
-      - name: Log into registry
-        shell: bash
-        env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "${GITHUB_ENV}"
-          mkdir -p "${HOME}/.docker"
-          printf '%s' "${REGISTRY_TOKEN}" | podman login --authfile "${HOME}/.docker/config.json" "${REGISTRY}" --username "${GITHUB_ACTOR}" --password-stdin
-          echo "REGISTRY_AUTH_FILE=${HOME}/.docker/config.json" >> "${GITHUB_ENV}"
-
-      - name: Build OCI image
-        run: podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file Containerfile.rust --ignorefile Containerfile.rust.containerignore --tag "${IMAGE}:rust" .
-
-      - name: Push OCI image
-        run: podman push --digestfile /tmp/image-digest "${IMAGE}:rust"
-
-      - name: Sign published image
-        env:
-          COSIGN_YES: "true"
-        shell: bash
-        run: |
-          image_ref="${IMAGE}@$(cat /tmp/image-digest)"
-          for attempt in 1 2 3 4 5; do
-            if cosign sign "${image_ref}"; then
-              exit 0
-            fi
-            if [[ "${attempt}" == "5" ]]; then
-              exit 1
-            fi
-            sleep "$((attempt * 5))"
-          done
-
   required-ci:
     name: CI / Required
     # Always report a result, including when a prerequisite failed or was skipped.
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs:
       - reviewed
-      - checks
-      - validate
-      - rust
+      - bot
+      - wrapped
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
@@ -373,4 +244,4 @@ jobs:
       - name: Require every PR validation job to pass
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq --exit-status 'length == 4 and all(. == "success")' <<< "$RESULTS"
+        run: jq --exit-status 'length == 3 and all(. == "success")' <<< "$RESULTS"

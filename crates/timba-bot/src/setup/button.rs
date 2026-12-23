@@ -7,7 +7,7 @@ use timba_protocol::amounts::{format_token_amount, parse_token_amount};
 use timba_protocol::games::GameType;
 
 const MAX_LENGTH: usize = 64;
-/// The highest number that the TypeScript bot reads.
+/// The highest number in the data of a button.
 const MAX_NUMBER: i64 = (1 << 53) - 1;
 
 /// A button of a game setup.
@@ -214,6 +214,6 @@ fn unpack_amount(text: &str) -> Option<String> {
 }
 
 fn unpack_creator(text: &str) -> Option<u64> {
-    // The TypeScript bot also has `s` for an ID that is not a number, which no user has.
+    // `n` marks a number. No user has an ID of another kind.
     from_base36(text.strip_prefix('n')?)?.try_into().ok()
 }

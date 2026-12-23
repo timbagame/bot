@@ -691,7 +691,7 @@ mod tests {
             games.save_challenge(address, &players, created_at).unwrap();
             games.complete_delivery(address, message(), created_at).unwrap();
         }
-        // What a failed creation, or a clean-up by the TypeScript bot, leaves behind.
+        // What a failed creation, or the clean-up of an older version, leaves behind.
         games.save_participant("gone", "7", "key", None, true, old).unwrap();
         games.save_participant("coming", "7", "key", None, true, NOW).unwrap();
         for address in ["done", "new"] {

@@ -10,7 +10,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
-# Shared with the TypeScript package. Pinned to a release tag, which Renovate bumps.
+# Shared with the oracle. Pinned to a release tag, which Renovate bumps.
 timba-protocol = { git = "https://github.com/timbagame/protocol", tag = "v0.18.5" }
 timba-runtime = { path = "crates/timba-runtime" }
 parity = { path = "crates/parity" }

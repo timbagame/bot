@@ -56,7 +56,7 @@ enum Input {
     Players,
 }
 
-/// An open menu, with the names that the TypeScript bot gives its fields.
+/// An open menu, stored as JSON. Older rows have the same names, so they must stay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Setup {

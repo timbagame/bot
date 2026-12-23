@@ -1,5 +1,5 @@
-//! Replays the calls that `fixtures/stores/generate.ts` recorded from the TypeScript stores.
-//! The Rust stores must give the same answers and leave the same rows.
+//! Replays the calls in `fixtures/stores`, which were recorded from the TypeScript bot. The stores
+//! must give the same answers and leave the same rows.
 
 use std::path::{Path, PathBuf};
 
@@ -907,21 +907,4 @@ fn lightning_matches_typescript() {
 #[test]
 fn evm_matches_typescript() {
     replay("evm", include_str!("../../fixtures/stores/evm.json"));
-}
-
-/// One turn of `fixtures/stores/cross-version.sh`, where both versions change the same file.
-#[test]
-#[ignore = "needs files from cross-version.sh"]
-fn cross_version_turn() {
-    let var = |name: &str| std::env::var(name).unwrap();
-    let file = var("TRACE_FILE");
-    let name = Path::new(&file).file_stem().unwrap().to_str().unwrap().to_string();
-    let recorded: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    for (index, trace) in recorded["traces"].as_array().unwrap().iter().enumerate() {
-        let steps = trace["steps"].as_array().unwrap();
-        let directory = Path::new(&var("TRACE_DIRECTORY")).join(format!("{name}-{index}"));
-        if let Some(steps) = steps.chunks(TURN).nth(var("TRACE_TURN").parse().unwrap()) {
-            play(&name, &directory, steps);
-        }
-    }
 }

@@ -1,8 +1,8 @@
+import { createHmac } from "node:crypto";
 import { expect, spyOn, test } from "bun:test";
 import { signed, publicKey } from "./fixture.mjs";
-import { verifyInitData } from "../../src/bot/wrapped-auth.ts";
+import { verifyInitData } from "../auth.mjs";
 import { identityClient, shareClient } from "./telegram.mjs";
-import { prepareWrappedCard, resolveWrappedIdentity } from "../../src/bot/wrapped-share.ts";
 
 const now = 1797600000;
 const raw = signed({ id: 42, first_name: "A + B" }, now);
@@ -31,83 +31,70 @@ test("Telegram signs the bot, user and timestamp. Unsigned hash cannot bypass re
   expect(() => verifyInitData(raw, "123", now)).toThrow();
 });
 
+// The bot's side is in crates/timba-bot/src/wrapped/share.rs, with tests of the same fields.
 test("web service submits signed share and identity requests to bot internal bridge", async () => {
   const key = "1".repeat(64);
   const origin = "https://wrapped.example";
   const calls = [];
-  const bot = {
-    botInfo: { id: 123, username: "pilot_bot" },
-    api: {
-      savePreparedInlineMessage: async (...args) => {
-        calls.push(args);
-        return { id: "prepared", expiration_date: Math.floor(Date.now() / 1000) + 60 };
-      },
-    },
-  };
+  let answer;
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (url, opts) => {
-    expect(opts?.redirect).toBe("error");
-    const req = new Request(String(url), opts);
-    if (String(url).endsWith("/internal/wrapped/identity")) {
-      return resolveWrappedIdentity(
-        req,
-        bot,
-        (telegramId) =>
-          telegramId === "42"
-            ? {
-                wallet: "wallet-42",
-                tips: { sent: 2, received: 1 },
-                tokens: { mintA: ["TKA", 6] },
-              }
-            : null,
-        { WRAPPED_SHARE_KEY: key },
-        (s, b, n, ttl) => verifyInitData(s, b, n, ttl, publicKey),
-      );
-    }
-    expect(String(url)).toBe("http://bot:3002/internal/wrapped/share");
-    return prepareWrappedCard(
-      req,
-      bot,
-      { WRAPPED_ORIGIN: origin, WRAPPED_SHARE_KEY: key },
-      (s, b, n, ttl) => verifyInitData(s, b, n, ttl, publicKey),
-    );
+    expect(opts).toMatchObject({ method: "POST", redirect: "error" });
+    expect(opts.headers).toEqual({
+      "Content-Type": "application/json",
+      "Content-Length": String(Buffer.byteLength(opts.body)),
+      Authorization: "HMAC " + createHmac("sha256", key).update(opts.body).digest("hex"),
+    });
+    calls.push([url, JSON.parse(opts.body)]);
+    return answer instanceof Response ? answer : Response.json(answer);
   });
 
   try {
-    const validInit = signed({ id: 42, username: "verified" }, Math.floor(Date.now() / 1000));
     const lookup = identityClient(key, "http://bot:3002");
-    expect(await lookup("42", now, validInit)).toEqual({
+    const identity = {
       wallet: "wallet-42",
       tips: { sent: 2, received: 1 },
       tokens: { mintA: ["TKA", 6] },
-    });
-    const unknownInit = signed({ id: 99, username: "other" }, Math.floor(Date.now() / 1000));
-    expect(await lookup("99", now, unknownInit)).toBeNull();
-    await expect(
-      identityClient("2".repeat(64), "http://bot:3002")("42", now, validInit),
-    ).rejects.toThrow();
+    };
+    answer = { identity };
+    expect(await lookup("42", now, raw)).toEqual(identity);
+    expect(calls.pop()).toEqual([
+      "http://bot:3002/internal/wrapped/identity",
+      { initData: raw, cutoff: now },
+    ]);
+    answer = { identity: null };
+    expect(await lookup("99", now, raw)).toBeNull();
+    for (const bad of [
+      { identity: { ...identity, wallet: "" } },
+      { identity: { ...identity, tips: { sent: 2 } } },
+      new Response(null, { status: 403 }),
+    ]) {
+      answer = bad;
+      await expect(lookup("42", now, raw)).rejects.toThrow();
+    }
 
+    const share = shareClient(key, "http://bot:3002");
+    const [photo, thumb] = ["b", "c"].map((name) => "/cards/" + name.repeat(64) + ".jpg");
     const payload = {
-      initData: validInit,
+      initData: raw,
       displayName: "fake",
       userId: 99,
-      photoUrl: origin + "/cards/" + "b".repeat(64) + ".jpg",
-      thumbnailUrl: origin + "/cards/" + "c".repeat(64) + ".jpg",
+      photoUrl: origin + photo,
+      thumbnailUrl: origin + thumb,
     };
-    expect(await shareClient(key, "http://bot:3002")(payload)).toBe("prepared");
-    expect(calls[0][0]).toBe(42);
-    expect(calls[0][1].caption).toMatch(/@verified/);
-    expect(calls[0][1].photo_url).toBe(payload.photoUrl);
-    expect(calls[0][1].reply_markup.inline_keyboard[0][0].url).toBe(
-      "https://t.me/pilot_bot/wrapped?startapp=wrapped_2026",
-    );
-    await expect(shareClient("2".repeat(64), "http://bot:3002")(payload)).rejects.toThrow();
-    await expect(
-      shareClient(key, "http://bot:3002")({ ...payload, photoUrl: origin + "/private" }),
-    ).rejects.toThrow();
-    await expect(
-      shareClient(key, "http://bot:3002")({ ...payload, initData: "unsigned" }),
-    ).rejects.toThrow();
-    expect(calls).toHaveLength(1);
+    answer = { id: "prepared" };
+    expect(await share(payload)).toBe("prepared");
+    expect(calls.pop()).toEqual([
+      "http://bot:3002/internal/wrapped/share",
+      { initData: raw, photo, thumb, showName: true },
+    ]);
+    await share({ ...payload, displayName: "" });
+    expect(calls.pop()[1].showName).toBe(false);
+    for (const bad of [{ id: "" }, {}, new Response(null, { status: 400 })]) {
+      answer = bad;
+      await expect(share(payload)).rejects.toThrow();
+    }
+    for (const client of [identityClient, shareClient])
+      expect(() => client("2".repeat(63))).toThrow("Invalid Wrapped share key");
   } finally {
     fetchSpy.mockRestore();
   }

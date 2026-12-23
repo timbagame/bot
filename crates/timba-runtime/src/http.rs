@@ -1,5 +1,4 @@
-//! HTTP/1.1 serving with the limits `Bun.serve` applied to the TypeScript oracles:
-//! connections idle for 10 seconds while the server waits for a request are closed
+//! HTTP/1.1 serving with limits: connections idle for 10 seconds while the server waits for a request are closed
 //! (slow or abandoned clients cannot pin sockets), and request bodies over the
 //! limit of the service get 413 before any route or bearer check runs.
 
@@ -19,7 +18,7 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use tokio::net::TcpListener;
 
-/// `Bun.serve`'s default `idleTimeout`.
+/// How long a connection stays open while the server waits for a request.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn status(code: StatusCode) -> Response {

@@ -649,7 +649,7 @@ mod tests {
                 assert!(!lines.iter().any(|line| line.starts_with("PROBLEM") && line.contains(" index ")), "{lines:?}");
             }
         }
-        // The TypeScript bot does not upgrade these three either: it could not save a game in them.
+        // The bot never upgraded these three: it could not save a game in them.
         assert_eq!(broken, ["43cd05a", "41a30d3", "8865c2e"]);
     }
 }
