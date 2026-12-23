@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. dino says \"/settings\" in club",
@@ -1318,10 +1319,7 @@
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000032", "text": "Min buy set to 0.5 SOL" } }
       ],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [
-        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
-        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
-      ]
+      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
     },
     {
       "step": "35. ana presses \"data:chat_defaults_buy_alerts_media\" in club",
@@ -1346,7 +1344,10 @@
       ],
       "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000033" } }],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "36. ana presses \"data:chat_defaults_disable_video_buy_alerts\" in club",
@@ -1541,7 +1542,6 @@
       "chat ana": [
         {
           "sendMessage": {
-            "parse_mode": "HTML",
             "reply_parameters": { "message_id": 1 },
             "text": "🚫 Default tokens can only be set in groups or channels."
           }
@@ -1559,7 +1559,7 @@
           "token_mint": null,
           "token_ticker": null,
           "min_sol_lamports": 500000000,
-          "media_file_id": "",
+          "media_file_id": null,
           "media_type": null,
           "set_by_telegram_id": "700000001",
           "updated_at": "{ms: step 39}"
@@ -1573,7 +1573,7 @@
           "timeout_seconds": null,
           "coinflip_default_privacy": "public",
           "giveaway_default_privacy": null,
-          "coinflip_video_id": "",
+          "coinflip_video_id": null,
           "giveaway_video_id": null,
           "coinflip_media_type": null,
           "giveaway_media_type": null,
@@ -1587,9 +1587,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1597,6 +1598,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1611,52 +1613,16 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 27}",
+          "updated_at": "{ms: step 2}",
           "trusted": 1
         }
       ],
       "wrapped_announcements": [],
       "wrapped_tips": []
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "hold-marks.sqlite": { "hold_marks": [] },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -1668,7 +1634,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1683,8 +1649,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

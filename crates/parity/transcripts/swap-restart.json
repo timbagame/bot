@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -99,10 +100,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "2. ana presses \"Swap\"",
@@ -242,9 +240,7 @@
           }
         }
       ],
-      "button answers": [
-        { "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "⏳ Getting a quote…" } }
-      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000004" } }],
       "reads": [
         {
           "jupiter: GET /swap/v2/order": {
@@ -256,7 +252,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -348,7 +345,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -356,6 +354,23 @@
     },
     {
       "step": "7. bot: start",
+      "chat ana": [
+        {
+          "editMessageCaption": {
+            "caption": [
+              "✅ <b>Swap Completed</b>",
+              "",
+              "Swapped 0.4975 SOL",
+              "Received ~73.87875 USDC",
+              "",
+              "Jupiter: <a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "reply_markup": { "inline_keyboard": [["← Back to Wallet => main_wallet"]] }
+          }
+        }
+      ],
       "bot": [
         { "getMe": {} },
         { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
@@ -422,7 +437,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "8. ana says \"/balance\"",
@@ -451,10 +467,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "9. ana presses \"Positions\"",
@@ -499,9 +512,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -509,6 +523,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -528,45 +543,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 7}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 7}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 7}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 7}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 7}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -578,7 +556,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 7}"
         },
         {
           "source_key": "program:{timba program}",
@@ -589,12 +567,35 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 1}"
+          "updated_at": "{ms: step 7}"
         }
       ],
       "finance_events": [],
-      "swap_stats": [],
-      "transaction_history": []
+      "key_messages": [],
+      "swap_stats": [
+        {
+          "signature": "{tx 1}",
+          "wallet": "{ana's wallet}",
+          "input_mint": "{SOL mint}",
+          "output_mint": "{USDC mint}",
+          "fee_mint": "{SOL mint}",
+          "input_ticker": "SOL",
+          "output_ticker": "USDC",
+          "amount_in": "497500000",
+          "amount_out": "73878750",
+          "referral_applied": 1,
+          "fee_amount": "4975000",
+          "fee_bps": 100,
+          "sponsor_cost_lamports": null,
+          "sponsor_reimbursement_lamports": null,
+          "sponsor_cost_estimated": null,
+          "timestamp": "{ms: step 7}",
+          "network": "mainnet",
+          "created_at": "{date: step 6}"
+        }
+      ],
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

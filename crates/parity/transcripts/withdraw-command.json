@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/withdraw\"",
@@ -455,15 +456,11 @@
     {
       "step": "16. ana says \"/withdraw {outside} max\"",
       "chat ana": [
-        { "sendMessage": { "reply_parameters": { "message_id": 29 }, "text": "⏳ SOL withdrawal…" } },
         {
-          "editMessageText": {
-            "message_id": 30,
+          "sendMessage": {
             "parse_mode": "HTML",
-            "text": [
-              "💰 Not enough SOL for fees",
-              "Keep at least 0.000034 SOL in your wallet, or top up with /deposit."
-            ]
+            "reply_parameters": { "message_id": 29 },
+            "text": "Your wallet has no SOL available to withdraw."
           }
         }
       ]
@@ -495,10 +492,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     { "step": "stop" }
   ],
@@ -509,9 +503,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -519,6 +514,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -538,45 +534,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 17}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -588,7 +547,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -603,8 +562,225 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "command:700000001:5",
+          "claimed_at": "{ms: step 3}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 6 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000329
+                },
+                "at": "{ms: step 3}",
+                "receipt": [
+                  "✅ Withdrawal of 0.1 TIMBA sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Withdrawal of 0.1 TIMBA sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:700000001:7",
+          "claimed_at": "{ms: step 4}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 8 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 2}",
+                  "wire": "{signed tx 2}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000329
+                },
+                "at": "{ms: step 4}",
+                "receipt": [
+                  "✅ Withdrawal of 7500 TIMBA sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 2}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Withdrawal of 7500 TIMBA sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 2}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:700000001:9",
+          "claimed_at": "{ms: step 5}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 10 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 3}",
+                  "wire": "{signed tx 3}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000379
+                },
+                "at": "{ms: step 5}",
+                "receipt": [
+                  "✅ Withdrawal of 5 USDC sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Withdrawal of 5 USDC sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:700000001:11",
+          "claimed_at": "{ms: step 6}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 12 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 4}",
+                  "wire": "{signed tx 4}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000379
+                },
+                "at": "{ms: step 6}",
+                "receipt": [
+                  "✅ Withdrawal of 2 USDC sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 4}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Withdrawal of 2 USDC sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 4}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:1",
+          "claimed_at": "{ms: step 14}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": -1007000000001, "message_id": 2 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 5}",
+                  "wire": "{signed tx 5}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000653
+                },
+                "at": "{ms: step 14}",
+                "receipt": [
+                  "✅ Withdrawal of 0.01 TIMBA sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 5}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Withdrawal of 0.01 TIMBA sent",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 5}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:700000001:27",
+          "claimed_at": "{ms: step 15}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 28 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 6}",
+                  "wire": "{signed tx 6}",
+                  "blockhash": "{address 4}",
+                  "last_valid_block_height": 378000678
+                },
+                "at": "{ms: step 15}",
+                "receipt": [
+                  "✅ <b>Withdrawal sent</b>",
+                  "",
+                  "1.99589144 SOL is on its way.",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 6}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ <b>Withdrawal sent</b>",
+                  "",
+                  "1.99589144 SOL is on its way.",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 6}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

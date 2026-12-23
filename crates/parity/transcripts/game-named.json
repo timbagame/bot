@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/coinflip 1 USDC @[beto]\" in club",
@@ -159,24 +160,7 @@
             "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
           }
         },
-        { "deleteMessage": { "message_id": 2 } },
-        {
-          "editMessageCaption": {
-            "caption": [
-              "<b>⚔️ Challenge <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
-              "@ana_parity challenged <a href=\"tg://user?id=700000002\">@beto_parity</a>",
-              "Prize pool: 1 USDC ($1)",
-              "",
-              "Status: Waiting for @⁠beto_parity to accept",
-              "⏰ Expires in: 59m"
-            ],
-            "message_id": 3,
-            "parse_mode": "HTML",
-            "reply_markup": {
-              "inline_keyboard": [["⚔️ Accept => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
-            }
-          }
-        }
+        { "deleteMessage": { "message_id": 2 } }
       ],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000002 } }],
       "writes": [
@@ -315,8 +299,6 @@
         {
           "editMessageMedia": {
             "media": {
-              "type": "video",
-              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
               "caption": [
                 "<b>⚔️ Challenge <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 1 USDC ($1)</b>",
                 "@ana_parity vs <a href=\"tg://user?id=700000002\">@beto_parity</a>",
@@ -326,7 +308,9 @@
                 "",
                 "<a href=\"https://timba.cc/games/{tx 3}\">🔗 View game</a>"
               ],
-              "parse_mode": "HTML"
+              "parse_mode": "HTML",
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
             },
             "message_id": 3
           }
@@ -510,31 +494,12 @@
               "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
             }
           }
-        },
-        {
-          "editMessageCaption": {
-            "caption": [
-              "<b>🎁 Giveaway <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
-              "Creator: @ana_parity • 1/10 players",
-              "Prize pool: 2 USDC ($2)",
-              "",
-              "1. Caro",
-              "",
-              "Status: ▰▱▱▱▱▱▱▱▱▱ Ready, 9 spots left",
-              "⏰ Expires in: 59m"
-            ],
-            "message_id": 7,
-            "parse_mode": "HTML",
-            "reply_markup": {
-              "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
-            }
-          },
-          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
         }
       ],
       "button answers": [
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "⏳ Joining…" } }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{USDC mint}" } } }]
     },
     {
       "step": "7. beto presses \"Join\" in club",
@@ -597,33 +562,11 @@
               "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
             }
           }
-        },
-        {
-          "editMessageCaption": {
-            "caption": [
-              "<b>🎁 Giveaway <a href=\"https://solscan.io/account/{game 2}\">🔎</a> • 2 USDC ($2)</b>",
-              "Creator: @ana_parity • 2/10 players",
-              "Prize pool: 2 USDC ($2)",
-              "",
-              "1. Caro",
-              "2. @beto_parity",
-              "",
-              "Status: ▰▰▱▱▱▱▱▱▱▱ Ready, 8 spots left",
-              "⏰ Expires in: 59m"
-            ],
-            "message_id": 7,
-            "parse_mode": "HTML",
-            "reply_markup": {
-              "inline_keyboard": [["🎮 Join => join_{game 2}", "🔁 Refresh => refresh_{game 2}"]]
-            }
-          },
-          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
         }
       ],
       "button answers": [
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000005", "text": "⏳ Joining…" } }
-      ],
-      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{USDC mint}" } } }]
+      ]
     },
     {
       "step": "8. ana says \"/coinflip 1 USDC @[ana]\" in club",
@@ -678,10 +621,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "11. beto says \"/balance\"",
@@ -747,9 +687,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [
         {
@@ -767,10 +708,10 @@
         {
           "game_address": "{game 1}",
           "chat_id": -1007000000001,
-          "status": "sent",
+          "status": "finished",
           "message_id": 3,
           "created_at": "{ms: step 1}",
-          "updated_at": "{ms: step 1}"
+          "updated_at": "{ms: step 3}"
         },
         {
           "game_address": "{game 2}",
@@ -828,7 +769,7 @@
           "game_address": "{game 1}",
           "creator_telegram_id": "700000001",
           "amount": 1000000,
-          "created_at": "{ms: step 0}",
+          "created_at": "{ms: step 1}",
           "status": "completed",
           "winner_address": "{ana's wallet}",
           "completed_at": "{ms: step 3}",
@@ -847,13 +788,13 @@
           "completion_signature": "{tx 3}",
           "completion_network_fee_lamports": "5000",
           "timeout_seconds": 3600,
-          "expires_at": "{ms: step 0 +1h}"
+          "expires_at": "{ms: step 1 +1h}"
         },
         {
           "game_address": "{game 2}",
           "creator_telegram_id": "700000001",
           "amount": 2000000,
-          "created_at": "{ms: step 3}",
+          "created_at": "{ms: step 4}",
           "status": "active",
           "winner_address": null,
           "completed_at": null,
@@ -872,13 +813,13 @@
           "completion_signature": null,
           "completion_network_fee_lamports": null,
           "timeout_seconds": 3600,
-          "expires_at": "{ms: step 3 +1h}"
+          "expires_at": "{ms: step 4 +1h}"
         }
       ],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [
-        { "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": null },
-        { "public_key": "{dino's wallet}", "telegram_id": "700000004", "display_name": "@dino_parity" },
+        { "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": "@ana_parity" },
         { "public_key": "{caro's wallet}", "telegram_id": "700000003", "display_name": "Caro" },
         { "public_key": "{beto's wallet}", "telegram_id": "700000002", "display_name": "@beto_parity" }
       ],
@@ -913,45 +854,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 10}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -963,7 +867,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -978,8 +882,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

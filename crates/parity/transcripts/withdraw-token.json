@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -99,10 +100,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "2. ana presses \"Withdraw\"",
@@ -194,7 +192,8 @@
             "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_{USDC mint}"]] }
           }
         }
-      ]
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }]
     },
     {
       "step": "5. ana replies \"{outside}\"",
@@ -655,7 +654,8 @@
             "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_{TIMBA mint}"]] }
           }
         }
-      ]
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }]
     },
     {
       "step": "18. ana replies \"{outside}\"",
@@ -764,9 +764,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -774,6 +775,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -793,45 +795,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -843,7 +808,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -858,8 +823,134 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "approval:{id 1}",
+          "claimed_at": "{ms: step 6}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 2 },
+              "menu": true,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000402
+                },
+                "at": "{ms: step 6}",
+                "receipt": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 25 USDC",
+                  "To: <code>{outside wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 25 USDC",
+                  "To: <code>{outside wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "approval:{id 2}",
+          "claimed_at": "{ms: step 13}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 5 },
+              "menu": true,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 2}",
+                  "wire": "{signed tx 2}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000627
+                },
+                "at": "{ms: step 13}",
+                "receipt": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 1.234567 USDC",
+                  "To: <code>{beto's wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 2}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 1.234567 USDC",
+                  "To: <code>{beto's wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 2}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "approval:{id 3}",
+          "claimed_at": "{ms: step 19}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 9 },
+              "menu": true,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 3}",
+                  "wire": "{signed tx 3}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000802
+                },
+                "at": "{ms: step 19}",
+                "receipt": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 10000 TIMBA",
+                  "To: <code>{outside wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 10000 TIMBA",
+                  "To: <code>{outside wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

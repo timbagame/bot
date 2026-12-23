@@ -45,9 +45,12 @@ fn epoch_days(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-/// Random parts of the data of a swap button: `swap_retry_<id>` and `swap_to_SOL_<id>`. Tickers next
-/// to them are upper case.
-fn swap_ids(data: &str) -> Vec<&str> {
+/// Random parts of the data of a button: `wrapped:post:<id>`, `swap_retry_<id>` and
+/// `swap_to_SOL_<id>`. Tickers next to them are upper case.
+fn button_ids(data: &str) -> Vec<&str> {
+    if data.starts_with("wrapped:") {
+        return data.rsplit(':').take(1).collect();
+    }
     if let Some(id) = data.strip_prefix("swap_retry_") {
         return vec![id];
     }
@@ -70,7 +73,7 @@ impl Normalizer {
     /// `names` maps addresses to readable names.
     pub fn new(names: IndexMap<String, String>, steps: Vec<StepSpan>) -> Result<Self> {
         let pattern = Regex::new(concat!(
-            r"(?P<swap>swap_(?:from|to|amount|retry)_[A-Za-z0-9_-]+)",
+            r"(?P<button>swap_(?:from|to|amount|retry)_[A-Za-z0-9_-]+|\bwrapped:(?:post|cancel):[0-9a-f-]+)",
             r"|(?P<evm_game>\bevm:[a-z]:[A-Za-z0-9_-]{43}\b)",
             r"|(?P<evm>\b0x[0-9a-fA-F]{40,}\b)",
             r"|(?P<uuid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
@@ -166,9 +169,9 @@ impl Normalizer {
     fn token(&mut self, found: &Captures<'_>) -> String {
         let whole = found.get(0).map(|part| part.as_str()).unwrap_or_default();
         let part = |name: &str| found.name(name).map(|part| part.as_str());
-        let label = if let Some(data) = part("swap") {
+        let label = if let Some(data) = part("button") {
             let name = |text: String, id: &str| text.replace(id, &format!("{{{}}}", self.label("id", id)));
-            Some(swap_ids(data).into_iter().fold(data.to_owned(), name))
+            Some(button_ids(data).into_iter().fold(data.to_owned(), name))
         } else if part("evm_game").is_some() {
             self.evm_game(whole)
         } else if part("evm").is_some() {
@@ -253,8 +256,8 @@ impl Normalizer {
         let text = value.to_string();
         let replaced = self.pattern.replace_all(&text, |found: &Captures<'_>| {
             let whole = found.get(0).map(|part| part.as_str()).unwrap_or_default();
-            if found.name("swap").is_some() {
-                return swap_ids(whole).into_iter().fold(whole.to_owned(), |text, id| text.replace(id, "?"));
+            if found.name("button").is_some() {
+                return button_ids(whole).into_iter().fold(whole.to_owned(), |text, id| text.replace(id, "?"));
             }
             let name = self.names.get(whole).or_else(|| self.names.get(&whole.to_ascii_lowercase()));
             name.cloned().unwrap_or_else(|| "?".into())
@@ -307,13 +310,17 @@ mod tests {
     }
 
     #[test]
-    fn random_parts_of_swap_buttons_get_a_label() {
+    fn random_parts_of_buttons_get_a_label() {
         let mut normalizer = normalizer();
         assert_eq!(normalizer.text("swap_to_SOL_adoopgawf3t"), "swap_to_SOL_{id 1}");
         assert_eq!(normalizer.text("swap_amount_adoopgawf3t_USDC_25%"), "swap_amount_{id 1}_USDC_25%");
         assert_eq!(normalizer.text("swap_retry_a_-Zb19Q"), "swap_retry_{id 2}");
         assert_eq!(normalizer.masked(&json!("swap_to_SOL_adoopgawf3t")), "\"swap_to_SOL_?\"");
         assert_eq!(normalizer.text("swap_from_MAGAIBA"), "swap_from_MAGAIBA");
+        // One in the range of seconds since 1970 is not a time.
+        assert_eq!(normalizer.text("wrapped:post:1790000000"), "wrapped:post:{id 3}");
+        assert_eq!(normalizer.text("wrapped:cancel:1790000000"), "wrapped:cancel:{id 3}");
+        assert_eq!(normalizer.text("wrapped:post:00000000-0000-0000-0000-000000000000"), "wrapped:post:{id 4}");
     }
 
     #[test]

@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. The node takes the transaction, but its answer is lost",
@@ -117,7 +118,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 2,
             "parse_mode": "HTML",
             "text": "✅ Tip of 1 USDC ($1) to @beto_parity sent"
@@ -153,10 +154,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{USDC mint}" } } }]
     },
     {
       "step": "3. The transaction does not get to the node",
@@ -203,7 +201,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 4,
             "parse_mode": "HTML",
             "text": "✅ Tip of 2 USDC ($2) to @beto_parity sent"
@@ -271,20 +269,40 @@
         },
         {
           "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
             "message_id": 6,
             "parse_mode": "HTML",
             "text": [
               "⏳ Still confirming",
               "The network is slow, so this may still go through.",
               "Signature: {tx 3}",
-              "Check it on Solscan before you retry."
+              "Check it on Solscan before you retry.",
+              "",
+              "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
             ]
           }
         }
       ],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000002 } }]
     },
-    { "step": "6. 2m pass" },
+    {
+      "step": "6. 2m pass",
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 6,
+            "parse_mode": "HTML",
+            "text": [
+              "⛔ Transaction dropped",
+              "The network dropped it before it was confirmed.",
+              "Signature: {tx 3}",
+              "Try again to send a fresh transaction."
+            ]
+          }
+        }
+      ]
+    },
     {
       "step": "7. beto says \"/balance\"",
       "chat beto": [
@@ -346,11 +364,12 @@
         },
         {
           "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
             "message_id": 8,
             "parse_mode": "HTML",
             "text": [
-              "❌ Something went wrong",
-              "That didn't go through. Try again in a moment, or ask an admin if it keeps happening."
+              "❌ Transaction failed",
+              "The network rejected it. Try again shortly, or ask an admin if it keeps happening."
             ]
           }
         }
@@ -388,20 +407,40 @@
         },
         {
           "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
             "message_id": 10,
             "parse_mode": "HTML",
             "text": [
               "⏳ Still confirming",
               "The network is slow, so this may still go through.",
               "Signature: {tx 5}",
-              "Check it on Solscan before you retry."
+              "Check it on Solscan before you retry.",
+              "",
+              "<a href=\"https://solscan.io/tx/{tx 5}\">🔗 View transaction</a>"
             ]
           }
         }
       ],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000002 } }]
     },
-    { "step": "10. 2m pass" },
+    {
+      "step": "10. 2m pass",
+      "chat club": [
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 10,
+            "parse_mode": "HTML",
+            "text": [
+              "⛔ Transaction dropped",
+              "The network dropped it before it was confirmed.",
+              "Signature: {tx 5}",
+              "Try again to send a fresh transaction."
+            ]
+          }
+        }
+      ]
+    },
     {
       "step": "11. The transaction lands after the bot stopped waiting",
       "transactions": [
@@ -497,9 +536,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -507,6 +547,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -514,14 +555,14 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 13}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         },
         {
           "normalized_username": "beto_parity",
           "telegram_id": "700000002",
           "display_name": "@beto_parity",
-          "updated_at": "{ms: step 12}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         }
       ],
@@ -536,45 +577,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 13}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -586,7 +590,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -601,8 +605,173 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "command:-1007000000001:1",
+          "claimed_at": "{ms: step 1}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>1 USDC ($1)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000204
+                },
+                "at": "{ms: step 1}",
+                "receipt": "✅ Tip of 1 USDC ($1) to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 1 USDC ($1) to @beto_parity sent" }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:3",
+          "claimed_at": "{ms: step 3}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>2 USDC ($2)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 2}",
+                  "wire": "{signed tx 2}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000328
+                },
+                "at": "{ms: step 3}",
+                "receipt": "✅ Tip of 2 USDC ($2) to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 2 USDC ($2) to @beto_parity sent" }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:5",
+          "claimed_at": "{ms: step 5}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": -1007000000001, "message_id": 6 },
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>3 USDC ($3)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 3}",
+                  "wire": "{signed tx 3}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000378
+                },
+                "at": "{ms: step 5}",
+                "receipt": "✅ Tip of 3 USDC ($3) to @beto_parity sent"
+              },
+              "unclear": true,
+              "ending": {
+                "paid": false,
+                "text": [
+                  "⛔ Transaction dropped",
+                  "The network dropped it before it was confirmed.",
+                  "Signature: {tx 3}",
+                  "Try again to send a fresh transaction."
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:7",
+          "claimed_at": "{ms: step 8}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": -1007000000001, "message_id": 8 },
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>4 USDC ($4)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 4}",
+                  "wire": "{signed tx 4}",
+                  "blockhash": "{address 4}",
+                  "last_valid_block_height": 378001203
+                },
+                "at": "{ms: step 8}",
+                "receipt": "✅ Tip of 4 USDC ($4) to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": {
+                "paid": false,
+                "text": [
+                  "❌ Transaction failed",
+                  "The network rejected it. Try again shortly, or ask an admin if it keeps happening."
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:9",
+          "claimed_at": "{ms: step 9}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": -1007000000001, "message_id": 10 },
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>5 USDC ($5)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 5}",
+                  "wire": "{signed tx 5}",
+                  "blockhash": "{address 5}",
+                  "last_valid_block_height": 378001228
+                },
+                "at": "{ms: step 9}",
+                "receipt": "✅ Tip of 5 USDC ($5) to @beto_parity sent"
+              },
+              "unclear": true,
+              "ending": {
+                "paid": false,
+                "text": [
+                  "⛔ Transaction dropped",
+                  "The network dropped it before it was confirmed.",
+                  "Signature: {tx 5}",
+                  "Try again to send a fresh transaction."
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

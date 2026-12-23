@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/tip @[dino] 1 USDC\" in club",
@@ -117,7 +118,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 2,
             "parse_mode": "HTML",
             "text": "✅ Tip of 1 USDC ($1) to @dino_parity sent"
@@ -199,10 +200,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     { "step": "stop" }
   ],
@@ -213,9 +211,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -223,6 +222,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -258,45 +258,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 3}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -308,7 +271,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -323,8 +286,39 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "command:-1007000000001:1",
+          "claimed_at": "{ms: step 1}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000004,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>1 USDC ($1)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000204
+                },
+                "at": "{ms: step 1}",
+                "receipt": "✅ Tip of 1 USDC ($1) to @dino_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 1 USDC ($1) to @dino_parity sent" }
+            }
+          }
+        }
+      ]
     }
   }
 }

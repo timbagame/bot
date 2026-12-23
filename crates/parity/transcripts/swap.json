@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -99,10 +100,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "2. ana presses \"Swap\"",
@@ -242,9 +240,7 @@
           }
         }
       ],
-      "button answers": [
-        { "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "⏳ Getting a quote…" } }
-      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000004" } }],
       "reads": [
         {
           "jupiter: GET /swap/v2/order": {
@@ -256,7 +252,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -366,7 +363,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -685,7 +683,7 @@
             "message_id": 11,
             "parse_mode": "HTML",
             "reply_markup": {
-              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 7}"], ["❌ Cancel => swap_to_SOL_TIMBA"]]
+              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 7}"], ["❌ Cancel => swap_to_SOL_{id 6}"]]
             }
           },
           "refused": "400 Bad Request: there is no caption in the message to edit"
@@ -696,7 +694,7 @@
             "message_id": 11,
             "parse_mode": "HTML",
             "reply_markup": {
-              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 7}"], ["❌ Cancel => swap_to_SOL_TIMBA"]]
+              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 7}"], ["❌ Cancel => swap_to_SOL_{id 6}"]]
             },
             "text": [
               "🔄 <b>Swap Confirmation</b>",
@@ -725,7 +723,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -837,7 +836,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -902,8 +902,7 @@
           }
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }],
-      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint}" } } }]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }]
     },
     {
       "step": "20. ana says \"/balance\"",
@@ -1084,7 +1083,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -1184,7 +1184,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -1199,9 +1200,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1209,6 +1211,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1216,7 +1219,7 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 25}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         }
       ],
@@ -1228,45 +1231,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -1278,7 +1244,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1293,6 +1259,7 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [
         {
           "signature": "{tx 1}",
@@ -1355,7 +1322,8 @@
           "created_at": "{date: step 24}"
         }
       ],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

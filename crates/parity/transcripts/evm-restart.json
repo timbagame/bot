@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/cf 2 GOLD\" in club",
@@ -84,7 +85,7 @@
           "call": { "approve": { "spender": "{evm contract}", "amount": "2000000000000000000" } },
           "nonce": 0,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -138,7 +139,7 @@
           },
           "nonce": 1,
           "gas": 75800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -236,7 +237,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "3. beto presses \"Join\" in club",
@@ -251,7 +253,7 @@
           "call": { "approve": { "spender": "{evm contract}", "amount": "2000000000000000000" } },
           "nonce": 0,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "waits"
         }
@@ -326,7 +328,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "5. evm chain",
@@ -340,7 +343,7 @@
           "call": { "join game": { "game": "{evm game 1}", "deadline": "0", "signature": "0x" } },
           "nonce": 1,
           "gas": 34200,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -404,7 +407,7 @@
           "call": { "transfer": { "to": "{outside evm wallet}", "amount": "1000000000000000000" } },
           "nonce": 2,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "waits"
         }
@@ -480,7 +483,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "9. the wallet waits",
@@ -589,7 +593,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "13. ana presses \"Confirm withdrawal\"",
@@ -609,7 +614,7 @@
           "call": { "transfer": { "to": "{outside evm wallet}", "amount": "1000000000000000000" } },
           "nonce": 3,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -688,7 +693,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     { "step": "stop" }
   ],
@@ -738,6 +744,7 @@
           "kind": "create",
           "body": {
             "json": {
+              "game": "{evm game 1}",
               "token": "{evm GOLD}",
               "amount": "2000000000000000000",
               "gameType": 0,
@@ -745,7 +752,7 @@
               "maxPlayers": 2,
               "isPrivate": false,
               "timeout": 3600,
-              "createdAt": "{ms: step 1}",
+              "createdAt": "{ms: step 2}",
               "request": {
                 "creator": "{ana's evm wallet}",
                 "token": "{evm GOLD}",
@@ -760,7 +767,6 @@
                 "commitment": "{id 2}"
               },
               "signature": "{id 3}",
-              "game": "{evm game 1}",
               "approvalAmount": "2000000000000000000"
             }
           },
@@ -778,8 +784,8 @@
           "body": {
             "json": {
               "game": "{evm game 1}",
-              "createdAt": "{ms: step 3}",
               "token": "{evm GOLD}",
+              "createdAt": "{ms: step 5}",
               "approvalAmount": "2000000000000000000"
             }
           },
@@ -800,7 +806,7 @@
               "native": false,
               "amount": "1000000000000000000",
               "recipient": "{outside evm wallet}",
-              "createdAt": "{ms: step 6}"
+              "createdAt": "{ms: step 7}"
             }
           },
           "phase": "done",
@@ -820,7 +826,7 @@
               "native": false,
               "amount": "1000000000000000000",
               "recipient": "{outside evm wallet}",
-              "createdAt": "{ms: step 11}"
+              "createdAt": "{ms: step 13}"
             }
           },
           "phase": "done",
@@ -853,7 +859,7 @@
             "Game: {evm game 1}"
           ],
           "creator": "700000001",
-          "next_check": "{ms: step 10 +1m}"
+          "next_check": "{ms: step 11 +1m}"
         }
       ],
       "identity": [{ "id": 1, "value": "31337:{evm contract}" }],
@@ -863,9 +869,10 @@
       "setups": [],
       "token_choices": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -873,6 +880,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -894,45 +902,9 @@
       "wrapped_announcements": [],
       "wrapped_tips": []
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 14}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 14}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 14}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 14}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 14}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "hold-marks.sqlite": { "hold_marks": [] },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -944,7 +916,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 14}"
         },
         {
           "source_key": "program:{timba program}",
@@ -955,12 +927,14 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 2}"
+          "updated_at": "{ms: step 14}"
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

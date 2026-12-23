@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/settings\" in club",
@@ -349,7 +350,10 @@
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "Min buy set to 0.1 SOL" } }
       ],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "8. 1m pass",
@@ -399,7 +403,10 @@
     },
     {
       "step": "11. A buy below the smallest amount",
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "12. 1m pass",
@@ -410,7 +417,10 @@
     },
     {
       "step": "13. GeckoTerminal never answers, and the bot gives up after some seconds",
-      "reads": [{ "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "14. ana buys for 2 SOL",
@@ -482,12 +492,14 @@
         {
           "answerCallbackQuery": {
             "callback_query_id": "9000000000000000005",
-            "show_alert": false,
             "text": "Swap opened in your private chat."
           }
         }
       ],
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "17. beto says \"/start ba_{mint:TIMBA}\"",
@@ -558,10 +570,7 @@
           }
         }
       ],
-      "reads": [
-        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
-        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
-      ]
+      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
     },
     {
       "step": "19. ana presses \"data:chat_defaults_buy_alerts\" in club",
@@ -598,7 +607,10 @@
       ],
       "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "20. ana presses \"data:chat_defaults_set_buy_alerts_off\" in club",
@@ -669,9 +681,10 @@
         }
       ]
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -679,6 +692,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -686,7 +700,7 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 18}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         },
         {
@@ -701,45 +715,8 @@
       "wrapped_tips": []
     },
     "hold-marks.sqlite": { "hold_marks": [] },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 3}"
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 3}"
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 3}"
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 3}"
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 3}"
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -751,7 +728,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -766,8 +743,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

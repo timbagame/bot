@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana gets 1 SOL from an exchange",
@@ -115,10 +116,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "3. ana gets a token that no service knows",
@@ -170,7 +168,7 @@
               "SOL: <code>3</code> SOL ($450)",
               "TIMBA: <code>10000</code> ($20) 0%",
               "USDC: <code>50</code> ($50)",
-              "HDXG1KusW…: <code>5000</code>"
+              "{ODD mint, 4…4}: <code>5000</code>"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -186,7 +184,6 @@
         }
       ],
       "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{ODD mint}" } } },
         { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint},{ODD mint}" } } },
         { "jupiter: GET /tokens/v2/search": { "query": { "query": "{ODD mint}" } } }
       ]
@@ -204,7 +201,7 @@
               "SOL: <code>3</code> SOL ($450)",
               "TIMBA: <code>10000</code> ($20) 0%",
               "USDC: <code>50</code> ($50)",
-              "HDXG1KusW…: <code>5000</code>"
+              "{ODD mint, 4…4}: <code>5000</code>"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -220,7 +217,6 @@
         }
       ],
       "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{ODD mint}" } } },
         { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint},{ODD mint}" } } }
       ]
     },
@@ -277,7 +273,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 2,
             "parse_mode": "HTML",
             "text": "✅ Tip of 100 TOKEN_HDXG1KUSWUDZHAZM8TD7CZ8VGBWK6F2SXINFS4LQBJCK to @beto_parity sent"
@@ -302,7 +298,7 @@
               "SOL: <code>2.99795572</code> SOL ($449.69)",
               "TIMBA: <code>10000</code> ($40) +100%",
               "USDC: <code>50</code> ($50)",
-              "TOKEN_HDX…: <code>4900</code>"
+              "{ODD mint, 4…4}: <code>4900</code>"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -318,7 +314,6 @@
         }
       ],
       "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{ODD mint}" } } },
         { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint},{ODD mint}" } } },
         { "jupiter: GET /tokens/v2/search": { "query": { "query": "{ODD mint}" } } }
       ]
@@ -338,7 +333,7 @@
               "SOL: <code>2.99795572</code> SOL ($449.69)",
               "TIMBA: <code>10000</code>",
               "USDC: <code>50</code> ($50)",
-              "TOKEN_HDX…: <code>4900</code>"
+              "{ODD mint, 4…4}: <code>4900</code>"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -354,73 +349,24 @@
         }
       ],
       "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{ODD mint}" } } },
         { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint},{ODD mint}" } } },
-        { "jupiter: GET /price/v3": { "query": { "ids": "{TIMBA mint}" } } },
         { "jupiter: GET /tokens/v2/search": { "query": { "query": "{ODD mint}" } } }
       ]
     },
     {
       "step": "13. ana says \"/tip @[beto] $1 TIMBA\" in club",
-      "transactions": [
-        {
-          "transaction": "{tx 4}",
-          "result": "landed",
-          "via": "rpc",
-          "signers": ["{ana's wallet}"],
-          "instructions": [
-            {
-              "create token account if missing": {
-                "payer": "{ana's wallet}",
-                "account": "{beto's TIMBA account}",
-                "owner": "{beto's wallet}",
-                "mint": "{TIMBA mint}"
-              }
-            },
-            {
-              "token transfer checked": {
-                "from": "{ana's TIMBA account}",
-                "mint": "{TIMBA mint}",
-                "to": "{beto's TIMBA account}",
-                "authority": "{ana's wallet}",
-                "amount": 250000000,
-                "decimals": 6
-              }
-            }
-          ],
-          "fee": 5000,
-          "balances": {
-            "{ana's TIMBA account}": { "tokens": -250000000 },
-            "{ana's wallet}": { "lamports": -2044280 },
-            "{beto's TIMBA account}": { "lamports": 2039280, "tokens": 250000000 }
-          }
-        }
-      ],
-      "chat beto": [
-        {
-          "sendMessage": {
-            "parse_mode": "HTML",
-            "text": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>250 TIMBA ($1)</b>."
-          }
-        }
-      ],
       "chat club": [
         {
           "sendMessage": {
-            "reply_parameters": { "message_id": 3 },
-            "text": "⏳ Tip of 250 TIMBA ($1) to @beto_parity…"
-          }
-        },
-        {
-          "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
-            "message_id": 4,
+            "ephemeral_message_parameters": { "receiver_user_id": 700000001 },
             "parse_mode": "HTML",
-            "text": "✅ Tip of 250 TIMBA ($1) to @beto_parity sent"
+            "reply_parameters": { "message_id": 3 },
+            "text": "❌ USD pricing is unavailable for this token. Please specify the token amount instead."
           }
         }
       ],
-      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000002 } }]
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000002 } }],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{TIMBA mint}" } } }]
     },
     { "step": "14. The oracle wants at least 5 USDC" },
     { "step": "15. 10m pass" },
@@ -430,6 +376,7 @@
         {
           "sendMessage": {
             "ephemeral_message_parameters": { "receiver_user_id": 700000001 },
+            "parse_mode": "HTML",
             "reply_parameters": { "message_id": 5 },
             "text": "❌ Amount below current minimum of 5 USDC."
           }
@@ -440,7 +387,7 @@
       "step": "17. ana says \"/cf 5 USDC\" in club",
       "transactions": [
         {
-          "transaction": "{tx 5}",
+          "transaction": "{tx 4}",
           "result": "landed",
           "via": "rpc",
           "signers": [
@@ -525,30 +472,11 @@
             "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
           }
         },
-        { "deleteMessage": { "message_id": 8 } },
-        {
-          "editMessageCaption": {
-            "caption": [
-              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 5 USDC ($5)</b>",
-              "Creator: @ana_parity • 1/2 players",
-              "Prize pool: 5 USDC ($5)",
-              "",
-              "1. @ana_parity",
-              "",
-              "Status: ▰▱ Needs 1 more player to start",
-              "⏰ Expires in: 59m"
-            ],
-            "message_id": 9,
-            "parse_mode": "HTML",
-            "reply_markup": {
-              "inline_keyboard": [["🎮 Join => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
-            }
-          }
-        }
+        { "deleteMessage": { "message_id": 8 } }
       ],
       "writes": [
         { "oracle: POST /generate-hash": { "body": {} } },
-        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 5}" } } }
+        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 4}" } } }
       ],
       "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{USDC mint}" } } }, { "oracle: GET /health": {} }]
     },
@@ -559,7 +487,7 @@
       "presses": ["join_{game 1}"],
       "transactions": [
         {
-          "transaction": "{tx 6}",
+          "transaction": "{tx 5}",
           "result": "refused: Error processing Instruction 0: custom program error: 0x578",
           "via": "rpc",
           "signers": ["{beto's wallet}"],
@@ -596,22 +524,15 @@
     {
       "step": "21. ana says \"/cf 5 USDC\" in club",
       "chat club": [
-        { "sendMessage": { "reply_parameters": { "message_id": 11 }, "text": "⏳ Creating game…" } },
         {
           "sendMessage": {
             "ephemeral_message_parameters": { "receiver_user_id": 700000001 },
             "parse_mode": "HTML",
             "reply_parameters": { "message_id": 11 },
-            "text": "❌ Failed to create game. Please try again."
+            "text": "❌ This token is temporarily disabled for new games."
           }
-        },
-        { "deleteMessage": { "message_id": 12 } }
-      ],
-      "writes": [
-        { "oracle: POST /generate-hash": { "body": {} } },
-        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 7}" } } }
-      ],
-      "reads": [{ "oracle: GET /health": {} }]
+        }
+      ]
     },
     { "step": "stop" }
   ],
@@ -622,9 +543,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [
@@ -650,7 +572,7 @@
           "public_key": "{ana's wallet}",
           "joined_at": "{ms: step 17}",
           "status": "confirmed",
-          "join_signature": "{tx 5}",
+          "join_signature": "{tx 4}",
           "last_verified_at": "{ms: step 17}"
         }
       ],
@@ -670,7 +592,7 @@
           "token_ticker": "USDC",
           "max_players": 2,
           "min_players": 2,
-          "last_slot": "400000004",
+          "last_slot": "400000003",
           "last_slot_timestamp": "{s: step 17}",
           "total_amount": null,
           "participant_addresses": { "json": ["{ana's wallet}"] },
@@ -681,31 +603,31 @@
           "expires_at": "{ms: step 17 +1h}"
         }
       ],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [
-        { "public_key": "{beto's wallet}", "telegram_id": "700000002", "display_name": "@beto_parity" },
-        { "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": null }
+        { "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": "@ana_parity" },
+        { "public_key": "{beto's wallet}", "telegram_id": "700000002", "display_name": "@beto_parity" }
       ],
       "username_mappings": [
         {
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 21}",
+          "updated_at": "{ms: step 2}",
           "trusted": 1
         },
         {
           "normalized_username": "beto_parity",
           "telegram_id": "700000002",
           "display_name": "@beto_parity",
-          "updated_at": "{ms: step 20}",
+          "updated_at": "{ms: step 6}",
           "trusted": 1
         }
       ],
       "wrapped_announcements": [],
       "wrapped_tips": [
-        { "signature": "{tx 3}", "sender": "700000001", "recipient": "700000002", "recorded_at": "{ms: step 6}" },
-        { "signature": "{tx 4}", "sender": "700000001", "recipient": "700000002", "recorded_at": "{ms: step 13}" }
+        { "signature": "{tx 3}", "sender": "700000001", "recipient": "700000002", "recorded_at": "{ms: step 6}" }
       ]
     },
     "hold-marks.sqlite": {
@@ -713,43 +635,9 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 2}" }
       ]
     },
+    "swaps.sqlite": { "open_swaps": [] },
     "tokens.sqlite": {
       "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
         {
           "token_mint": "{ODD mint}",
           "token_ticker": "TOKEN_HDXG1KUSWUDZHAZM8TD7CZ8VGBWK6F2SXINFS4LQBJCK",
@@ -770,7 +658,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -785,8 +673,42 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "command:-1007000000001:1",
+          "claimed_at": "{ms: step 6}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>100 TOKEN_HDXG1KUSWUDZHAZM8TD7CZ8VGBWK6F2SXINFS4LQBJCK</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 3}",
+                  "wire": "{signed tx 3}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000404
+                },
+                "at": "{ms: step 6}",
+                "receipt": "✅ Tip of 100 TOKEN_HDXG1KUSWUDZHAZM8TD7CZ8VGBWK6F2SXINFS4LQBJCK to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": "✅ Tip of 100 TOKEN_HDXG1KUSWUDZHAZM8TD7CZ8VGBWK6F2SXINFS4LQBJCK to @beto_parity sent"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

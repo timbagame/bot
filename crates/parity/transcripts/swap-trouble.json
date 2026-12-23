@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -99,10 +100,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "2. ana presses \"Swap\"",
@@ -235,9 +233,7 @@
           }
         }
       ],
-      "button answers": [
-        { "answerCallbackQuery": { "callback_query_id": "9000000000000000004", "text": "⏳ Getting a quote…" } }
-      ]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000004" } }]
     },
     {
       "step": "6. ana presses \"Retry\"",
@@ -292,7 +288,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -301,6 +298,55 @@
     {
       "step": "7. Jupiter refuses to execute",
       "presses": ["confirm_swap_{id 4}"],
+      "transactions": [
+        {
+          "transaction": "{tx 1}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            {
+              "create token account if missing": {
+                "payer": "{ana's wallet}",
+                "account": "{ana's SOL account}",
+                "owner": "{ana's wallet}",
+                "mint": "{SOL mint}"
+              }
+            },
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{ana's SOL account}", "lamports": 497500000 } },
+            { "sync wrapped sol": "{ana's SOL account}" },
+            {
+              "create token account if missing": {
+                "payer": "{ana's wallet}",
+                "account": "{ana's USDC account}",
+                "owner": "{ana's wallet}",
+                "mint": "{USDC mint}"
+              }
+            },
+            {
+              "swap": {
+                "owner": "{ana's wallet}",
+                "from": "{ana's SOL account}",
+                "to": "{ana's USDC account}",
+                "in": 497500000,
+                "out": 73878750
+              }
+            },
+            {
+              "close token account": {
+                "account": "{ana's SOL account}",
+                "rent to": "{ana's wallet}",
+                "authority": "{ana's wallet}"
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{ana's wallet}": { "lamports": -497505000 },
+            "{ana's USDC account}": { "tokens": 73878750 }
+          }
+        }
+      ],
       "chat ana": [
         {
           "editMessageCaption": {
@@ -319,8 +365,12 @@
         {
           "editMessageCaption": {
             "caption": [
-              "❌ Something went wrong",
-              "That didn't go through. Try again in a moment, or ask an admin if it keeps happening."
+              "✅ <b>Swap Completed</b>",
+              "",
+              "Swapped 0.4975 SOL",
+              "Received ~73.87875 USDC",
+              "",
+              "Jupiter: <a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
             ],
             "message_id": 2,
             "parse_mode": "HTML",
@@ -342,7 +392,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -358,9 +409,9 @@
               "",
               "<code>{ana's wallet}</code> (Tap to copy)",
               "",
-              "SOL: <code>2</code> SOL ($300)",
+              "SOL: <code>1.502495</code> SOL ($225.37)",
               "TIMBA: <code>10000</code> ($20) 0%",
-              "USDC: <code>50</code> ($50)"
+              "USDC: <code>123.87875</code> ($123.88)"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -394,9 +445,9 @@
             "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
-                ["SOL (2) => swap_from_SOL"],
+                ["SOL (1.502495) => swap_from_SOL"],
                 ["TIMBA (10000) => swap_from_{id 5}"],
-                ["USDC (50) => swap_from_{id 6}"],
+                ["USDC (123.87875) => swap_from_{id 6}"],
                 ["← Back to Wallet => main_wallet"]
               ]
             }
@@ -452,7 +503,7 @@
             "caption": [
               "💱 <b>Swap Amount</b>",
               "",
-              "<b>From:</b> SOL (2)",
+              "<b>From:</b> SOL (1.502495)",
               "<b>To:</b> USDC",
               "",
               "<b>Select amount to swap:</b>"
@@ -483,7 +534,7 @@
             "caption": [
               "⏳ <b>Getting a quote…</b>",
               "",
-              "0.4975 SOL → USDC",
+              "0.37312375 SOL → USDC",
               "",
               "<i>This usually takes a few seconds.</i>"
             ],
@@ -497,8 +548,8 @@
             "caption": [
               "🔄 <b>Swap Confirmation</b>",
               "",
-              "<b>You Pay:</b> 0.4975 SOL",
-              "<b>You Receive:</b> ~73.87875 USDC",
+              "<b>You Pay:</b> 0.37312375 SOL",
+              "<b>You Receive:</b> ~55.408876 USDC",
               "",
               "<b>Rate:</b> 148.5 USDC/SOL",
               "<b>Provider:</b> Jupiter",
@@ -522,12 +573,13 @@
             "query": {
               "inputMint": "{SOL mint}",
               "outputMint": "{USDC mint}",
-              "amount": "497500000",
+              "amount": "373123750",
               "taker": "{ana's wallet}",
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -538,7 +590,7 @@
       "presses": ["confirm_swap_{id 7}"],
       "transactions": [
         {
-          "transaction": "{tx 1}",
+          "transaction": "{tx 2}",
           "result": "landed",
           "via": "jupiter",
           "signers": ["{ana's wallet}"],
@@ -551,7 +603,7 @@
                 "mint": "{SOL mint}"
               }
             },
-            { "sol transfer": { "from": "{ana's wallet}", "to": "{ana's SOL account}", "lamports": 497500000 } },
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{ana's SOL account}", "lamports": 373123750 } },
             { "sync wrapped sol": "{ana's SOL account}" },
             {
               "create token account if missing": {
@@ -566,8 +618,8 @@
                 "owner": "{ana's wallet}",
                 "from": "{ana's SOL account}",
                 "to": "{ana's USDC account}",
-                "in": 497500000,
-                "out": 73878750
+                "in": 373123750,
+                "out": 55408876
               }
             },
             {
@@ -580,8 +632,8 @@
           ],
           "fee": 5000,
           "balances": {
-            "{ana's wallet}": { "lamports": -497505000 },
-            "{ana's USDC account}": { "tokens": 73878750 }
+            "{ana's wallet}": { "lamports": -373128750 },
+            "{ana's USDC account}": { "tokens": 55408876 }
           }
         }
       ],
@@ -591,7 +643,7 @@
             "caption": [
               "⏳ <b>Swapping…</b>",
               "",
-              "0.4975 SOL → USDC",
+              "0.37312375 SOL → USDC",
               "",
               "<i>This usually takes a few seconds.</i>"
             ],
@@ -603,8 +655,12 @@
         {
           "editMessageCaption": {
             "caption": [
-              "❌ Something went wrong",
-              "That didn't go through. Try again in a moment, or ask an admin if it keeps happening."
+              "✅ <b>Swap Completed</b>",
+              "",
+              "Swapped 0.37312375 SOL",
+              "Received ~55.408876 USDC",
+              "",
+              "Jupiter: <a href=\"https://solscan.io/tx/{tx 2}\">🔗 View transaction</a>"
             ],
             "message_id": 4,
             "parse_mode": "HTML",
@@ -618,7 +674,7 @@
       "writes": [
         {
           "jupiter: POST /swap/v2/execute": {
-            "body": { "requestId": "swap-request-4", "signedTransaction": "{signed tx 1}" }
+            "body": { "requestId": "swap-request-4", "signedTransaction": "{signed tx 2}" }
           }
         }
       ],
@@ -628,12 +684,13 @@
             "query": {
               "inputMint": "{SOL mint}",
               "outputMint": "{USDC mint}",
-              "amount": "497500000",
+              "amount": "373123750",
               "taker": "{ana's wallet}",
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -649,9 +706,9 @@
               "",
               "<code>{ana's wallet}</code> (Tap to copy)",
               "",
-              "SOL: <code>1.502495</code> SOL ($225.37)",
+              "SOL: <code>1.12936625</code> SOL ($169.4)",
               "TIMBA: <code>10000</code> ($20) 0%",
-              "USDC: <code>123.87875</code> ($123.88)"
+              "USDC: <code>179.287626</code> ($179.29)"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -685,9 +742,9 @@
             "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
-                ["SOL (1.502495) => swap_from_SOL"],
+                ["SOL (1.12936625) => swap_from_SOL"],
                 ["TIMBA (10000) => swap_from_{id 8}"],
-                ["USDC (123.87875) => swap_from_{id 9}"],
+                ["USDC (179.287626) => swap_from_{id 9}"],
                 ["← Back to Wallet => main_wallet"]
               ]
             }
@@ -743,7 +800,7 @@
             "caption": [
               "💱 <b>Swap Amount</b>",
               "",
-              "<b>From:</b> SOL (1.502495)",
+              "<b>From:</b> SOL (1.12936625)",
               "<b>To:</b> USDC",
               "",
               "<b>Select amount to swap:</b>"
@@ -774,7 +831,7 @@
             "caption": [
               "⏳ <b>Getting a quote…</b>",
               "",
-              "0.37312375 SOL → USDC",
+              "0.279841562 SOL → USDC",
               "",
               "<i>This usually takes a few seconds.</i>"
             ],
@@ -788,8 +845,8 @@
             "caption": [
               "🔄 <b>Swap Confirmation</b>",
               "",
-              "<b>You Pay:</b> 0.37312375 SOL",
-              "<b>You Receive:</b> ~55.408876 USDC",
+              "<b>You Pay:</b> 0.279841562 SOL",
+              "<b>You Receive:</b> ~41.556471 USDC",
               "",
               "<b>Rate:</b> 148.5 USDC/SOL",
               "<b>Provider:</b> Jupiter",
@@ -813,12 +870,13 @@
             "query": {
               "inputMint": "{SOL mint}",
               "outputMint": "{USDC mint}",
-              "amount": "373123750",
+              "amount": "279841562",
               "taker": "{ana's wallet}",
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -829,7 +887,7 @@
       "presses": ["confirm_swap_{id 10}"],
       "transactions": [
         {
-          "transaction": "{tx 2}",
+          "transaction": "{tx 3}",
           "result": "landed with an error: Error processing Instruction 0: custom program error: 0x1",
           "via": "jupiter",
           "signers": ["{ana's wallet}"],
@@ -842,7 +900,7 @@
                 "mint": "{SOL mint}"
               }
             },
-            { "sol transfer": { "from": "{ana's wallet}", "to": "{ana's SOL account}", "lamports": 373123750 } },
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{ana's SOL account}", "lamports": 279841562 } },
             { "sync wrapped sol": "{ana's SOL account}" },
             {
               "create token account if missing": {
@@ -857,8 +915,8 @@
                 "owner": "{ana's wallet}",
                 "from": "{ana's SOL account}",
                 "to": "{ana's USDC account}",
-                "in": 373123750,
-                "out": 55408876
+                "in": 279841562,
+                "out": 41556471
               }
             },
             {
@@ -879,7 +937,7 @@
             "caption": [
               "⏳ <b>Swapping…</b>",
               "",
-              "0.37312375 SOL → USDC",
+              "0.279841562 SOL → USDC",
               "",
               "<i>This usually takes a few seconds.</i>"
             ],
@@ -895,18 +953,15 @@
               "The network rejected it. Try again shortly, or ask an admin if it keeps happening."
             ],
             "message_id": 6,
-            "parse_mode": "HTML",
             "reply_markup": { "inline_keyboard": [["← Back to Wallet => main_wallet"]] }
           }
         }
       ],
-      "button answers": [
-        { "answerCallbackQuery": { "callback_query_id": "9000000000000000016", "text": "✅ Swap submitted" } }
-      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000016" } }],
       "writes": [
         {
           "jupiter: POST /swap/v2/execute": {
-            "body": { "requestId": "swap-request-6", "signedTransaction": "{signed tx 2}" }
+            "body": { "requestId": "swap-request-6", "signedTransaction": "{signed tx 3}" }
           }
         }
       ],
@@ -916,12 +971,13 @@
             "query": {
               "inputMint": "{SOL mint}",
               "outputMint": "{USDC mint}",
-              "amount": "373123750",
+              "amount": "279841562",
               "taker": "{ana's wallet}",
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -937,9 +993,9 @@
               "",
               "<code>{ana's wallet}</code> (Tap to copy)",
               "",
-              "SOL: <code>1.50249</code> SOL ($225.37)",
+              "SOL: <code>1.12936125</code> SOL ($169.4)",
               "TIMBA: <code>10000</code> ($20) 0%",
-              "USDC: <code>123.87875</code> ($123.88)"
+              "USDC: <code>179.287626</code> ($179.29)"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -973,9 +1029,9 @@
             "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
-                ["SOL (1.50249) => swap_from_SOL"],
+                ["SOL (1.12936125) => swap_from_SOL"],
                 ["TIMBA (10000) => swap_from_{id 11}"],
-                ["USDC (123.87875) => swap_from_{id 12}"],
+                ["USDC (179.287626) => swap_from_{id 12}"],
                 ["← Back to Wallet => main_wallet"]
               ]
             }
@@ -1031,7 +1087,7 @@
             "caption": [
               "💱 <b>Swap Amount</b>",
               "",
-              "<b>From:</b> SOL (1.50249)",
+              "<b>From:</b> SOL (1.12936125)",
               "<b>To:</b> USDC",
               "",
               "<b>Select amount to swap:</b>"
@@ -1062,7 +1118,7 @@
             "caption": [
               "⏳ <b>Getting a quote…</b>",
               "",
-              "0.3731225 SOL → USDC",
+              "0.279840312 SOL → USDC",
               "",
               "<i>This usually takes a few seconds.</i>"
             ],
@@ -1076,8 +1132,8 @@
             "caption": [
               "🔄 <b>Swap Confirmation</b>",
               "",
-              "<b>You Pay:</b> 0.3731225 SOL",
-              "<b>You Receive:</b> ~55.408691 USDC",
+              "<b>You Pay:</b> 0.279840312 SOL",
+              "<b>You Receive:</b> ~41.556286 USDC",
               "",
               "<b>Rate:</b> 148.5 USDC/SOL",
               "<b>Provider:</b> Jupiter",
@@ -1101,12 +1157,13 @@
             "query": {
               "inputMint": "{SOL mint}",
               "outputMint": "{USDC mint}",
-              "amount": "373122500",
+              "amount": "279840312",
               "taker": "{ana's wallet}",
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -1119,33 +1176,13 @@
       "chat ana": [
         {
           "editMessageCaption": {
-            "caption": [
-              "⏳ <b>Swapping…</b>",
-              "",
-              "0.3731225 SOL → USDC",
-              "",
-              "<i>This usually takes a few seconds.</i>"
-            ],
+            "caption": "⌛ This quote expired. Pick the amount again.",
             "message_id": 8,
-            "parse_mode": "HTML",
-            "reply_markup": { "inline_keyboard": [] }
-          }
-        },
-        {
-          "editMessageCaption": {
-            "caption": [
-              "❌ Something went wrong",
-              "That didn't go through. Try again in a moment, or ask an admin if it keeps happening."
-            ],
-            "message_id": 8,
-            "parse_mode": "HTML",
-            "reply_markup": { "inline_keyboard": [["← Back to Wallet => main_wallet"]] }
+            "reply_markup": { "inline_keyboard": [["← Change Amount => swap_to_SOL_USDC"]] }
           }
         }
       ],
-      "button answers": [
-        { "answerCallbackQuery": { "callback_query_id": "9000000000000000021", "text": "✅ Swap submitted" } }
-      ]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000021" } }]
     },
     {
       "step": "27. No service knows a price",
@@ -1157,9 +1194,9 @@
               "",
               "<code>{ana's wallet}</code> (Tap to copy)",
               "",
-              "SOL: <code>1.50249</code> SOL",
+              "SOL: <code>1.12936125</code> SOL",
               "TIMBA: <code>10000</code>",
-              "USDC: <code>123.87875</code>"
+              "USDC: <code>179.287626</code>"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -1185,9 +1222,9 @@
               "",
               "<code>{ana's wallet}</code> (Tap to copy)",
               "",
-              "SOL: <code>1.50249</code> SOL ($225.37)",
+              "SOL: <code>1.12936125</code> SOL ($169.4)",
               "TIMBA: <code>10000</code> ($20) 0%",
-              "USDC: <code>123.87875</code> ($123.88)"
+              "USDC: <code>179.287626</code> ($179.29)"
             ],
             "parse_mode": "HTML",
             "reply_markup": {
@@ -1213,9 +1250,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1223,6 +1261,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1230,7 +1269,7 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 26}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         }
       ],
@@ -1242,45 +1281,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -1292,7 +1294,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1307,8 +1309,51 @@
         }
       ],
       "finance_events": [],
-      "swap_stats": [],
-      "transaction_history": []
+      "key_messages": [],
+      "swap_stats": [
+        {
+          "signature": "{tx 1}",
+          "wallet": "{ana's wallet}",
+          "input_mint": "{SOL mint}",
+          "output_mint": "{USDC mint}",
+          "fee_mint": "{SOL mint}",
+          "input_ticker": "SOL",
+          "output_ticker": "USDC",
+          "amount_in": "497500000",
+          "amount_out": "73878750",
+          "referral_applied": 1,
+          "fee_amount": "4975000",
+          "fee_bps": 100,
+          "sponsor_cost_lamports": null,
+          "sponsor_reimbursement_lamports": null,
+          "sponsor_cost_estimated": null,
+          "timestamp": "{ms: step 7}",
+          "network": "mainnet",
+          "created_at": "{date: step 6}"
+        },
+        {
+          "signature": "{tx 2}",
+          "wallet": "{ana's wallet}",
+          "input_mint": "{SOL mint}",
+          "output_mint": "{USDC mint}",
+          "fee_mint": "{SOL mint}",
+          "input_ticker": "SOL",
+          "output_ticker": "USDC",
+          "amount_in": "373123750",
+          "amount_out": "55408876",
+          "referral_applied": 1,
+          "fee_amount": "3731237",
+          "fee_bps": 100,
+          "sponsor_cost_lamports": null,
+          "sponsor_reimbursement_lamports": null,
+          "sponsor_cost_estimated": null,
+          "timestamp": "{ms: step 13}",
+          "network": "mainnet",
+          "created_at": "{date: step 12}"
+        }
+      ],
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

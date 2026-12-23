@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/faucet\" in club",
@@ -436,10 +437,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "13. ana says \"/faucet 1 USDC 2\"",
@@ -530,6 +528,45 @@
           "updated_at": "{ms: step 11}"
         }
       ],
+      "faucet_commands": [
+        { "chat_id": "-1007000000001", "message_id": 3, "faucet_id": 1 },
+        { "chat_id": "-1007000000001", "message_id": 5, "faucet_id": 2 },
+        { "chat_id": "700000001", "message_id": 3, "faucet_id": 3 }
+      ],
+      "faucet_transactions": [
+        {
+          "faucet_id": 1,
+          "telegram_id": "700000002",
+          "signature": "{tx 1}",
+          "wire": "{signed tx 1}",
+          "blockhash": "{address 1}",
+          "last_valid_block_height": 378000328
+        },
+        {
+          "faucet_id": 1,
+          "telegram_id": "700000003",
+          "signature": "{tx 2}",
+          "wire": "{signed tx 2}",
+          "blockhash": "{address 2}",
+          "last_valid_block_height": 378000428
+        },
+        {
+          "faucet_id": 2,
+          "telegram_id": "700000002",
+          "signature": "{tx 3}",
+          "wire": "{signed tx 3}",
+          "blockhash": "{address 3}",
+          "last_valid_block_height": 378000527
+        },
+        {
+          "faucet_id": 2,
+          "telegram_id": "700000003",
+          "signature": "{tx 4}",
+          "wire": "{signed tx 4}",
+          "blockhash": "{address 4}",
+          "last_valid_block_height": 378000552
+        }
+      ],
       "faucets": [
         {
           "id": 1,
@@ -586,6 +623,7 @@
     },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -593,6 +631,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -619,45 +658,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 12}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -669,7 +671,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -684,8 +686,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/deposit\"",
@@ -443,7 +444,10 @@
           "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000005" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR001", "token": "made-up-order-token-PAR001" } } }
+      ]
     },
     {
       "step": "11. lightning",
@@ -459,7 +463,10 @@
           "fee": 5000,
           "balances": { "{ana's wallet}": { "lamports": 198000000 }, "{address 1}": { "lamports": -198005000 } }
         }
-      ],
+      ]
+    },
+    {
+      "step": "12. 2m pass",
       "chat ana": [
         {
           "editMessageText": {
@@ -468,29 +475,18 @@
             "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
-                ["Open FixedFloat order -> https://ff.io/order/PAR001"],
-                ["🔁 Refresh => ln_status:{id 1}"],
+                ["View transaction -> https://solscan.io/tx/{tx 1}"],
                 ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
               ]
             },
             "text": [
-              "⏳ <b>Deposit processing</b>",
+              "✅ <b>Deposit received</b>",
               "",
-              "Payment received. Waiting for SOL to arrive.",
-              "You receive: ≈ 0.19800000 SOL (≈ $29.70)",
-              "",
-              "This card updates automatically."
+              "0.19800000 SOL (≈ $29.70) arrived in your wallet."
             ]
-          },
-          "refused": "400 Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"
+          }
         }
       ],
-      "reads": [
-        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR001", "token": "made-up-order-token-PAR001" } } }
-      ]
-    },
-    {
-      "step": "12. 2m pass",
       "reads": [
         { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR001", "token": "made-up-order-token-PAR001" } } }
       ]
@@ -522,10 +518,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "14. The first deposit is over. A second one starts",
@@ -547,9 +540,6 @@
             ]
           }
         }
-      ],
-      "reads": [
-        { "fixedfloat: POST /api/v2/order": { "body": { "id": "PAR001", "token": "made-up-order-token-PAR001" } } }
       ]
     },
     {
@@ -563,23 +553,37 @@
             "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
-                ["Open FixedFloat order -> https://ff.io/order/PAR001"],
-                ["🔁 Refresh => ln_status:{id 1}"],
-                ["← Deposit => wallet_deposit", "← Wallet => main_wallet"]
+                ["$10 => ln_usd:10", "$25 => ln_usd:25", "$50 => ln_usd:50"],
+                ["✏️ Custom Amount => ln_custom"],
+                ["← Deposit => wallet_deposit"]
               ]
             },
             "text": [
-              "⏳ <b>Deposit processing</b>",
+              "⚡ <b>Deposit via Lightning</b>",
               "",
-              "Payment received. Waiting for SOL to arrive.",
-              "You receive: ≈ 0.19800000 SOL (≈ $29.70)",
-              "",
-              "This card updates automatically."
+              "Choose an amount in USD.",
+              "Limits: $5.00 to $10,000.00"
             ]
           }
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000006" } }],
+      "reads": [
+        { "fixedfloat: POST /api/v2/ccies": { "body": {} } },
+        {
+          "fixedfloat: POST /api/v2/price": {
+            "body": {
+              "fromCcy": "BTCLN",
+              "toCcy": "SOL",
+              "amount": "0.00100000",
+              "direction": "from",
+              "type": "float",
+              "refcode": "parity",
+              "afftax": 0.5
+            }
+          }
+        }
+      ]
     },
     { "step": "stop" }
   ],
@@ -590,9 +594,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -600,6 +605,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -607,7 +613,7 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 13}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         }
       ],
@@ -627,11 +633,12 @@
           "destination": "{ana's wallet}",
           "sats": "30000",
           "quotedSol": "0.19800000",
-          "state": "settling",
+          "state": "completed",
           "created": "{ms: step 5}",
           "payload": {
             "encrypted": {
               "id": "PAR001",
+              "token": "made-up-order-token-PAR001",
               "type": "float",
               "status": "DONE",
               "time": { "expiration": "{s: step 5 +30m}" },
@@ -646,59 +653,21 @@
                 "amount": "0.19800000",
                 "address": "{ana's wallet}",
                 "tx": { "id": "{tx 1}", "amount": "0.19800000" }
-              },
-              "token": "made-up-order-token-PAR001"
+              }
             }
           },
-          "nextPoll": "{ms: step 8 +5m}",
+          "nextPoll": "{ms: step 13}",
           "attempts": 0,
-          "notified": "settling",
-          "messageId": 8,
+          "notified": "completed",
+          "messageId": 2,
           "payUsd": "30.00",
           "receiveUsd": "29.70"
         }
       ],
       "lightning_recovery_audit": []
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -710,7 +679,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -725,8 +694,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

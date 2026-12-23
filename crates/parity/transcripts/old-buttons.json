@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -99,10 +100,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{TIMBA mint},{USDC mint}" } } }]
     },
     {
       "step": "2. The unwrap button from before it had an amount",
@@ -223,19 +221,18 @@
             ]
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{TIMBA mint}" } } }]
     },
     {
       "step": "6. ana presses \"Create Game\" in club",
       "presses": ["cg|c|0:2|3|2s0|2|0|nbkrfgh"],
       "chat club": [
-        { "editMessageReplyMarkup": { "message_id": 2 } },
         { "editMessageText": { "message_id": 2, "parse_mode": "HTML", "text": "⏳ Creating game…" } },
         {
           "editMessageText": {
-            "entities": [{ "type": "bold", "offset": 0, "length": 42 }],
-            "link_preview_options": { "is_disabled": true },
             "message_id": 2,
+            "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
                 ["✅ Create Game => cg|c|0:2|3|2s0|2|0|nbkrfgh"],
@@ -264,26 +261,21 @@
               ]
             },
             "text": [
-              "❌ Failed to create game. Please try again.",
+              "<b>❌ Amount below current minimum of 100 TIMBA.</b>",
               "",
-              "Confirm Coinflip",
+              "<b>Confirm Coinflip</b>",
               "",
-              "Amount: 2 TIMBA ($0)",
-              "Players: 3",
+              "Amount: <b>2 TIMBA</b> ($0)",
+              "Players: <b>3</b>",
               "",
-              "Timeout: 1h",
-              "Visibility: Public",
-              "Min players to start: 2/3"
+              "Timeout: <b>1h</b>",
+              "Visibility: <b>Public</b>",
+              "Min players to start: <b>2/3</b>"
             ]
           }
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }],
-      "writes": [
-        { "oracle: POST /generate-hash": { "body": {} } },
-        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 1}" } } }
-      ],
-      "reads": [{ "oracle: GET /health": {} }]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }]
     },
     {
       "step": "7. beto presses an old button of ana",
@@ -306,9 +298,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -316,8 +309,9 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
-      "player_mappings": [{ "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": null }],
+      "player_mappings": [],
       "username_mappings": [
         {
           "normalized_username": "ana_parity",
@@ -342,45 +336,8 @@
         { "wallet": "{ana's wallet}", "mint": "{TIMBA mint}", "price_usd": 0.002, "seen_at": "{ms: step 1}" }
       ]
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -392,7 +349,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -407,8 +364,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -113,8 +114,7 @@
               "ids": "{SOL mint},{ALFA mint},{EPSI mint},{GAMA mint},{IOTA mint},{KAPA mint},{LAMDA mint},{OMEGA mint},{TETA mint}"
             }
           }
-        },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+        }
       ]
     },
     {
@@ -124,8 +124,6 @@
         {
           "editMessageMedia": {
             "media": {
-              "type": "video",
-              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
               "caption": [
                 "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
                 "",
@@ -137,7 +135,9 @@
                 "ETA: <code>70</code> ($49)",
                 "ZETA: <code>60</code> ($36)"
               ],
-              "parse_mode": "HTML"
+              "parse_mode": "HTML",
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
             },
             "message_id": 2,
             "reply_markup": {
@@ -167,8 +167,6 @@
         {
           "editMessageMedia": {
             "media": {
-              "type": "video",
-              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA",
               "caption": [
                 "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
                 "",
@@ -184,11 +182,42 @@
                 "OMEGA: <code>120</code> ($144) 0%",
                 "TETA: <code>80</code> ($64) 0%",
                 "",
-                "<i>Updated 29s ago</i>"
+                "<i>Updated 49s ago</i>"
               ],
-              "parse_mode": "HTML"
+              "parse_mode": "HTML",
+              "type": "video",
+              "media": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
             },
             "message_id": 2,
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"],
+                ["→ => wallet_page_1"]
+              ]
+            }
+          }
+        },
+        {
+          "editMessageCaption": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{ana's wallet}\">🔎</a>",
+              "",
+              "<code>{ana's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>5</code> SOL ($750)",
+              "ALFA: <code>10</code> ($1) 0%",
+              "EPSI: <code>50</code> ($25) 0%",
+              "GAMA: <code>30</code> ($9) 0%",
+              "IOTA: <code>90</code> ($81) 0%",
+              "KAPA: <code>100</code> ($100) 0%",
+              "LAMDA: <code>110</code> ($121) 0%",
+              "OMEGA: <code>120</code> ($144) 0%",
+              "TETA: <code>80</code> ($64) 0%"
+            ],
+            "message_id": 2,
+            "parse_mode": "HTML",
             "reply_markup": {
               "inline_keyboard": [
                 ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
@@ -264,7 +293,7 @@
             "message_id": 4,
             "parse_mode": "HTML",
             "reply_markup": {
-              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 2}"], ["❌ Cancel => swap_to_SOL_ALFA"]]
+              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 2}"], ["❌ Cancel => swap_to_SOL_{id 1}"]]
             },
             "text": [
               "🔄 <b>Swap Confirmation</b>",
@@ -276,6 +305,8 @@
               "<b>Provider:</b> Jupiter",
               "<b>Slippage:</b> 0.5%",
               "<b>Fee:</b> 1.00%",
+              "",
+              "🔗 <b>Contract:</b> <code>{ALFA mint}</code>",
               "",
               "⚠️ <b>Confirm this swap?</b>"
             ]
@@ -294,7 +325,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -406,7 +438,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -465,7 +498,7 @@
             "message_id": 6,
             "parse_mode": "HTML",
             "reply_markup": {
-              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 4}"], ["❌ Cancel => swap_to_SOL_BETA"]]
+              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 4}"], ["❌ Cancel => swap_to_SOL_{id 3}"]]
             },
             "text": [
               "🔄 <b>Swap Confirmation</b>",
@@ -477,6 +510,8 @@
               "<b>Provider:</b> Jupiter",
               "<b>Slippage:</b> 0.5%",
               "<b>Fee:</b> 1.00%",
+              "",
+              "🔗 <b>Contract:</b> <code>{BETA mint}</code>",
               "",
               "⚠️ <b>Confirm this swap?</b>"
             ]
@@ -495,7 +530,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -607,7 +643,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -666,7 +703,7 @@
             "message_id": 8,
             "parse_mode": "HTML",
             "reply_markup": {
-              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 6}"], ["❌ Cancel => swap_to_SOL_GAMA"]]
+              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 6}"], ["❌ Cancel => swap_to_SOL_{id 5}"]]
             },
             "text": [
               "🔄 <b>Swap Confirmation</b>",
@@ -678,6 +715,8 @@
               "<b>Provider:</b> Jupiter",
               "<b>Slippage:</b> 0.5%",
               "<b>Fee:</b> 1.00%",
+              "",
+              "🔗 <b>Contract:</b> <code>{GAMA mint}</code>",
               "",
               "⚠️ <b>Confirm this swap?</b>"
             ]
@@ -696,7 +735,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -808,7 +848,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -867,7 +908,7 @@
             "message_id": 10,
             "parse_mode": "HTML",
             "reply_markup": {
-              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 8}"], ["❌ Cancel => swap_to_SOL_DELTA"]]
+              "inline_keyboard": [["✅ Confirm Swap => confirm_swap_{id 8}"], ["❌ Cancel => swap_to_SOL_{id 7}"]]
             },
             "text": [
               "🔄 <b>Swap Confirmation</b>",
@@ -879,6 +920,8 @@
               "<b>Provider:</b> Jupiter",
               "<b>Slippage:</b> 0.5%",
               "<b>Fee:</b> 1.00%",
+              "",
+              "🔗 <b>Contract:</b> <code>{DELTA mint}</code>",
               "",
               "⚠️ <b>Confirm this swap?</b>"
             ]
@@ -897,7 +940,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -1009,7 +1053,8 @@
               "referralAccount": "{jupiter referral}",
               "referralFee": "100",
               "payer": "{ana's wallet}",
-              "closeAuthority": "{ana's wallet}"
+              "closeAuthority": "{ana's wallet}",
+              "excludeRouters": "jupiterz,dflow"
             }
           }
         }
@@ -1115,14 +1160,7 @@
           }
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }],
-      "reads": [
-        {
-          "jupiter: GET /price/v3": {
-            "query": { "ids": "{SOL mint},{ALFA mint},{BETA mint},{DELTA mint},{GAMA mint}" }
-          }
-        }
-      ]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000011" } }]
     },
     {
       "step": "18. ana presses \"→\"",
@@ -1157,7 +1195,14 @@
           }
         }
       ],
-      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000012" } }]
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000012" } }],
+      "reads": [
+        {
+          "jupiter: GET /price/v3": {
+            "query": { "ids": "{SOL mint},{ALFA mint},{BETA mint},{DELTA mint},{GAMA mint}" }
+          }
+        }
+      ]
     },
     {
       "step": "19. ana presses \"Refresh\"",
@@ -1269,9 +1314,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1279,6 +1325,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1309,126 +1356,92 @@
         { "wallet": "{ana's wallet}", "mint": "{ZETA mint}", "price_usd": 0.6, "seen_at": "{ms: step 2}" }
       ]
     },
+    "swaps.sqlite": { "open_swaps": [] },
     "tokens.sqlite": {
       "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
         {
           "token_mint": "{ALFA mint}",
           "token_ticker": "ALFA",
           "decimals": 6,
           "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{EPSI mint}",
-          "token_ticker": "EPSI",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{GAMA mint}",
-          "token_ticker": "GAMA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{KAPA mint}",
-          "token_ticker": "KAPA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{ZETA mint}",
-          "token_ticker": "ZETA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{IOTA mint}",
-          "token_ticker": "IOTA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{DELTA mint}",
-          "token_ticker": "DELTA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{OMEGA mint}",
-          "token_ticker": "OMEGA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{LAMDA mint}",
-          "token_ticker": "LAMDA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{ETA mint}",
-          "token_ticker": "ETA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{BETA mint}",
-          "token_ticker": "BETA",
-          "decimals": 6,
-          "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
+          "token_program_id": null
         },
         {
           "token_mint": "{TETA mint}",
           "token_ticker": "TETA",
           "decimals": 6,
           "added_at": "{ms: step 4}",
-          "token_program_id": "{address 1}"
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{KAPA mint}",
+          "token_ticker": "KAPA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{OMEGA mint}",
+          "token_ticker": "OMEGA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{EPSI mint}",
+          "token_ticker": "EPSI",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{GAMA mint}",
+          "token_ticker": "GAMA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{LAMDA mint}",
+          "token_ticker": "LAMDA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{IOTA mint}",
+          "token_ticker": "IOTA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{ETA mint}",
+          "token_ticker": "ETA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{DELTA mint}",
+          "token_ticker": "DELTA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{ZETA mint}",
+          "token_ticker": "ZETA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{BETA mint}",
+          "token_ticker": "BETA",
+          "decimals": 6,
+          "added_at": "{ms: step 4}",
+          "token_program_id": null
         }
       ]
     },
@@ -1443,7 +1456,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1458,6 +1471,7 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [
         {
           "signature": "{tx 1}",
@@ -1540,7 +1554,8 @@
           "created_at": "{date: step 14}"
         }
       ],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

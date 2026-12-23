@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/deposit\"",
@@ -1033,7 +1034,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "29. 10m pass",
@@ -1051,9 +1053,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1061,6 +1064,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1082,6 +1086,7 @@
       "wrapped_announcements": [],
       "wrapped_tips": []
     },
+    "hold-marks.sqlite": { "hold_marks": [] },
     "lightning.sqlite": {
       "lightning_deposits": [
         {
@@ -1125,7 +1130,7 @@
           "state": "unknown",
           "created": "{ms: step 12}",
           "payload": null,
-          "nextPoll": "{ms: step 14}",
+          "nextPoll": "{ms: step 15}",
           "attempts": 0,
           "notified": "unknown",
           "messageId": 8,
@@ -1143,6 +1148,7 @@
           "payload": {
             "encrypted": {
               "id": "PAR002",
+              "token": "made-up-order-token-PAR002",
               "type": "float",
               "status": "EXPIRED",
               "time": { "expiration": "{s: step 18 +30m}" },
@@ -1157,8 +1163,7 @@
                 "amount": "0.33000000",
                 "address": "{beto's wallet}",
                 "tx": { "id": null, "amount": null }
-              },
-              "token": "made-up-order-token-PAR002"
+              }
             }
           },
           "nextPoll": "{ms: step 29 +15m}",
@@ -1179,6 +1184,7 @@
           "payload": {
             "encrypted": {
               "id": "PAR003",
+              "token": "made-up-order-token-PAR003",
               "type": "float",
               "status": "EMERGENCY",
               "time": { "expiration": "{s: step 24 +30m}" },
@@ -1193,8 +1199,7 @@
                 "amount": "0.33000000",
                 "address": "{caro's wallet}",
                 "tx": { "id": null, "amount": null }
-              },
-              "token": "made-up-order-token-PAR003"
+              }
             }
           },
           "nextPoll": "{ms: step 29 +15m}",
@@ -1207,45 +1212,8 @@
       ],
       "lightning_recovery_audit": []
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 28}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 28}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 28}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 28}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 28}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -1257,7 +1225,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 28}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1268,12 +1236,14 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 1}"
+          "updated_at": "{ms: step 28}"
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/settings\" in club",
@@ -479,7 +480,7 @@
           "call": { "approve": { "spender": "{evm contract}", "amount": "2500000000000000000" } },
           "nonce": 0,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         },
@@ -508,7 +509,7 @@
           },
           "nonce": 1,
           "gas": 75800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -965,13 +966,14 @@
           "kind": "create",
           "body": {
             "json": {
+              "game": "{evm game 1}",
               "token": "{evm GOLD}",
               "amount": "2500000000000000000",
               "gameType": 0,
               "minPlayers": 4,
               "maxPlayers": 4,
-              "timeout": 86400,
               "isPrivate": true,
+              "timeout": 86400,
               "createdAt": "{ms: step 13}",
               "request": {
                 "creator": "{ana's evm wallet}",
@@ -987,7 +989,6 @@
                 "commitment": "{id 1}"
               },
               "signature": "{id 2}",
-              "game": "{evm game 1}",
               "approvalAmount": "2500000000000000000"
             }
           },
@@ -1019,7 +1020,7 @@
             "Game: {evm game 1}"
           ],
           "creator": "700000001",
-          "next_check": "{ms: step 6 +5m}"
+          "next_check": "{ms: step 8 +5m}"
         }
       ],
       "identity": [{ "id": 1, "value": "31337:{evm contract}" }],
@@ -1153,9 +1154,10 @@
       ],
       "token_choices": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1163,6 +1165,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1170,59 +1173,23 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 25}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         },
         {
           "normalized_username": "beto_parity",
           "telegram_id": "700000002",
           "display_name": "@beto_parity",
-          "updated_at": "{ms: step 30}",
+          "updated_at": "{ms: step 5}",
           "trusted": 1
         }
       ],
       "wrapped_announcements": [],
       "wrapped_tips": []
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "hold-marks.sqlite": { "hold_marks": [] },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -1234,7 +1201,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1249,8 +1216,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

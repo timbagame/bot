@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/evm\"",
@@ -261,7 +262,7 @@
           "call": { "approve": { "spender": "{evm contract}", "amount": "500000000000000000" } },
           "nonce": 0,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         },
@@ -290,7 +291,7 @@
           },
           "nonce": 1,
           "gas": 75800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -473,7 +474,7 @@
           "call": { "approve": { "spender": "{evm contract}", "amount": "3000000000000000000" } },
           "nonce": 2,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         },
@@ -502,7 +503,7 @@
           },
           "nonce": 3,
           "gas": 75800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -630,7 +631,7 @@
           "call": { "join game": { "game": "{evm game 2}", "deadline": "{s: step 15 +5m}", "signature": "{id 10}" } },
           "nonce": 0,
           "gas": 43800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         },
@@ -643,7 +644,7 @@
           "call": { "join game": { "game": "{evm game 2}", "deadline": "{s: step 16 +5m}", "signature": "{id 11}" } },
           "nonce": 0,
           "gas": 43800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -757,7 +758,7 @@
           "call": { "approve": { "spender": "{evm contract}", "amount": "1000000000000000000" } },
           "nonce": 4,
           "gas": 27800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         },
@@ -786,7 +787,7 @@
           },
           "nonce": 5,
           "gas": 75800,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -885,7 +886,7 @@
           "call": { "join game": { "game": "{evm game 3}", "deadline": "0", "signature": "0x" } },
           "nonce": 1,
           "gas": 34200,
-          "highest fee": "13000000000",
+          "highest fee": "21000000000",
           "priority fee": "1000000000",
           "result": "accepted"
         }
@@ -972,13 +973,14 @@
           "kind": "create",
           "body": {
             "json": {
+              "game": "{evm game 1}",
               "token": "{evm GOLD}",
               "amount": "500000000000000000",
               "gameType": 1,
               "minPlayers": 1,
               "maxPlayers": 5,
-              "timeout": 3600,
               "isPrivate": true,
+              "timeout": 3600,
               "createdAt": "{ms: step 7}",
               "request": {
                 "creator": "{ana's evm wallet}",
@@ -994,7 +996,6 @@
                 "commitment": "{id 1}"
               },
               "signature": "{id 2}",
-              "game": "{evm game 1}",
               "approvalAmount": "500000000000000000"
             }
           },
@@ -1011,6 +1012,7 @@
           "kind": "create",
           "body": {
             "json": {
+              "game": "{evm game 2}",
               "token": "{evm GOLD}",
               "amount": "3000000000000000000",
               "gameType": 1,
@@ -1033,7 +1035,6 @@
                 "commitment": "{id 5}"
               },
               "signature": "{id 6}",
-              "game": "{evm game 2}",
               "approvalAmount": "3000000000000000000"
             }
           },
@@ -1051,9 +1052,9 @@
           "body": {
             "json": {
               "game": "{evm game 2}",
+              "token": "{evm GOLD}",
               "invitation": { "deadline": "{s: step 15 +5m}", "signature": "{id 10}" },
-              "createdAt": "{ms: step 18}",
-              "token": "{evm GOLD}"
+              "createdAt": "{ms: step 18}"
             }
           },
           "phase": "done",
@@ -1070,9 +1071,9 @@
           "body": {
             "json": {
               "game": "{evm game 2}",
+              "token": "{evm GOLD}",
               "invitation": { "deadline": "{s: step 16 +5m}", "signature": "{id 11}" },
-              "createdAt": "{ms: step 18}",
-              "token": "{evm GOLD}"
+              "createdAt": "{ms: step 18}"
             }
           },
           "phase": "done",
@@ -1088,6 +1089,7 @@
           "kind": "create",
           "body": {
             "json": {
+              "game": "{evm game 3}",
               "token": "{evm GOLD}",
               "amount": "1000000000000000000",
               "gameType": 1,
@@ -1110,7 +1112,6 @@
                 "commitment": "{id 12}"
               },
               "signature": "{id 13}",
-              "game": "{evm game 3}",
               "approvalAmount": "1000000000000000000"
             }
           },
@@ -1125,7 +1126,7 @@
           "chat": -1007000000001,
           "message": 12,
           "kind": "join",
-          "body": { "json": { "game": "{evm game 3}", "createdAt": "{ms: step 25}", "token": "{evm GOLD}" } },
+          "body": { "json": { "game": "{evm game 3}", "token": "{evm GOLD}", "createdAt": "{ms: step 25}" } },
           "phase": "done",
           "raw": "{id 20}",
           "hash": "{evm tx 9}",
@@ -1162,7 +1163,7 @@
             "Game: {evm game 1}"
           ],
           "creator": "700000001",
-          "next_check": "{ms: step 6 +5m}"
+          "next_check": "{ms: step 7 +5m}"
         },
         {
           "game": "{evm game 2}",
@@ -1201,7 +1202,7 @@
             "Game: {evm game 3}"
           ],
           "creator": "700000001",
-          "next_check": "{ms: step 6 +5m}"
+          "next_check": "{ms: step 7 +5m}"
         }
       ],
       "identity": [{ "id": 1, "value": "31337:{evm contract}" }],
@@ -1273,9 +1274,10 @@
       ],
       "token_choices": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -1283,6 +1285,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -1290,7 +1293,7 @@
           "normalized_username": "ana_parity",
           "telegram_id": "700000001",
           "display_name": "@ana_parity",
-          "updated_at": "{ms: step 22}",
+          "updated_at": "{ms: step 1}",
           "trusted": 1
         },
         {
@@ -1304,45 +1307,9 @@
       "wrapped_announcements": [],
       "wrapped_tips": []
     },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "hold-marks.sqlite": { "hold_marks": [] },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -1354,7 +1321,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -1369,8 +1336,10 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": []
     }
   }
 }

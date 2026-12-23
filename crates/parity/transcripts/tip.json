@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/tip\" in club",
@@ -145,7 +146,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 7,
             "parse_mode": "HTML",
             "text": "✅ Tip of 3 USDC ($3) to @beto_parity sent"
@@ -199,7 +200,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 9,
             "parse_mode": "HTML",
             "text": "✅ Tip of 2 USDC ($2) to @beto_parity sent"
@@ -261,7 +262,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 11,
             "parse_mode": "HTML",
             "text": "✅ Tip of 100 TIMBA ($0.2) to Caro sent"
@@ -295,7 +296,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 13,
             "parse_mode": "HTML",
             "text": "✅ Tip of 0.01 SOL ($1.5) to @dino_parity sent"
@@ -443,7 +444,7 @@
         },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 2,
             "parse_mode": "HTML",
             "text": "✅ Tip of 0.5 USDC ($0.5) to @beto_parity sent"
@@ -488,10 +489,7 @@
           }
         }
       ],
-      "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{USDC mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
-      ]
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{USDC mint}" } } }]
     },
     { "step": "stop" }
   ],
@@ -502,9 +500,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -512,6 +511,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -547,45 +547,8 @@
       ]
     },
     "hold-marks.sqlite": { "hold_marks": [] },
-    "tokens.sqlite": {
-      "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": null
-        }
-      ]
-    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": { "known_tokens": [] },
     "transaction-history.sqlite": {
       "finance_backfill_state": [
         {
@@ -597,7 +560,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -612,8 +575,151 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "command:-1007000000001:6",
+          "claimed_at": "{ms: step 4}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>3 USDC ($3)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000354
+                },
+                "at": "{ms: step 4}",
+                "receipt": "✅ Tip of 3 USDC ($3) to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 3 USDC ($3) to @beto_parity sent" }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:8",
+          "claimed_at": "{ms: step 5}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>2 USDC ($2)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 2}",
+                  "wire": "{signed tx 2}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000354
+                },
+                "at": "{ms: step 5}",
+                "receipt": "✅ Tip of 2 USDC ($2) to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 2 USDC ($2) to @beto_parity sent" }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:10",
+          "claimed_at": "{ms: step 6}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000003,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>100 TIMBA ($0.2)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 3}",
+                  "wire": "{signed tx 3}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000404
+                },
+                "at": "{ms: step 6}",
+                "receipt": "✅ Tip of 100 TIMBA ($0.2) to Caro sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 100 TIMBA ($0.2) to Caro sent" }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:12",
+          "claimed_at": "{ms: step 7}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000004,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.01 SOL ($1.5)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 4}",
+                  "wire": "{signed tx 4}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000404
+                },
+                "at": "{ms: step 7}",
+                "receipt": "✅ Tip of 0.01 SOL ($1.5) to @dino_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 0.01 SOL ($1.5) to @dino_parity sent" }
+            }
+          }
+        },
+        {
+          "action": "command:700000001:1",
+          "claimed_at": "{ms: step 15}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000002,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.5 USDC ($0.5)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 5}",
+                  "wire": "{signed tx 5}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000678
+                },
+                "at": "{ms: step 15}",
+                "receipt": "✅ Tip of 0.5 USDC ($0.5) to @beto_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 0.5 USDC ($0.5) to @beto_parity sent" }
+            }
+          }
+        }
+      ]
     }
   }
 }

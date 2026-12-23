@@ -70,7 +70,8 @@
             "scope": { "type": "all_group_chats" }
           }
         }
-      ]
+      ],
+      "reads": [{ "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }]
     },
     {
       "step": "1. ana says \"/wallet\"",
@@ -103,9 +104,6 @@
         }
       ],
       "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{FIXED mint}" } } },
-        { "jupiter: GET /price/v3": { "query": { "ids": "{HOOK mint}" } } },
-        { "jupiter: GET /price/v3": { "query": { "ids": "{OWNED mint}" } } },
         {
           "jupiter: GET /price/v3": {
             "query": { "ids": "{SOL mint},{FEE mint},{FIXED mint},{HOOK mint},{OWNED mint},{PLAY mint}" }
@@ -115,8 +113,7 @@
         { "jupiter: GET /tokens/v2/search": { "query": { "query": "{FIXED mint}" } } },
         { "jupiter: GET /tokens/v2/search": { "query": { "query": "{HOOK mint}" } } },
         { "jupiter: GET /tokens/v2/search": { "query": { "query": "{OWNED mint}" } } },
-        { "jupiter: GET /tokens/v2/search": { "query": { "query": "{PLAY mint}" } } },
-        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } }
+        { "jupiter: GET /tokens/v2/search": { "query": { "query": "{PLAY mint}" } } }
       ]
     },
     {
@@ -212,7 +209,8 @@
             "reply_markup": { "inline_keyboard": [["❌ Cancel => send_select_{FEE mint}"]] }
           }
         }
-      ]
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000003" } }]
     },
     {
       "step": "5. ana replies \"{beto}\"",
@@ -362,10 +360,14 @@
         { "sendMessage": { "reply_parameters": { "message_id": 1 }, "text": "⏳ Tip of 10 FEE ($5) to Caro…" } },
         {
           "editMessageText": {
-            "link_preview_options": { "is_disabled": false },
+            "link_preview_options": { "is_disabled": true },
             "message_id": 2,
             "parse_mode": "HTML",
-            "text": "✅ Tip of 10 FEE ($5) to Caro sent"
+            "text": [
+              "✅ Tip of 10 FEE ($5) to Caro sent",
+              "",
+              "⚠️ This token charges a transfer fee of up to 5%."
+            ]
           }
         }
       ],
@@ -374,88 +376,24 @@
     },
     {
       "step": "8. ana says \"/withdraw {outside} 10 {mint:HOOK}\"",
-      "transactions": [
-        {
-          "transaction": "{tx 3}",
-          "result": "refused: Error processing Instruction 1: custom program error: 0x7dc8348c",
-          "via": "rpc",
-          "signers": ["{ana's wallet}"],
-          "instructions": [
-            {
-              "create token account if missing": {
-                "payer": "{ana's wallet}",
-                "account": "{outside HOOK account}",
-                "owner": "{outside wallet}",
-                "mint": "{HOOK mint}"
-              }
-            },
-            {
-              "token transfer checked": {
-                "from": "{ana's HOOK account}",
-                "mint": "{HOOK mint}",
-                "to": "{outside HOOK account}",
-                "authority": "{ana's wallet}",
-                "amount": 10000000,
-                "decimals": 6
-              }
-            }
-          ]
-        }
-      ],
       "chat ana": [
-        { "sendMessage": { "reply_parameters": { "message_id": 4 }, "text": "⏳ Withdrawal of 10 HOOK…" } },
         {
-          "editMessageText": {
-            "message_id": 5,
+          "sendMessage": {
             "parse_mode": "HTML",
-            "text": [
-              "❌ Transaction failed",
-              "The network rejected it. Try again shortly, or ask an admin if it keeps happening."
-            ]
+            "reply_parameters": { "message_id": 4 },
+            "text": "❌ Transfers for this token use a hook that the wallet does not support."
           }
         }
       ]
     },
     {
       "step": "9. ana says \"/withdraw {outside} 10 {mint:FIXED}\"",
-      "transactions": [
-        {
-          "transaction": "{tx 4}",
-          "result": "refused: Error processing Instruction 1: custom program error: 0x25",
-          "via": "rpc",
-          "signers": ["{ana's wallet}"],
-          "instructions": [
-            {
-              "create token account if missing": {
-                "payer": "{ana's wallet}",
-                "account": "{outside FIXED account}",
-                "owner": "{outside wallet}",
-                "mint": "{FIXED mint}"
-              }
-            },
-            {
-              "token transfer checked": {
-                "from": "{ana's FIXED account}",
-                "mint": "{FIXED mint}",
-                "to": "{outside FIXED account}",
-                "authority": "{ana's wallet}",
-                "amount": 10,
-                "decimals": 0
-              }
-            }
-          ]
-        }
-      ],
       "chat ana": [
-        { "sendMessage": { "reply_parameters": { "message_id": 6 }, "text": "⏳ Withdrawal of 10 FIXED…" } },
         {
-          "editMessageText": {
-            "message_id": 7,
+          "sendMessage": {
             "parse_mode": "HTML",
-            "text": [
-              "❌ Transaction failed",
-              "The network rejected it. Try again shortly, or ask an admin if it keeps happening."
-            ]
+            "reply_parameters": { "message_id": 6 },
+            "text": "❌ This token is non-transferable."
           }
         }
       ]
@@ -464,7 +402,7 @@
       "step": "10. ana says \"/withdraw {outside} 10 {mint:OWNED}\"",
       "transactions": [
         {
-          "transaction": "{tx 5}",
+          "transaction": "{tx 3}",
           "result": "landed",
           "via": "rpc",
           "signers": ["{ana's wallet}"],
@@ -506,7 +444,9 @@
             "text": [
               "✅ Withdrawal of 10 OWNED sent",
               "",
-              "<a href=\"https://solscan.io/tx/{tx 5}\">🔗 View transaction</a>"
+              "⚠️ This token has a permanent delegate that can transfer or burn balances.",
+              "",
+              "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
             ]
           }
         }
@@ -556,9 +496,6 @@
         }
       ],
       "reads": [
-        { "jupiter: GET /price/v3": { "query": { "ids": "{FIXED mint}" } } },
-        { "jupiter: GET /price/v3": { "query": { "ids": "{HOOK mint}" } } },
-        { "jupiter: GET /price/v3": { "query": { "ids": "{OWNED mint}" } } },
         {
           "jupiter: GET /price/v3": {
             "query": { "ids": "{SOL mint},{FEE mint},{FIXED mint},{HOOK mint},{OWNED mint},{PLAY mint}" }
@@ -604,9 +541,10 @@
       "chat_settings": [],
       "chat_token_configs": []
     },
-    "faucets.sqlite": { "faucet_claims": [], "faucets": [] },
+    "faucets.sqlite": { "faucet_claims": [], "faucet_commands": [], "faucet_transactions": [], "faucets": [] },
     "games.sqlite": {
       "chat_membership_cache": [],
+      "creating_messages": [],
       "game_challenge_extra_players": [],
       "game_challenges": [],
       "game_creation_requests": [],
@@ -614,6 +552,7 @@
       "game_messages": [],
       "game_participants": [],
       "games": [],
+      "late_game_messages": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -645,77 +584,43 @@
         { "wallet": "{beto's wallet}", "mint": "{PLAY mint}", "price_usd": 0.1, "seen_at": "{ms: step 13}" }
       ]
     },
+    "swaps.sqlite": { "open_swaps": [] },
     "tokens.sqlite": {
       "known_tokens": [
-        {
-          "token_mint": "{TIMBA mint}",
-          "token_ticker": "TIMBA",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{SOL mint}",
-          "token_ticker": "WSOL",
-          "decimals": 9,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDC mint}",
-          "token_ticker": "USDC",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{USDT mint}",
-          "token_ticker": "USDT",
-          "decimals": 6,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{MAGAIBA mint}",
-          "token_ticker": "MAGAIBA",
-          "decimals": 8,
-          "added_at": "{ms: step 0}",
-          "token_program_id": "{address 1}"
-        },
-        {
-          "token_mint": "{PLAY mint}",
-          "token_ticker": "PLAY",
-          "decimals": 9,
-          "added_at": "{ms: step 2}",
-          "token_program_id": "{address 2}"
-        },
         {
           "token_mint": "{OWNED mint}",
           "token_ticker": "OWNED",
           "decimals": 9,
           "added_at": "{ms: step 2}",
-          "token_program_id": "{address 2}"
+          "token_program_id": null
         },
         {
           "token_mint": "{FIXED mint}",
           "token_ticker": "FIXED",
           "decimals": 0,
           "added_at": "{ms: step 2}",
-          "token_program_id": "{address 2}"
+          "token_program_id": null
+        },
+        {
+          "token_mint": "{PLAY mint}",
+          "token_ticker": "PLAY",
+          "decimals": 9,
+          "added_at": "{ms: step 2}",
+          "token_program_id": null
         },
         {
           "token_mint": "{FEE mint}",
           "token_ticker": "FEE",
           "decimals": 6,
           "added_at": "{ms: step 2}",
-          "token_program_id": "{address 2}"
+          "token_program_id": null
         },
         {
           "token_mint": "{HOOK mint}",
           "token_ticker": "HOOK",
           "decimals": 6,
           "added_at": "{ms: step 2}",
-          "token_program_id": "{address 2}"
+          "token_program_id": null
         }
       ]
     },
@@ -730,7 +635,7 @@
           "completed": 1,
           "processed_transactions": 0,
           "last_error": null,
-          "updated_at": "{ms: step 0}"
+          "updated_at": "{ms: step 1}"
         },
         {
           "source_key": "program:{timba program}",
@@ -745,8 +650,130 @@
         }
       ],
       "finance_events": [],
+      "key_messages": [],
       "swap_stats": [],
-      "transaction_history": []
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "approval:{id 1}",
+          "claimed_at": "{ms: step 6}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 2 },
+              "menu": true,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 1}",
+                  "last_valid_block_height": 378000402
+                },
+                "at": "{ms: step 6}",
+                "receipt": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 250 FEE",
+                  "To: <code>{beto's wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ <b>Transaction Completed</b>",
+                  "",
+                  "Sent 250 FEE",
+                  "To: <code>{beto's wallet}</code>",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 1}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:1",
+          "claimed_at": "{ms: step 7}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000003,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>10 FEE ($5)</b>."
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 2}",
+                  "wire": "{signed tx 2}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000428
+                },
+                "at": "{ms: step 7}",
+                "receipt": [
+                  "✅ Tip of 10 FEE ($5) to Caro sent",
+                  "",
+                  "⚠️ This token charges a transfer fee of up to 5%."
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Tip of 10 FEE ($5) to Caro sent",
+                  "",
+                  "⚠️ This token charges a transfer fee of up to 5%."
+                ]
+              }
+            }
+          }
+        },
+        {
+          "action": "command:700000001:8",
+          "claimed_at": "{ms: step 10}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": { "chat_id": 700000001, "message_id": 9 },
+              "menu": false,
+              "tip": null,
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 3}",
+                  "wire": "{signed tx 3}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000529
+                },
+                "at": "{ms: step 10}",
+                "receipt": [
+                  "✅ Withdrawal of 10 OWNED sent",
+                  "",
+                  "⚠️ This token has a permanent delegate that can transfer or burn balances.",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+                ]
+              },
+              "unclear": false,
+              "ending": {
+                "paid": true,
+                "text": [
+                  "✅ Withdrawal of 10 OWNED sent",
+                  "",
+                  "⚠️ This token has a permanent delegate that can transfer or burn balances.",
+                  "",
+                  "<a href=\"https://solscan.io/tx/{tx 3}\">🔗 View transaction</a>"
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }
