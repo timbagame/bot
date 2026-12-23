@@ -21,12 +21,14 @@ use crate::http::Request;
 
 const API: &str = "https://api.geckoterminal.com/api/v2/networks/solana/pools";
 const TIME_LIMIT: Duration = Duration::from_secs(5);
-/// Between two requests. The limit without a key is low, and all users of this address share it.
-const PAUSE: Duration = Duration::from_secs(10);
-/// The first pause after GeckoTerminal says that there were too many requests, and the longest one
-/// that the bot chooses itself.
+/// Between two requests. Without a key, GeckoTerminal refuses more than about five in a minute from
+/// one address, and sometimes fewer. It renews its answers only every 30 seconds.
+const PAUSE: Duration = Duration::from_secs(20);
+/// The first pause after GeckoTerminal says that there were too many requests. It counts them
+/// for each minute.
 const LIMITED_PAUSE: Duration = Duration::from_secs(60);
-const MAX_LIMITED_PAUSE: Duration = Duration::from_secs(15 * 60);
+/// The longest pause that the bot chooses itself. New buys wait for its end.
+const MAX_PAUSE: Duration = Duration::from_secs(5 * 60);
 /// A longer wait than this is a mistake.
 const MAX_ASKED_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 /// After this time without a refusal, the pauses start short again.
@@ -149,12 +151,12 @@ impl Feed {
     }
 
     fn pause(&mut self, failure: Failure) {
-        let doubled = |pause: Duration, times: u32| pause * 2_u32.pow(times.min(4));
+        let doubled = |pause: Duration, times: u32| (pause * 2_u32.pow(times.min(4))).min(MAX_PAUSE);
         let mut pause = doubled(PAUSE, self.failures);
         self.failures = self.failures.saturating_add(1);
         let reason = match failure {
             Failure::Limited(asked) => {
-                let own = doubled(LIMITED_PAUSE, self.refusals).min(MAX_LIMITED_PAUSE);
+                let own = doubled(LIMITED_PAUSE, self.refusals);
                 pause = pause.max(own).max(asked.unwrap_or_default().min(MAX_ASKED_PAUSE));
                 self.refusals = self.refusals.saturating_add(1);
                 self.healthy_since = None;

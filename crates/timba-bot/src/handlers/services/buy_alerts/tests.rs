@@ -283,7 +283,7 @@ async fn new_buys_of_the_token_of_a_chat_are_posted_once() {
     let sale = &mut trades[2]["attributes"];
     (sale["from_token_address"], sale["to_token_address"]) = (json!(MINT), json!(WRAPPED_SOL_MINT));
     world.trades("pool", trades);
-    tokio::time::sleep(8 * SECOND).await;
+    tokio::time::sleep(18 * SECOND).await;
     assert_eq!(world.polled(), ["pool"]);
     tokio::time::sleep(2 * SECOND).await;
     assert_eq!(world.polled(), ["pool", "pool"]);
@@ -459,7 +459,7 @@ async fn all_pools_have_their_turn() {
         market.pools.insert(OTHER.into(), vec!["d".into()]);
     });
     let _job = world.start();
-    tokio::time::sleep(45 * SECOND).await;
+    tokio::time::sleep(90 * SECOND).await;
     let polled = world.polled();
     let (first, rest) = polled.split_at(3);
     assert_eq!(first.iter().collect::<std::collections::BTreeSet<_>>().len(), 3, "{polled:?}");
@@ -470,15 +470,30 @@ async fn all_pools_have_their_turn() {
     world.market(|market| {
         market.pools.insert(MINT.into(), vec!["new".into(), "a".into()]);
     });
-    tokio::time::sleep(60 * SECOND).await;
+    tokio::time::sleep(120 * SECOND).await;
     let polled = world.polled();
     assert_eq!(polled[polled.len() - 3..].iter().collect::<std::collections::BTreeSet<_>>().len(), 3);
     assert!(polled[polled.len() - 3..].contains(&"new".to_string()), "{polled:?}");
 
     // Without DexScreener, the known pools stay.
     world.market(|market| market.is_down = true);
-    tokio::time::sleep(60 * SECOND).await;
+    tokio::time::sleep(120 * SECOND).await;
     assert_eq!(world.polled().len(), polled.len() + 6);
+    world.shutdown.trigger();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_feed_stays_well_below_the_limit_of_gecko_terminal() {
+    let world = world();
+    world.alerts(CHAT, |alerts| alerts.enabled = true);
+    let _job = world.start();
+    for minute in 1..=10 {
+        let before = world.polled().len();
+        tokio::time::sleep(60 * SECOND).await;
+        let asked = world.polled().len() - before;
+        // It refused the seventh request in a row with 10 seconds between them.
+        assert!((2..=4).contains(&asked), "{asked} requests in minute {minute}");
+    }
     world.shutdown.trigger();
 }
 
@@ -498,7 +513,7 @@ async fn the_feed_follows_the_settings() {
     world.trades("pool", [trade("news", "1", NEVER)]);
     world.alerts(-200, |alerts| (alerts.enabled, alerts.token_mint) = (true, Some(OTHER.into())));
     world.app.states.services.buy_alerts.changed();
-    tokio::time::sleep(10 * SECOND).await;
+    tokio::time::sleep(20 * SECOND).await;
     assert_eq!(world.posted(CHAT), ["news"]);
 
     // A token that comes back starts again.
@@ -560,19 +575,19 @@ async fn the_feed_slows_down_after_failures() {
     for failure in other.by_ref() {
         pauses.push(pause(failure).await);
     }
-    assert_eq!(pauses, [10, 20, 40, 80, 160, 160]);
-    assert_eq!(pause(None).await, 10);
+    assert_eq!(pauses, [20, 40, 80, 160, 300, 300]);
+    assert_eq!(pause(None).await, 20);
 
     assert_eq!(pause(limited(None)).await, 60);
-    assert_eq!(pause(None).await, 10);
-    assert_eq!(pause(limited(Some("7"))).await, 120, "the last refusal was a moment ago");
-    assert_eq!(pause(limited(Some("300"))).await, 300);
-    assert_eq!(pause(limited(None)).await, 480);
-    assert_eq!(pause(limited(None)).await, 900);
+    assert_eq!(pause(None).await, 20);
+    assert_eq!(pause(limited(Some("0"))).await, 120, "the last refusal was a moment ago");
+    assert_eq!(pause(limited(Some("400"))).await, 400);
+    assert_eq!(pause(limited(None)).await, 300);
+    assert_eq!(pause(limited(None)).await, 300);
     assert_eq!(pause(limited(Some("99999999999"))).await, 86_400);
-    for (answers, wait) in [(30, 900), (31, 60)] {
+    for (answers, wait) in [(15, 300), (16, 60)] {
         for _ in 0..answers {
-            assert_eq!(pause(None).await, 10);
+            assert_eq!(pause(None).await, 20);
         }
         assert_eq!(pause(limited(None)).await, wait, "all was well for {answers} answers");
     }
