@@ -498,6 +498,22 @@ async fn the_feed_stays_well_below_the_limit_of_gecko_terminal() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_buy_during_a_refusal_is_posted_once_after_it() {
+    let world = world();
+    world.alerts(CHAT, |alerts| alerts.enabled = true);
+    let _job = world.start();
+    tokio::time::sleep(SECOND).await;
+    world.market(|market| market.failures.push(response(429, &[("retry-after", "0")], &json!({}))));
+    tokio::time::sleep(20 * SECOND).await;
+    world.trades("pool", [trade("missed", "1", NEVER)]);
+    tokio::time::sleep(58 * SECOND).await;
+    assert_eq!((world.polled().len(), world.posted(CHAT)), (2, Vec::new()));
+    tokio::time::sleep(40 * SECOND).await;
+    assert_eq!((world.polled().len(), world.posted(CHAT)), (4, vec!["missed".to_string()]));
+    world.shutdown.trigger();
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_feed_follows_the_settings() {
     let world = world();
     let _job = world.start();
@@ -575,7 +591,7 @@ async fn the_feed_slows_down_after_failures() {
     for failure in other.by_ref() {
         pauses.push(pause(failure).await);
     }
-    assert_eq!(pauses, [20, 40, 80, 160, 300, 300]);
+    assert_eq!(pauses, [20, 40, 80, 160, 160, 160]);
     assert_eq!(pause(None).await, 20);
 
     assert_eq!(pause(limited(None)).await, 60);

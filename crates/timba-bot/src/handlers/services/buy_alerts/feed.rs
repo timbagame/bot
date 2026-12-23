@@ -22,7 +22,7 @@ use crate::http::Request;
 const API: &str = "https://api.geckoterminal.com/api/v2/networks/solana/pools";
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 /// Between two requests. Without a key, GeckoTerminal refuses more than about five in a minute from
-/// one address, and sometimes fewer. It renews its answers only every 30 seconds.
+/// one address, and sometimes fewer. It renews its answer about a pool only every 30 seconds.
 const PAUSE: Duration = Duration::from_secs(20);
 /// The first pause after GeckoTerminal says that there were too many requests. It counts them
 /// for each minute.
@@ -151,7 +151,7 @@ impl Feed {
     }
 
     fn pause(&mut self, failure: Failure) {
-        let doubled = |pause: Duration, times: u32| (pause * 2_u32.pow(times.min(4))).min(MAX_PAUSE);
+        let doubled = |pause: Duration, times: u32| (pause * 2_u32.pow(times.min(3))).min(MAX_PAUSE);
         let mut pause = doubled(PAUSE, self.failures);
         self.failures = self.failures.saturating_add(1);
         let reason = match failure {
