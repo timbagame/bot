@@ -1,5 +1,6 @@
 {
   "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "contentType": "application/json",
   "botId": 99,
   "telegramKey": "302a300506032b6570032100ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
   "launch": {

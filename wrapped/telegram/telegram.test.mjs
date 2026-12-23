@@ -46,15 +46,19 @@ test("web service and bot agree on the launch, both requests and both answers", 
   const sent = [];
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (url, opts) => {
     const { pathname } = new URL(url);
+    expect(opts.headers["Content-Type"]).toBe(bridge.contentType);
     sent.push({ path: pathname, body: opts.body, authorization: opts.headers.Authorization });
     return new Response([identity, share].find((call) => call.path === pathname).answer);
   });
   try {
     const { cutoff } = JSON.parse(identity.body);
     const { photo, thumb } = JSON.parse(share.body);
-    expect(await identityClient(key)(String(launch.id), cutoff, launch.initData)).toEqual(
-      JSON.parse(identity.answer).identity,
-    );
+    // `live.mjs` and `recap.mjs` read these names.
+    expect(await identityClient(key)(String(launch.id), cutoff, launch.initData)).toEqual({
+      wallet: "w",
+      tips: { sent: 1, received: 2 },
+      tokens: { mint: ["TIMBA", 6] },
+    });
     const card = {
       initData: launch.initData,
       photoUrl: "https://wrapped.example" + photo,

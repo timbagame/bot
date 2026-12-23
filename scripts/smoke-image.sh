@@ -137,7 +137,9 @@ PYTHON
 }
 # No database is in the container, where the next start would lose it.
 only_in_the_mount() {
-  [[ -s $work/data/transaction-history.sqlite ]] && ! podman diff "$bot" | grep -F .sqlite
+  local changed
+  changed=$(podman diff "$bot") || return
+  [[ -s $work/data/transaction-history.sqlite ]] && ! grep -F .sqlite <<< "$changed"
 }
 # stops <exit codes> <seconds>: a stop ends with one of these codes, in less than that time.
 stops() {

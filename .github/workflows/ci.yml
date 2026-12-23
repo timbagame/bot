@@ -151,7 +151,8 @@ jobs:
           podman build --format oci --file wrapped/Containerfile --tag wrapped:ci .
           scripts/smoke-wrapped-image.sh wrapped:ci
 
-  # Two jobs with the same steps, so that a problem of one service does not hold up the other.
+  # Two jobs with the same steps, so that at night and for a version a problem of one service does
+  # not hold up the other.
   publish:
     name: Publish the bot
     if: >-

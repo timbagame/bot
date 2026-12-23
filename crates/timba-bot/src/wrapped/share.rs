@@ -170,9 +170,13 @@ fn bad_request() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server;
     use crate::testing::{test_app_with, TestApp};
     use crate::wrapped::auth::tests::{key, launch};
     use crate::wrapped::Tips;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
 
     const SHARE_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const CUTOFF: i64 = YEAR_START + 1;
@@ -266,15 +270,21 @@ mod tests {
         let (test, bridge) = (wrapped_app().await, bridge());
         let (launch, at) = (&bridge["launch"], bridge["launch"]["at"].as_i64().unwrap());
         assert!(bridge["telegramKey"].as_str().unwrap().ends_with(&hex::encode(key())));
-        let read = |call: &str| {
-            let text = |field: &str| bridge[call][field].as_str().unwrap();
-            let mut headers = headers(text("body").as_bytes());
-            headers.insert(header::AUTHORIZATION, text("authorization").parse().unwrap());
-            assert_eq!(authenticate(&test.app, &headers, text("body").as_bytes()), Ok(()), "{call}");
-            text("body").to_string()
-        };
-        let identity: IdentityRequest = serde_json::from_str(&read("identity")).unwrap();
-        let card: CardRequest = serde_json::from_str(&read("share")).unwrap();
+        for call in ["identity", "share"] {
+            let text = |field: &str| bridge[call][field].as_str().unwrap().to_string();
+            let request = Request::post(text("path"))
+                .header(header::AUTHORIZATION, text("authorization"))
+                .header(header::CONTENT_TYPE, bridge["contentType"].as_str().unwrap())
+                .header(header::CONTENT_LENGTH, text("body").len())
+                .body(Body::from(text("body")))
+                .unwrap();
+            let answer = server::router(test.app.clone()).oneshot(request).await.unwrap();
+            // Only the launch is too old. An unknown path is 404, and a wrong signature 403.
+            assert_eq!(read(answer).await, (400, String::new()), "{call}");
+        }
+        let body = |call: &str| bridge[call]["body"].as_str().unwrap();
+        let identity: IdentityRequest = serde_json::from_str(body("identity")).unwrap();
+        let card: CardRequest = serde_json::from_str(body("share")).unwrap();
         for init_data in [&identity.init_data, &card.init_data] {
             let visitor = verify(init_data, bridge["botId"].as_u64().unwrap(), at, IDENTITY_AGE, &key()).unwrap();
             assert_eq!((json!(visitor.id), json!(visitor.name)), (launch["id"].clone(), launch["name"].clone()));

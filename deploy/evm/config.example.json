@@ -6,7 +6,7 @@
   "rpcUrls": ["http://127.0.0.1:8545"],
   "oracleUrl": "http://evm-oracle:3002",
   "oracleTokenFile": "/run/secrets/evm_api_token",
-  "database": "/data/evm-bot.sqlite",
+  "database": "/app/data/evm-bot.sqlite",
   "webUrl": "https://timba.cc",
   "confirmations": 2
 }

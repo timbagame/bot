@@ -6,7 +6,7 @@ This guide covers only the Bot service. Cross-project production operations and 
 
 Copy `.env.example` to `.env` and set the production values. For the shared rootless Podman network, use `ORACLE_API_URL=http://oracle:3001`; the Oracle port is not published on the VPS host.
 
-`SOLANA_NETWORK` accepts a JSON array or comma-separated RPC list and fails over in order.
+`SOLANA_NETWORK` is a comma-separated list of RPC endpoints, and the bot fails over in order. A JSON array also works, without quotes around it.
 
 Set `CONTRACT_VERSION=0.2.0` before the program upgrade. Change it to `0.3.0` only during the coordinated migration; both versions use the same program address.
 
@@ -25,6 +25,8 @@ If `~/timba/bot/games.sqlite` exists and `~/timba/bot/data/games.sqlite` does no
 The production checkout is expected at `~/timba/bot`. Install the Oracle service first, then:
 
 ```bash
+# The images are private. The default place of a login is deleted at a reboot.
+podman login ghcr.io --authfile ~/.config/containers/auth.json
 mkdir -p ~/.config/containers/systemd
 install -d -m 700 ~/timba/bot/data
 cp deploy/quadlet/timba-bot.container ~/.config/containers/systemd/

@@ -366,7 +366,7 @@
       "lookups": [{ "getChat": { "chat": "club" } }]
     },
     {
-      "step": "17. The button works once",
+      "step": "17. A button of another keyboard does nothing",
       "presses": ["wrapped:post:{id 4}"],
       "button answers": [
         {

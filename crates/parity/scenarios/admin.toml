@@ -18,6 +18,6 @@ steps = [
   { from = "root", say = "/wrappedlaunch" },
   { title = "root picks the group again", from = "root", fields = '{"chat_shared":{"request_id":{request},"chat_id":-1007000000001}}' },
   { from = "root", press = "Publish" },
-  { title = "The button works once", from = "root", to = "Published", press = "raw:wrapped:post:00000000-0000-0000-0000-000000000000" },
+  { title = "A button of another keyboard does nothing", from = "root", to = "Published", press = "raw:wrapped:post:00000000-0000-0000-0000-000000000000" },
   { from = "root", chat = "club", say = "/wrappedlaunch" },
 ]
