@@ -365,19 +365,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_token_without_a_price_does_not_keep_the_other_prices() {
         let test = test_app();
-        let unknown = unnamed(8);
-        fund(&test, SOL, &[(TIMBA, 10_000_000), (unknown, 50)]);
-        buy(&test, 1);
-        swap(&test, 2, (&WRAPPED_SOL_MINT.to_base58(), 50), (&unknown.to_base58(), Some(50)), "NEW");
-        price(&test, &[(WRAPPED_SOL_MINT, 100.0), (TIMBA, 1.5)]);
-        press(&test, "wallet_positions").await;
-        price(&test, &[(WRAPPED_SOL_MINT, 100.0), (TIMBA, 1.0)]);
+        let shown = || async { prices(&test.app, 1, &[TIMBA, unnamed(8)]).await[&TIMBA].usd };
+        price(&test, &[(TIMBA, 1.5)]);
+        assert_eq!(shown().await, 1.5);
+        price(&test, &[(TIMBA, 1.0)]);
         tokio::time::advance(PRICE_LIFE - Duration::from_millis(1)).await;
-        press(&test, "wallet_pos_0").await;
-        assert!(card(&test).0.contains("\nUnrealized: +50% (+$5) 🟢\n"), "{}", card(&test).0);
+        assert_eq!(shown().await, 1.5);
         tokio::time::advance(Duration::from_millis(1)).await;
-        press(&test, "wallet_pos_0").await;
-        assert!(card(&test).0.contains("\nUnrealized: 0% (+$0)\n"), "{}", card(&test).0);
+        assert_eq!(shown().await, 1.0);
     }
 
     #[tokio::test]
