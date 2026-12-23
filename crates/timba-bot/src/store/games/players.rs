@@ -60,7 +60,7 @@ pub(super) fn read_membership(row: &Record) -> Result<(String, bool)> {
     Ok((row.text("telegram_id")?, row.int::<i64>("is_member")? == 1))
 }
 
-fn filled(text: &str) -> Option<&str> {
+pub(super) fn filled(text: &str) -> Option<&str> {
     Some(js_trim(text)).filter(|text| !text.is_empty())
 }
 
@@ -251,16 +251,6 @@ impl Games {
     pub fn reserve_wrapped_announcement(&self, chat_id: i64) -> Result<bool> {
         let sql = "INSERT OR IGNORE INTO wrapped_announcements (chat_id, year) VALUES (?, 2026)";
         Ok(self.0.run(sql, [chat_id])? == 1)
-    }
-
-    /// Stores a confirmed tip once.
-    pub fn record_wrapped_tip(&self, signature: &str, sender: &str, recipient: &str, now: i64) -> Result<()> {
-        let Some(signature) = filled(signature) else { return Ok(()) };
-        self.0.run(
-            "INSERT OR IGNORE INTO wrapped_tips (signature, sender, recipient, recorded_at) VALUES (?, ?, ?, ?)",
-            params![signature, sender, recipient, now],
-        )?;
-        Ok(())
     }
 
     /// `None` when the player has no wallet, or more than one.

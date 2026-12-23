@@ -14,6 +14,7 @@ pub enum Command {
     Deposit,
     Withdraw,
     Tip,
+    Tips,
     Coinflip,
     Giveaway,
     Faucet,
@@ -22,6 +23,7 @@ pub enum Command {
     Games,
     Leaderboard,
     Globalboard,
+    Tipboard,
     Settings,
     Help,
     WrappedLaunch,
@@ -47,6 +49,7 @@ const COMMANDS: &[(Command, &[&str], Menu)] = &[
     (Command::Deposit, &["deposit"], Menu::Private("Add funds to your wallet")),
     (Command::Withdraw, &["withdraw", "wh"], Menu::Everywhere("Send tokens to another wallet")),
     (Command::Tip, &["tip"], Menu::Everywhere("Tip someone in this chat")),
+    (Command::Tips, &["tips"], Menu::Everywhere("Your recent tips")),
     (Command::Coinflip, &["coinflip", "cf"], Menu::Everywhere("Start a coinflip")),
     (Command::Giveaway, &["giveaway", "ga"], Menu::Everywhere("Start a giveaway")),
     (Command::Faucet, &["faucet", "rain"], Menu::Everywhere("Drop tokens to the first people who claim")),
@@ -55,6 +58,7 @@ const COMMANDS: &[(Command, &[&str], Menu)] = &[
     (Command::Games, &["games"], Menu::Everywhere("Your recent games")),
     (Command::Leaderboard, &["leaderboard", "lb"], Menu::Groups("Top players in this group")),
     (Command::Globalboard, &["globalboard", "gb"], Menu::Everywhere("Top players everywhere")),
+    (Command::Tipboard, &["tipboard", "tb"], Menu::Groups("Top tippers in this group")),
     (
         Command::Settings,
         &["settings", "default", "config", "configs"],
@@ -188,7 +192,7 @@ mod tests {
         let count = names.len();
         names.sort();
         names.dedup();
-        assert_eq!((names.len(), count), (29, 29));
+        assert_eq!((names.len(), count), (32, 32));
     }
 
     #[tokio::test]
@@ -206,6 +210,7 @@ mod tests {
             "deposit",
             "withdraw",
             "tip",
+            "tips",
             "coinflip",
             "giveaway",
             "faucet",
@@ -214,13 +219,14 @@ mod tests {
             "games",
             "leaderboard",
             "globalboard",
+            "tipboard",
             "settings",
             "help",
         ];
-        let without = |name: &str| all.into_iter().filter(|other| *other != name).collect::<Vec<_>>();
+        let without = |names: &[&str]| all.into_iter().filter(|name| !names.contains(name)).collect::<Vec<_>>();
         assert_eq!(names(&calls[0]), all);
-        assert_eq!(names(&calls[1]), without("leaderboard"));
-        assert_eq!(names(&calls[2]), without("deposit"));
+        assert_eq!(names(&calls[1]), without(&["leaderboard", "tipboard"]));
+        assert_eq!(names(&calls[2]), without(&["deposit"]));
         let scopes: Vec<_> = calls.iter().map(|call| call.get("scope").cloned()).collect();
         let scope = |name: &str| Some(json!({ "type": name }));
         assert_eq!(scopes, [None, scope("all_private_chats"), scope("all_group_chats")]);

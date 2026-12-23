@@ -61,10 +61,10 @@ async fn menu(evm: &Evm, chat: i64, chosen: Option<&str>) -> anyhow::Result<Outg
         evm.store.set_token(chat, &token.address.to_string())?;
         evm.store.set_network(chat, Network::Evm)?;
     }
-    let symbol = &evm.default_token(&tokens, chat)?.symbol;
+    let ticker = evm.default_token(&tokens, chat)?.ticker();
     let add = |keyboard: Keyboard, token: &super::token::Token| {
-        keyboard.text(&token.symbol, format!("game_token:{}", token.address)).row()
+        keyboard.text(token.ticker(), format!("game_token:{}", token.address)).row()
     };
-    let text = format!("Default token on {}: {symbol}\nChoose a token for new games.", evm.config.name);
+    let text = format!("Default token on {}: {ticker}\nChoose a token for new games.", evm.config.name);
     Ok(Outgoing::text(text).keyboard(tokens.iter().fold(Keyboard::new(), add).build()))
 }

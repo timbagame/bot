@@ -9,4 +9,8 @@ pub mod games;
 pub mod help;
 pub mod services;
 pub mod swaps;
+pub mod tips;
 pub mod wallet;
+
+mod members;
+mod own_list;

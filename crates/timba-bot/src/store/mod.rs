@@ -397,10 +397,14 @@ impl Record<'_> {
     }
 
     pub fn real(&self, column: &'static str) -> Result<f64> {
+        self.opt_real(column)?.ok_or_else(|| self.unreadable(column, "no value"))
+    }
+
+    pub fn opt_real(&self, column: &'static str) -> Result<Option<f64>> {
         let found = match self.row.get_ref(column)? {
-            ValueRef::Real(number) => return Ok(number),
-            ValueRef::Integer(number) => return Ok(number as f64),
-            ValueRef::Null => "no value",
+            ValueRef::Real(number) => return Ok(Some(number)),
+            ValueRef::Integer(number) => return Ok(Some(number as f64)),
+            ValueRef::Null => return Ok(None),
             ValueRef::Text(_) => "text instead of a number",
             ValueRef::Blob(_) => "a blob instead of a number",
         };

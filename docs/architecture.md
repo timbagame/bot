@@ -69,6 +69,7 @@ The rules for the code, and the behavior that is easy to break. Users see the te
 - `store/`: a row with an unexpected value gives an error with its table and column. Lists for people skip and log it, lists of payments return it, and a single lookup or a sum of reserved money fails.
 - `store/`: amounts up to 2^63 stay exact.
 - `store/games`: the clean-up deletes only finished games older than 30 days, with their challenges and messages.
+- `store/games`: a tip keeps its chat, its amount and the names of both people while `/tips` and `/tipboard` can show it, which is 30 days. A job then erases them once a day, so they are never kept for more than 31 days while the bot runs. Only the signature, the time and the two Telegram IDs stay, which Wrapped counts.
 - `store/games`: saving a wallet without a name keeps the stored name.
 - `store/games`: the recent games of a player without a saved wallet include the games they joined.
 - `store/games`: player statistics follow the rules of the leaderboard, and their sums cannot overflow.
@@ -79,6 +80,7 @@ The rules for the code, and the behavior that is easy to break. Users see the te
 - `amounts`: a payment can be larger than 2^53 base units.
 - `setup`: suggested stakes have no more decimals than the token.
 - `game_text`: token names of a running swap cannot add HTML.
+- `telegram/guard`: a message that looks like a leaked error is replaced with a generic one. So a name, a title or a ticker such as "Error" goes through `harmless` or `name_html`, which put invisible characters between its letters. The stores keep the name as it is, and commands accept a ticker or a username that somebody copied from a message.
 - `tokens`: an address is never read as a ticker, and a ticker prefers known and verified tokens.
 - `tokens`: when the default token of a chat is not readable, the command fails.
 - `tokens`: without the decimals from the chain there is no token.
@@ -121,7 +123,7 @@ The code is in `crates/timba-bot/src/handlers/games`.
 - After each start, the bot draws the messages of all open games once more, because a process that ended at once may not have shown the last state.
 - An open game changes at most every 5 seconds in each chat, and a busy chat does not hold back the others.
 - A message lists as many players as Telegram accepts: 1024 characters below media, 4096 without media. Tags do not count.
-- A name has up to 64 characters. A name that the last check before Telegram would take for a technical error is a link to the wallet.
+- A name has up to 64 characters. A name or a ticker that the last check before Telegram would take for a technical error gets invisible word joiners between its letters. People read the same name, and commands take it as people copy it.
 - The bot asks Telegram for a name only when it does not know one, once in 15 minutes and for up to 5 seconds.
 - A chat that refuses media gets the game as text.
 - In chats that ask for join notices, a player without a name is a link to the wallet.
@@ -187,9 +189,9 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 
 - A command or a confirm button pays once, also when its update comes again after a restart. The table `wallet_payments` of `transaction-history.sqlite` has the claim and the progress of each payment. Finished rows are deleted after 7 days.
 - After a restart, the bot finishes every payment that it claimed: it confirms what was sent, says "Not sent" when nothing was signed, and shows the result in the message that waits.
-- When Telegram gives no answer to the message that announces a payment, nothing is paid, and a menu says "Not sent". When the user opened another menu there since, this comes in a new message.
-- A payment without a result says that it is still confirming and links to its transaction. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows proves nothing, because nodes delete their history: the message says that the result is unknown and asks the user to check before another payment. While no node answers, the bot looks again.
-- The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then.
+- When Telegram gives no answer to the message that announces a payment, nothing is paid, also not when the same update comes again, and a menu says "Not sent". When the user opened another menu there since, this comes in a new message.
+- A payment without a result says that it is still confirming and links to its transaction. The bot says this again after an outage of Telegram. The message shows the result once the chain has one, for up to a day. After that, a transaction that no node knows proves nothing, because nodes delete their history: the message says that the result is unknown and asks the user to check before another payment. While no node answers, the bot looks again.
+- The user reads only a result that is stored. When the database does not take it, the bot looks at the payment again later and tells the result then. Only a failure before anything was signed is told without a stored result. A result that the user read does not come again, and its payment is not made again. When the database takes no writes, the bot remembers this only until it stops. After a crash in that time, the result can come again, and a failed command that Telegram sends again within a minute can pay.
 - An amount is a part of what a payment can use: the tokens in the associated account, unless their issuer froze them. The send menu also shows the whole balance.
 - SOL for a new wallet must be at least the minimum balance of the network. The answer to a smaller amount names it.
 - Two equal commands are two payments, each with its own transaction.
@@ -200,6 +202,11 @@ The code is in `crates/timba-bot/src/handlers/wallet`.
 - "MAX" for a wrap keeps the network fees, the rent of a new token account and the minimum balance that the network requires.
 - Only the user who opened a wrap or an unwrap can confirm it.
 - The message that starts a forum topic is not a message that `/tip` or a prompt answers.
+- `/tips` in a group shows only the tips of that group, without links to the transactions, because these lead to the wallets of people. In a private chat it shows all tips with their links.
+- `/tips` shows the names from the moment of the tip, and `/tipboard` the names of today. Both use the dollars from the moment of the tip. A tip without a price counts as $0, and the message says so.
+- `/tipboard` and `/leaderboard` leave out people who left the group, and say when Telegram did not tell about somebody. After five people in a row without an answer, the bot asks about nobody else for this message.
+- When a group becomes a supergroup, a payment that is still open shows its state and its result in a new message there, and its tip counts for the new group.
+- A payment with a tip is only finished when the tip is stored for the lists. The next search tries it again, before the recipient reads about the tip.
 - Positions: the cost moves with a token-to-token swap also when the decimals of a token are no longer known.
 - The private key is only sent to the private chat of its owner. The bot first sends a message without the key, stores its place in the table `key_messages` of `transaction-history.sqlite`, and then edits the key into it. So it can delete every message with a key, also after a lost answer or a crash. It repeats the deletion while Telegram has a problem. A stop waits until the key was there for its minute and tries once, and the next start deletes what is left. When Telegram refuses it, for example because the user blocked the bot, each start tries it again for 30 days.
 

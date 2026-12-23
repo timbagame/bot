@@ -7,7 +7,7 @@ use timba_runtime::solana::token::TOKEN_PROGRAM_ID;
 use super::*;
 use crate::error::PromptRefused;
 use crate::prompts::Filling;
-use crate::testing::{message, section, test_app, test_app_with, TestApp};
+use crate::testing::{message, section, test_app, test_app_with, TestApp, ERROR_SHOWN};
 use crate::wallet::testing::{mint_data, OWN_RPC};
 
 const GROUP: i64 = -100;
@@ -145,6 +145,27 @@ async fn a_prompt_lasts_until_its_message_shows_something_else() {
 
 async fn settings(ctx: &Ctx) -> anyhow::Result<()> {
     super::settings(ctx, ctx.message().unwrap()).await
+}
+
+#[tokio::test]
+async fn a_token_and_an_admin_can_have_the_name_error() {
+    let test = test_app();
+    test.app.stores.games.save_player("wallet", "7", Some("ERROR")).unwrap();
+    let token = ChatToken {
+        chat_id: GROUP,
+        token_mint: USDC.into(),
+        token_ticker: "ERROR".into(),
+        set_by_telegram_id: "7".into(),
+        set_at: 1,
+    };
+    test.app.stores.chats.set_default_token(&token).unwrap();
+    settings(&test.message("/settings", true)).await.unwrap();
+    let sent = &texts(&test, "sendMessage")[0];
+    assert!(sent.contains(&format!("🪙 Token: {ERROR_SHOWN} (set by @{ERROR_SHOWN})\n")), "{sent}");
+    member(&test, "creator");
+    press(&test, "buy_alerts").await;
+    let shown = texts(&test, "editMessageText").pop().unwrap();
+    assert!(shown.contains(&format!("\nToken: {ERROR_SHOWN} (chat default)\n")), "{shown}");
 }
 
 #[tokio::test]

@@ -107,6 +107,16 @@ pub fn usd(value: f64) -> String {
     localized(if value.is_finite() { value } else { 0.0 }, 0, 2)
 }
 
+/// Dollars in a list: `$21.00`, `$1.5k`, `$25k`.
+pub fn compact_usd(value: f64) -> String {
+    let thousands = value / 1000.0;
+    match thousands {
+        10.0.. => format!("${}k", to_fixed(thousands.round(), 0)),
+        1.0.. => format!("${}k", to_fixed(thousands, 1)),
+        _ => format!("${}", to_fixed(value, 2)),
+    }
+}
+
 /// Removes the zeros at the end of a fraction. Other digits stay.
 pub fn trim_zeros(value: &str) -> &str {
     if value.contains('.') && !value.contains('e') {

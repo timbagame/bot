@@ -19,7 +19,7 @@ use crate::handlers::games;
 use crate::keyboards::Keyboard;
 use crate::store::evm::Network;
 use crate::telegram::mention::{named_users, replace_word};
-use crate::telegram::{parse_update, Ctx, Outgoing};
+use crate::telegram::{harmless, parse_update, Ctx, Outgoing};
 use crate::tokens::{Purpose, Token as SolanaToken};
 
 const NO_LOOKUP: &str = "Token lookup is temporarily unavailable. Please try again shortly.";
@@ -94,8 +94,8 @@ pub async fn of_game(
                     };
                     evm.store.ask_token_choice(&id, &json!(question).to_string())?;
                     let keyboard = Keyboard::new()
-                        .text(format!("{} on Solana", solana.ticker), format!("game_choice:{id}:solana"))
-                        .text(format!("{} on {}", token.symbol, evm.config.name), format!("game_choice:{id}:evm"));
+                        .text(format!("{} on Solana", harmless(&solana.ticker)), format!("game_choice:{id}:solana"))
+                        .text(format!("{} on {}", token.ticker(), evm.config.name), format!("game_choice:{id}:evm"));
                     let question = Outgoing::text("Choose the token for this game:").keyboard(keyboard.build());
                     ctx.reply(question).await?;
                     return Ok(None);
@@ -128,7 +128,7 @@ pub async fn of_withdrawal(ctx: &Ctx, evm: &Evm, request: &Request<'_>) -> anyho
             return Ok(None);
         }
         let tokens = tokens.unwrap_or_default();
-        let is_here = is_coin || tokens.iter().any(|token| token.symbol.eq_ignore_ascii_case(symbol));
+        let is_here = is_coin || tokens.iter().any(|token| token.has_name(symbol));
         network = match (solana.is_some(), is_here) {
             (false, true) => Network::Evm,
             (true, false) => Network::Solana,

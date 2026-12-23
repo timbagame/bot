@@ -18,6 +18,7 @@ use super::{progress, JoinError, JoinRequest, Joined};
 use crate::app::App;
 use crate::game_text::name_list;
 use crate::store::games::{Game, GameStatus};
+use crate::telegram::harmless;
 use crate::tokens::Token;
 use crate::wallet::{Payment, PaymentProblem, Prepared, WalletError};
 
@@ -124,7 +125,7 @@ fn check_challenge(app: &App, request: &JoinRequest) -> Result<(), JoinError> {
     if row.is_some_and(|row| row.creator_telegram_id == id || row.status == GameStatus::Completed) {
         return Ok(());
     }
-    let names: Vec<String> = players.into_iter().map(|player| player.display_name).collect();
+    let names: Vec<String> = players.iter().map(|player| harmless(&player.display_name)).collect();
     let text = format!("This challenge is for {}.", name_list(&names));
     let fits = text.encode_utf16().count() <= LONGEST_TOAST;
     Err(JoinError::NotForYou(if fits { text } else { "This challenge isn't for you.".into() }))
@@ -264,6 +265,7 @@ mod tests {
     use super::super::testing::{table_with, Fate, Table, ONE, SOL, TIMBA};
     use super::super::{ChallengedPlayer, NewGame, Person, Stage};
     use super::*;
+    use crate::testing::ERROR_SHOWN;
     use crate::wallet::testing::refusal as refused;
 
     const BOTH: [ContractVersion; 2] = [ContractVersion::V0_2_0, ContractVersion::V0_3_0];
@@ -357,13 +359,17 @@ mod tests {
         table.test.app.stores.games.complete_game(&game.to_base58(), "x", 1, None).unwrap();
         assert_eq!(table.join(game, 9).await, Err(JoinError::Completed));
 
-        for (length, text) in [
-            (177, format!("This challenge is for {}.", "x".repeat(177))),
-            (178, "This challenge isn't for you.".into()),
+        // The joiners between the letters of an unsafe name count too.
+        let unsafe_name = |length: usize| format!("{} ERROR", "0".repeat(length));
+        for (name, text) in [
+            ("x".repeat(177), format!("This challenge is for {}.", "x".repeat(177))),
+            ("x".repeat(178), "This challenge isn't for you.".into()),
+            (unsafe_name(167), format!("This challenge is for {} {ERROR_SHOWN}.", "0".repeat(167))),
+            (unsafe_name(168), "This challenge isn't for you.".into()),
         ] {
-            let players = vec![rival("8", &"x".repeat(length))];
+            let players = vec![rival("8", &name)];
             let (table, game) = open(ContractVersion::V0_2_0, |wish| wish.challenge = players).await;
-            assert_eq!(table.join(game, 9).await.unwrap_err().text(), text);
+            assert_eq!(table.join(game, 9).await.unwrap_err().text(), text, "{name}");
         }
     }
 

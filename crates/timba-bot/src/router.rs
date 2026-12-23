@@ -13,7 +13,7 @@ use timba_runtime::{error, info, warn};
 use self::buttons::Button;
 use self::commands::{command, Command};
 use crate::error::{user_text, written_text, PromptRefused, Reported, GENERIC_ERROR};
-use crate::handlers::{evm, games, help, services, swaps, wallet};
+use crate::handlers::{evm, games, help, services, swaps, tips, wallet};
 use crate::prompts::{Filling, Prompt, PromptKind};
 use crate::store::Keep;
 use crate::telegram::{one_button, Ctx, MessageRef, Outgoing};
@@ -270,6 +270,7 @@ async fn run_command(ctx: &Ctx, message: &Message, command: Command) -> anyhow::
         Command::Deposit => services::show_deposit_menu(ctx).await,
         Command::Withdraw => wallet::withdraw(ctx).await,
         Command::Tip => wallet::tip(ctx, message).await,
+        Command::Tips => tips::my_tips(ctx).await,
         Command::Coinflip => games::coinflip(ctx, message).await,
         Command::Giveaway => games::giveaway(ctx, message).await,
         Command::Faucet => services::faucet(ctx, message).await,
@@ -278,6 +279,7 @@ async fn run_command(ctx: &Ctx, message: &Message, command: Command) -> anyhow::
         Command::Games => games::my_games(ctx).await,
         Command::Leaderboard => games::leaderboard(ctx).await,
         Command::Globalboard => games::globalboard(ctx).await,
+        Command::Tipboard => tips::tipboard(ctx).await,
         Command::Settings => services::settings(ctx, message).await,
         Command::Help => help::help(ctx).await,
         Command::WrappedLaunch => launch::start(ctx).await,
@@ -413,6 +415,8 @@ async fn run_button(ctx: &Ctx, button: Button<'_>) -> anyhow::Result<()> {
         Button::PublicPage(page) => games::show_public_page(ctx, page).await,
         Button::GamesTab(tab) => games::show_games_tab(ctx, tab).await,
         Button::GamesRefresh(owner) => games::refresh_games(ctx, owner).await,
+        Button::TipsTab(tab) => tips::show_tips_tab(ctx, tab).await,
+        Button::TipsRefresh(owner) => tips::refresh_tips(ctx, owner).await,
         Button::SwapMenu => swaps::show_menu(ctx).await,
         Button::SwapFrom(from) => swaps::choose_from(ctx, from).await,
         Button::SwapTo { from, to } => swaps::choose_to(ctx, from, to).await,
@@ -439,13 +443,13 @@ async fn say(ctx: &Ctx, text: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::FINANCE_ADMINS;
+    use crate::config::{Config, DefaultToken, FINANCE_ADMINS};
     use crate::error::UserError;
     use crate::games::testing::{table_with, Table};
     use crate::prompts::ChatSetting;
     use crate::store::payments::Progress;
     use crate::telegram::LINE_LIMIT;
-    use crate::testing::{alice, message, test_app, TestApp};
+    use crate::testing::{alice, message, test_app, TestApp, ERROR_SHOWN};
     use serde_json::{json, Value};
     use timba_protocol::address::TOKEN_PROGRAM_ID;
     use timba_protocol::contracts::{ContractVersion, GameType};
@@ -973,6 +977,8 @@ mod tests {
             ("/games", "You don't have any recent games."),
             ("/leaderboard", "Leaderboard is only available in group chats."),
             ("/globalboard", "<b>Global Leaderboard</b>"),
+            ("/tips", "You don't have any recent tips."),
+            ("/tipboard", "Tipboard is only available in group chats."),
             ("/settings", "Default tokens can only be set in groups or channels."),
             ("/help", "<b>🎲 How to use the bot</b>"),
             ("/wrappedlaunch", "Choose a group where this bot is already a member."),
@@ -981,6 +987,42 @@ mod tests {
         ] {
             let answer = answer(test, test.message(text, false)).await;
             assert!(answer.contains(page), "{text}: {answer}");
+        }
+    }
+
+    /// The names of other tokens are in the tests of the texts.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_can_have_the_name_error() {
+        let mint = Address([77; 32]);
+        let set_up = |config: &mut Config| {
+            config.default_token = DefaultToken { mint: mint.to_base58(), ticker: "ERROR".into() };
+        };
+        let withdraw = format!("/withdraw {} 100", Address([9; 32]));
+        for (before, text, shown) in [
+            ("", "/cf 1", "Prize pool: 1 ERROR\\n"),
+            ("", "/cf 100", "❌ Not enough ERROR. Add more ERROR or"),
+            ("", "/ga 1", "• 1 ERROR</b>"),
+            ("/cf 1", "/active", "Coinflip (1/2) • ERROR"),
+            ("/cf 1", "/public", "Coinflip (1/2) • ERROR"),
+            ("/cf 1", "/public error", "Active Public Games (1) • ERROR"),
+            ("", "/public error", "No active public games match ERROR."),
+            ("", "/faucet 1 2", "Collect 1 ERROR"),
+            ("", "/faucet 100 2", "❌ Not enough ERROR. The faucet needs"),
+            ("", "/settings", "🪙 Token: ERROR\\n"),
+            ("", &withdraw, "❌ Not enough ERROR. Deposit more"),
+        ] {
+            let table = table_with(ContractVersion::V0_2_0, set_up).with_menus();
+            table.mint(mint, &table.user(7, 1_000_000_000, 0), 90_000_000);
+            let test = &table.test;
+            let in_group = !text.starts_with("/withdraw");
+            route(&test.message(before, in_group)).await;
+            let answer = answer(test, test.message(text, in_group)).await;
+            assert!(answer.contains(&shown.replace("ERROR", ERROR_SHOWN)), "{text}: {answer}");
+            assert!(!answer.contains(crate::error::GENERIC_ERROR) && !answer.contains("ERROR"), "{text}: {answer}");
+            let file = rusqlite::Connection::open(test.dir.path().join("games.sqlite")).unwrap();
+            let sql = "SELECT count(*) FROM games WHERE token_ticker != 'ERROR'";
+            let changed: u32 = file.query_row(sql, [], |row| row.get(0)).unwrap();
+            assert_eq!(changed, 0, "{text}: the database has the name of the token");
         }
     }
 
@@ -1002,6 +1044,8 @@ mod tests {
             ("public_page:0", "<b>Active Public Games (1)</b>"),
             ("games_tab:lost:0:7", "[Lost (0)]"),
             ("games_refresh:7", "Refreshed!"),
+            ("tips_tab:sent:0:7", "[Sent (0)]"),
+            ("tips_refresh:7", "Refreshed!"),
             ("faucet:claim:1", "This faucet button is no longer valid."),
             ("faucet:cancel:1", "Faucet cancelled."),
             ("chat_defaults_token", "Send the SPL token ticker or mint you want to set as the chat default."),

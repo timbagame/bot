@@ -16,7 +16,7 @@ use super::create::{Terms, CREATING, MAX_PLAYERS};
 use super::token::{parse_units, Token};
 use super::Evm;
 use crate::args::whole_number;
-use crate::format::escape_html;
+use crate::format::name_html;
 use crate::setup::{
     amount_menu, clamp_players, clamp_timeout, confirm_keyboard, confirm_text, headline, min_players, players_keyboard,
     players_text, Action, Options, Press, Step,
@@ -224,7 +224,7 @@ impl Setup {
     fn menu(&self, network: &str) -> anyhow::Result<(String, InlineKeyboardMarkup)> {
         let Self { game, players, token, .. } = self;
         let creator = self.user.parse()?;
-        let symbol = escape_html(&token.symbol);
+        let symbol = name_html(&token.symbol);
         let stake = format!("<b>{} {symbol}</b>", self.amount);
         Ok(match self.screen {
             Screen::Amount => {
@@ -294,7 +294,7 @@ impl Setup {
 
     async fn ask(&mut self, ctx: &Ctx, evm: &Evm, input: Input) -> anyhow::Result<()> {
         let question = match input {
-            Input::Amount => format!("Reply with the amount in {}.", self.token.symbol),
+            Input::Amount => format!("Reply with the amount in {}.", self.token.ticker()),
             Input::Players => format!("Reply with the maximum number of players (up to {MAX_PLAYERS})."),
         };
         let reply = ReplyMarkup::ForceReply(ForceReply::builder().force_reply(true).build());

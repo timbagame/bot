@@ -6,7 +6,7 @@ use timba_protocol::contracts::GameType;
 use super::card::ticker;
 use super::lists::List;
 use crate::games::{self, GameView};
-use crate::telegram::{Ctx, Outgoing};
+use crate::telegram::{harmless, without_joiners, Ctx, Outgoing};
 
 const USAGE: &str =
     "Usage: <code>/public [coinflip|giveaway] [TICKER]</code>\nExample: <code>/public coinflip TIMBA</code>";
@@ -35,7 +35,9 @@ impl Filter {
             let is_new = match kind {
                 Some(kind) => filter.kind.replace(kind).is_none(),
                 None => {
-                    let ticker = word.strip_prefix('$').unwrap_or(word).to_uppercase();
+                    // People copy tickers from messages.
+                    let word = without_joiners(word);
+                    let ticker = word.strip_prefix('$').unwrap_or(&word).to_uppercase();
                     is_ticker(&ticker) && filter.ticker.replace(ticker).is_none()
                 }
             };
@@ -68,14 +70,15 @@ impl Filter {
             GameType::Coinflip => "Coinflip",
             GameType::Giveaway => "Giveaway",
         });
-        let parts: Vec<&str> = kind.into_iter().chain(self.ticker.as_deref()).collect();
+        let ticker = self.ticker.as_deref().map(harmless);
+        let parts: Vec<&str> = kind.into_iter().chain(ticker.as_deref()).collect();
         (!parts.is_empty()).then(|| parts.join(" • "))
     }
 
     fn takes(&self, game: &GameView) -> bool {
         let has_ticker = |wanted: &String| {
             let is_sol = game.token.mint == WRAPPED_SOL_MINT && wanted == "SOL";
-            is_sol || ticker(&game.token).eq_ignore_ascii_case(wanted)
+            is_sol || without_joiners(&ticker(&game.token)).eq_ignore_ascii_case(wanted)
         };
         self.kind.is_none_or(|kind| kind == game.kind) && self.ticker.as_ref().is_none_or(has_ticker)
     }
@@ -130,6 +133,7 @@ pub async fn show_public_page(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
 mod tests {
     use super::super::testing::{app, coinflip};
     use super::*;
+    use crate::testing::ERROR_SHOWN;
 
     fn filter(kind: Option<GameType>, ticker: Option<&str>) -> Filter {
         Filter { kind, ticker: ticker.map(str::to_string) }
@@ -188,6 +192,23 @@ mod tests {
         let timba = filter(None, Some("TIMBA"));
         assert_eq!(timba.list(&[]).empty, "No active public games match TIMBA.");
         assert_eq!((timba.list(&[]).filter.as_deref(), timba.list(&[]).suffix.as_str()), (Some("TIMBA"), ":*:TIMBA"));
+    }
+
+    #[test]
+    fn a_ticker_can_come_from_a_message() {
+        let mut game = coinflip(&[]);
+        game.token.ticker = "ERROR".into();
+        let games = [game];
+        for typed in ["error", ERROR_SHOWN, &format!("${ERROR_SHOWN}")] {
+            let chosen = Filter::parse([typed].into_iter()).unwrap();
+            assert_eq!(chosen, filter(None, Some("ERROR")), "{typed}");
+            let list = chosen.list(&games);
+            assert_eq!((list.games.len(), list.filter.as_deref()), (1, Some(ERROR_SHOWN)));
+            assert_eq!(
+                (list.suffix.as_str(), chosen.list(&[]).empty),
+                (":*:ERROR", format!("No active public games match {ERROR_SHOWN}."),)
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

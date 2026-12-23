@@ -1,24 +1,24 @@
 # Coverage
 
-Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.toml`.
+Made by `parity coverage` from 66 scenarios. Do not edit it: change `coverage.toml`.
 
-## Commands: 31 of 31
+## Commands: 34 of 34
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
-| `active` | Games in progress | game-message-lost, group-moves, lists, updates-again |
-| `balance` | Wallet balances | completion-restart, completion-trouble, evm-settings, faucet, 30 more |
-| `cf` | Alias of coinflip | cleanup, completion-restart, completion-trouble, evm-coinflip, 20 more |
+| `active` | Games in progress | error-names, game-message-lost, group-moves, lists, 1 more |
+| `balance` | Wallet balances | completion-restart, completion-trouble, error-names, evm-settings, 31 more |
+| `cf` | Alias of coinflip | cleanup, completion-restart, completion-trouble, error-names, 21 more |
 | `coinflip` | Creates a coinflip | evm-setup-coinflip, game-coinflip, game-coinflip-v3, game-named, 6 more |
 | `config` | Alias of settings | settings-buttons |
 | `configs` | Alias of settings | help-and-others |
 | `default` | Alias of settings | settings-prompts |
 | `deposit` | Ways to add money | help-and-others, lightning, lightning-trouble, wallet-menus |
 | `evm` | Wallet on the EVM chain | evm-giveaway, evm-settings, evm-withdraw |
-| `faucet` | Gives tokens to the first people who claim | faucet, faucet-restart, updates-again |
+| `faucet` | Gives tokens to the first people who claim | error-names, faucet, faucet-restart, updates-again |
 | `finance` | Income report for the finance admin | admin, finance |
 | `ga` | Alias of giveaway | evm-giveaway, evm-refund, evm-token-choice, game-named, 3 more |
-| `games` | Recent games of a person | cleanup, completion-restart, game-coinflip, game-operator-close, 4 more |
+| `games` | Recent games of a person | cleanup, completion-restart, error-names, game-coinflip, 5 more |
 | `gb` | Alias of globalboard | lists |
 | `giveaway` | Creates a giveaway | evm-giveaway, game-coinflip-v3, game-setup-giveaway, giveaway |
 | `globalboard` | Best players of all groups | lists |
@@ -27,18 +27,21 @@ Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.to
 | `lb` | Alias of leaderboard | lists |
 | `leaderboard` | Best players of a group | lists |
 | `oracle` | Oracle settings for admins | admin |
-| `public` | Open public games | lists |
+| `public` | Open public games | error-names, lists |
 | `rain` | Alias of faucet | faucet |
-| `settings` | Settings of a chat | buy-alerts, evm-giveaway, evm-settings, evm-setup-coinflip, 4 more |
+| `settings` | Settings of a chat | buy-alerts, error-names, evm-giveaway, evm-settings, 5 more |
 | `start` | Opens the wallet, or a swap from a buy alert link | buy-alerts, evm-settings, help-and-others, start-balance-tip, 2 more |
 | `status` | Health report for admins | admin |
-| `tip` | Sends money to a person | evm-settings, prices-and-rules, start-balance-tip, tip, 10 more |
+| `tb` | Alias of tipboard | tips |
+| `tip` | Sends money to a person | error-names, evm-settings, prices-and-rules, start-balance-tip, 12 more |
+| `tipboard` | Best tippers of a group | error-names, tips |
+| `tips` | Recent tips of a person | error-names, tips |
 | `wallet` | Wallet menu | cleanup, evm-settings, finance, help-and-others, 13 more |
 | `wh` | Alias of withdraw | evm-withdraw, withdraw-command |
-| `withdraw` | Sends money to an address | evm-restart, evm-trouble, evm-withdraw, tip-same-twice, 3 more |
+| `withdraw` | Sends money to an address | error-names, evm-restart, evm-trouble, evm-withdraw, 4 more |
 | `wrappedlaunch` | Announces Wrapped to a group | admin |
 
-## Buttons: 97 of 97
+## Buttons: 99 of 99
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
@@ -97,7 +100,7 @@ Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.to
 | `evm_wallet_withdraw` | How to withdraw on the EVM chain | evm-settings |
 | `evs:` | Game setup on the EVM chain | evm-giveaway, evm-setup-coinflip |
 | `faucet:cancel:` | Closes a faucet | faucet |
-| `faucet:claim:` | Claims from a faucet | faucet, faucet-restart, updates-again |
+| `faucet:claim:` | Claims from a faucet | error-names, faucet, faucet-restart, updates-again |
 | `finance:` | Time range of /finance | finance |
 | `game_choice:` | Chooses the chain of a token that both have | evm-token-choice |
 | `game_network` | Networks of a chat | evm-giveaway, evm-settings, evm-setup-coinflip, evm-token-choice, 1 more |
@@ -109,7 +112,7 @@ Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.to
 | `ga\|` | Game setup: stake | game-setup-coinflip, game-setup-giveaway |
 | `gcp\|` | Game setup: players by text | game-setup-coinflip, game-setup-giveaway |
 | `gp\|` | Game setup: players | game-setup-coinflip, game-setup-giveaway |
-| `join_` | Joins a game | cleanup, completion-restart, completion-trouble, fee-sweep, 15 more |
+| `join_` | Joins a game | cleanup, completion-restart, completion-trouble, error-names, 16 more |
 | `ln_cancel:` | Changes the Lightning amount | lightning-trouble |
 | `ln_create:` | Creates the invoice | lightning, lightning-trouble |
 | `ln_custom` | Lightning amount by text | lightning |
@@ -126,6 +129,8 @@ Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.to
 | `swap_from_` | Token to sell | finance, swap, swap-restart, swap-trouble |
 | `swap_retry_` | Asks for a new quote | swap-trouble |
 | `swap_to_` | Token to buy | finance, swap, swap-restart, swap-trouble |
+| `tips_refresh:` | Refreshes /tips | tips |
+| `tips_tab:` | Tabs and pages of /tips | tips |
 | `unwrap_confirm` | Unwraps SOL, old button | old-buttons |
 | `wallet_deposit` | Deposit menu | wallet-menus |
 | `wallet_lightning` | Lightning menu | lightning, lightning-trouble |
@@ -159,7 +164,7 @@ Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.to
 | `withdraw amount` | Amount to send | withdraw-sol |
 | `wrap amount` | Amount to wrap | wrap |
 
-## Background jobs: 18 of 18
+## Background jobs: 19 of 19
 
 | Name | What it is | Scenarios |
 | --- | --- | --- |
@@ -179,6 +184,7 @@ Made by `parity coverage` from 64 scenarios. Do not edit it: change `coverage.to
 | `lightning tracking` | Follows open Lightning deposits | lightning |
 | `prompt timeout` | Forgets a question after 15 minutes | cleanup |
 | `recovery` | Finishes a game creation after a restart | completion-restart, game-message-lost, game-operator-close, game-restart |
+| `tip details` | Forgets names and amounts of old tips | tips |
 | `token registration` | Reads token metadata at start | start-balance-tip |
 | `username mapping` | Remembers who has a username | start-balance-tip |
 

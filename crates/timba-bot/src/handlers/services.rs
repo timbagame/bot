@@ -17,7 +17,7 @@ pub use deposits::{
 };
 pub use faucets::{cancel_faucet, claim_faucet, expire_faucets, faucet};
 pub use finance::{fill_finance_history, finance, show_finance};
-pub use people::{migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
+pub use people::{learn_move, migrate_chat, remember_username, reserve_wrapped_post, wrapped_identity};
 pub use settings::{change_setting, settings, settings_press};
 pub use status::{oracle, status};
 

@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use timba_runtime::warn;
+use timba_runtime::time::now_ms;
+use timba_runtime::{error, warn};
 
 use crate::app::App;
 use crate::handlers::evm;
 use crate::store::{Keep, Result};
-use crate::telegram::Ctx;
+use crate::telegram::{Ctx, TgError};
 use crate::wrapped::{Identity, Tips, YEAR_START};
 
 /// The username that this process stored for each user.
@@ -55,6 +56,16 @@ pub fn migrate_chat(app: &App, old: i64, new: i64, now: i64, keep: Keep) -> anyh
     Ok(moved.into_iter().collect::<Result<()>>()?)
 }
 
+/// Takes the new ID of a chat from an error, also when the update about that is not here yet or came
+/// before the work on this message. The move can be long ago, so the settings of the new ID stay.
+pub fn learn_move(app: &App, chat_id: i64, error: &TgError) -> Option<i64> {
+    let TgError::Refused { migrate_to_chat_id: Some(new), .. } = error else { return None };
+    if let Err(error) = migrate_chat(app, chat_id, *new, now_ms(), Keep::New) {
+        error!("Could not move all of chat {chat_id} to {new}: {error:#}");
+    }
+    Some(*new)
+}
+
 /// What the bot knows about a player for Timba Wrapped, with their tips of the year until `cutoff`
 /// in Unix seconds. `None` when they have no wallet.
 pub fn wrapped_identity(app: &App, user_id: u64, cutoff: i64) -> anyhow::Result<Option<Identity>> {
@@ -80,6 +91,7 @@ pub fn reserve_wrapped_post(app: &App, group: i64) -> anyhow::Result<bool> {
 mod tests {
     use super::*;
     use crate::store::chats::ChatToken;
+    use crate::store::payments::Tip;
     use crate::testing::{test_app, TestApp};
     use rusqlite::Connection;
 
@@ -157,9 +169,10 @@ mod tests {
         let games = &test.app.stores.games;
         games.save_player("wallet", "7", None).unwrap();
         for (signature, from, to, seconds) in
-            [("a", "7", "8", 0), ("b", "7", "9", 9), ("c", "8", "7", 9), ("d", "7", "8", 10), ("e", "7", "8", -1)]
+            [("a", 7, 8, 0), ("b", 7, 9, 9), ("c", 8, 7, 9), ("d", 7, 8, 10), ("e", 7, 8, -1)]
         {
-            games.record_wrapped_tip(signature, from, to, (YEAR_START + seconds) * 1000).unwrap();
+            let tip = Tip { from, to, notice: String::new(), details: None };
+            games.record_tip(signature, &tip, (YEAR_START + seconds) * 1000).unwrap();
         }
         let identity = wrapped_identity(&test.app, 7, YEAR_START + 10).unwrap().unwrap();
         assert_eq!((identity.wallet.as_str(), identity.tips), ("wallet", Tips { sent: 2, received: 1 }));

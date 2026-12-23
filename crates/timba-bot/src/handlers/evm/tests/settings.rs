@@ -1,13 +1,17 @@
 //! The network and the token of a chat, and the wallet on this chain.
 
-use alloy_primitives::U256;
+use alloy_primitives::{Address, U256};
 use serde_json::json;
 
-use crate::handlers::evm::testing::{evm, evm_with, TestEvm, Trouble, GROUP};
+use crate::handlers::evm::actions::data;
+use crate::handlers::evm::testing::{evm, evm_with, TestEvm, Trouble, FIRST, GROUP};
 use crate::handlers::evm::{chat_network, message, ChatNetwork};
 use crate::handlers::services;
+use crate::store::chats::ChatToken;
 use crate::store::evm::Network;
 use crate::store::Keep;
+use crate::testing::ERROR_SHOWN;
+use crate::tokens::registry::USDC_MINT;
 
 fn member(test: &TestEvm, status: &str) {
     test.tg.answer("getChatMember", Ok(json!({ "ok": true, "result": { "status": status, "user": {} } })));
@@ -159,6 +163,82 @@ async fn a_ticker_of_two_chains_needs_a_choice() {
     test.sql("evm.sqlite", "DELETE FROM network_tokens");
     test.say(5, 7, GROUP, "/ga 1 usdc").await;
     assert_eq!(test.last("sendMessage"), question);
+}
+
+/// An app with the token ERROR on both chains. The check before Telegram hides a whole message with
+/// this word.
+fn with_error() -> (TestEvm, Address) {
+    let test = evm();
+    let error = test.chain().add_token("ERROR", 6, U256::from(100_000));
+    for user in [7, 8] {
+        let owner = test.wallet_of(user);
+        test.chain().state.give(error, owner, U256::from(50_000_000));
+    }
+    let on_solana = ChatToken {
+        chat_id: GROUP,
+        token_mint: USDC_MINT.to_base58(),
+        token_ticker: "ERROR".into(),
+        set_by_telegram_id: "7".into(),
+        set_at: 1,
+    };
+    test.app.stores.chats.set_default_token(&on_solana).unwrap();
+    test.evm().store.set_network(GROUP, Network::Evm).unwrap();
+    (test, error)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_can_have_the_name_error() {
+    let (test, error) = with_error();
+    // People copy the name from messages.
+    test.say(1, 7, GROUP, &format!("/cf 1 {ERROR_SHOWN}")).await;
+    let question = test.tg.calls("sendMessage").pop().unwrap();
+    let buttons = &question["reply_markup"]["inline_keyboard"][0];
+    let labels = [&buttons[0]["text"], &buttons[1]["text"]];
+    assert_eq!(labels, [&format!("{ERROR_SHOWN} on Solana"), &format!("{ERROR_SHOWN} on Anvil")]);
+
+    test.press(2, 7, (7, 5), &format!("game_token:{error:#x}")).await;
+    let menu = test.tg.calls("sendMessage").pop().unwrap();
+    assert_eq!(menu["text"], format!("Default token on Anvil: {ERROR_SHOWN}\nChoose a token for new games."));
+    assert_eq!(menu["reply_markup"]["inline_keyboard"][1][0]["text"], ERROR_SHOWN);
+
+    test.say(3, 7, 7, "/ecf").await;
+    let menu = test.last("editMessageText");
+    assert!(menu.contains(&format!("Token: <b>{ERROR_SHOWN}</b> (Anvil)")), "{menu}");
+    test.press(4, 7, (7, FIRST + 2), "evs:3:1:4").await;
+    assert_eq!(test.last("sendMessage"), format!("Reply with the amount in {ERROR_SHOWN}."));
+
+    test.say(5, 7, 7, "/ecf 100").await;
+    let poor = format!("Insufficient {ERROR_SHOWN}. Use /balance in private chat to fund your Anvil wallet.");
+    assert_eq!(test.last("sendMessage"), poor);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_takes_a_name_as_messages_show_it() {
+    for (command, ticker) in [("withdraw", ERROR_SHOWN), ("ewithdraw", ERROR_SHOWN), ("ewithdraw", "error")] {
+        let (test, _) = with_error();
+        let bob = test.wallet_of(8);
+        let words = if command == "withdraw" { format!("{bob} 5 {ticker}") } else { format!("{ticker} 5 {bob}") };
+        assert!(test.say(1, 7, 7, &format!("/{command} {words}")).await, "{command} {ticker}");
+        let shown = test.last("sendMessage");
+        assert!(shown.starts_with(&format!("Withdraw 5 {ERROR_SHOWN} on Anvil to {bob}? ")), "{command}: {shown}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_shows_a_token_with_the_name_error() {
+    let (test, _) = with_error();
+    test.say(1, 7, GROUP, &format!("/ecf 5 {ERROR_SHOWN} 2")).await;
+    test.settle().await;
+    let card = test.last("editMessageText");
+    assert!(card.contains(&format!("• 5 {ERROR_SHOWN}</b>")), "{card}");
+    assert!(card.contains(&format!("Prize pool: 5 {ERROR_SHOWN}\n")), "{card}");
+    let id = test.game_id();
+    test.press(2, 8, (GROUP, FIRST), &data("j", &id)).await;
+    test.settle().await;
+    test.chain().complete(&id).unwrap();
+    test.show().await;
+    let card = test.last("editMessageText");
+    assert!(card.contains(&format!("\nPrize: 9.5 {ERROR_SHOWN}\n")), "{card}");
 }
 
 #[tokio::test(start_paused = true)]

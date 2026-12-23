@@ -22,7 +22,7 @@ pub use answer::BusyChats;
 pub use api::{Telegram, Upload};
 pub use ctx::{answered, author, Ctx, LINE_LIMIT};
 pub use error::TgError;
-pub use guard::contains_raw_error_details;
+pub use guard::{harmless, without_joiners};
 pub use media::EditQueue;
 pub use menu::{Place, Shown};
 pub use outgoing::{one_button, Media, MessageRef, Outgoing};

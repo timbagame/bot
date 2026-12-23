@@ -1,0 +1,32 @@
+title = "People and a token with names that look like a problem"
+covers = []
+contract = "0.3.0"
+
+steps = [
+  { from = "ana", chat = "club", say = "/tip 0.1 SOL @[caro]", transactions = 1 },
+  { from = "caro", chat = "club", say = "/tip 5 {mint:ERROR} @[ana]", transactions = 1 },
+  { from = "caro", chat = "club", say = "/tips" },
+  { from = "caro", chat = "club", say = "/tipboard" },
+  { from = "caro", chat = "club", say = "/cf 2 {mint:ERROR}" },
+  { from = "dino", chat = "club", press = "Join", transactions = 0 },
+  { from = "ana", chat = "club", say = "/active" },
+  { from = "ana", say = "/public error" },
+  { from = "caro", chat = "club", say = "/faucet 1 {mint:ERROR} 2" },
+  { from = "ana", chat = "club", press = "Collect" },
+  { from = "ana", chat = "club", say = "/settings {mint:ERROR}" },
+  { from = "caro", say = "/balance" },
+  { from = "caro", say = "/withdraw {outside} 900 {mint:ERROR}", transactions = 0 },
+  { from = "caro", chat = "club", say = "/games" },
+]
+
+[users.caro]
+first_name = "Error 500"
+tokens = { USDC = "50", ERROR = "100" }
+
+[users.dino]
+first_name = "TypeError"
+
+[tokens.ERROR]
+price = 0.5
+decimals = 6
+playable = true

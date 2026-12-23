@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::handlers::services;
 use crate::telegram::api::Upload;
-use crate::telegram::{Ctx, Outgoing, TgError};
+use crate::telegram::{harmless, Ctx, Outgoing, TgError};
 
 const STEP_TIME: Duration = Duration::from_secs(300);
 const PHOTO: &[u8] = include_bytes!("../../assets/wrapped-2026.png");
@@ -110,7 +110,8 @@ pub async fn group_chosen(ctx: &Ctx) -> anyhow::Result<()> {
     }
     let question = format!(
         "Publish once to {} ({})? No private invitations will be sent. This preview expires in 5 minutes.",
-        group.title, group.id
+        harmless(&group.title),
+        group.id
     );
     let next = Step::new(Some(group));
     let button = |text: &str, action: &str| {
@@ -148,7 +149,7 @@ async fn publish(ctx: &Ctx, group: &Group, is_reserved: bool) -> anyhow::Result<
         return Ok(());
     }
     let result = match ctx.app.tg.while_wanted(|| true).send(group.id, announcement(ctx)).await {
-        Ok(_) => format!("Published to {}. No private invitations were sent.", group.title),
+        Ok(_) => format!("Published to {}. No private invitations were sent.", harmless(&group.title)),
         Err(error) => {
             warn!("Could not confirm the Wrapped post: {error}");
             "Could not confirm delivery. Check the group. Automatic retries are disabled.".into()
@@ -209,7 +210,7 @@ fn announcement(ctx: &Ctx) -> Outgoing {
 mod tests {
     use super::*;
     use crate::router::route;
-    use crate::testing::{message, test_app, test_app_with, TestApp};
+    use crate::testing::{message, test_app, test_app_with, TestApp, ERROR_SHOWN};
     use tokio::time::advance;
 
     const EXPIRED: &str = "Selection expired. Send /wrappedlaunch again.";
@@ -297,6 +298,27 @@ mod tests {
         let open = json!({ "text": "Open my Wrapped", "url": "https://t.me/timba_bot/wrapped?startapp=wrapped_2026" });
         assert_eq!(photo["reply_markup"], json!({ "inline_keyboard": [[open]] }));
         assert_eq!(test.tg.uploads.lock().unwrap()[0].1.bytes[..4], *b"\x89PNG");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_can_have_the_name_error() {
+        let test = admin_app().await;
+        let request = started(&test).await;
+        for _ in 0..2 {
+            chat(&test, "supergroup", "ERROR");
+        }
+        route(&shared(&test, &request, -555)).await;
+        let sent = test.tg.calls("sendMessage").pop().unwrap();
+        assert!(
+            sent["text"].as_str().unwrap().starts_with(&format!("Publish once to {ERROR_SHOWN} (-555)?")),
+            "{sent}"
+        );
+        let data = sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"].as_str().unwrap().to_string();
+        route(&test.press(&data, false)).await;
+        let published = format!("Published to {ERROR_SHOWN}. No private invitations were sent.");
+        let told: Vec<String> =
+            ["sendMessage", "editMessageText"].iter().flat_map(|method| texts(&test, method)).collect();
+        assert!(told.contains(&published), "{told:?}");
     }
 
     #[tokio::test(start_paused = true)]

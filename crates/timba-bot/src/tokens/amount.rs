@@ -7,6 +7,7 @@ use crate::amounts::{self, AmountError};
 use crate::format;
 use crate::prices::Prices;
 use crate::store::chats::ChatToken;
+use crate::telegram::harmless;
 
 /// No game or faucet has more than this. Amounts up to here are also exact as a floating point
 /// number, which some rows of the databases hold.
@@ -30,7 +31,7 @@ pub struct Amount {
 impl Amount {
     /// For example `1.5 TIMBA`. The ticker is not escaped.
     pub fn text(&self) -> String {
-        format!("{} {}", format::amount(self.units, self.token.decimals), self.token.ticker)
+        format!("{} {}", format::amount(self.units, self.token.decimals), harmless(&self.token.ticker))
     }
 }
 
@@ -67,13 +68,13 @@ impl TokenProblem {
     /// HTML for the user.
     pub fn html(&self) -> String {
         match self {
-            Self::Unknown(name) => format!("❌ Unknown token {}", format::copyable(name)),
+            Self::Unknown(name) => format!("❌ Unknown token {}", format::copyable(&harmless(name))),
             Self::Unsupported(name) => {
-                let name = format::copyable(name);
+                let name = format::copyable(&harmless(name));
                 format!("❌ {name} is not supported yet. Contact an admin if you'd like it added.")
             }
             Self::Ambiguous(ticker) => {
-                let ticker = format::copyable(ticker);
+                let ticker = format::copyable(&harmless(ticker));
                 format!("❌ Several tokens use the name {ticker}. Please use the token address instead.")
             }
         }

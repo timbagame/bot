@@ -10,8 +10,8 @@ use crate::app::App;
 use crate::format::short_mint;
 use crate::game_text;
 use crate::games::{GameView, Player, Stage};
-use crate::telegram::contains_raw_error_details;
 use crate::telegram::display::{display_name, without_mention};
+use crate::telegram::harmless;
 
 /// Longer names are cut.
 const NAME_LENGTH: usize = 64;
@@ -21,11 +21,15 @@ const ASKED_AT_ONCE: usize = 8;
 /// A message does not wait longer for names.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// A name that a message can show. A name that reads like a technical error has none, because the
-/// last defense at Telegram would replace the whole message for it.
+/// A name that a message can show. An empty name has none.
 pub fn presentable(name: &str) -> Option<String> {
     let name: String = js_trim(name).chars().take(NAME_LENGTH).collect();
-    (!name.is_empty() && !contains_raw_error_details(&name)).then_some(name)
+    (!name.is_empty()).then(|| harmless(&name))
+}
+
+/// The name that someone had, for a list that must not notify them.
+pub fn quiet(name: &str) -> String {
+    presentable(name).map_or_else(|| "Player".into(), |name| without_mention(&name))
 }
 
 /// How messages name a player: by name, or with a link to the wallet.
@@ -137,10 +141,12 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_short_and_not_an_error() {
+    fn a_name_is_short_and_not_empty() {
         assert_eq!(presentable("  Ana <b> ").as_deref(), Some("Ana <b>"));
         assert_eq!(presentable(&"é".repeat(65)), Some("é".repeat(64)));
-        assert_eq!((presentable(" "), presentable("TypeError")), (None, None));
+        assert_eq!(presentable(" "), None);
+        assert_eq!(presentable(" Error ").as_deref(), Some("E\u{2060}r\u{2060}r\u{2060}o\u{2060}r"));
+        assert_eq!((quiet("@ana"), quiet(" ")), ("@\u{2060}ana".into(), "Player".into()));
     }
 
     #[tokio::test]
@@ -152,11 +158,12 @@ mod tests {
         };
         let same = |name: &str| (name.to_string(), name.to_string());
         assert_eq!(named(&player(8, "<Bob>")), same("&lt;Bob&gt;"));
+        assert_eq!(named(&player(8, "Error")), same("E\u{2060}r\u{2060}r\u{2060}o\u{2060}r"));
         let wallet = Address([8; 32]).to_base58();
         let link = |label: &str| format!("<a href=\"https://timba.cc/players/{wallet}\">{label}</a>");
         let short = short_mint(&wallet);
         let unknown = (link(&short), link(&format!("Wallet {short}")));
-        for nameless in [player(8, ""), player(8, "Error"), stranger(8)] {
+        for nameless in [player(8, ""), stranger(8)] {
             assert_eq!(named(&nameless), unknown);
         }
         test.app.stores.games.save_player(&wallet, "8", Some("Saved")).unwrap();

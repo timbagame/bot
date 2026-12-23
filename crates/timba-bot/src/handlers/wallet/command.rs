@@ -6,7 +6,7 @@ use timba_runtime::{error, warn};
 use super::pay::{self, Order, Transfer};
 use crate::app::App;
 use crate::format::escape_html;
-use crate::telegram::{Ctx, Outgoing};
+use crate::telegram::{harmless, Ctx, Outgoing};
 use crate::tokens::{Amount, Purpose};
 use crate::wallet::{PaymentProblem, WalletError};
 
@@ -70,7 +70,7 @@ pub(super) async fn check_funds(ctx: &Ctx, owner: u64, amount: &Amount) -> anyho
     let problem = match read_funds(&ctx.app, owner, amount).await {
         Ok(Funds::Enough(warnings)) => return Ok(Some(warnings)),
         Ok(Funds::TooLow) => {
-            let ticker = &amount.token.ticker;
+            let ticker = harmless(&amount.token.ticker);
             let text = format!("❌ Not enough {ticker}. Deposit more with /deposit or lower the amount.");
             ctx.reply_to_sender(Outgoing::text(text)).await?;
             return Ok(None);

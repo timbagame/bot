@@ -18,7 +18,7 @@ use super::auth::{verify, Visitor};
 use super::{Identity, YEAR_START};
 use crate::app::App;
 use crate::handlers::services;
-use crate::telegram::TgError;
+use crate::telegram::{harmless, TgError};
 
 /// The most a request may hold, in bytes.
 pub const MAX_BODY: usize = 24_000;
@@ -104,7 +104,7 @@ async fn save_card(
 ) -> Result<Option<String>, TgError> {
     let owner = name.map_or_else(
         || "My ".to_string(),
-        |name| format!("{} · ", name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")),
+        |name| format!("{} · ", harmless(name).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")),
     );
     let username = app.tg.me().map(|me| me.username.as_str()).unwrap_or_default();
     let open = json!({
@@ -171,7 +171,7 @@ fn bad_request() -> Response {
 mod tests {
     use super::*;
     use crate::server;
-    use crate::testing::{test_app_with, TestApp};
+    use crate::testing::{test_app_with, TestApp, ERROR_SHOWN};
     use crate::wrapped::auth::tests::{key, launch};
     use crate::wrapped::Tips;
     use axum::body::Body;
@@ -360,6 +360,13 @@ mod tests {
             let call = test.tg.calls("savePreparedInlineMessage").pop().unwrap();
             assert_eq!(call["result"]["caption"], "<b>My Timba Wrapped 2026</b>\n\n<i>Think you can beat me?</i>");
         }
+        prepared(&test, "prepared-3", 60);
+        let mut named = card(0, json!(true));
+        named["initData"] = launch(json!({ "id": 42, "first_name": "ERROR" }), now_secs()).into();
+        assert_eq!(share(&test, &named).await.0, 200);
+        let call = test.tg.calls("savePreparedInlineMessage").pop().unwrap();
+        let caption = call["result"]["caption"].as_str().unwrap();
+        assert!(caption.starts_with(&format!("<b>{ERROR_SHOWN} · Timba Wrapped 2026</b>")), "{caption}");
     }
 
     #[tokio::test]

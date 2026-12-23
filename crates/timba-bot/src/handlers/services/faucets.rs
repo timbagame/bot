@@ -15,7 +15,7 @@ use timba_runtime::{error, warn};
 
 use crate::app::App;
 use crate::args;
-use crate::format::escape_html;
+use crate::format::name_html;
 use crate::store::faucets::{
     CancelRefusal, Claim, ClaimRefusal, ClaimStatus, Faucet, FaucetStatus, NewFaucet, Progress, NATIVE,
 };
@@ -128,7 +128,7 @@ async fn create(ctx: &Ctx, creator: u64, message: &Message) -> anyhow::Result<Re
     let (now, mint) = (now_ms(), mint.map_or(NATIVE.into(), |mint| mint.to_base58()));
     let reserved = app.stores.faucets.reserved_amount(creator, &mint, token.native, now)?;
     if u128::from(balance) < reserved + u128::from(total) {
-        let ticker = escape_html(&token.ticker);
+        let ticker = name_html(&token.ticker);
         let text = format!("❌ Not enough {ticker}. The faucet needs the full amount for all {claims} claims.");
         return Ok(Err(Outgoing::html(text)));
     }

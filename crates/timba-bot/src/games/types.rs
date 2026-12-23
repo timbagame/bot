@@ -6,6 +6,7 @@ use timba_protocol::Address;
 use super::GameTerms;
 
 pub use crate::store::games::ChallengedPlayer;
+use crate::telegram::harmless;
 use crate::tokens::Token;
 
 /// A Telegram user who creates or joins a game. Never a shared account, see
@@ -158,6 +159,7 @@ impl JoinError {
             Self::Wrapping => "⏳ Your SOL is still being wrapped on Solana. Try again in a moment.".into(),
             Self::NotEnoughSol => "❌ Not enough SOL for network fees to join. Add SOL and try again.".into(),
             Self::NotEnoughTokens(ticker) => {
+                let ticker = harmless(ticker);
                 format!("❌ Not enough {ticker} to join this game. Check /balance and try again.")
             }
             Self::Failed => "Failed to join game. Please try again.".into(),
@@ -262,6 +264,7 @@ impl GameEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::ERROR_SHOWN;
 
     #[test]
     fn every_event_names_its_game() {
@@ -316,6 +319,7 @@ mod tests {
             (JoinError::Wrapping, "⏳ Your SOL is still being wrapped on Solana."),
             (JoinError::NotEnoughSol, "❌ Not enough SOL for network fees"),
             (JoinError::NotEnoughTokens("TIMBA".into()), "❌ Not enough TIMBA to join this game."),
+            (JoinError::NotEnoughTokens("ERROR".into()), &format!("❌ Not enough {ERROR_SHOWN} to join this game.")),
             (JoinError::Failed, "Failed to join game."),
         ] {
             assert!(error(reason).starts_with(start), "{start}");

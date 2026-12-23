@@ -28,6 +28,7 @@ use crate::format::{address_ticker, compare, has_ticker_of_sol};
 use crate::store::chats::ChatToken;
 use crate::store::tokens::{KnownToken, Tokens as Store};
 use crate::store::StoreError;
+use crate::telegram::without_joiners;
 use crate::wallet::Wallet;
 use registry::{Listed, LISTED};
 use verified::{key, Verified};
@@ -204,6 +205,8 @@ impl Tokens {
     }
 
     async fn look_up(&self, text: &str, chat: Option<&ChatToken>, remember: bool) -> Result<Token, TokenProblem> {
+        // People copy tickers from messages.
+        let text = &without_joiners(text);
         let named = text.to_uppercase();
         if let Ok(mint) = Address::parse(text) {
             return self.by_mint(&mint, &named, remember).await;

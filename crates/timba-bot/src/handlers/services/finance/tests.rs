@@ -18,7 +18,7 @@ use crate::store::games::NewGame;
 use crate::store::history::{
     BackfillProgress, BackfillType, FinanceCategory, FinanceEvent, FinanceKind, FinanceSource, Sponsor,
 };
-use crate::testing::{message, section, test_app, test_app_with, TestApp};
+use crate::testing::{message, section, test_app, test_app_with, TestApp, ERROR_SHOWN};
 use crate::wallet::testing::token_data;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/finance/finance.json");
@@ -128,11 +128,12 @@ fn a_long_list_shows_the_most_valuable_tokens() {
         (mint.clone(), Known { ticker: format!("T{index}"), decimals: 0, usd })
     };
     report.tokens = mints.iter().enumerate().map(known).collect();
+    report.tokens.get_mut("mint 1").unwrap().ticker = "ERROR".into();
     let fees: Vec<(String, u64)> = mints.iter().map(|mint| (mint.clone(), 1)).collect();
     report.claimable = Some(Claimable { games: fees[..10].to_vec(), swaps: fees });
     let text = report.html();
     let (_, games) = text.split_once("<b>Game fees claimable</b>\n").unwrap();
-    assert!(games.starts_with("1 T0 (unpriced)\n1 T1 ≈ $1.00\n"));
+    assert!(games.starts_with(&format!("1 {ERROR_SHOWN} (unpriced)\n1 T1 ≈ $1.00\n")), "{games}");
     let (_, swaps) = text.split_once("<b>Swap fees claimable</b>\n").unwrap();
     let swaps: Vec<&str> = swaps.lines().take(12).collect();
     assert_eq!([swaps[0], swaps[9], swaps[10], swaps[11]], ["1 T11 ≈ $11.00", "1 T2 ≈ $2.00", "and 2 more tokens", ""]);

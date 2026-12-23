@@ -15,6 +15,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -36,6 +37,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -44,6 +46,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -56,6 +59,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -64,6 +68,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -512,6 +517,7 @@
       "game_participants": [],
       "games": [],
       "late_game_messages": [],
+      "moved_chats": [],
       "pending_game_creations": [],
       "player_mappings": [],
       "username_mappings": [
@@ -539,11 +545,71 @@
       ],
       "wrapped_announcements": [],
       "wrapped_tips": [
-        { "signature": "{tx 1}", "sender": "700000001", "recipient": "700000002", "recorded_at": "{ms: step 4}" },
-        { "signature": "{tx 2}", "sender": "700000001", "recipient": "700000002", "recorded_at": "{ms: step 5}" },
-        { "signature": "{tx 3}", "sender": "700000001", "recipient": "700000003", "recorded_at": "{ms: step 6}" },
-        { "signature": "{tx 4}", "sender": "700000001", "recipient": "700000004", "recorded_at": "{ms: step 7}" },
-        { "signature": "{tx 5}", "sender": "700000001", "recipient": "700000002", "recorded_at": "{ms: step 15}" }
+        {
+          "signature": "{tx 1}",
+          "sender": "700000001",
+          "recipient": "700000002",
+          "recorded_at": "{ms: step 4}",
+          "chat_id": -1007000000001,
+          "sender_name": "@ana_parity",
+          "recipient_name": "@beto_parity",
+          "amount": 3000000,
+          "token_ticker": "USDC",
+          "token_decimals": 6,
+          "usd": 3.0
+        },
+        {
+          "signature": "{tx 2}",
+          "sender": "700000001",
+          "recipient": "700000002",
+          "recorded_at": "{ms: step 5}",
+          "chat_id": -1007000000001,
+          "sender_name": "@ana_parity",
+          "recipient_name": "@beto_parity",
+          "amount": 2000000,
+          "token_ticker": "USDC",
+          "token_decimals": 6,
+          "usd": 2.0
+        },
+        {
+          "signature": "{tx 3}",
+          "sender": "700000001",
+          "recipient": "700000003",
+          "recorded_at": "{ms: step 6}",
+          "chat_id": -1007000000001,
+          "sender_name": "@ana_parity",
+          "recipient_name": "Caro",
+          "amount": 100000000,
+          "token_ticker": "TIMBA",
+          "token_decimals": 6,
+          "usd": 0.2
+        },
+        {
+          "signature": "{tx 4}",
+          "sender": "700000001",
+          "recipient": "700000004",
+          "recorded_at": "{ms: step 7}",
+          "chat_id": -1007000000001,
+          "sender_name": "@ana_parity",
+          "recipient_name": "@dino_parity",
+          "amount": 10000000,
+          "token_ticker": "SOL",
+          "token_decimals": 9,
+          "usd": 1.5
+        },
+        {
+          "signature": "{tx 5}",
+          "sender": "700000001",
+          "recipient": "700000002",
+          "recorded_at": "{ms: step 15}",
+          "chat_id": 700000001,
+          "sender_name": "@ana_parity",
+          "recipient_name": "@beto_parity",
+          "amount": 500000,
+          "token_ticker": "USDC",
+          "token_decimals": 6,
+          "usd": 0.5
+        }
       ]
     },
     "hold-marks.sqlite": { "hold_marks": [] },
@@ -590,7 +656,16 @@
               "tip": {
                 "from": 700000001,
                 "to": 700000002,
-                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>3 USDC ($3)</b>."
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>3 USDC ($3)</b>.",
+                "details": {
+                  "chat_id": -1007000000001,
+                  "sender_name": "@ana_parity",
+                  "recipient_name": "@beto_parity",
+                  "amount": 3000000,
+                  "ticker": "USDC",
+                  "decimals": 6,
+                  "usd": 3.0
+                }
               },
               "sent": {
                 "transaction": {
@@ -618,7 +693,16 @@
               "tip": {
                 "from": 700000001,
                 "to": 700000002,
-                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>2 USDC ($2)</b>."
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>2 USDC ($2)</b>.",
+                "details": {
+                  "chat_id": -1007000000001,
+                  "sender_name": "@ana_parity",
+                  "recipient_name": "@beto_parity",
+                  "amount": 2000000,
+                  "ticker": "USDC",
+                  "decimals": 6,
+                  "usd": 2.0
+                }
               },
               "sent": {
                 "transaction": {
@@ -646,7 +730,16 @@
               "tip": {
                 "from": 700000001,
                 "to": 700000003,
-                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>100 TIMBA ($0.2)</b>."
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>100 TIMBA ($0.2)</b>.",
+                "details": {
+                  "chat_id": -1007000000001,
+                  "sender_name": "@ana_parity",
+                  "recipient_name": "Caro",
+                  "amount": 100000000,
+                  "ticker": "TIMBA",
+                  "decimals": 6,
+                  "usd": 0.2
+                }
               },
               "sent": {
                 "transaction": {
@@ -674,7 +767,16 @@
               "tip": {
                 "from": 700000001,
                 "to": 700000004,
-                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.01 SOL ($1.5)</b>."
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.01 SOL ($1.5)</b>.",
+                "details": {
+                  "chat_id": -1007000000001,
+                  "sender_name": "@ana_parity",
+                  "recipient_name": "@dino_parity",
+                  "amount": 10000000,
+                  "ticker": "SOL",
+                  "decimals": 9,
+                  "usd": 1.5
+                }
               },
               "sent": {
                 "transaction": {
@@ -702,7 +804,16 @@
               "tip": {
                 "from": 700000001,
                 "to": 700000002,
-                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.5 USDC ($0.5)</b>."
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.5 USDC ($0.5)</b>.",
+                "details": {
+                  "chat_id": 700000001,
+                  "sender_name": "@ana_parity",
+                  "recipient_name": "@beto_parity",
+                  "amount": 500000,
+                  "ticker": "USDC",
+                  "decimals": 6,
+                  "usd": 0.5
+                }
               },
               "sent": {
                 "transaction": {

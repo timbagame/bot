@@ -12,7 +12,7 @@ use crate::format::{amount, escape_html, symbol};
 use crate::games::{self, ChallengedPlayer, CreateError, NewGame, Person, Place};
 use crate::setup::Options;
 use crate::telegram::display::display_name;
-use crate::telegram::Ctx;
+use crate::telegram::{without_joiners, Ctx};
 use crate::tokens::Token;
 
 /// The message that a new game replaces.
@@ -70,7 +70,8 @@ pub async fn obstacle(app: &Arc<App>, creator: u64, order: &Order) -> anyhow::Re
 /// Creates a game, which shows itself in its chat. Returns why there is none, as HTML for that chat.
 pub async fn create(ctx: &Ctx, creator: u64, order: Order, place: Place, asked_at: i64) -> Option<String> {
     let Order { game, token, amount, max_players, options, challenge } = order;
-    let token = Token { ticker: card::ticker(&token), ..token };
+    // The game keeps the name itself, and each message makes it harmless.
+    let token = Token { ticker: without_joiners(&card::ticker(&token)), ..token };
     let new = NewGame {
         kind: match game {
             GameType::Coinflip => contracts::GameType::Coinflip,

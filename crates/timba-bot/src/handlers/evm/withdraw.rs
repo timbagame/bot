@@ -98,12 +98,12 @@ async fn offer(ctx: &Ctx, evm: &Evm, user: u64, request: &Request<'_>) -> anyhow
     let symbol = symbol.unwrap_or(COIN);
     let is_coin = symbol.eq_ignore_ascii_case(COIN);
     let tokens = evm.tokens().await?;
-    let token = tokens.iter().find(|token| token.symbol.eq_ignore_ascii_case(symbol));
-    let (symbol, decimals) = if is_coin {
-        (COIN, COIN_DECIMALS)
+    let token = tokens.iter().find(|token| token.has_name(symbol));
+    let (ticker, decimals) = if is_coin {
+        (COIN.into(), COIN_DECIMALS)
     } else {
         let token = token.context("unknown token")?;
-        (token.symbol.as_str(), token.decimals)
+        (token.ticker(), token.decimals)
     };
     ensure!(is_plain_number(amount), "the amount is not a number");
     let recipient = destination(address).context("the address is not valid")?;
@@ -114,7 +114,7 @@ async fn offer(ctx: &Ctx, evm: &Evm, user: u64, request: &Request<'_>) -> anyhow
     }
     let name = &evm.config.name;
     let text = format!(
-        "Withdraw {amount} {symbol} on {name} to {recipient}? Network fees are paid from this wallet's ETH balance."
+        "Withdraw {amount} {ticker} on {name} to {recipient}? Network fees are paid from this wallet's ETH balance."
     );
     let shown = MessageRef::from(&ctx.reply(text).await?);
     let body = Body {

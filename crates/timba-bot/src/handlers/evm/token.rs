@@ -5,6 +5,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use timba_protocol::evm::schema::{parse_uint, serialize_checksummed, EvmToken};
 use timba_runtime::env::js_trim;
 
+use crate::telegram::{harmless, without_joiners};
+
 /// A number as decimal text in JSON, because a JSON number loses digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Decimal(pub U256);
@@ -45,6 +47,16 @@ impl TryFrom<EvmToken> for Token {
 }
 
 impl Token {
+    /// The name as a message can show it.
+    pub fn ticker(&self) -> String {
+        harmless(&self.symbol)
+    }
+
+    /// Whether this is the name of the token, in any case. People copy it from messages.
+    pub fn has_name(&self, name: &str) -> bool {
+        self.symbol.eq_ignore_ascii_case(&without_joiners(name))
+    }
+
     /// An amount of base units with every digit it has.
     pub fn amount(&self, units: U256) -> String {
         format_units(units, self.decimals)
@@ -53,10 +65,7 @@ impl Token {
 
 /// The token with this symbol, in any case, or with this address.
 pub fn find<'a>(tokens: &'a [Token], name: &str) -> Option<&'a Token> {
-    let is_named = |token: &&Token| {
-        token.symbol.eq_ignore_ascii_case(name) || token.address.to_string().eq_ignore_ascii_case(name)
-    };
-    tokens.iter().find(is_named)
+    tokens.iter().find(|token| token.has_name(name) || token.address.to_string().eq_ignore_ascii_case(name))
 }
 
 pub fn format_units(units: U256, decimals: u8) -> String {

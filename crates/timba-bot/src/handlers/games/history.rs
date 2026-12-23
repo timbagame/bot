@@ -5,17 +5,16 @@ use std::collections::HashMap;
 use timba_protocol::address::SYSTEM_PROGRAM_ID;
 use timba_runtime::time::now_ms;
 
-use super::names::{presentable, quiet_name};
+use super::names::quiet_name;
 use super::rates::Rates;
 use crate::app::App;
-use crate::format::{amount_number, compact_amount, escape_html, short_date, symbol, to_fixed};
+use crate::format::{amount_number, compact_amount, compact_usd, escape_html, short_date, symbol};
 use crate::games::parse_address;
-use crate::keyboards::Keyboard;
+use crate::handlers::own_list::{keyboard, owner_name, page_of, pressed_tab, turn, TabButton};
 use crate::leaderboard::percent;
 use crate::store::games::{Game, CANCELLED};
 use crate::telegram::{Ctx, Outgoing};
 
-const PER_PAGE: usize = 5;
 const MOST_GAMES: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,14 +82,8 @@ impl History {
         let stats = games.player_stats(&id)?.unwrap_or_default();
         let rates = Rates::read(app, stats.won.keys().chain(stats.lost.keys())).await;
         let count = |tab: Tab| entries.iter().filter(|entry| entry.tab == tab).count();
-        let from = ctx.from();
-        let name = match from.and_then(|user| user.username.as_ref()) {
-            Some(username) => format!("@{username}"),
-            None => from.map(|user| user.first_name.clone()).unwrap_or_default(),
-        };
-        let name = presentable(&name).unwrap_or_else(|| "Player".into());
         let (won, lost) = (rates.dollars(&stats.won), rates.dollars(&stats.lost));
-        let header = header(&name, won, lost, count(Tab::Won), count(Tab::Lost));
+        let header = header(&owner_name(ctx), won, lost, count(Tab::Won), count(Tab::Lost));
         Ok(Self { owner, header, entries })
     }
 
@@ -101,37 +94,16 @@ impl History {
 
     fn menu(&self, tab: Tab, page: usize) -> Outgoing {
         let entries = self.of(tab);
-        let pages = entries.len().div_ceil(PER_PAGE);
-        let page = page.min(pages.saturating_sub(1));
         let body = if entries.is_empty() {
             "\n<i>No games in this category.</i>".into()
         } else {
             let (_, emoji, title) = tab.texts();
-            let place = if pages > 1 { format!(" • Page {}/{pages}", page + 1) } else { String::new() };
-            let shown = &entries[page * PER_PAGE..entries.len().min((page + 1) * PER_PAGE)];
+            let (shown, place) = page_of(&entries, page);
             format!("{emoji}{title} ({}){place}\n{}", entries.len(), lines(shown))
         };
-        let text = format!("{}\n{body}", self.header);
-        Outgoing::html(text).keyboard(self.keyboard(tab, page, pages)).no_preview()
-    }
-
-    fn keyboard(&self, tab: Tab, page: usize, pages: usize) -> frankenstein::types::InlineKeyboardMarkup {
-        let data = |tab: Tab, page: usize| format!("games_tab:{}:{page}:{}", tab.name(), self.owner);
-        let mut keyboard = Keyboard::new();
-        for other in Tab::EACH {
-            let label = format!("{} ({})", other.texts().0, self.of(other).len());
-            let label = if other == tab { format!("[{label}]") } else { label };
-            keyboard = keyboard.text(label, data(other, 0));
-        }
-        keyboard = keyboard.row();
-        if page > 0 {
-            keyboard = keyboard.text("◀ Prev", data(tab, page - 1));
-        }
-        keyboard = keyboard.text("🔁 Refresh", format!("games_refresh:{}", self.owner));
-        if page + 1 < pages {
-            keyboard = keyboard.text("Next ▶", data(tab, page + 1));
-        }
-        keyboard.build()
+        let tabs = Tab::EACH.map(|tab| TabButton { label: tab.texts().0, name: tab.name(), count: self.of(tab).len() });
+        let keyboard = keyboard("games", self.owner, &tabs, tab.name(), page);
+        Outgoing::html(format!("{}\n{body}", self.header)).keyboard(keyboard).no_preview()
     }
 }
 
@@ -209,20 +181,11 @@ fn header(name: &str, won: f64, lost: f64, wins: usize, losses: usize) -> String
     format!(
         "🎲 <b>Games</b>: {} [30D]\nNet: {sign}{} (Won {} • Lost {})\n{wins} wins • {losses} losses • {}% WR\n────────",
         escape_html(name),
-        dollars(net.abs()),
-        dollars(won),
-        dollars(lost),
+        compact_usd(net.abs()),
+        compact_usd(won),
+        compact_usd(lost),
         percent(rate)
     )
-}
-
-fn dollars(value: f64) -> String {
-    let thousands = value / 1000.0;
-    match thousands {
-        10.0.. => format!("${}k", to_fixed(thousands.round(), 0)),
-        1.0.. => format!("${}k", to_fixed(thousands, 1)),
-        _ => format!("${}", to_fixed(value, 2)),
-    }
 }
 
 /// `/games`
@@ -238,13 +201,7 @@ pub async fn my_games(ctx: &Ctx) -> anyhow::Result<()> {
 
 /// The tab, the page and the owner of the list, such as `won:0:123`.
 pub async fn show_games_tab(ctx: &Ctx, data: &str) -> anyhow::Result<()> {
-    let mut parts = data.splitn(3, ':');
-    let tab = parts.next().and_then(Tab::parse);
-    let page = parts.next().and_then(|page| page.parse().ok());
-    let (Some(tab), Some(page), Some(owner)) = (tab, page, parts.next()) else {
-        ctx.answer("Invalid request.").await;
-        return Ok(());
-    };
+    let Some((tab, page, owner)) = pressed_tab(ctx, data, Tab::parse).await else { return Ok(()) };
     change(ctx, owner, tab, page, "").await
 }
 
@@ -253,18 +210,8 @@ pub async fn refresh_games(ctx: &Ctx, owner: &str) -> anyhow::Result<()> {
 }
 
 async fn change(ctx: &Ctx, owner: &str, tab: Tab, page: usize, toast: &str) -> anyhow::Result<()> {
-    let user = ctx.require_user()?;
-    if user.to_string() != owner {
-        ctx.answer("This isn't your games list.").await;
-        return Ok(());
-    }
-    ctx.with_grace("", async {
-        let history = History::read(ctx, user).await?;
-        ctx.show(history.menu(tab, page)).await?;
-        ctx.answer(toast).await;
-        Ok(())
-    })
-    .await
+    let menu = async { Ok(History::read(ctx, ctx.require_user()?).await?.menu(tab, page)) };
+    turn(ctx, "games", owner, toast, menu).await
 }
 
 #[cfg(test)]
@@ -447,7 +394,7 @@ mod tests {
         let mut press = json!({ "update_id": 1, "message": crate::testing::message(5, "/games", false) });
         for (user, expected) in [
             (json!({ "id": 7, "is_bot": false, "first_name": "Al <b>" }), "Al &lt;b&gt;"),
-            (json!({ "id": 7, "is_bot": false, "first_name": "TypeError" }), "Player"),
+            (json!({ "id": 7, "is_bot": false, "first_name": "Error" }), "E\u{2060}r\u{2060}r\u{2060}o\u{2060}r"),
         ] {
             press["message"]["from"] = user;
             let history = History::read(&test.ctx(press.clone()), 7).await.unwrap();

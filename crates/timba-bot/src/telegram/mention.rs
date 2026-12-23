@@ -11,7 +11,7 @@ use timba_runtime::env::js_trim;
 use timba_runtime::error;
 
 use super::display::escape_html;
-use super::{is_shared_account, Ctx};
+use super::{harmless, is_shared_account, without_joiners, Ctx};
 use crate::store::games::Games;
 
 /// Someone a command names.
@@ -111,6 +111,11 @@ fn is_typed_name(word: &Word, position: usize) -> bool {
     position > 0 && word.text.starts_with('@') && word.text.len() > 1
 }
 
+/// People copy names from messages.
+fn typed(username: &str) -> Named {
+    Named { who: Who::Username(without_joiners(username)), label: None }
+}
+
 fn rest(words: &[Word], removed: &BTreeSet<usize>) -> Rest {
     let kept = words.iter().enumerate().filter(|(position, _)| !removed.contains(position));
     let (positions, args) = kept.map(|(position, word)| (position, word.text.clone())).unzip();
@@ -131,7 +136,7 @@ pub fn named_user(message: &Message) -> Option<(Named, Rest)> {
         }
     }
     let (position, word) = words.iter().enumerate().find(|(position, word)| is_typed_name(word, *position))?;
-    let named = Named { who: Who::Username(word.text.clone()), label: None };
+    let named = typed(&word.text);
     Some((named, rest(&words, &BTreeSet::from([position]))))
 }
 
@@ -175,14 +180,13 @@ pub fn named_users(message: &Message) -> Option<(Vec<Named>, Rest)> {
         if unmarked == word.text && !is_typed_name(word, position) {
             continue;
         }
+        let unmarked = without_joiners(&unmarked);
         let is_name_character =
             |character: char| character.is_alphabetic() || character.is_numeric() || matches!(character, '_' | '@');
         let pieces: Vec<&str> =
             unmarked.split(|c| !is_name_character(c)).filter(|piece| !matches!(*piece, "" | "@")).collect();
-        let typed = if pieces.iter().all(|piece| piece.starts_with('@')) { pieces } else { vec![word.text.as_str()] };
-        for username in typed {
-            found.push((position, Named { who: Who::Username(username.to_string()), label: None }));
-        }
+        let names = if pieces.iter().all(|piece| piece.starts_with('@')) { pieces } else { vec![word.text.as_str()] };
+        found.extend(names.into_iter().map(|username| (position, typed(username))));
         removed.insert(position);
     }
     found.sort_by_key(|(position, _)| *position);
@@ -252,7 +256,7 @@ pub enum Resolved {
 
 /// What to say about a username that is [`Resolved::NotVerified`], as HTML.
 pub fn not_verified_text(username: &str) -> String {
-    let username = escape_html(username);
+    let username = escape_html(&harmless(username));
     format!(
         "I couldn't verify <code>{username}</code>. Reply to their message or pick them from Telegram's mention list."
     )
@@ -384,6 +388,21 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_somebody_copied_from_a_list_is_a_name() {
+        let command = command("/tip @\u{2060}ana,@\u{2060}bob 5", json!([]));
+        let (named, rest) = named_users(&command).unwrap();
+        assert_eq!(named, [typed("@ana"), typed("@bob")]);
+        assert_eq!(rest, Rest { args: vec!["/tip".into(), "5".into()], positions: vec![0, 2] });
+        let command = self::command("/tip @\u{2060}ana 5", json!([]));
+        assert_eq!(named_user(&command).unwrap(), (typed("@ana"), rest));
+        // Together with a mention that Telegram marked.
+        let marked = json!([{ "type": "mention", "offset": 5, "length": 4 }]);
+        let command = self::command("/ga @ana,@\u{2060}bob,x 5", marked);
+        let named = named_users(&command).unwrap().0;
+        assert_eq!(named[1], typed("@ana,@bob,x"), "a word with anything else is no name");
+    }
+
+    #[test]
     fn the_command_itself_names_nobody() {
         let odd = command("@ana 5", json!([]));
         assert_eq!((named_user(&odd), named_users(&odd)), (None, None));
@@ -426,10 +445,6 @@ mod tests {
             self.forgotten.lock().unwrap().push((username.to_string(), user_id));
             Ok(())
         }
-    }
-
-    fn typed(username: &str) -> Named {
-        Named { who: Who::Username(username.into()), label: None }
     }
 
     fn user(id: u64, username: Option<&str>, is_bot: bool) -> Box<User> {

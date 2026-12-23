@@ -419,6 +419,15 @@ impl Table {
         address
     }
 
+    /// Another token for games, with 6 decimals. The wallet has this much of it.
+    pub fn mint(&self, mint: Address, wallet: &Address, tokens: u64) {
+        let mut chain = self.chain();
+        chain.ledger.put_mint(mint, &MintSpec { decimals: 6, ..MintSpec::default() });
+        chain.ledger.put_game_token(&mint, ONE, true).unwrap();
+        chain.ledger.put_tokens(wallet, &mint, tokens).unwrap();
+        chain.policies.push((mint, true, ONE));
+    }
+
     /// The tokens in the main account of a wallet.
     pub fn tokens(&self, owner: &Address, mint: &Address) -> u64 {
         let chain = self.chain();

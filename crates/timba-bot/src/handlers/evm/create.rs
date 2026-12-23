@@ -156,8 +156,8 @@ async fn create(ctx: &Ctx, evm: &Evm, user: u64, game: GameType, args: &str) -> 
     }
     let terms = Terms { game, amount: amount.into(), max_players, options };
     let Some(body) = evm.order(app, user, token, &terms).await? else {
-        let (symbol, name) = (&token.symbol, &evm.config.name);
-        let text = format!("Insufficient {symbol}. Use /balance in private chat to fund your {name} wallet.");
+        let (ticker, name) = (token.ticker(), &evm.config.name);
+        let text = format!("Insufficient {ticker}. Use /balance in private chat to fund your {name} wallet.");
         ctx.reply(text).await?;
         return Ok(());
     };

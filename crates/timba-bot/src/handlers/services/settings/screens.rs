@@ -4,7 +4,7 @@ use timba_protocol::games::GameType;
 
 use super::JOIN_RATES;
 use crate::app::App;
-use crate::format::{duration, escape_html};
+use crate::format::{duration, escape_html, name_html};
 use crate::handlers::evm::{self, ChatNetwork};
 use crate::handlers::services::buy_alerts::{minimum_label, watched_token};
 use crate::keyboards::Keyboard;
@@ -123,7 +123,7 @@ impl Chosen {
 
     fn alert_ticker(&self, app: &App) -> String {
         let (_, ticker) = watched_token(self.alerts.as_ref(), self.token.as_ref(), &app.config.default_token);
-        escape_html(ticker)
+        name_html(ticker)
     }
 
     fn alert_minimum(&self) -> String {
@@ -196,15 +196,15 @@ fn token_line(app: &App, chosen: &Chosen, network: Option<&ChatNetwork>) -> Resu
         return Ok(format!("Network: {}\n🪙 Token: {token}", escape_html(name)));
     }
     let line = |ticker: &str, set_by: &str, mint: &str| {
-        format!("🪙 Token: {}{set_by}\n🏷️ Mint: <code>{}</code>", escape_html(ticker), escape_html(mint))
+        format!("🪙 Token: {}{set_by}\n🏷️ Mint: <code>{}</code>", name_html(ticker), escape_html(mint))
     };
     let Some(token) = &chosen.token else {
         let token = &app.config.default_token;
         return Ok(line(&token.ticker, "", &token.mint));
     };
     let set_by = match app.stores.games.player_display_name(&token.set_by_telegram_id)? {
-        Some(name) if name.starts_with('@') => escape_html(&name),
-        Some(name) => format!("@{}", escape_html(&name)),
+        Some(name) if name.starts_with('@') => name_html(&name),
+        Some(name) => format!("@{}", name_html(&name)),
         None => format!("User {}", token.set_by_telegram_id),
     };
     Ok(line(&token.token_ticker, &format!(" (set by {set_by})"), &token.token_mint))

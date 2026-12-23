@@ -2,7 +2,7 @@
 
 use timba_runtime::env::js_trim;
 
-use crate::format::{escape_html, to_fixed};
+use crate::format::{escape_html, name_html, to_fixed};
 
 const MEDALS: [&str; 3] = ["🥇 ", "🥈 ", "🥉 "];
 
@@ -32,42 +32,49 @@ pub enum Scope<'a> {
     Chat(&'a str),
 }
 
+/// The first `count` members of a ranked list.
+///
+/// `is_member` says what is known. When that is not enough, the error holds up to `batch` people
+/// to find out about before the next try.
+pub fn first<'a, T>(
+    ranked: &[&'a T],
+    count: usize,
+    batch: usize,
+    is_member: impl Fn(&T) -> Option<bool>,
+) -> Result<Vec<&'a T>, Vec<&'a T>> {
+    let mut found = Vec::new();
+    for (index, person) in ranked.iter().enumerate() {
+        if found.len() == count {
+            break;
+        }
+        match is_member(person) {
+            Some(true) => found.push(*person),
+            Some(false) => {}
+            None => {
+                let unknown = ranked[index..].iter().filter(|person| is_member(person).is_none());
+                return Err(unknown.take(batch).copied().collect());
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The players whose names a message needs, in rank order: the first `limit` members and the
 /// members with a highlight. Names and memberships cost requests to Telegram, so only these
-/// players need them.
-///
-/// `is_member` says what is known. When that is not enough, the error holds up to `batch`
-/// players to find out about before the next try.
-pub fn named<'a>(
-    ranked: &'a [Player],
+/// players need them. For `is_member` and the error, see [`first`].
+pub fn named(
+    ranked: &[Player],
     limit: usize,
     batch: usize,
     is_member: impl Fn(&Player) -> Option<bool>,
-) -> Result<Vec<&'a Player>, Vec<&'a Player>> {
-    let first = |players: &[&'a Player], count: usize| -> Result<Vec<&'a Player>, Vec<&'a Player>> {
-        let mut found = Vec::new();
-        for (index, player) in players.iter().enumerate() {
-            if found.len() == count {
-                break;
-            }
-            match is_member(player) {
-                Some(true) => found.push(*player),
-                Some(false) => {}
-                None => {
-                    let unknown = players[index..].iter().filter(|player| is_member(player).is_none());
-                    return Err(unknown.take(batch).copied().collect());
-                }
-            }
-        }
-        Ok(found)
-    };
-    let mut named = first(&ranked.iter().collect::<Vec<_>>(), limit)?;
+) -> Result<Vec<&Player>, Vec<&Player>> {
+    let mut named = first(&ranked.iter().collect::<Vec<_>>(), limit, batch, &is_member)?;
     let Some(champion) = named.first().copied() else { return Ok(named) };
     for value in [win_rate, games] {
         // The sort keeps the rank order of players with the same value.
         let mut better: Vec<_> = ranked.iter().filter(|player| value(player) > value(champion)).collect();
         better.sort_by(|left, right| value(right).total_cmp(&value(left)));
-        named.extend(first(&better, 1)?);
+        named.extend(first(&better, 1, batch, &is_member)?);
     }
     let is_named = |player: &&Player| named.iter().any(|other| std::ptr::eq(*other, *player));
     Ok(ranked.iter().filter(is_named).collect())
@@ -87,7 +94,7 @@ pub fn message(scope: Scope, players: &[Named], limit: usize) -> String {
         Scope::Global => "🌐 <b>Global Leaderboard</b> [30D]".into(),
         Scope::Chat(title) => match js_trim(title) {
             "" => "🏆 <b>Leaderboard</b> [30D]".into(),
-            title => format!("🏆 <b>{}</b> [30D]", escape_html(title)),
+            title => format!("🏆 <b>{}</b> [30D]", name_html(title)),
         },
     };
     if players.is_empty() {
@@ -100,13 +107,18 @@ pub fn message(scope: Scope, players: &[Named], limit: usize) -> String {
     parts.join("\n\n")
 }
 
+/// `1. 🥇 <b>Ana</b>`, with a medal for the first three. The name is not HTML yet.
+pub fn ranked_name(index: usize, name: &str) -> String {
+    let medal = MEDALS.get(index).copied().unwrap_or_default();
+    format!("{}. {medal}<b>{}</b>", index + 1, escape_html(name))
+}
+
 fn row(index: usize, Named { player, name }: &Named) -> String {
     let plural = |count: u32, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
-    let medal = MEDALS.get(index).copied().unwrap_or_default();
     let wins = plural(player.wins, "win", "wins");
     let losses = plural(player.games.saturating_sub(player.wins), "loss", "losses");
     let (net, rate) = (net_usd(player.net_usd), percent(player.win_rate));
-    format!("{}. {medal}<b>{}</b>\n{net} • {wins} • {losses} • {rate}% WR", index + 1, escape_html(name))
+    format!("{}\n{net} • {wins} • {losses} • {rate}% WR", ranked_name(index, name))
 }
 
 fn highlights(players: &[Named]) -> Option<String> {
@@ -158,7 +170,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::testing::section;
+    use crate::testing::{section, ERROR_SHOWN};
 
     /// The players of a row and whether each is a member.
     fn players(rows: &Value) -> Vec<(Player, bool)> {
@@ -191,6 +203,13 @@ mod tests {
             assert_eq!(message(Scope::Chat(row[4].as_str().unwrap()), &named, limit), row[5], "{row}");
             assert_eq!(message(Scope::Global, &named, limit), row[6], "{row}");
         }
+    }
+
+    #[test]
+    fn a_chat_can_have_the_name_error() {
+        let named = [Named { name: "Ana".into(), player: player(1, 5, 50.0) }];
+        let text = message(Scope::Chat(" ERROR "), &named, 1);
+        assert!(text.starts_with(&format!("🏆 <b>{ERROR_SHOWN}</b> [30D]\n\n1. 🥇 <b>Ana</b>\n")), "{text}");
     }
 
     fn player(id: usize, games: u32, win_rate: f64) -> Player {

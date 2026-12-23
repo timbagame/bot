@@ -13,7 +13,7 @@ use super::{is_admin, is_reset, rate_label, Chat, JOIN_RATES};
 use crate::amounts::{self, AmountError};
 use crate::args::whole_number;
 use crate::error::PromptRefused;
-use crate::format::{duration, escape_html};
+use crate::format::{duration, name_html};
 use crate::handlers::services::buy_alerts::minimum_label;
 use crate::prompts::{ChatSetting, Filling, Prompt};
 use crate::setup::{clamp_players, clamp_timeout, min_players};
@@ -67,7 +67,7 @@ fn refuse(reason: impl std::fmt::Display) -> anyhow::Error {
 }
 
 pub fn token_set(token: &Token) -> String {
-    let ticker = escape_html(&token.ticker);
+    let ticker = name_html(&token.ticker);
     format!(
         "✅ Default token set to {ticker}\n🏷️ Token mint: <code>{}</code>\n\n\
         All games and transactions will now use {ticker} by default unless specified otherwise.",
@@ -78,13 +78,13 @@ pub fn token_set(token: &Token) -> String {
 pub fn token_refused(problem: &TokenProblem, supported: &[(Address, &str)]) -> String {
     let reason = match problem {
         TokenProblem::Unknown(name) => {
-            format!("❌ Token \"{}\" not found. Check it, or paste the address of the token.", escape_html(name))
+            format!("❌ Token \"{}\" not found. Check it, or paste the address of the token.", name_html(name))
         }
         problem => problem.html(),
     };
     let mut text = format!("{reason}\n\n📋 Supported tokens:\n");
     for (_, ticker) in supported.iter().take(NAMED_TOKENS) {
-        text += &format!("• {}\n", escape_html(ticker));
+        text += &format!("• {}\n", name_html(ticker));
     }
     if supported.len() > NAMED_TOKENS {
         text += &format!("... and {} more.", supported.len() - NAMED_TOKENS);
@@ -238,6 +238,7 @@ async fn tell_in_time(chat: &Chat<'_>, done: String, filling: &Filling) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::ERROR_SHOWN;
 
     #[test]
     fn a_minimum_is_a_number_of_sol() {
@@ -273,5 +274,17 @@ mod tests {
         assert!(lines[0].starts_with("❌ Several tokens use the name <code>X</code>."), "{many}");
         assert_eq!((lines.len(), lines[13]), (14, "... and 2 more."));
         assert!(!token_refused(&TokenProblem::Ambiguous("X".into()), &[(mint, "T"); 10]).contains("more."));
+    }
+
+    #[test]
+    fn a_token_can_have_the_name_error() {
+        let mint = Address([1; 32]);
+        let token = Token { mint, ticker: "ERROR".into(), decimals: 6, native: false };
+        let set = token_set(&token);
+        assert!(set.starts_with(&format!("✅ Default token set to {ERROR_SHOWN}\n")), "{set}");
+        assert!(set.contains(&format!("will now use {ERROR_SHOWN} by default")), "{set}");
+        let refused = token_refused(&TokenProblem::Unknown("ERROR".into()), &[(mint, "ERROR")]);
+        assert!(refused.starts_with(&format!("❌ Token \"{ERROR_SHOWN}\" not found.")), "{refused}");
+        assert!(refused.ends_with(&format!("\n• {ERROR_SHOWN}\n")), "{refused}");
     }
 }

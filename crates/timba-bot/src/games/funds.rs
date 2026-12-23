@@ -10,7 +10,7 @@ use timba_runtime::solana::Keypair;
 
 use super::unclear::{landed, pay_once, Action};
 use crate::app::App;
-use crate::format::{amount, escape_html};
+use crate::format::{amount, name_html};
 use crate::handlers::swaps::{self, TopUp};
 use crate::tokens::Token;
 use crate::wallet::{sol_text, PaymentProblem, WalletError};
@@ -64,7 +64,7 @@ pub(super) enum Shortage {
 impl Shortage {
     /// What the creator of a game reads, in HTML. `None` when only the logs know the reason.
     pub fn creation_text(&self, token: &Token, stake: u64) -> Option<String> {
-        let ticker = escape_html(&token.ticker);
+        let ticker = name_html(&token.ticker);
         let text = |raw| amount(raw, token.decimals);
         Some(match self {
             Self::Tokens { have, after_swap: true } => format!(
@@ -212,6 +212,7 @@ pub(super) async fn secure_fee(app: &App, key: &Arc<Keypair>, token: &Token) -> 
 mod tests {
     use super::super::testing::{table, Table, ONE, SOL, TIMBA};
     use super::*;
+    use crate::testing::ERROR_SHOWN;
 
     fn token(mint: Address) -> Token {
         let (ticker, decimals) = if mint == TIMBA { ("TIMBA", 6) } else { ("SOL", 9) };
@@ -409,6 +410,9 @@ mod tests {
         ] {
             assert_eq!(text(shortage, mint).as_deref(), Some(expected));
         }
+        let named = Token { ticker: "ERROR".into(), ..token(TIMBA) };
+        let text_of_error = tokens(false).creation_text(&named, 5 * ONE).unwrap();
+        assert!(text_of_error.starts_with(&format!("❌ Not enough {ERROR_SHOWN}. You have")), "{text_of_error}");
         let unknown = WalletError::Expired { signature: "s".into() };
         assert_eq!(text(Shortage::Wallet(unknown), TIMBA), None);
     }

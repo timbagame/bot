@@ -11,6 +11,8 @@ use timba_runtime::env::js_trim;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::telegram::harmless;
+
 const MAX_SYMBOL: usize = 10;
 
 pub fn escape_html(text: &str) -> String {
@@ -25,6 +27,11 @@ pub fn escape_html(text: &str) -> String {
         }
     }
     escaped
+}
+
+/// The name of a person, a chat or a token in a message with HTML.
+pub fn name_html(name: &str) -> String {
+    escape_html(&harmless(name))
 }
 
 /// Text that a tap copies.
@@ -81,14 +88,15 @@ pub fn short_mint(mint: &str) -> String {
     }
 }
 
-/// The symbol of a token in one line of up to 10 characters. Without a symbol, the short mint.
+/// The symbol of a token in one line of up to 10 characters. Without a symbol, the short mint. A
+/// message can show it.
 pub fn symbol(ticker: &str, mint: &str) -> String {
     let visible: String = ticker.nfkc().filter(|character| !is_invisible(*character)).collect();
     let words = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() {
         short_mint(mint)
     } else {
-        cut(words, MAX_SYMBOL)
+        harmless(&cut(words, MAX_SYMBOL))
     }
 }
 

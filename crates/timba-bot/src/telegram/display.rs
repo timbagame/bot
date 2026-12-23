@@ -3,6 +3,8 @@
 use frankenstein::types::User;
 use timba_runtime::env::js_trim;
 
+use super::guard::WORD_JOINER;
+
 /// `@username`, else the full name, else `fallback`. Not escaped for HTML.
 pub fn display_name(user: Option<&User>, fallback: &str) -> String {
     let username = user.and_then(|user| user.username.as_deref()).map(|name| js_trim(name).trim_start_matches('@'));
@@ -33,7 +35,7 @@ pub fn without_mention(name: &str) -> String {
     while let Some(character) = characters.next() {
         quiet.push(character);
         if character == '@' && characters.peek() != Some(&'@') {
-            quiet.push('\u{2060}');
+            quiet.push(WORD_JOINER);
         }
     }
     quiet

@@ -95,6 +95,7 @@ async fn start(app: &Arc<App>, jobs: &Jobs, shutdown: &Shutdown) -> anyhow::Resu
     }
     info!("🗑️ Database cleanup scheduled (interval: 24h, threshold: {} days)", games::KEPT_DAYS);
     jobs.every("database cleanup", CLEANUP, until_stop(app, games::clean_up));
+    jobs.now_and_every("tip details", CLEANUP, repeat(app, handlers::tips::erase_old_details));
     jobs.every("game expiry", GAME_EXPIRY, until_stop(app, games::expire));
     jobs.now_and_every("late messages", LATE_MESSAGES, until_stop(app, handlers::games::catch_up));
 

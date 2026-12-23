@@ -48,6 +48,9 @@ pub struct State {
     /// The update of the last press on each menu.
     presses: Cache<MessageRef, u32>,
     running: pay::Running,
+    /// The payments whose end is in the chat, although the database does not know that yet. They are
+    /// not made again.
+    told: Cache<String, ()>,
     approvals: approvals::Approvals,
     /// The prices behind the last positions menu of each user.
     position_prices: Cache<u64, HashMap<Address, Quote>>,
@@ -61,6 +64,7 @@ impl Default for State {
             pages: Cache::new(KEPT),
             presses: Cache::new(KEPT),
             running: pay::Running::default(),
+            told: Cache::new(KEPT),
             approvals: approvals::Approvals::default(),
             position_prices: Cache::new(KEPT),
             exports: key::Exports::default(),

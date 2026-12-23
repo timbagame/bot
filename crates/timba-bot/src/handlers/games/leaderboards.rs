@@ -1,22 +1,14 @@
 //! `/leaderboard` and `/globalboard`.
 
-use std::collections::HashMap;
-
-use futures::{stream, StreamExt};
-use timba_runtime::time::now_ms;
-use timba_runtime::warn;
-
 use super::names::quiet_name;
 use super::rates::Rates;
 use crate::app::App;
+use crate::handlers::members::{Members, CHECKED_AT_ONCE, UNCHECKED};
 use crate::leaderboard::{message, named, Named, Player, Scope};
 use crate::store::games::PlayerStats;
 use crate::telegram::{Ctx, Outgoing};
 
 const SHOWN: usize = 5;
-const CHECKED_AT_ONCE: usize = 8;
-/// How long the bot trusts what Telegram said about a member.
-const MEMBERSHIP_LIFE_MS: i64 = 30 * 60 * 1000;
 
 /// `/leaderboard`
 pub async fn leaderboard(ctx: &Ctx) -> anyhow::Result<()> {
@@ -27,14 +19,15 @@ pub async fn leaderboard(ctx: &Ctx) -> anyhow::Result<()> {
     let (app, games) = (&ctx.app, &ctx.app.stores.games);
     let ranked = rank(app, games.chat_leaderboard(chat.id)?).await;
     let ids: Vec<String> = ranked.iter().map(|player| player.telegram_id.clone()).collect();
-    let mut members = games.memberships(chat.id, &ids, now_ms() - MEMBERSHIP_LIFE_MS)?;
+    let mut members = Members::read(app, chat.id, &ids)?;
     let named = loop {
-        match named(&ranked, SHOWN, CHECKED_AT_ONCE, |player| members.get(&player.telegram_id).copied()) {
+        match named(&ranked, SHOWN, CHECKED_AT_ONCE, |player| members.has(&player.telegram_id)) {
             Ok(named) => break named,
-            Err(unknown) => members.extend(check_members(app, chat.id, &unknown).await),
+            Err(unknown) => members.ask(unknown.iter().map(|player| &player.telegram_id)).await,
         }
     };
-    show(ctx, Scope::Chat(chat.title.as_deref().unwrap_or_default()), named).await
+    let note = members.is_unclear.then_some(UNCHECKED);
+    show(ctx, Scope::Chat(chat.title.as_deref().unwrap_or_default()), named, note).await
 }
 
 /// `/globalboard`
@@ -42,7 +35,7 @@ pub async fn globalboard(ctx: &Ctx) -> anyhow::Result<()> {
     let ranked = rank(&ctx.app, ctx.app.stores.games.leaderboard()?).await;
     // Everybody can appear, so nobody is unknown.
     let named = named(&ranked, SHOWN, SHOWN, |_| Some(true)).unwrap_or_default();
-    show(ctx, Scope::Global, named).await
+    show(ctx, Scope::Global, named, None).await
 }
 
 /// Everybody with a finished game, the highest profit first.
@@ -61,39 +54,14 @@ async fn rank(app: &App, stats: Vec<PlayerStats>) -> Vec<Player> {
     players
 }
 
-/// Asks Telegram who is in a chat, and remembers the clear answers.
-async fn check_members(app: &App, chat_id: i64, players: &[&Player]) -> HashMap<String, bool> {
-    let check = |player: &Player| {
-        let id = player.telegram_id.clone();
-        async move {
-            // The statistics keep the address of a wallet without a Telegram account.
-            let Ok(telegram_id) = id.parse() else { return (id, false, true) };
-            match app.tg.is_chat_member(chat_id, telegram_id).await {
-                Ok(is_member) => (id, is_member, true),
-                Err(error) => {
-                    warn!("Could not check a member of chat {chat_id}: {error}");
-                    (id, false, error.code() == Some(400))
-                }
-            }
-        }
-    };
-    let checks: Vec<_> = players.iter().map(|player| check(player)).collect();
-    let answers: Vec<(String, bool, bool)> = stream::iter(checks).buffered(CHECKED_AT_ONCE).collect().await;
-    let clear: Vec<(String, bool)> =
-        answers.iter().filter(|answer| answer.2).map(|(id, is, _)| (id.clone(), *is)).collect();
-    if let Err(error) = app.stores.games.save_memberships(chat_id, &clear, now_ms()) {
-        warn!("Could not remember the members of chat {chat_id}: {error}");
-    }
-    answers.into_iter().map(|(id, is_member, _)| (id, is_member)).collect()
-}
-
-async fn show(ctx: &Ctx, scope: Scope<'_>, players: Vec<&Player>) -> anyhow::Result<()> {
+async fn show(ctx: &Ctx, scope: Scope<'_>, players: Vec<&Player>, note: Option<&str>) -> anyhow::Result<()> {
     let chat_id = ctx.chat_id().filter(|_| ctx.is_group());
     let mut named = Vec::new();
     for player in players {
         named.push(Named { name: quiet_name(&ctx.app, chat_id, &player.telegram_id).await, player: player.clone() });
     }
-    ctx.reply(Outgoing::html(message(scope, &named, SHOWN))).await?;
+    let parts: Vec<String> = [message(scope, &named, SHOWN)].into_iter().chain(note.map(str::to_string)).collect();
+    ctx.reply(Outgoing::html(parts.join("\n\n"))).await?;
     Ok(())
 }
 
@@ -172,8 +140,6 @@ mod tests {
         leaderboard(&test.message("/lb", true)).await.unwrap();
         assert!(sent(&test).contains("alice") && !sent(&test).contains("5tranger"), "{}", sent(&test));
         assert_eq!(asked(&test).len(), 2, "Telegram does not know the wallet");
-        let known = games.memberships(GROUP, &["5tranger".to_string()], 0).unwrap();
-        assert_eq!(known.get("5tranger"), Some(&false));
     }
 
     #[tokio::test]
@@ -183,15 +149,44 @@ mod tests {
         test.tg.limit("getChatMember", 100);
         answer_member(&test, 8, "left", json!({}));
         leaderboard(&test.message("/lb", true)).await.unwrap();
-        assert!(sent(&test).ends_with("No statistics available yet - play a coinflip to appear here."));
+        let empty = "No statistics available yet - play a coinflip to appear here.\n\n";
+        assert!(sent(&test).ends_with(&format!("{empty}{UNCHECKED}")), "{}", sent(&test));
         answer_member(&test, 7, "administrator", json!({}));
         name(&test, 7, "@alice");
         leaderboard(&test.message("/lb", true)).await.unwrap();
-        assert!(sent(&test).contains("@\u{2060}alice"));
+        assert!(sent(&test).contains("@\u{2060}alice") && !sent(&test).contains(UNCHECKED));
         assert_eq!(asked(&test), [7, 8, 7]);
         let ids = ["7".to_string(), "8".to_string()];
         let known = test.app.stores.games.memberships(GROUP, &ids, 0).unwrap();
         assert_eq!((known.get("7"), known.get("8")), (Some(&true), Some(&false)));
+    }
+
+    #[tokio::test]
+    async fn the_leaderboard_stops_asking_when_telegram_says_nothing() {
+        let test = app_with_prices();
+        let game = play(&test, 1, &(1..=20).collect::<Vec<_>>(), Some(1), DAY).to_base58();
+        // Nobody asks Telegram about a wallet, so it is no answer.
+        test.app.stores.games.save_player("0stranger", "0stranger", None).unwrap();
+        test.app.stores.games.save_participant(&game, "0stranger", "0stranger", None, true, DAY).unwrap();
+        (0..100).for_each(|_| test.tg.refuse("getChatMember", 400, "Bad Request: CHAT_ADMIN_REQUIRED"));
+        leaderboard(&test.message("/lb", true)).await.unwrap();
+        assert!(sent(&test).ends_with(UNCHECKED), "{}", sent(&test));
+        assert_eq!(asked(&test).len(), CHECKED_AT_ONCE);
+    }
+
+    #[tokio::test]
+    async fn only_people_in_a_row_without_an_answer_end_the_questions() {
+        let test = app_with_prices();
+        name(&test, 1, "@alice");
+        play(&test, 1, &(1..=20).collect::<Vec<_>>(), Some(1), DAY);
+        // 15 people have no answer, but never more than 3 in a row.
+        for _ in 0..5 {
+            (0..3).for_each(|_| test.tg.refuse("getChatMember", 400, "Bad Request: CHAT_ADMIN_REQUIRED"));
+            answer_member(&test, 1, "left", json!({}));
+        }
+        leaderboard(&test.message("/lb", true)).await.unwrap();
+        assert!(sent(&test).ends_with(UNCHECKED), "{}", sent(&test));
+        assert_eq!(asked(&test).len(), 20);
     }
 
     #[tokio::test]

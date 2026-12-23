@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::text::{is_blank, is_invisible};
 use super::time::{date_in, short_date_in};
 use super::*;
-use crate::testing::section;
+use crate::testing::{section, ERROR_SHOWN};
 
 fn rows(name: &str) -> Vec<Value> {
     section(include_str!("../../fixtures/format/format.json"), name)
@@ -68,6 +68,33 @@ fn short_amounts_match_typescript() {
     for row in rows("trimmed") {
         assert_eq!(trim_zeros(row[0].as_str().unwrap()), row[1], "{row}");
     }
+}
+
+#[test]
+fn dollars_in_a_list_are_short() {
+    for (value, text) in [
+        (0.0, "$0.00"),
+        (0.005, "$0.01"),
+        (21.0, "$21.00"),
+        (999.99, "$999.99"),
+        (1000.0, "$1.0k"),
+        (1549.0, "$1.5k"),
+        (9_999.0, "$10.0k"),
+        (10_000.0, "$10k"),
+        (25_499.0, "$25k"),
+        (1_234_567.0, "$1235k"),
+    ] {
+        assert_eq!(compact_usd(value), text, "{value}");
+    }
+}
+
+#[test]
+fn a_name_is_no_leaked_error() {
+    assert_eq!(name_html("<Ana & Bob>"), "&lt;Ana &amp; Bob&gt;");
+    assert_eq!(name_html("ERROR"), ERROR_SHOWN);
+    assert_eq!(symbol("ERROR", "mint"), ERROR_SHOWN);
+    // The length counts before the invisible characters.
+    assert_eq!(symbol("ERRORERROR", "mint").replace('\u{2060}', ""), "ERRORERROR");
 }
 
 #[test]

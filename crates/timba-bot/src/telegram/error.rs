@@ -88,6 +88,17 @@ impl TgError {
         self.mentions(&["have no access to the chat", "bot was blocked by the user"])
     }
 
+    /// Telegram knows no such person, or not in this chat. Other refusals say nothing about them.
+    pub fn is_unknown_person(&self) -> bool {
+        self.mentions(&[
+            "user not found",
+            "member not found",
+            "user_id",
+            "user_not_participant",
+            "participant_id_invalid",
+        ])
+    }
+
     /// The user never opened a chat with the bot, or blocked it.
     pub fn is_private_chat_closed(&self) -> bool {
         self.code() == Some(403) && (self.mentions(&["bot can't initiate conversation"]) || self.is_chat_inaccessible())
@@ -151,6 +162,11 @@ pub(crate) mod tests {
             (TgError::is_edit_prohibited, 400, "message cant be edited"),
             (TgError::is_chat_inaccessible, 400, "Bad Request: have no access to the chat"),
             (TgError::is_chat_inaccessible, 403, "Forbidden: bot was blocked by the user"),
+            (TgError::is_unknown_person, 400, "Bad Request: user not found"),
+            (TgError::is_unknown_person, 400, "Bad Request: member not found"),
+            (TgError::is_unknown_person, 400, "Bad Request: invalid user_id specified"),
+            (TgError::is_unknown_person, 400, "Bad Request: USER_NOT_PARTICIPANT"),
+            (TgError::is_unknown_person, 400, "Bad Request: PARTICIPANT_ID_INVALID"),
             (TgError::is_private_chat_closed, 403, "Forbidden: bot can't initiate conversation with a user"),
             (TgError::is_private_chat_closed, 403, "Forbidden: bot was blocked by the user"),
             (TgError::has_nothing_to_edit, 400, "Bad Request: there is no text in the message to edit"),

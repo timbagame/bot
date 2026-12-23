@@ -7,7 +7,7 @@ use timba_runtime::solana::token::TOKEN_PROGRAM_ID;
 use super::testing::{chat_token, settings, tokens, tokens_with, Chain, World};
 use super::*;
 use crate::http::HttpError;
-use crate::testing::FakeHttp;
+use crate::testing::{FakeHttp, ERROR_SHOWN};
 use crate::wallet::testing::{mint_data, FakeChain};
 
 const TIMBA: Address = LISTED[0].mint;
@@ -94,6 +94,23 @@ async fn text_as_long_as_an_address_is_never_a_ticker() {
     let named = world.tokens.choose(Purpose::Transfer, Some(&chat), Some(&long)).await;
     assert_eq!(named, Err(TokenProblem::Unknown(long)));
     assert_eq!(world.tokens.find(&short).await, Ok(token(TWIN, &short, 6)));
+}
+
+#[tokio::test]
+async fn a_ticker_can_come_from_a_message() {
+    let world = tokens(Chain::default());
+    world.saw(WIF, "ERROR");
+    for text in ["error", ERROR_SHOWN, &format!("${ERROR_SHOWN}")] {
+        assert_eq!(world.tokens.find(text).await, Ok(token(WIF, "ERROR", 6)), "{text}");
+    }
+    let token = token(WIF, "ERROR", 6);
+    let amount = Amount { token, units: 1_500_000, usd_price: None, token_named: true };
+    assert_eq!(amount.text(), format!("1.5 {ERROR_SHOWN}"));
+    let name = || "ERROR".to_string();
+    for problem in [TokenProblem::Unknown(name()), TokenProblem::Ambiguous(name()), TokenProblem::Unsupported(name())] {
+        let text = problem.html();
+        assert!(text.contains(&format!("<code>{ERROR_SHOWN}</code>")) && !text.contains("ERROR"), "{text}");
+    }
 }
 
 #[tokio::test]

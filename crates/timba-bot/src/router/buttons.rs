@@ -53,6 +53,9 @@ pub enum Button<'a> {
     PublicPage(&'a str),
     GamesTab(&'a str),
     GamesRefresh(&'a str),
+    // Tips
+    TipsTab(&'a str),
+    TipsRefresh(&'a str),
     // Swaps
     SwapMenu,
     SwapFrom(&'a str),
@@ -203,8 +206,10 @@ impl<'a> Button<'a> {
             ("confirm_min_players_", |_| Some(Self::RetiredGameSetup)),
             ("faucet:claim:", |id| number(id).map(Self::FaucetClaim)),
             ("faucet:cancel:", |id| number(id).map(Self::FaucetCancel)),
-            ("games_tab:", |tab| is_games_tab(tab).then_some(Self::GamesTab(tab))),
+            ("games_tab:", |tab| is_tab(tab, &["won", "lost", "cancelled", "all"]).then_some(Self::GamesTab(tab))),
             ("games_refresh:", |owner| is_digits(owner).then_some(Self::GamesRefresh(owner))),
+            ("tips_tab:", |tab| is_tab(tab, &["received", "sent", "all"]).then_some(Self::TipsTab(tab))),
+            ("tips_refresh:", |owner| is_digits(owner).then_some(Self::TipsRefresh(owner))),
             ("active_page:", |page| number(page).map(Self::ActivePage)),
             ("public_page:", |page| is_public_page(page).then_some(Self::PublicPage(page))),
             ("finance:", |period| matches!(period, "7d" | "30d" | "90d").then_some(Self::Finance(period))),
@@ -317,10 +322,10 @@ fn order(action: OrderAction, id: &str) -> Option<Button<'_>> {
     is_id.then_some(Button::LightningOrder(action, id))
 }
 
-/// `won:0:123`: the tab, the page and the owner of the list.
-fn is_games_tab(text: &str) -> bool {
+/// `won:0:123`: one of the tabs, the page and the owner of the list.
+fn is_tab(text: &str, tabs: &[&str]) -> bool {
     let mut parts = text.splitn(3, ':');
-    matches!(parts.next(), Some("won" | "lost" | "cancelled" | "all"))
+    parts.next().is_some_and(|tab| tabs.contains(&tab))
         && parts.next().is_some_and(is_digits)
         && parts.next().is_some_and(is_digits)
 }
@@ -430,6 +435,10 @@ mod tests {
             ("games_tab:cancelled:1:7", Button::GamesTab("cancelled:1:7")),
             ("games_tab:all:1:7", Button::GamesTab("all:1:7")),
             ("games_refresh:7", Button::GamesRefresh("7")),
+            ("tips_tab:received:0:7", Button::TipsTab("received:0:7")),
+            ("tips_tab:sent:1:7", Button::TipsTab("sent:1:7")),
+            ("tips_tab:all:1:7", Button::TipsTab("all:1:7")),
+            ("tips_refresh:7", Button::TipsRefresh("7")),
             ("cmd_swap", Button::SwapMenu),
             ("swap_from_SOL", Button::SwapFrom("SOL")),
             ("swap_to_SOL_a_b", Button::SwapTo { from: "SOL", to: "a_b" }),
@@ -543,6 +552,10 @@ mod tests {
             "games_tab:won:x:7",
             "games_tab:won:0:x",
             "games_refresh:x",
+            "games_tab:sent:0:7",
+            "tips_tab:won:0:7",
+            "tips_tab:sent:x:7",
+            "tips_refresh:x",
             "public_page:x",
             "public_page:",
             "public_page:12345",

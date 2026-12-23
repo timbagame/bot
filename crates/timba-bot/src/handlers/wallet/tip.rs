@@ -4,12 +4,12 @@ use frankenstein::types::{Message, User};
 
 use super::command::{self, amount, check_funds, refuse, transfer};
 use super::pay::{self, Order};
-use crate::format::{amount_number, escape_html, usd};
+use crate::format::{amount_number, escape_html, name_html, usd};
 use crate::handlers::services;
-use crate::store::payments::Tip;
+use crate::store::payments::{Tip, TipDetails};
 use crate::telegram::display::display_name;
 use crate::telegram::mention::{named_user, not_verified_text, resolve, Resolved, Who};
-use crate::telegram::{answered, author, Ctx, Outgoing};
+use crate::telegram::{answered, author, harmless, Ctx, Outgoing};
 use crate::tokens::Amount;
 
 const USAGE: &str = "Usage: Reply to a user's message or use /tip @username &lt;amount&gt; [TOKEN|USD] (or use $ for USD, e.g. /tip @username $10 WBTC)";
@@ -42,15 +42,28 @@ pub(super) async fn command(ctx: &Ctx, message: &Message) -> anyhow::Result<()> 
         return refuse(ctx, USAGE).await;
     }
     let Some(amount) = amount(ctx, &args, 1).await? else { return Ok(()) };
-    let (dollars, warnings) = tokio::join!(dollars(ctx, &amount), check_funds(ctx, sender, &amount));
+    let (value, warnings) = tokio::join!(value(ctx, &amount), check_funds(ctx, sender, &amount));
     let Some(warnings) = warnings? else { return Ok(()) };
 
+    let dollars = value.map(|value| format!(" (${})", usd(value))).unwrap_or_default();
     let gift = format!("{}{dollars}", amount.text());
-    let description = format!("Tip of {gift} to {}", recipient.name);
+    let description = format!("Tip of {gift} to {}", harmless(&recipient.name));
     let done = format!("✅ {} sent{warnings}", escape_html(&description));
-    let sender_name = escape_html(&display_name(ctx.from(), &format!("User {sender}")));
-    let notice =
-        format!("💸 <a href=\"tg://user?id={sender}\">{sender_name}</a> sent you <b>{}</b>.", escape_html(&gift));
+    let sender_name = display_name(ctx.from(), &format!("User {sender}"));
+    let notice = format!(
+        "💸 <a href=\"tg://user?id={sender}\">{}</a> sent you <b>{}</b>.",
+        name_html(&sender_name),
+        escape_html(&gift)
+    );
+    let details = TipDetails {
+        chat_id: message.chat.id,
+        sender_name,
+        recipient_name: recipient.name,
+        amount: amount.units,
+        ticker: amount.token.ticker.clone(),
+        decimals: amount.token.decimals,
+        usd: value,
+    };
     let order = Order {
         action,
         owner: sender,
@@ -58,7 +71,7 @@ pub(super) async fn command(ctx: &Ctx, message: &Message) -> anyhow::Result<()> 
         waiting: Outgoing::text(format!("⏳ {description}…")),
         in_menu: false,
         receipt: Box::new(move |_, _| done.clone()),
-        tip: Some(Tip { from: sender, to: recipient.id, notice }),
+        tip: Some(Tip { from: sender, to: recipient.id, notice, details: Some(details) }),
     };
     command::pay(ctx, order).await
 }
@@ -91,7 +104,7 @@ async fn of_name(ctx: &Ctx, message: &Message, sender: u64) -> anyhow::Result<Re
         Resolved::NotVerified { username } => not_verified_text(&username),
         Resolved::Unknown { username } => format!(
             "Unable to resolve <code>{}</code>. Ask them to start a chat with the bot first.",
-            escape_html(&username)
+            name_html(&username)
         ),
         Resolved::Sender => TO_SELF.into(),
         Resolved::Bot => TO_BOT.into(),
@@ -110,18 +123,14 @@ fn known_name(ctx: &Ctx, user: &User) -> String {
     if name.is_empty() { "User" } else { name }.into()
 }
 
-/// The value of a tip, as ` ($1.5)`. Empty without a price.
-async fn dollars(ctx: &Ctx, amount: &Amount) -> String {
+/// The value of a tip in dollars. `None` without a price.
+async fn value(ctx: &Ctx, amount: &Amount) -> Option<f64> {
     let price = match amount.usd_price {
         Some(price) => Some(price),
         None => ctx.app.prices.quote(&amount.token.mint).await.map(|quote| quote.usd),
     };
-    let value = amount_number(amount.units, amount.token.decimals) * price.unwrap_or(0.0);
-    if value.is_finite() && value > 0.0 {
-        format!(" (${})", usd(value))
-    } else {
-        String::new()
-    }
+    let value = amount_number(amount.units, amount.token.decimals) * price?;
+    (value.is_finite() && value > 0.0).then_some(value)
 }
 
 #[cfg(test)]
@@ -130,6 +139,7 @@ mod tests {
 
     use super::super::testing::{fund, price, usual};
     use super::*;
+    use crate::store::games::PlayerTip;
     use crate::testing::{message, test_app, TestApp};
 
     async fn command(ctx: &Ctx) -> anyhow::Result<()> {
@@ -167,6 +177,37 @@ mod tests {
         assert_eq!(notice["chat_id"], 8);
         assert_eq!(notice["text"], "💸 <a href=\"tg://user?id=7\">@alice</a> sent you <b>0.5 SOL ($75)</b>.");
         assert_eq!(test.chain.payments().len(), 1);
+
+        let tips = test.app.stores.games.tips_of("8", 0, Some(-100)).unwrap();
+        let tip = PlayerTip {
+            signature: tips[0].signature.clone(),
+            is_received: true,
+            other_name: "@alice".into(),
+            amount: 500_000_000,
+            ticker: "SOL".into(),
+            decimals: 9,
+            usd: Some(75.0),
+            sent_at: tips[0].sent_at,
+        };
+        assert_eq!(tips, [tip]);
+        assert_eq!(test.app.stores.games.tips_of("7", 0, None).unwrap()[0].other_name, "Bob <3");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn names_like_errors_do_not_hide_a_tip() {
+        let test = test_app();
+        usual(&test);
+        let mut answer = answer_to(&test, &json!({ "id": 8, "is_bot": false, "first_name": "Error" }), "0.5 SOL");
+        let mut update = json!(*answer.update);
+        update["message"]["from"] = json!({ "id": 7, "is_bot": false, "first_name": "Failed", "last_name": "Request" });
+        answer = test.ctx(update);
+        command(&answer).await.unwrap();
+        let error = "E\u{2060}r\u{2060}r\u{2060}o\u{2060}r";
+        assert_eq!(said(&test), format!("⏳ Tip of 0.5 SOL ($75) to {error}…"));
+        let edited = test.tg.calls("editMessageText")[0]["text"].clone();
+        assert_eq!(edited, format!("✅ Tip of 0.5 SOL ($75) to {error} sent"));
+        let notice = test.tg.calls("sendMessage")[1]["text"].as_str().unwrap().replace('\u{2060}', "");
+        assert_eq!(notice, "💸 <a href=\"tg://user?id=7\">Failed Request</a> sent you <b>0.5 SOL ($75)</b>.");
     }
 
     #[tokio::test(start_paused = true)]
@@ -251,6 +292,8 @@ mod tests {
             ("@old 1", "I couldn't verify <code>@old</code>. Reply to their message or pick them from Telegram's mention list."),
             ("@me 1", TO_SELF),
             ("@nobody 1", "Unable to resolve <code>@nobody</code>. Ask them to start a chat with the bot first."),
+            // The check before Telegram would hide the whole answer for this word.
+            ("@a,error 1", "Unable to resolve <code>@a,e\u{2060}r\u{2060}r\u{2060}o\u{2060}r</code>. Ask them to start a chat with the bot first."),
         ] {
             command(&test.message(&format!("/tip {words}"), true)).await.unwrap();
             assert_eq!(said(&test), answer, "{words}");
@@ -272,14 +315,19 @@ mod tests {
         super::super::testing::fund(&test, 2_000_000_000, &[]);
         command(&answer_to(&test, &bob(), "0.5 SOL")).await.unwrap();
         assert_eq!(said(&test), "⏳ Tip of 0.5 SOL to Bob <3…");
+        assert_eq!(test.app.stores.games.tips_of("8", 0, None).unwrap()[0].usd, None);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_value_without_an_end_is_not_shown() {
-        let test = test_app();
-        fund(&test, 3_000_000_000, &[]);
-        price(&test, &[(timba_protocol::address::WRAPPED_SOL_MINT, f64::MAX)]);
-        command(&answer_to(&test, &bob(), "2 SOL")).await.unwrap();
-        assert_eq!(said(&test), "⏳ Tip of 2 SOL to Bob <3…");
+    async fn a_value_that_no_number_can_hold_is_not_shown() {
+        // The dollars are infinite, or too few for a number above zero.
+        for (amount, usd) in [("2", f64::MAX), ("0.1", f64::from_bits(1))] {
+            let test = test_app();
+            fund(&test, 3_000_000_000, &[]);
+            price(&test, &[(timba_protocol::address::WRAPPED_SOL_MINT, usd)]);
+            command(&answer_to(&test, &bob(), &format!("{amount} SOL"))).await.unwrap();
+            assert_eq!(said(&test), format!("⏳ Tip of {amount} SOL to Bob <3…"));
+            assert_eq!(test.app.stores.games.tips_of("8", 0, None).unwrap()[0].usd, None);
+        }
     }
 }

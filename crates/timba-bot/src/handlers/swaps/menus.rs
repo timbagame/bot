@@ -9,7 +9,7 @@ use super::side::{self, Side, OFFERED};
 use super::texts;
 use crate::app::App;
 use crate::error::PromptRefused;
-use crate::format::{amount, copyable, escape_html};
+use crate::format::{amount, copyable, escape_html, name_html};
 use crate::handlers::wallet::{balances, picker};
 use crate::keyboards::{cancel, Keyboard};
 use crate::prompts::{Prompt, PromptKind};
@@ -248,7 +248,7 @@ pub async fn use_token(ctx: &Ctx, prompt: &Prompt, from: &Side, text: &str) -> a
         let refusal = "❌ <b>Invalid input</b>\n\nPlease provide a token symbol or contract address.";
         return Err(PromptRefused::err(refusal));
     }
-    let input = escape_html(text);
+    let input = name_html(text);
     let back = || cancel(&format!("swap_to_{}_{OTHER}", from.id));
     let looking =
         format!("🔍 <b>Looking up token…</b>\n\n<b>Input:</b> {input}\n\n<i>This usually takes a few seconds.</i>");
@@ -301,6 +301,7 @@ mod tests {
     use crate::handlers::wallet::testing::{fund_apart, unnamed, SOL, TIMBA};
     use crate::telegram::timed::INPUT_TIME;
     use crate::telegram::MessageRef;
+    use crate::testing::ERROR_SHOWN;
 
     /// The message under which user 7 presses all buttons.
     const MENU: MessageRef = MessageRef { chat_id: 7, message_id: 5 };
@@ -561,6 +562,9 @@ mod tests {
         );
         assert_eq!(market.text(), text);
         assert_eq!(market.buttons()[0].1, "swap_to_SOL_OTHER");
+        market.reply("error").await;
+        let named = ERROR_SHOWN.to_lowercase();
+        assert!(market.text().starts_with(&format!("❌ <b>Token Not Found</b>\n\n<b>Input:</b> {named}\n")));
 
         // The question stays open for another try.
         let mint = unnamed(21);

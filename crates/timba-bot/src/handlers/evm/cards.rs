@@ -161,7 +161,8 @@ fn card(network: &str, id: &str, game: &Game, token: &Token, win: Option<&Win>) 
     let label = if is_coinflip { "🪙 Coinflip" } else { "🎁 Giveaway" };
     let stake = token.amount(if is_coinflip { game.ticketAmount } else { game.totalAmount });
     let total = token.amount(game.totalAmount);
-    let money = |amount| Money { amount, ticker: &token.symbol, usd: None };
+    let ticker = token.ticker();
+    let money = |amount| Money { amount, ticker: &ticker, usd: None };
     let (joined, most) = (game.participants.len() as u64, game.maxPlayers.into());
     let creator = game.creator.to_string();
     let header = header(label, money(&stake), None, Player::Name(&creator), joined, most);
@@ -172,7 +173,7 @@ fn card(network: &str, id: &str, game: &Game, token: &Token, win: Option<&Win>) 
         _ => status(joined, game.minPlayers.into(), most),
     };
     let result = win.map(|Win { winner, prize }| {
-        format!("\nWinner: {winner}\nPrize: {} {}", token.amount(*prize), escape_html(&token.symbol))
+        format!("\nWinner: {winner}\nPrize: {} {}", token.amount(*prize), escape_html(&ticker))
     });
     format!(
         "{header}\nNetwork: {network}\n{}\n{}\nStatus: {state}{}\nGame: {id}",

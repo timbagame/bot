@@ -6,8 +6,9 @@ use timba_runtime::solana::Network;
 
 use super::pairs::Pair;
 use super::Buy;
-use crate::format::{amount_number, copyable, escape_html, rate, to_fixed, trim_zeros, usd};
+use crate::format::{amount_number, copyable, escape_html, name_html, rate, to_fixed, trim_zeros, usd};
 use crate::keyboards::Keyboard;
+use crate::telegram::harmless;
 
 /// Telegram allows more, but a longer label does not fit on a phone.
 const MAX_TICKER: usize = 60;
@@ -83,15 +84,15 @@ fn spent(buy: &Buy, sol_usd: Option<f64>) -> String {
         return format!("Spent: {} SOL{value}", copyable(trim_zeros(&to_fixed(sol, 4))));
     }
     let Some(paid) = buy.paid else { return "Spent: Unknown".into() };
-    let symbol = buy.symbol.as_ref().map(|symbol| format!(" {}", escape_html(symbol))).unwrap_or_default();
+    let symbol = buy.symbol.as_ref().map(|symbol| format!(" {}", name_html(symbol))).unwrap_or_default();
     format!("Spent: {}{symbol}", copyable(&short(paid)))
 }
 
 /// The alert in HTML. `ticker` is the name that the chat uses for the token.
 pub fn alert(buy: &Buy, ticker: &str, details: &Details, explorer: Network) -> String {
     let pair = details.pair.as_ref();
-    let ticker = escape_html(ticker);
-    let name = pair.and_then(|pair| pair.name.as_ref()).map_or(ticker.clone(), |name| escape_html(name));
+    let ticker = name_html(ticker);
+    let name = pair.and_then(|pair| pair.name.as_ref()).map_or(ticker.clone(), |name| name_html(name));
     let (mark, exchange) = exchange(buy.exchange.as_deref().or_else(|| pair?.exchange.as_deref()));
     let quote = buy.symbol.as_deref().or_else(|| pair?.quote.as_deref()).unwrap_or("Unknown");
     let mut lines = vec![
@@ -100,7 +101,7 @@ pub fn alert(buy: &Buy, ticker: &str, details: &Details, explorer: Network) -> S
         link(explorer.account_url(&buy.trader.to_base58()), &short_wallet(&buy.trader)),
         spent(buy, details.sol_usd),
         format!("Got: {} {ticker}", copyable(&short(buy.amount))),
-        format!("DEX: {mark} {} {}", escape_html(exchange), escape_html(quote)),
+        format!("DEX: {mark} {} {}", escape_html(exchange), name_html(quote)),
     ];
     let price = above_zero(pair.and_then(|pair| pair.price_usd)).map(|price| format!("${}", rate(price)));
     let transaction = explorer.transaction_url(&buy.signature).map(|url| link(Some(url), "[Txn]"));
@@ -127,7 +128,7 @@ pub fn alert(buy: &Buy, ticker: &str, details: &Details, explorer: Network) -> S
 pub fn button(mint: &Address, ticker: &str, bot: Option<&str>) -> InlineKeyboardMarkup {
     let symbol: String =
         ticker.split_whitespace().collect::<String>().to_uppercase().chars().take(MAX_TICKER).collect();
-    let label = format!("BUY {}", if symbol.is_empty() { "TOKEN" } else { &symbol });
+    let label = format!("BUY {}", if symbol.is_empty() { "TOKEN".into() } else { harmless(&symbol) });
     match bot {
         Some(bot) => Keyboard::new().url(label, format!("https://t.me/{bot}?start=ba_{mint}")),
         None => Keyboard::new().text(label, format!("buy_alert_{mint}")),

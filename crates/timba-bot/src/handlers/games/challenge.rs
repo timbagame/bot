@@ -5,8 +5,9 @@ use timba_protocol::schema::is_js_whitespace;
 
 use super::command::{asks_for, Refusal, Wish};
 use super::player_limit;
+use crate::format::name_html;
 use crate::games::ChallengedPlayer;
-use crate::telegram::display::{display_name, escape_html};
+use crate::telegram::display::display_name;
 use crate::telegram::mention::{
     named_users, normalize_username, not_verified_text, resolve, Named, Resolved, Rest, Who,
 };
@@ -150,7 +151,7 @@ fn key(person: &Named) -> String {
 
 /// `several` says that the command also names other people.
 async fn named_player(ctx: &Ctx, named: &Named, creator: u64, several: bool) -> Result<ChallengedPlayer, String> {
-    let code = |username: String| format!("<code>{}</code>", escape_html(&username));
+    let code = |username: String| format!("<code>{}</code>", name_html(&username));
     Err(match resolve(ctx, named, creator, &ctx.app.stores.games).await {
         Resolved::User { id, user, .. } => {
             let fallback = named.username().unwrap_or_else(|| "Player".into());
@@ -388,5 +389,30 @@ mod tests {
         let alone = format!("I couldn't look up {code}. Try again, or reply to one of their messages.");
         let several = format!("I couldn't look up {code}. Try again.");
         assert_eq!(both("@bob").await, (Err(html(&alone)), Err(html(&several))));
+    }
+
+    #[tokio::test]
+    async fn a_typed_name_does_not_hide_the_answer() {
+        let test = test_app();
+        let (name, shown) = ("@bob,error", "@b\u{2060}o\u{2060}b,e\u{2060}r\u{2060}r\u{2060}o\u{2060}r");
+        let answers = async || {
+            let mut answers = Vec::new();
+            for text in [format!("/cf 10 {name}"), format!("/cf 10 {name} @other")] {
+                let Err(Refusal::Html(answer)) = invited(&test, &text, json!({})).await else { panic!("{text}") };
+                answers.push(answer);
+            }
+            answers
+        };
+        let mut texts = answers().await;
+        test.app.stores.games.save_username("bob,error", "8", None, 1).unwrap();
+        test.tg.refuse("getChatMember", 400, "Bad Request: user not found");
+        test.tg.refuse("getChatMember", 400, "Bad Request: user not found");
+        texts.extend(answers().await);
+        damage(&test, "games.sqlite", "DROP TABLE username_mappings");
+        texts.extend(answers().await);
+        assert_eq!(texts.len(), 6);
+        for text in texts {
+            assert!(text.contains(&format!("<code>{shown}</code>")), "{text}");
+        }
     }
 }

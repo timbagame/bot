@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 
 use super::capital::Deposits;
 use super::ledger::Claimable;
-use crate::format::{escape_html, localized, to_fixed};
+use crate::format::{escape_html, localized, name_html, to_fixed};
 use crate::store::history::{BackfillProgress, FinanceCategory, FinanceEvent, FinanceKind, Sponsor};
 
 /// What the bot costs in 30 days, in dollars. `timba.cc` costs $8 for a year.
@@ -90,7 +90,7 @@ impl Report {
             let units = units(*amount, token.decimals);
             let usd = token.usd.map(|price| units * price);
             let value = usd.map_or(" (unpriced)".into(), |usd| format!(" ≈ {}", dollars(usd)));
-            Line { text: format!("{} {}{value}", localized(units, 0, 6), escape_html(&token.ticker)), usd }
+            Line { text: format!("{} {}{value}", localized(units, 0, 6), name_html(&token.ticker)), usd }
         };
         totals.iter().map(line).collect()
     }

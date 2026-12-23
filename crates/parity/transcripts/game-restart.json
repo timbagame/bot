@@ -15,6 +15,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -36,6 +37,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -44,6 +46,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -56,6 +59,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -64,6 +68,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -96,6 +101,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -117,6 +123,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -125,6 +132,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -137,6 +145,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -145,6 +154,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -265,6 +275,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -286,6 +297,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -294,6 +306,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -306,6 +319,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -314,6 +328,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -368,6 +383,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -389,6 +405,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -397,6 +414,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -409,6 +427,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -417,6 +436,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -532,6 +552,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -553,6 +574,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -561,6 +583,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -573,6 +596,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -581,6 +605,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -815,6 +840,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -836,6 +862,7 @@
               { "command": "deposit", "description": "Add funds to your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -844,6 +871,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ]
@@ -856,6 +884,7 @@
               { "command": "wallet", "description": "Open your wallet" },
               { "command": "withdraw", "description": "Send tokens to another wallet" },
               { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
               { "command": "coinflip", "description": "Start a coinflip" },
               { "command": "giveaway", "description": "Start a giveaway" },
               { "command": "faucet", "description": "Drop tokens to the first people who claim" },
@@ -864,6 +893,7 @@
               { "command": "games", "description": "Your recent games" },
               { "command": "leaderboard", "description": "Top players in this group" },
               { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
               { "command": "settings", "description": "Chat settings (token, games, alerts)" },
               { "command": "help", "description": "How to use the bot" }
             ],
@@ -1248,6 +1278,7 @@
         }
       ],
       "late_game_messages": [],
+      "moved_chats": [],
       "pending_game_creations": [
         {
           "game_address": "{address 1}",

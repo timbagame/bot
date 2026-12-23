@@ -19,7 +19,7 @@ Players get an in-bot wallet, create and join games in their groups, and the con
 
 ## Commands
 
-The Telegram `/` menu lists only the main command names. Aliases (`/start`, `/cf`, `/ga`, `/rain`, `/wh`, `/lb`, `/gb`, `/default`, `/config`, `/configs`) still work. Private chats hide `/leaderboard`, and groups hide `/deposit`.
+The Telegram `/` menu lists only the main command names. Aliases (`/start`, `/cf`, `/ga`, `/rain`, `/wh`, `/lb`, `/gb`, `/tb`, `/default`, `/config`, `/configs`) still work. Private chats hide `/leaderboard` and `/tipboard`, and groups hide `/deposit`.
 
 ### Wallet
 
@@ -27,6 +27,8 @@ The Telegram `/` menu lists only the main command names. Aliases (`/start`, `/cf
 - `/deposit`: add funds (private chat only). See [Lightning deposits](docs/lightning-deposits.md).
 - `/withdraw <address> <amount> [token]` (`/wh`): send tokens to another wallet
 - `/tip @username <amount> [token]`: tip by tagging or replying to a user
+- `/tips`: tips you sent and received in the last 30 days; in a group, only the ones made there
+- `/tipboard` (`/tb`): a group's top senders and receivers of tips, by dollars, in the last 30 days
 
 ### Games
 

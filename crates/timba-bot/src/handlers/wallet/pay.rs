@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures::StreamExt;
 use timba_protocol::Address;
@@ -15,6 +16,7 @@ use timba_runtime::{error, info, time, warn};
 use super::receipt::{never_known, transaction_link};
 use crate::app::App;
 use crate::format::escape_html;
+use crate::handlers::services;
 use crate::keyboards;
 use crate::store::payments::{Ending, Progress, Sent, Tip};
 use crate::telegram::{Ctx, MessageRef, Outgoing, TgError};
@@ -134,8 +136,9 @@ pub(super) enum Answer {
 pub(super) fn command_action(ctx: &Ctx) -> anyhow::Result<Option<String>> {
     let at = ctx.at().ok_or_else(|| anyhow::anyhow!("the command has no message"))?;
     let action = format!("command:{}:{}", at.chat_id, at.message_id);
-    let app = &ctx.app;
-    let is_made = app.states.wallet.running.has(&action)
+    let (app, wallet) = (&ctx.app, &ctx.app.states.wallet);
+    let is_made = wallet.running.has(&action)
+        || wallet.told.get(&action).is_some()
         || app.stores.payments.get(&action)?.is_some_and(|earlier| earlier.is_made());
     if is_made {
         info!("Payment {action} was already made");
@@ -149,6 +152,10 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
     let app = &ctx.app;
     let payments = &app.stores.payments;
     let Some(turn) = app.states.wallet.running.start(&order.action) else { return Ok(Answer::Elsewhere) };
+    if app.states.wallet.told.get(&order.action).is_some() {
+        info!("The user knows the end of payment {}", order.action);
+        return Ok(Answer::Elsewhere);
+    }
     let mut progress = Progress {
         message: ctx.at().filter(|_| order.in_menu),
         menu: order.in_menu,
@@ -180,7 +187,8 @@ pub(super) async fn run(ctx: &Ctx, order: Order) -> anyhow::Result<Answer> {
                     progress.ending = Some(Ending { paid: false, text: NOT_SENT.into() });
                     payments.save(&order.action, &progress)?;
                 } else {
-                    payments.release(&order.action)?;
+                    // The answer to the error is the end, also when this command comes again.
+                    payments.finish(&order.action)?;
                 }
                 return Err(error.into());
             }
@@ -234,12 +242,20 @@ async fn close(app: &App, action: &str, mut progress: Progress, result: &Result<
     if let Err(error) = result {
         warn!("Payment {action}: {error}");
         if error.is_outcome_unknown() {
-            if !progress.unclear {
-                progress.unclear = true;
+            let is_new = !progress.unclear;
+            if is_new || progress.untold {
+                (progress.unclear, progress.untold) = (true, true);
                 if !save(app, action, &progress) {
                     return false;
                 }
-                show_unclear(app, &progress, text).await;
+                if let Some(at) = progress.message.filter(|_| is_new) {
+                    // From now on, a press on the menu replaces this text.
+                    app.states.wallet.watch_menu(&at);
+                }
+                if show_unclear(app, &progress, &text).await {
+                    progress.untold = false;
+                    save(app, action, &progress);
+                }
             }
             return true;
         }
@@ -257,13 +273,12 @@ pub(super) async fn explain(app: &App, error: &WalletError) -> String {
     }
 }
 
-async fn show_unclear(app: &App, progress: &Progress, text: String) {
-    let Some(at) = progress.message else { return };
-    // From now on, a press on the menu replaces this text.
-    app.states.wallet.watch_menu(&at);
-    if let Err(error) = show(app, at, progress, &text).await {
-        warn!("Could not show a payment without a result: {error}");
-    }
+/// Says that nobody knows the result yet. Returns false when the next search must say it again.
+async fn show_unclear(app: &App, progress: &Progress, text: &str) -> bool {
+    let Some(at) = progress.message else { return true };
+    let Err(error) = show(app, at, progress, text).await else { return true };
+    warn!("Could not show a payment without a result: {error}");
+    error.is_refused()
 }
 
 /// Stores the end of a payment and shows it, like [`close`].
@@ -279,7 +294,8 @@ async fn end(app: &App, action: &str, progress: Progress, ending: Ending) -> boo
 
 /// Shows the stored result of a payment, and finishes it once its user could see it.
 async fn tell(app: &App, action: &str, progress: &Progress, ending: &Ending) {
-    if let Some(at) = progress.message {
+    let (action, told) = (&action.to_string(), &app.states.wallet.told);
+    if let Some(at) = progress.message.filter(|_| told.get(action).is_none()) {
         if let Err(error) = show(app, at, progress, &ending.text).await {
             warn!("Could not show the result of payment {action}: {error}");
             // The next search tries again, unless Telegram will never take it.
@@ -287,45 +303,65 @@ async fn tell(app: &App, action: &str, progress: &Progress, ending: &Ending) {
                 return;
             }
         }
+        told.put(action.clone(), (), Duration::MAX);
     }
     let tip = progress.tip.as_ref().zip(progress.sent.as_ref()).filter(|_| ending.paid);
     if let Some((tip, sent)) = tip {
-        remember_tip(app, tip, &sent.transaction.signature);
-        // From now on, only the notice is missing. Without this row, each search would send it again.
-        let told = Progress { message: None, ..progress.clone() };
-        if !save(app, action, &told) || !notify(app, tip).await {
+        // From now on, only the record and the notice are missing, and the next search tries them again.
+        // Without this row, a search after a restart would show the result again.
+        let progress = Progress { message: None, ..progress.clone() };
+        if !save(app, action, &progress) || !remember_tip(app, tip, sent) || !notify(app, tip).await {
             return;
         }
     }
-    if let Err(error) = app.stores.payments.finish(action) {
-        error!("Could not finish payment {action}: {error}");
+    match app.stores.payments.finish(action) {
+        Ok(()) => told.remove(action),
+        Err(error) => error!("Could not finish payment {action}: {error}"),
     }
 }
 
-/// Shows the state of a payment in its message, or in a new one when that is gone or shows
-/// another menu now.
+/// Shows the state of a payment in its message, or in a new one when that is gone, shows another
+/// menu now or stayed behind in a group that became a supergroup.
 async fn show(app: &App, at: MessageRef, progress: &Progress, text: &str) -> Result<(), TgError> {
     let message = Outgoing::html(text).no_preview();
     let message = if progress.menu { message.keyboard(keyboards::back_to_wallet()) } else { message };
+    let chat_id = app.stores.games.current_chat(at.chat_id).unwrap_or_else(|error| {
+        warn!("Could not read whether chat {} moved: {error}", at.chat_id);
+        at.chat_id
+    });
+    let shown = if chat_id == at.chat_id {
+        update(app, at, progress, &message).await
+    } else {
+        app.tg.send(chat_id, message.clone()).await.map(drop)
+    };
+    let Err(error) = shown else { return Ok(()) };
+    // A supergroup numbers its messages anew, so the old number means another message there.
+    let Some(new_id) = services::learn_move(app, chat_id, &error) else { return Err(error) };
+    app.tg.send(new_id, message).await.map(drop)
+}
+
+async fn update(app: &App, at: MessageRef, progress: &Progress, message: &Outgoing) -> Result<(), TgError> {
     let is_replaced = progress.menu && progress.unclear && app.states.wallet.is_menu_used(&at);
     if !is_replaced {
-        match app.tg.edit_menu(at, progress.menu, &message).await {
+        match app.tg.edit_menu(at, progress.menu, message).await {
             Err(error) if error.is_refused() => warn!("Could not edit the message of a payment: {error}"),
             result => return result,
         }
     }
-    app.tg.send(at.chat_id, message.reply_to(at.message_id)).await.map(drop)
+    app.tg.send(at.chat_id, message.clone().reply_to(at.message_id)).await.map(drop)
 }
 
-/// A tip counts for Timba Wrapped. The payment is good without that.
-fn remember_tip(app: &App, tip: &Tip, signature: &str) {
+/// Stores a tip for the lists of tips and Timba Wrapped. Returns false when a later search must try
+/// it again.
+fn remember_tip(app: &App, tip: &Tip, sent: &Sent) -> bool {
     for address in [tip.from, tip.to].iter().filter_map(|user| app.wallet.address(*user).ok()) {
         app.wallet.forget(&address);
     }
-    let (from, to) = (tip.from.to_string(), tip.to.to_string());
-    if let Err(error) = app.stores.games.record_wrapped_tip(signature, &from, &to, time::now_ms()) {
-        warn!("Could not record a tip for Wrapped: {error}");
+    let recorded = app.stores.games.record_tip(&sent.transaction.signature, tip, sent.at);
+    if let Err(error) = &recorded {
+        error!("Could not record a tip: {error}");
     }
+    recorded.is_ok()
 }
 
 /// Tells the recipient about a tip. Returns false when a later search must try it again.
@@ -415,14 +451,14 @@ async fn search(wallet: &Wallet, sent: &Sent, unclear: bool, now: i64) -> Found 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
 
     use serde_json::{json, Value};
     use timba_runtime::solana::rpc::RpcError;
 
     use super::super::testing::{fund, SOL};
     use super::*;
-    use crate::store::payments::Claim;
+    use crate::store::payments::{Claim, TipDetails};
+    use crate::store::Keep;
     use crate::telegram::{patience, LINE_LIMIT};
     use crate::testing::{message, test_app, TestApp};
     use crate::wallet::testing::{refusal, status};
@@ -538,9 +574,10 @@ mod tests {
         test.tg.refuse("sendMessage", 403, "Forbidden: bot was blocked by the user");
         let ctx = test.message("/pay", false);
         assert!(run(&ctx, order(&test)).await.is_err());
+        assert!(claim(&test).finished);
+        // The user reads that nothing was paid, so the same command never pays.
+        assert!(matches!(run(&ctx, order(&test)).await.unwrap(), Answer::Elsewhere));
         assert!(test.chain.sent().is_empty());
-        assert_eq!(test.app.stores.payments.get(ACTION).unwrap(), None);
-        assert!(matches!(run(&ctx, order(&test)).await.unwrap(), Answer::Paid));
     }
 
     /// A payment in a menu whose first edit gets these answers. Returns the press on the menu.
@@ -1027,11 +1064,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_database_that_takes_no_changes_does_not_hide_the_result() {
-        let tip = Tip { from: 7, to: 8, notice: "💸".into() };
+        let tip = Tip { from: 7, to: 8, notice: "💸".into(), details: None };
         for (tip, said) in [(None, vec![WAITING]), (Some(tip), vec![WAITING, "💸"])] {
             let test = test_app();
             fund(&test, 2 * SOL, &[]);
-            test.sql("games.sqlite", "DROP TABLE wrapped_tips");
             test.sql(
                 FILE,
                 "CREATE TRIGGER stuck BEFORE UPDATE ON wallet_payments WHEN OLD.progress -> 'ending' ->> 'paid' \
@@ -1091,7 +1127,7 @@ mod tests {
     async fn a_paid_tip_is_announced_once() {
         let test = test_app();
         fund(&test, 2 * SOL, &[]);
-        let tip = Tip { from: 7, to: 8, notice: "💸 a <b>tip</b>".into() };
+        let tip = Tip { from: 7, to: 8, notice: "💸 a <b>tip</b>".into(), details: None };
         let ctx = test.message("/tip", true);
         run(&ctx, Order { tip: Some(tip.clone()), ..order(&test) }).await.unwrap();
         let notice = &test.tg.calls("sendMessage")[1];
@@ -1130,6 +1166,221 @@ mod tests {
         assert_eq!(test.tg.calls("sendMessage").len(), 3);
     }
 
+    /// The time and the chat of the only tip.
+    fn recorded(test: &TestApp) -> (i64, i64) {
+        let file = rusqlite::Connection::open(test.dir.path().join("games.sqlite")).unwrap();
+        file.query_row("SELECT recorded_at, chat_id FROM wrapped_tips", [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+    }
+
+    fn detailed(chat_id: i64) -> Tip {
+        let details = TipDetails {
+            chat_id,
+            sender_name: "A".into(),
+            recipient_name: "B".into(),
+            amount: 1,
+            ticker: "SOL".into(),
+            decimals: 9,
+            usd: None,
+        };
+        Tip { from: 7, to: 8, notice: "💸".into(), details: Some(details) }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tip_that_cannot_be_recorded_is_recorded_later() {
+        let mut test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.sql(
+            "games.sqlite",
+            "CREATE TRIGGER full BEFORE INSERT ON wrapped_tips BEGIN SELECT RAISE(FAIL, 'full'); END",
+        );
+        let answer = run(&test.message("/tip", true), Order { tip: Some(detailed(-100)), ..order(&test) }).await;
+        assert!(matches!(answer.unwrap(), Answer::Paid));
+        follow_all(&test).await;
+        assert!(!claim(&test).finished);
+        assert_eq!((texts(&test, "sendMessage"), texts(&test, "editMessageText").len()), (vec![WAITING.into()], 1));
+        test.restart();
+        test.sql("games.sqlite", "DROP TRIGGER full");
+        for _ in 0..2 {
+            follow_all(&test).await;
+            assert_eq!(texts(&test, "sendMessage"), [WAITING, "💸"]);
+        }
+        assert_eq!(texts(&test, "editMessageText").len(), 1, "the sender knew the result already");
+        let claim = claim(&test);
+        assert!(claim.finished);
+        assert_eq!(recorded(&test), (claim.progress.sent.unwrap().at, -100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tip_has_the_time_of_its_payment_and_the_new_id_of_its_chat() {
+        let mut test = test_app();
+        let sent = sent(&test, 90).await;
+        let at = sent.at;
+        let ending = Some(Ending { paid: true, text: "✅".into() });
+        stopped(&test, 90, &Progress { tip: Some(detailed(-100)), sent: Some(sent), ending, ..shown() });
+        services::migrate_chat(&test.app, -100, -200, 1, Keep::Old).unwrap();
+        services::migrate_chat(&test.app, -300, -400, 1, Keep::Old).unwrap();
+        test.restart();
+        let games = &test.app.stores.games;
+        assert_eq!([-100, -200, -300].map(|chat| games.current_chat(chat).unwrap()), [-200, -200, -400]);
+        follow_all(&test).await;
+        assert_eq!(recorded(&test), (at, -200));
+    }
+
+    /// Telegram refuses the message in group -100, and tells the ID that the group has now.
+    fn moved(test: &TestApp) {
+        let moved = json!({
+            "ok": false, "error_code": 400, "parameters": { "migrate_to_chat_id": -200 },
+            "description": "Bad Request: group chat was upgraded to a supergroup chat",
+        });
+        test.tg.refuse("editMessageText", 400, "Bad Request: message to edit not found");
+        test.tg.answer("sendMessage", Ok(moved));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_comes_to_the_new_id_of_a_group() {
+        // The bot heard about the new ID before, or hears it with the refusal of the result.
+        for heard_before in [true, false] {
+            let test = test_app();
+            let sent = sent(&test, 0).await;
+            let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+            let message = Some(MessageRef { chat_id: -100, message_id: 50 });
+            stopped(&test, 0, &Progress { tip: Some(detailed(-100)), sent: Some(sent), ending, message, ..shown() });
+            if heard_before {
+                services::migrate_chat(&test.app, -100, -200, 1, Keep::Old).unwrap();
+            } else {
+                moved(&test);
+            }
+            follow_all(&test).await;
+            let messages = test.tg.calls("sendMessage");
+            let [.., result, notice] = messages.as_slice() else { panic!("{messages:?}") };
+            assert_eq!((&result["chat_id"], &result["text"]), (&json!(-200), &json!("✅ Paid")), "{heard_before}");
+            assert_eq!(result.get("reply_parameters"), None, "the message has another number there");
+            assert_eq!(notice["text"], "💸");
+            assert_eq!(messages.len(), if heard_before { 2 } else { 3 });
+            assert_eq!(test.tg.calls("editMessageText").len(), usize::from(!heard_before));
+            assert!(claim(&test).finished);
+            assert_eq!(recorded(&test).1, -200);
+        }
+    }
+
+    /// Without this text, the user could pay again.
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_comes_to_the_new_id_of_a_group() {
+        let test = test_app();
+        test.chain.lose();
+        let sent = sent(&test, 24 * 60 + 1).await;
+        let message = Some(MessageRef { chat_id: -100, message_id: 50 });
+        stopped(&test, 24 * 60 + 1, &Progress { sent: Some(sent), message, ..shown() });
+        let _is_down = no_statuses(&test);
+        moved(&test);
+        for _ in 0..2 {
+            follow_all(&test).await;
+            let messages = test.tg.calls("sendMessage");
+            assert_eq!(messages.len(), 2, "{messages:?}");
+            assert_eq!(messages[1]["chat_id"], -200);
+            let text = messages[1]["text"].as_str().unwrap();
+            assert!(text.contains(&claim(&test).progress.sent.unwrap().transaction.signature), "{text}");
+        }
+        assert!(claim(&test).progress.unclear && !claim(&test).finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_that_cannot_be_marked_as_told_is_told_once() {
+        for tip in [None, Some(detailed(-100))] {
+            let test = test_app();
+            let is_tip = tip.is_some();
+            let sent = sent(&test, 0).await;
+            let ending = Some(Ending { paid: true, text: "✅ Paid".into() });
+            stopped(&test, 0, &Progress { tip, sent: Some(sent), ending, ..shown() });
+            test.sql(
+                FILE,
+                "CREATE TRIGGER full BEFORE UPDATE ON wallet_payments BEGIN SELECT RAISE(FAIL, 'full'); END",
+            );
+            for _ in 0..3 {
+                follow_all(&test).await;
+                assert_eq!(texts(&test, "editMessageText"), ["✅ Paid"], "tip: {is_tip}");
+                assert!(!claim(&test).finished);
+            }
+            assert!(texts(&test, "sendMessage").is_empty(), "the notice waits, because it could come twice");
+            test.sql(FILE, "DROP TRIGGER full");
+            for _ in 0..2 {
+                follow_all(&test).await;
+                assert!(claim(&test).finished);
+                assert_eq!(texts(&test, "editMessageText").len(), 1);
+                assert_eq!(texts(&test, "sendMessage").len(), usize::from(is_tip));
+            }
+        }
+    }
+
+    /// The user of a failed payment can make another one, so the bot must not try this one again.
+    #[tokio::test(start_paused = true)]
+    async fn a_payment_whose_failure_was_told_is_not_made_again() {
+        for in_menu in [false, true] {
+            let test = test_app();
+            let full = "CREATE TRIGGER full BEFORE UPDATE ON wallet_payments BEGIN SELECT RAISE(FAIL, 'full'); END";
+            test.sql(FILE, full);
+            let ctx = if in_menu { test.press("confirm", false) } else { test.message("/pay", false) };
+            let order = || Order { in_menu, ..order(&test) };
+            // Without money, nothing is signed.
+            assert!(matches!(run(&ctx, order()).await.unwrap(), Answer::Failed(_)));
+            let said = || test.tg.methods().iter().filter(|method| !method.starts_with("get")).count();
+            let before = said();
+            fund(&test, 2 * SOL, &[]);
+            assert!(matches!(run(&ctx, order()).await.unwrap(), Answer::Elsewhere));
+            assert_eq!(command_action(&ctx).unwrap(), None);
+            test.sql(FILE, "DROP TRIGGER full");
+            tokio::time::advance(Duration::from_secs(3_600)).await;
+            follow(&test.app, ACTION.into(), time::now_ms() + 60 * MINUTE).await.unwrap();
+            assert!(claim(&test).finished && test.chain.sent().is_empty(), "in_menu: {in_menu}");
+            assert_eq!(said(), before, "the user knows the reason, in_menu: {in_menu}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_is_told_after_an_outage() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.chain.lose();
+        (0..4).for_each(|_| test.tg.answer("editMessageText", lost()));
+        run(&test.message("/pay", false), order(&test)).await.unwrap();
+        let requests = texts(&test, "editMessageText").len();
+        assert!(claim(&test).progress.untold, "{requests}");
+        for _ in 0..2 {
+            follow_all(&test).await;
+            let texts = texts(&test, "editMessageText");
+            assert_eq!(texts.len(), requests + 1);
+            assert!(texts[requests].starts_with("⏳"), "{texts:?}");
+            assert!(!claim(&test).progress.untold);
+        }
+    }
+
+    /// The menu that the user opened during the outage stays.
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_result_leaves_a_newer_menu_alone() {
+        let test = test_app();
+        let sent = sent(&test, 0).await;
+        test.chain.lose();
+        let at = MessageRef { chat_id: 7, message_id: 5 };
+        let progress =
+            Progress { sent: Some(sent), menu: true, message: Some(at), unclear: true, ..Progress::default() };
+        stopped(&test, 0, &Progress { untold: true, ..progress });
+        super::super::menu_used(&test.press("wallet", false), at);
+        follow_all(&test).await;
+        assert!(texts(&test, "sendMessage")[0].starts_with("⏳"));
+        assert!(test.tg.calls("editMessageCaption").is_empty() && !claim(&test).progress.untold);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_result_does_not_wait_for_the_moves_of_chats() {
+        let test = test_app();
+        fund(&test, 2 * SOL, &[]);
+        test.sql("games.sqlite", "DROP TABLE moved_chats");
+        run(&test.message("/withdraw", false), order(&test)).await.unwrap();
+        assert!(texts(&test, "editMessageText")[0].starts_with("✅ 1000000000"));
+        assert!(claim(&test).finished);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_notice_about_a_tip_is_sent_after_an_outage() {
         let lost = || Err(TgError::NoAnswer { method: "sendMessage".into(), reason: "connection reset".into() });
@@ -1141,7 +1392,7 @@ mod tests {
             let requests = trouble.len();
             test.tg.answer("sendMessage", Ok(json!({ "ok": true, "result": message(50, WAITING, false) })));
             trouble.into_iter().for_each(|answer| test.tg.answer("sendMessage", answer));
-            let tip = Some(Tip { from: 7, to: 8, notice: "💸".into() });
+            let tip = Some(Tip { from: 7, to: 8, notice: "💸".into(), details: None });
             run(&test.message("/tip", false), Order { tip, ..order(&test) }).await.unwrap();
             assert_eq!(test.tg.calls("sendMessage").len(), 1 + requests);
             for _ in 0..2 {

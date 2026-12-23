@@ -14,7 +14,7 @@ use crate::games::{ChallengedPlayer, GameView, Player, Stage};
 use crate::keyboards::Keyboard;
 use crate::store::chats::{MediaType, NO_MEDIA};
 use crate::telegram::display::without_mention;
-use crate::telegram::{contains_raw_error_details, Media, Outgoing};
+use crate::telegram::{Media, Outgoing};
 use crate::tokens::Token;
 
 const DEFAULT_VIDEO: &str = "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA";
@@ -122,11 +122,7 @@ impl Card {
         }
         names::look_up(app, game).await;
         let price = app.prices.quote(&game.token.mint).await.map(|quote| quote.usd);
-        let mut drawing = Drawing::new(app, game, price, true);
-        if contains_raw_error_details(&drawing.fit(TEXT_LENGTH)) {
-            // Names next to each other can also read like a technical error.
-            drawing = Drawing::new(app, game, price, false);
-        }
+        let drawing = Drawing::new(app, game, price);
         let is_over = is_over(game);
         Self {
             is_over,
@@ -166,9 +162,8 @@ struct Drawing {
 }
 
 impl Drawing {
-    /// Without `named`, wallets stand in for all names.
-    fn new(app: &App, game: &GameView, price: Option<f64>, named: bool) -> Self {
-        let person = |player: &Player| if named { Named::new(app, player) } else { Named::wallet(player) };
+    fn new(app: &App, game: &GameView, price: Option<f64>) -> Self {
+        let person = |player: &Player| Named::new(app, player);
         let is_challenge = !game.challenge.is_empty();
         let shown = if is_challenge { &[] } else { game.players.as_slice() };
         let bottom = match &game.stage {
@@ -182,11 +177,11 @@ impl Drawing {
             Stage::Cancelled => "\nStatus: Cancelled".into(),
             Stage::Open | Stage::Unknown => {
                 let seconds = (game.expires_at / 1000 - now_ms() / 1000).max(0);
-                format!("\nStatus: {}\n⏰ {}", status(game, named), game_text::expires_in(seconds))
+                format!("\nStatus: {}\n⏰ {}", status(game), game_text::expires_in(seconds))
             }
         };
         Self {
-            top: top(app, game, price, &game.creator.as_ref().map_or_else(Named::unknown, person), named),
+            top: top(app, game, price, &game.creator.as_ref().map_or_else(Named::unknown, person)),
             players: shown.iter().take(LISTED_PLAYERS).map(person).collect(),
             listed: shown.len(),
             bottom,
@@ -220,7 +215,7 @@ impl Drawing {
 }
 
 /// The header and the prize.
-fn top(app: &App, game: &GameView, price: Option<f64>, creator: &Named, named: bool) -> String {
+fn top(app: &App, game: &GameView, price: Option<f64>, creator: &Named) -> String {
     let stake = Worth::new(&game.token, game.amount, price);
     let url = app.explorer().account_url(&game.address.to_base58());
     let (url, joined) = (url.as_deref(), game.players.len() as u64);
@@ -229,7 +224,7 @@ fn top(app: &App, game: &GameView, price: Option<f64>, creator: &Named, named: b
         game_text::header(label(game.kind), stake.money(), url, creator.inline(), joined, max)
     } else {
         let mention = |player: &ChallengedPlayer| {
-            let name = challenged_name(player, named);
+            let name = challenged_name(player);
             match player.telegram_id.parse() {
                 Ok(telegram_id) => game_text::mention(telegram_id, &name),
                 Err(_) => escape_html(&name),
@@ -244,8 +239,8 @@ fn top(app: &App, game: &GameView, price: Option<f64>, creator: &Named, named: b
     }
 }
 
-fn challenged_name(player: &ChallengedPlayer, named: bool) -> String {
-    names::presentable(&player.display_name).filter(|_| named).unwrap_or_else(|| "Player".into())
+fn challenged_name(player: &ChallengedPlayer) -> String {
+    names::presentable(&player.display_name).unwrap_or_else(|| "Player".into())
 }
 
 /// Whether everybody in a challenge plays. A winner proves it.
@@ -253,11 +248,11 @@ fn is_accepted(game: &GameView) -> bool {
     matches!(game.stage, Stage::Won { .. }) || game.players.len() > game.challenge.len()
 }
 
-fn status(game: &GameView, named: bool) -> String {
+fn status(game: &GameView) -> String {
     let joined = game.players.len() as u64;
     match waiting(game) {
         Some(waiting) => {
-            let name = |player: &&ChallengedPlayer| escape_html(&without_mention(&challenged_name(player, named)));
+            let name = |player: &&ChallengedPlayer| escape_html(&without_mention(&challenged_name(player)));
             game_text::challenge_status(&waiting.iter().map(name).collect::<Vec<_>>())
         }
         None => game_text::status(joined, game.min_players.into(), game.max_players.into()),
@@ -451,7 +446,7 @@ mod tests {
         assert!(text(&test, &won).await.contains(" vs "), "everybody played, whatever the list says");
         let odd = GameView {
             challenge: vec![
-                challenged(8, "Error"),
+                challenged(8, " "),
                 ChallengedPlayer { telegram_id: "?".into(), display_name: "<Eve>".into() },
             ],
             ..open
@@ -486,12 +481,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_together_do_not_read_like_an_error() {
+    async fn names_do_not_read_like_an_error() {
         let test = app();
-        let players: Vec<_> = (0..100).map(|id| player(id, if id == 98 { "status" } else { "a" })).collect();
+        let players: Vec<_> = (0..100).map(|id| player(id, if id == 98 { "HTTP" } else { "a" })).collect();
         let text = text(&test, &coinflip(&players)).await;
-        assert!(!contains_raw_error_details(&text) && text.contains("\n99. <a href="), "{text}");
-        assert!(text.contains("\nCreator: <a href="), "{text}");
+        assert!(text.contains("\n99. H\u{2060}T\u{2060}T\u{2060}P\n100. a"), "{text}");
     }
 
     #[tokio::test]

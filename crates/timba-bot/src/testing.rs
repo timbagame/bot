@@ -17,6 +17,10 @@ use crate::telegram::{parse_update, Ctx, Telegram, TgError, Upload};
 use crate::tokens::registry::USDC_MINT;
 use crate::wallet::testing::FakeChain;
 
+/// How a message shows somebody or something with the name `ERROR`: with an invisible character
+/// between the letters, so that nobody takes the message for a leaked error.
+pub const ERROR_SHOWN: &str = "E\u{2060}R\u{2060}R\u{2060}O\u{2060}R";
+
 /// Stands for no answer at all, see [`FakeTelegram::hang`].
 const HANG: &str = "hang";
 

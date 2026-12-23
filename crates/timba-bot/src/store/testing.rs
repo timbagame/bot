@@ -20,6 +20,7 @@ use super::history::{
 };
 use super::hold_marks::HoldMarks;
 use super::lightning::{Deposit, DepositState, Journal, NewDeposit, Order};
+use super::payments::Tip;
 use super::tokens::Tokens;
 use super::{
     chats, evm, faucets, games, history, hold_marks, lightning, readable, tokens, Keep, Layout, Result, Rows,
@@ -29,7 +30,21 @@ use crate::verify_state;
 use crate::wallet::Prepared;
 
 /// Tables that the TypeScript stores do not have.
-const NEW_TABLES: [&str; 4] = ["creating_messages", "faucet_commands", "faucet_transactions", "late_game_messages"];
+const NEW_TABLES: [&str; 5] =
+    ["creating_messages", "faucet_commands", "faucet_transactions", "late_game_messages", "moved_chats"];
+
+/// Hides the columns that the recorded games do not have. No recorded call fills them.
+const WITHOUT_NEW_COLUMNS: &str = "
+BEGIN;
+DROP INDEX idx_wrapped_tips_chat_recorded_at;
+ALTER TABLE wrapped_tips DROP COLUMN chat_id;
+ALTER TABLE wrapped_tips DROP COLUMN sender_name;
+ALTER TABLE wrapped_tips DROP COLUMN recipient_name;
+ALTER TABLE wrapped_tips DROP COLUMN amount;
+ALTER TABLE wrapped_tips DROP COLUMN token_ticker;
+ALTER TABLE wrapped_tips DROP COLUMN token_decimals;
+ALTER TABLE wrapped_tips DROP COLUMN usd;
+";
 
 /// The arguments of a call.
 struct Args<'a>(&'a Value);
@@ -117,6 +132,11 @@ fn stats(player: &PlayerStats, single: bool) -> Value {
         answer["lostAmountByToken"] = all(&player.lost).into();
     }
     answer
+}
+
+/// A tip as older versions stored it.
+fn tip(from: &str, to: &str) -> Tip {
+    Tip { from: from.parse().unwrap(), to: to.parse().unwrap(), notice: String::new(), details: None }
 }
 
 fn states(value: &Value) -> Vec<CreationState> {
@@ -330,7 +350,7 @@ fn games(games: &Games, now: i64, method: &str, args: &Args) -> Result<Value> {
         }
         "getCachedMemberships" => answer(games.memberships(args.int(0), &args.to::<Vec<String>>(1), now - args.int(2))),
         "reserveWrappedAnnouncement" => answer(games.reserve_wrapped_announcement(args.int(0))),
-        "recordWrappedTip" => answer(games.record_wrapped_tip(args.text(0), args.text(1), args.text(2), now)),
+        "recordWrappedTip" => answer(games.record_tip(args.text(0), &tip(args.text(1), args.text(2)), now)),
         "getWrappedPlayerContext" => {
             let context = games.wrapped_context(args.text(0), args.int(1), args.int(2))?;
             answer(Ok(context.map(|context| {
@@ -702,6 +722,10 @@ fn evm(evm: &Evm, now: i64, method: &str, args: &Args) -> Result<Value> {
 /// What the generator calls `dump`.
 fn dump(path: &Path) -> Value {
     let conn = Connection::open(path).unwrap();
+    if path.ends_with("games.sqlite") {
+        // The end of the connection undoes this.
+        conn.execute_batch(WITHOUT_NEW_COLUMNS).unwrap();
+    }
     let texts = |sql: &str, value: &str| -> Vec<String> {
         let mut statement = conn.prepare(sql).unwrap();
         let rows = statement.query_map([value], |row| row.get::<_, String>(0)).unwrap();

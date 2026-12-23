@@ -8,7 +8,7 @@ use super::pairs::Pair;
 use super::*;
 use crate::http::{HttpError, Response};
 use crate::store::swaps::{SwapFee, SwapPlan};
-use crate::testing::{section, test_app, test_app_with, TestApp};
+use crate::testing::{section, test_app, test_app_with, TestApp, ERROR_SHOWN};
 use crate::tokens::Token;
 use crate::wallet::Prepared;
 
@@ -82,6 +82,22 @@ fn the_button_buys_the_token() {
         let keyboard = text::button(&mint, case["ticker"].as_str().unwrap(), case["bot"].as_str());
         assert_eq!(serde_json::to_value(keyboard.inline_keyboard).unwrap(), case["keyboard"]);
     }
+}
+
+#[test]
+fn the_tokens_can_have_the_name_error() {
+    let mut buy = buy(&section(FIXTURE, "alerts")[3]["buy"]);
+    (buy.lamports, buy.paid, buy.symbol) = (None, Some(2.0), Some("ERROR".into()));
+    let named = Some("ERROR".to_string());
+    let pool = Pair { exchange: Some("orca".into()), name: named.clone(), quote: named, ..Pair::default() };
+    let details = Details { pair: Some(pool), ..Details::default() };
+    let text = text::alert(&buy, "ERROR", &details, Network::Localnet);
+    assert_eq!(text.matches(ERROR_SHOWN).count(), 4, "{text}");
+    let nameless = text::alert(&buy, "ERROR", &Details::default(), Network::Localnet);
+    assert!(nameless.starts_with(&format!("<b>💰 BUY - {ERROR_SHOWN}</b>")), "{nameless}");
+    assert!(!(text + &nameless).contains("ERROR"));
+    let keyboard = text::button(&buy.mint, "ERROR", Some("timba_bot"));
+    assert_eq!(keyboard.inline_keyboard[0][0].text, format!("BUY {ERROR_SHOWN}"));
 }
 
 #[test]

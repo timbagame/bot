@@ -1,0 +1,846 @@
+{
+  "scenario": "error-names",
+  "title": "People and a token with names that look like a problem",
+  "steps": [
+    {
+      "step": "start",
+      "bot": [
+        { "getMe": {} },
+        { "getUpdates": { "allowed_updates": ["message", "callback_query"], "limit": 100, "timeout": 30 } },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_private_chats" }
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "deposit", "description": "Add funds to your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ]
+          }
+        },
+        {
+          "setMyCommands": {
+            "commands": [
+              { "command": "balance", "description": "Check your balances" },
+              { "command": "wallet", "description": "Open your wallet" },
+              { "command": "withdraw", "description": "Send tokens to another wallet" },
+              { "command": "tip", "description": "Tip someone in this chat" },
+              { "command": "tips", "description": "Your recent tips" },
+              { "command": "coinflip", "description": "Start a coinflip" },
+              { "command": "giveaway", "description": "Start a giveaway" },
+              { "command": "faucet", "description": "Drop tokens to the first people who claim" },
+              { "command": "active", "description": "Games in progress" },
+              { "command": "public", "description": "Browse open public games" },
+              { "command": "games", "description": "Your recent games" },
+              { "command": "leaderboard", "description": "Top players in this group" },
+              { "command": "globalboard", "description": "Top players everywhere" },
+              { "command": "tipboard", "description": "Top tippers in this group" },
+              { "command": "settings", "description": "Chat settings (token, games, alerts)" },
+              { "command": "help", "description": "How to use the bot" }
+            ],
+            "scope": { "type": "all_group_chats" }
+          }
+        }
+      ],
+      "reads": [
+        { "jupiter: GET /tokens/v2/tag": { "query": { "query": "verified" } } },
+        { "oracle: GET /token-policies": {} }
+      ]
+    },
+    {
+      "step": "1. ana says \"/tip 0.1 SOL @[caro]\" in club",
+      "transactions": [
+        {
+          "transaction": "{tx 1}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{ana's wallet}"],
+          "instructions": [
+            { "sol transfer": { "from": "{ana's wallet}", "to": "{caro's wallet}", "lamports": 100000000 } }
+          ],
+          "fee": 5000,
+          "balances": { "{ana's wallet}": { "lamports": -100005000 }, "{caro's wallet}": { "lamports": 100000000 } }
+        }
+      ],
+      "chat caro": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.1 SOL ($15)</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 1 },
+            "text": "⏳ Tip of 0.1 SOL ($15) to E⁠r⁠r⁠o⁠r 500…"
+          }
+        },
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 2,
+            "parse_mode": "HTML",
+            "text": "✅ Tip of 0.1 SOL ($15) to E⁠r⁠r⁠o⁠r 500 sent"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000003 } }],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint}" } } }]
+    },
+    {
+      "step": "2. caro says \"/tip 5 {mint:ERROR} @[ana]\" in club",
+      "transactions": [
+        {
+          "transaction": "{tx 2}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{caro's wallet}"],
+          "instructions": [
+            {
+              "create token account if missing": {
+                "payer": "{caro's wallet}",
+                "account": "{ana's ERROR account}",
+                "owner": "{ana's wallet}",
+                "mint": "{ERROR mint}"
+              }
+            },
+            {
+              "token transfer checked": {
+                "from": "{caro's ERROR account}",
+                "mint": "{ERROR mint}",
+                "to": "{ana's ERROR account}",
+                "authority": "{caro's wallet}",
+                "amount": 5000000,
+                "decimals": 6
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{caro's ERROR account}": { "tokens": -5000000 },
+            "{ana's ERROR account}": { "lamports": 2039280, "tokens": 5000000 },
+            "{caro's wallet}": { "lamports": -2044280 }
+          }
+        }
+      ],
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "💸 <a href=\"tg://user?id=700000003\">E⁠r⁠r⁠o⁠r 500</a> sent you <b>5 E⁠R⁠R⁠O⁠R ($2.5)</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 3 },
+            "text": "⏳ Tip of 5 E⁠R⁠R⁠O⁠R ($2.5) to @ana_parity…"
+          }
+        },
+        {
+          "editMessageText": {
+            "link_preview_options": { "is_disabled": true },
+            "message_id": 4,
+            "parse_mode": "HTML",
+            "text": "✅ Tip of 5 E⁠R⁠R⁠O⁠R ($2.5) to @ana_parity sent"
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{ERROR mint}" } } }]
+    },
+    {
+      "step": "3. caro says \"/tips\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "link_preview_options": { "is_disabled": true },
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                [
+                  "Received (1) => tips_tab:received:0:700000003",
+                  "Sent (1) => tips_tab:sent:0:700000003",
+                  "[All (2)] => tips_tab:all:0:700000003"
+                ],
+                ["🔁 Refresh => tips_refresh:700000003"]
+              ]
+            },
+            "reply_parameters": { "message_id": 5 },
+            "text": [
+              "💸 <b>Tips</b> in this group: E⁠r⁠r⁠o⁠r 500 [30D]",
+              "📥 Received $15.00 • 📤 Sent $2.50",
+              "────────",
+              "All (2)",
+              "• 📤 5 E⁠R⁠R⁠O⁠R ($2.50) • to @⁠ana_parity • 15 Jan 12:00",
+              "• 📥 0.1 SOL ($15.00) • from @⁠ana_parity • 15 Jan 12:00"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "4. caro says \"/tipboard\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 7 },
+            "text": [
+              "💸 <b>Parity Club</b> Tips [30D]",
+              "",
+              "<b>📤 Top senders</b>",
+              "1. 🥇 <b>@⁠ana_parity</b> $15.00 • 1 tip",
+              "2. 🥈 <b>E⁠r⁠r⁠o⁠r 500</b> $2.50 • 1 tip",
+              "",
+              "<b>📥 Top receivers</b>",
+              "1. 🥇 <b>E⁠r⁠r⁠o⁠r 500</b> $15.00 • 1 tip",
+              "2. 🥈 <b>@⁠ana_parity</b> $2.50 • 1 tip"
+            ]
+          }
+        }
+      ],
+      "lookups": [
+        { "getChatMember": { "chat": "club", "user_id": 700000001 } },
+        { "getChatMember": { "chat": "club", "user_id": 700000003 } }
+      ]
+    },
+    {
+      "step": "5. caro says \"/cf 2 {mint:ERROR}\" in club",
+      "transactions": [
+        {
+          "transaction": "{tx 3}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": [
+            "{caro's wallet}",
+            "{operator}"
+          ],
+          "instructions": [
+            {
+              "create token account if missing": {
+                "payer": "{caro's wallet}",
+                "account": "{ERROR vault ERROR account}",
+                "owner": "{ERROR vault}",
+                "mint": "{ERROR mint}"
+              }
+            },
+            {
+              "create game": {
+                "game": "{game 1}",
+                "creator": "{caro's wallet}",
+                "operator": "{operator}",
+                "mint": "{ERROR mint}",
+                "type": "coinflip",
+                "amount": 2000000,
+                "max players": 2,
+                "min players": 2,
+                "timeout": 3600,
+                "private": false,
+                "creator account": "{caro's ERROR account}"
+              }
+            },
+            {
+              "join game": {
+                "game": "{game 1}",
+                "player": "{caro's wallet}",
+                "operator": null,
+                "mint": "{ERROR mint}",
+                "player account": "{caro's ERROR account}"
+              }
+            }
+          ],
+          "events": [
+            {
+              "GameCreated": {
+                "game": "{game 1}",
+                "creator": "{caro's wallet}",
+                "stake": 2000000,
+                "pot": 0,
+                "private": false
+              }
+            },
+            {
+              "PlayerJoined": {
+                "game": "{game 1}",
+                "player": "{caro's wallet}",
+                "pot": 2000000,
+                "players": 1,
+                "index": 0,
+                "moved": null
+              }
+            }
+          ],
+          "fee": 10000,
+          "balances": {
+            "{ERROR vault ERROR account}": { "tokens": 2000000 },
+            "{caro's ERROR account}": { "tokens": -2000000 },
+            "{caro's wallet}": { "lamports": -2251120 },
+            "{game 1}": { "lamports": 2241120 }
+          }
+        }
+      ],
+      "chat club": [
+        { "sendMessage": { "reply_parameters": { "message_id": 9 }, "text": "⏳ Creating game…" } },
+        {
+          "sendVideo": {
+            "caption": [
+              "<b>🪙 Coinflip <a href=\"https://solscan.io/account/{game 1}\">🔎</a> • 2 E⁠R⁠R⁠O⁠R ($1)</b>",
+              "Creator: E⁠r⁠r⁠o⁠r 500 • 1/2 players",
+              "Prize pool: 2 E⁠R⁠R⁠O⁠R ($1)",
+              "",
+              "1. E⁠r⁠r⁠o⁠r 500",
+              "",
+              "Status: ▰▱ Needs 1 more player to start",
+              "⏰ Expires in: 1h"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["🎮 Join => join_{game 1}", "🔁 Refresh => refresh_{game 1}"]]
+            },
+            "reply_parameters": { "message_id": 9 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        },
+        { "deleteMessage": { "message_id": 10 } }
+      ],
+      "writes": [
+        { "oracle: POST /generate-hash": { "body": {} } },
+        { "oracle: POST /sign-game-transaction": { "body": { "txBase64": "{signed tx 3}" } } }
+      ],
+      "reads": [{ "oracle: GET /health": {} }, { "oracle: GET /token-policies": {} }]
+    },
+    {
+      "step": "6. dino presses \"Join\" in club",
+      "presses": ["join_{game 1}"],
+      "button answers": [
+        {
+          "answerCallbackQuery": {
+            "callback_query_id": "9000000000000000001",
+            "text": "❌ Not enough E⁠R⁠R⁠O⁠R to join this game. Check /balance and try again."
+          }
+        }
+      ]
+    },
+    {
+      "step": "7. ana says \"/active\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["1. 🪙 Coinflip (1/2) • E⁠R⁠R⁠O⁠R -> https://solscan.io/account/{game 1}"],
+                ["🎮 Join • 2 ($1) => join_{game 1}"]
+              ]
+            },
+            "reply_parameters": { "message_id": 12 },
+            "text": "🎮 Active games (1)"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{ERROR mint}" } } }]
+    },
+    {
+      "step": "8. ana says \"/public error\"",
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["1. 🪙 Coinflip (1/2) • E⁠R⁠R⁠O⁠R -> https://solscan.io/account/{game 1}"],
+                ["🎮 Join • 2 ($1) => join_{game 1}"]
+              ]
+            },
+            "reply_parameters": { "message_id": 2 },
+            "text": "🌐 Active Public Games (1) • E⁠R⁠R⁠O⁠R"
+          }
+        }
+      ]
+    },
+    {
+      "step": "9. caro says \"/faucet 1 {mint:ERROR} 2\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:1", "🚫 Cancel => faucet:cancel:1"]]
+            },
+            "reply_parameters": { "message_id": 14 },
+            "text": [
+              "🚰 <b>Collect 1 E⁠R⁠R⁠O⁠R</b>",
+              "",
+              "Remaining: <b>2/2 E⁠R⁠R⁠O⁠R</b>",
+              "Collected by: <b>0/2 users</b>",
+              "⬜⬜⬜⬜"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "step": "10. ana presses \"Collect\" in club",
+      "presses": ["faucet:claim:1"],
+      "transactions": [
+        {
+          "transaction": "{tx 4}",
+          "result": "landed",
+          "via": "rpc",
+          "signers": ["{caro's wallet}"],
+          "instructions": [
+            {
+              "token transfer checked": {
+                "from": "{caro's ERROR account}",
+                "mint": "{ERROR mint}",
+                "to": "{ana's ERROR account}",
+                "authority": "{caro's wallet}",
+                "amount": 1000000,
+                "decimals": 6
+              }
+            }
+          ],
+          "fee": 5000,
+          "balances": {
+            "{caro's ERROR account}": { "tokens": -1000000 },
+            "{ana's ERROR account}": { "tokens": 1000000 },
+            "{caro's wallet}": { "lamports": -5000 }
+          }
+        }
+      ],
+      "chat ana": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "text": "🚰 You collected <b>1 E⁠R⁠R⁠O⁠R</b> from <b>E⁠r⁠r⁠o⁠r 500</b>."
+          }
+        }
+      ],
+      "chat club": [
+        {
+          "editMessageText": {
+            "message_id": 15,
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [["✅ Collect => faucet:claim:1", "🚫 Cancel => faucet:cancel:1"]]
+            },
+            "text": [
+              "🚰 <b>Collect 1 E⁠R⁠R⁠O⁠R</b>",
+              "",
+              "Remaining: <b>1/2 E⁠R⁠R⁠O⁠R</b>",
+              "Collected by: <b>1/2 users</b>",
+              "Collectors: <a href=\"tg://user?id=700000001\">@ana_parity</a>",
+              "🟩🟩⬜⬜"
+            ]
+          }
+        }
+      ],
+      "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000002" } }]
+    },
+    {
+      "step": "11. ana says \"/settings {mint:ERROR}\" in club",
+      "chat club": [
+        {
+          "sendMessage": {
+            "parse_mode": "HTML",
+            "reply_parameters": { "message_id": 16 },
+            "text": [
+              "✅ Default token set to E⁠R⁠R⁠O⁠R",
+              "🏷️ Token mint: <code>{ERROR mint}</code>",
+              "",
+              "All games and transactions will now use E⁠R⁠R⁠O⁠R by default unless specified otherwise."
+            ]
+          }
+        }
+      ],
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
+    },
+    {
+      "step": "12. caro says \"/balance\"",
+      "chat caro": [
+        {
+          "sendVideo": {
+            "caption": [
+              "Solana address <a href=\"https://solscan.io/account/{caro's wallet}\">🔎</a>",
+              "",
+              "<code>{caro's wallet}</code> (Tap to copy)",
+              "",
+              "SOL: <code>2.0956996</code> SOL ($314.35)",
+              "USDC: <code>50</code> ($50)",
+              "E⁠R⁠R⁠O⁠R: <code>92</code> ($46)"
+            ],
+            "parse_mode": "HTML",
+            "reply_markup": {
+              "inline_keyboard": [
+                ["💰 Deposit => wallet_deposit", "💸 Withdraw => cmd_withdraw"],
+                ["🔄 Swap => cmd_swap", "📊 Positions => wallet_positions"],
+                ["🔁 Refresh => wallet_refresh", "⚙️ Settings => wallet_settings"]
+              ]
+            },
+            "reply_parameters": { "message_id": 2 },
+            "video": "CgACAgEAAxkBAAMDaQ0M13GXsOvS-Sbb3E_QntmacWoAAsQGAAKOMNBHC0hnpwojqy82BA"
+          }
+        }
+      ],
+      "reads": [{ "jupiter: GET /price/v3": { "query": { "ids": "{SOL mint},{USDC mint},{ERROR mint}" } } }]
+    },
+    {
+      "step": "13. caro says \"/withdraw {outside} 900 {mint:ERROR}\"",
+      "chat caro": [
+        {
+          "sendMessage": {
+            "reply_parameters": { "message_id": 4 },
+            "text": "❌ Not enough E⁠R⁠R⁠O⁠R. Deposit more with /deposit or lower the amount."
+          }
+        }
+      ]
+    },
+    {
+      "step": "14. caro says \"/games\" in club",
+      "chat club": [
+        { "sendMessage": { "reply_parameters": { "message_id": 18 }, "text": "You don't have any recent games." } }
+      ]
+    },
+    { "step": "stop" }
+  ],
+  "database": {
+    "chat-settings.sqlite": {
+      "chat_buy_alerts": [],
+      "chat_game_settings": [],
+      "chat_settings": [],
+      "chat_token_configs": [
+        {
+          "chat_id": -1007000000001,
+          "token_mint": "{ERROR mint}",
+          "token_ticker": "ERROR",
+          "set_by_telegram_id": "700000001",
+          "set_at": "{ms: step 11}"
+        }
+      ]
+    },
+    "faucets.sqlite": {
+      "faucet_claims": [
+        {
+          "faucet_id": 1,
+          "telegram_id": "700000001",
+          "claimant_display_name": "@ana_parity",
+          "status": "paid",
+          "transaction_signature": "{tx 4}",
+          "last_error": null,
+          "notification_status": "sent",
+          "notification_error": null,
+          "notification_attempts": 0,
+          "notification_next_attempt_at": null,
+          "created_at": "{ms: step 10}",
+          "updated_at": "{ms: step 10}"
+        }
+      ],
+      "faucet_commands": [{ "chat_id": "-1007000000001", "message_id": 14, "faucet_id": 1 }],
+      "faucet_transactions": [
+        {
+          "faucet_id": 1,
+          "telegram_id": "700000001",
+          "signature": "{tx 4}",
+          "wire": "{signed tx 4}",
+          "blockhash": "{address 1}",
+          "last_valid_block_height": 378000528
+        }
+      ],
+      "faucets": [
+        {
+          "id": 1,
+          "creator_id": "700000003",
+          "chat_id": "-1007000000001",
+          "message_id": 15,
+          "creator_display_name": "Error 500",
+          "token_mint": "{ERROR mint}",
+          "token_ticker": "ERROR",
+          "decimals": 6,
+          "is_sol": 0,
+          "amount_per_claim": "1000000",
+          "max_claims": 2,
+          "display_amount": "1 ERROR",
+          "status": "active",
+          "created_at": "{ms: step 9}",
+          "expires_at": "{ms: step 9 +1d}"
+        }
+      ]
+    },
+    "games.sqlite": {
+      "chat_membership_cache": [
+        { "chat_id": -1007000000001, "telegram_id": "700000001", "is_member": 1, "checked_at": "{ms: step 4}" },
+        { "chat_id": -1007000000001, "telegram_id": "700000003", "is_member": 1, "checked_at": "{ms: step 4}" }
+      ],
+      "creating_messages": [],
+      "game_challenge_extra_players": [],
+      "game_challenges": [],
+      "game_creation_requests": [
+        { "creator": "700000003", "chat_id": -1007000000001, "message_id": 9, "game_address": "{game 1}" }
+      ],
+      "game_message_deliveries": [
+        {
+          "game_address": "{game 1}",
+          "chat_id": -1007000000001,
+          "status": "sent",
+          "message_id": 11,
+          "created_at": "{ms: step 5}",
+          "updated_at": "{ms: step 5}"
+        }
+      ],
+      "game_messages": [
+        { "game_address": "{game 1}", "chat_id": -1007000000001, "message_id": 11, "created_at": "{ms: step 5}" }
+      ],
+      "game_participants": [
+        {
+          "game_address": "{game 1}",
+          "telegram_id": "700000003",
+          "public_key": "{caro's wallet}",
+          "joined_at": "{ms: step 5}",
+          "status": "confirmed",
+          "join_signature": "{tx 3}",
+          "last_verified_at": "{ms: step 5}"
+        }
+      ],
+      "games": [
+        {
+          "game_address": "{game 1}",
+          "creator_telegram_id": "700000003",
+          "amount": 2000000,
+          "created_at": "{ms: step 5}",
+          "status": "active",
+          "winner_address": null,
+          "completed_at": null,
+          "message_id": 11,
+          "chat_id": -1007000000001,
+          "game_type": "coinflip",
+          "token_mint": "{ERROR mint}",
+          "token_ticker": "ERROR",
+          "max_players": 2,
+          "min_players": 2,
+          "last_slot": "400000002",
+          "last_slot_timestamp": "{s: step 5}",
+          "total_amount": null,
+          "participant_addresses": { "json": ["{caro's wallet}"] },
+          "fee_amount_raw": null,
+          "completion_signature": null,
+          "completion_network_fee_lamports": null,
+          "timeout_seconds": 3600,
+          "expires_at": "{ms: step 5 +1h}"
+        }
+      ],
+      "late_game_messages": [],
+      "moved_chats": [],
+      "pending_game_creations": [],
+      "player_mappings": [
+        { "public_key": "{ana's wallet}", "telegram_id": "700000001", "display_name": "@ana_parity" },
+        { "public_key": "{caro's wallet}", "telegram_id": "700000003", "display_name": "Error 500" }
+      ],
+      "username_mappings": [
+        {
+          "normalized_username": "ana_parity",
+          "telegram_id": "700000001",
+          "display_name": "@ana_parity",
+          "updated_at": "{ms: step 1}",
+          "trusted": 1
+        },
+        {
+          "normalized_username": "dino_parity",
+          "telegram_id": "700000004",
+          "display_name": "@dino_parity",
+          "updated_at": "{ms: step 6}",
+          "trusted": 1
+        }
+      ],
+      "wrapped_announcements": [],
+      "wrapped_tips": [
+        {
+          "signature": "{tx 1}",
+          "sender": "700000001",
+          "recipient": "700000003",
+          "recorded_at": "{ms: step 1}",
+          "chat_id": -1007000000001,
+          "sender_name": "@ana_parity",
+          "recipient_name": "Error 500",
+          "amount": 100000000,
+          "token_ticker": "SOL",
+          "token_decimals": 9,
+          "usd": 15.0
+        },
+        {
+          "signature": "{tx 2}",
+          "sender": "700000003",
+          "recipient": "700000001",
+          "recorded_at": "{ms: step 2}",
+          "chat_id": -1007000000001,
+          "sender_name": "Error 500",
+          "recipient_name": "@ana_parity",
+          "amount": 5000000,
+          "token_ticker": "ERROR",
+          "token_decimals": 6,
+          "usd": 2.5
+        }
+      ]
+    },
+    "hold-marks.sqlite": {
+      "hold_marks": [
+        { "wallet": "{caro's wallet}", "mint": "{ERROR mint}", "price_usd": 0.5, "seen_at": "{ms: step 12}" }
+      ]
+    },
+    "swaps.sqlite": { "open_swaps": [] },
+    "tokens.sqlite": {
+      "known_tokens": [
+        {
+          "token_mint": "{ERROR mint}",
+          "token_ticker": "ERROR",
+          "decimals": 6,
+          "added_at": "{ms: step 2}",
+          "token_program_id": null
+        }
+      ]
+    },
+    "transaction-history.sqlite": {
+      "finance_backfill_state": [
+        {
+          "source_key": "discovery:jupiter",
+          "source_type": "discovery",
+          "address": "{jupiter referral}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        },
+        {
+          "source_key": "program:{timba program}",
+          "source_type": "program",
+          "address": "{timba program}",
+          "before_signature": null,
+          "start_time_ms": "{ms: step 0 -90d}",
+          "completed": 1,
+          "processed_transactions": 0,
+          "last_error": null,
+          "updated_at": "{ms: step 1}"
+        }
+      ],
+      "finance_events": [],
+      "key_messages": [],
+      "swap_stats": [],
+      "transaction_history": [],
+      "wallet_payments": [
+        {
+          "action": "command:-1007000000001:1",
+          "claimed_at": "{ms: step 1}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000001,
+                "to": 700000003,
+                "notice": "💸 <a href=\"tg://user?id=700000001\">@ana_parity</a> sent you <b>0.1 SOL ($15)</b>.",
+                "details": {
+                  "chat_id": -1007000000001,
+                  "sender_name": "@ana_parity",
+                  "recipient_name": "Error 500",
+                  "amount": 100000000,
+                  "ticker": "SOL",
+                  "decimals": 9,
+                  "usd": 15.0
+                }
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 1}",
+                  "wire": "{signed tx 1}",
+                  "blockhash": "{address 2}",
+                  "last_valid_block_height": 378000201
+                },
+                "at": "{ms: step 1}",
+                "receipt": "✅ Tip of 0.1 SOL ($15) to E⁠r⁠r⁠o⁠r 500 sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 0.1 SOL ($15) to E⁠r⁠r⁠o⁠r 500 sent" }
+            }
+          }
+        },
+        {
+          "action": "command:-1007000000001:3",
+          "claimed_at": "{ms: step 2}",
+          "finished": 1,
+          "progress": {
+            "json": {
+              "message": null,
+              "menu": false,
+              "tip": {
+                "from": 700000003,
+                "to": 700000001,
+                "notice": "💸 <a href=\"tg://user?id=700000003\">E⁠r⁠r⁠o⁠r 500</a> sent you <b>5 E⁠R⁠R⁠O⁠R ($2.5)</b>.",
+                "details": {
+                  "chat_id": -1007000000001,
+                  "sender_name": "Error 500",
+                  "recipient_name": "@ana_parity",
+                  "amount": 5000000,
+                  "ticker": "ERROR",
+                  "decimals": 6,
+                  "usd": 2.5
+                }
+              },
+              "sent": {
+                "transaction": {
+                  "signature": "{tx 2}",
+                  "wire": "{signed tx 2}",
+                  "blockhash": "{address 3}",
+                  "last_valid_block_height": 378000279
+                },
+                "at": "{ms: step 2}",
+                "receipt": "✅ Tip of 5 E⁠R⁠R⁠O⁠R ($2.5) to @ana_parity sent"
+              },
+              "unclear": false,
+              "ending": { "paid": true, "text": "✅ Tip of 5 E⁠R⁠R⁠O⁠R ($2.5) to @ana_parity sent" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

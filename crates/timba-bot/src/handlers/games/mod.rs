@@ -13,13 +13,13 @@ mod leaderboards;
 mod lists;
 mod menus;
 mod messages;
-mod names;
+pub(super) mod names;
 mod public;
 mod rates;
 mod setup;
 mod show;
 #[cfg(test)]
-mod testing;
+pub(super) mod testing;
 #[cfg(test)]
 mod tests;
 

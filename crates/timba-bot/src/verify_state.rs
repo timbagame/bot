@@ -610,7 +610,6 @@ mod tests {
                 "game_creation_requests",
                 "game_message_deliveries",
                 "wrapped_announcements",
-                "wrapped_tips",
                 "faucet_commands",
                 "chat_settings",
                 "transaction_history",

@@ -19,6 +19,8 @@ const TEXT: &str = "<b>🎲 How to use the bot</b>
 /deposit: Add funds (private chat)
 /withdraw &lt;address&gt; &lt;amount&gt; [token]: Send to another wallet (or /wh)
 /tip @user &lt;amount&gt; [token]: Tip someone, or reply to their message
+/tips: Your recent tips
+/tipboard: Top tippers in this group (or /tb)
 
 <b>⚙️ Chat</b>
 /settings: Default token, players, privacy, media, timeout and buy alerts for group admins (or /config)

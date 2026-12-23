@@ -1,0 +1,32 @@
+title = "The tips of a person, and the best tippers of a group"
+covers = ["job: tip details"]
+
+steps = [
+  { title = "nobody tipped yet", from = "ana", say = "/tips" },
+  { title = "only for groups", from = "ana", say = "/tipboard" },
+  { from = "ana", chat = "club", say = "/tipboard" },
+  { from = "ana", chat = "club", say = "/tip 0.5 SOL @[beto]", transactions = 1 },
+  { from = "ana", chat = "club", say = "/tip 2 USDC @[caro]", transactions = 1 },
+  { from = "beto", chat = "club", say = "/tip 3 USDC @[ana]", transactions = 1 },
+  { title = "a token without a price", from = "ana", chat = "club", say = "/tip 7 {mint:GHOST} @[beto]", transactions = 1 },
+  { title = "tips of the group", from = "ana", chat = "club", say = "/tips" },
+  { from = "ana", chat = "club", press = "Sent" },
+  { from = "ana", chat = "club", press = "Received" },
+  { title = "only the owner of the list", from = "beto", chat = "club", press = "Sent" },
+  { from = "ana", chat = "club", press = "data:tips_refresh:" },
+  { from = "ana", chat = "club", say = "/tipboard" },
+  { from = "ana", chat = "club", say = "/tip 1 USDC @[dino]", transactions = 1 },
+  { title = "tips of all groups, with links to the transactions", from = "ana", say = "/tips" },
+  { title = "somebody without tips", from = "root", say = "/tips" },
+  { from = "caro", chat = "club", say = "/tb" },
+  { advance = "31d" },
+  { from = "ana", say = "/tips" },
+  { from = "ana", chat = "club", say = "/tipboard" },
+]
+
+[users.ana]
+sol = "2"
+tokens = { USDC = "50", GHOST = "20" }
+
+[tokens.GHOST]
+decimals = 0
