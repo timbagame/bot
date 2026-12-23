@@ -52,7 +52,15 @@ Do not use `sudo` for rootless Podman. If the checkout path changes, update the 
 
 For coordinated deployment order, privileged chain commands, upgrades, and incident procedures, use `operations/DEPLOYMENT.md` and the relevant Operations runbook.
 
-Bot-specific database and wallet maintenance runs inside the container with `podman exec bot bun scripts/service-admin.ts <command>`. The image has no shell, so package scripts such as `bun run service-admin` don't work there. Contract configuration does not belong to the Bot service.
+Bot-specific database and wallet maintenance runs inside the container with `podman exec bot timba-bot <command>`, and `podman exec bot timba-bot --help` lists the commands. The image has no shell. Contract configuration does not belong to the Bot service.
+
+## Going back to the TypeScript bot
+
+Production runs the Rust bot (`ghcr.io/timbagame/bot:rust`) since 23 December 2026. The TypeScript bot (`:main`) works on the same database files until its code is removed:
+
+1. Stop `timba-bot.service`.
+2. Install the Quadlet from before the switch: `git show 1f64fa67:deploy/quadlet/timba-bot.container`. It has the image `:main` and the health check of that image.
+3. Run `systemctl --user daemon-reload` and start the service. Keep the current database files. The backup from the switch is older than the payments after it.
 
 ## Databases
 

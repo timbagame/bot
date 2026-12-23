@@ -301,7 +301,7 @@ jobs:
           sign_image "${WRAPPED_IMAGE}@$(cat /tmp/wrapped-image-digest)"
 
   publish-rust:
-    # Only as `:rust`, and only from main: production follows `:main`, the TypeScript bot.
+    # Only from main: production follows `:rust`. `:main` is the TypeScript bot, for a rollback.
     name: Publish Rust OCI image
     if: >-
       !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&

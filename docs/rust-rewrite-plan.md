@@ -1,14 +1,14 @@
 # Rust rewrite plan
 
-Status, 22 December 2026:
+Status, 23 December 2026:
 
-| Phase                                | State                                                                                                                                              |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0. Prepare the TypeScript bot        | In production since 22 December 2026                                                                                                               |
-| 1 to 4. Shared crate, port, features | Done in this repository. Production still runs the TypeScript bot. [rust-port.md](rust-port.md) lists the wanted differences.                      |
-| 5. Cutover                           | The automatic checks of steps 1, 2 and 4 pass. There is no test bot (step 3), so step 7 is the first use with real Telegram. The approval is open. |
-| 6. Wrapped service                   | After the 2026 campaign                                                                                                                            |
-| 7. Remove the TypeScript             | After 14 days of Rust in production                                                                                                                |
+| Phase                                | State                                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| 0. Prepare the TypeScript bot        | In production since 22 December 2026                                                                          |
+| 1 to 4. Shared crate, port, features | Done. [rust-port.md](rust-port.md) lists the wanted differences.                                              |
+| 5. Cutover                           | The Rust bot runs in production since 23 December 2026. The 14 days without a rollback end on 6 January 2027. |
+| 6. Wrapped service                   | After the 2026 campaign                                                                                       |
+| 7. Remove the TypeScript             | After 14 days of Rust in production                                                                           |
 
 The sections below are the plan as it was written on 21 December 2026.
 

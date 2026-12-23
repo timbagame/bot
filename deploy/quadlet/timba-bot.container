@@ -5,7 +5,7 @@ After=network-online.target timba-oracle.service
 Requires=timba-oracle.service
 
 [Container]
-Image=ghcr.io/timbagame/bot:main
+Image=ghcr.io/timbagame/bot:rust
 ContainerName=bot
 AutoUpdate=registry
 Network=timba.network
@@ -35,7 +35,7 @@ NoNewPrivileges=true
 DropCapability=all
 PidsLimit=256
 # Exec form: the image has no shell, and a plain command would run through /bin/sh.
-HealthCmd=["bun","-e","process.exit((await(fetch(String.fromCharCode(104,116,116,112,58,47,47,49,50,55,46,48,46,48,46,49,58,51,48,48,50,47,104,101,97,108,116,104)))).ok?0:1)"]
+HealthCmd=["timba-bot","healthcheck"]
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3
