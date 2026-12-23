@@ -116,7 +116,7 @@ async fn read(app: &App, user: u64, owner: &Address, number: u32) -> Result<Page
 async fn render(app: &App, owner: &Address, page: &Page) -> Outgoing {
     let mints: Vec<Address> =
         std::iter::once(WRAPPED_SOL_MINT).chain(page.tokens.iter().map(|token| token.mint)).collect();
-    let prices = app.prices.refresh(&mints).await;
+    let prices = app.prices.shown(&mints).await;
     let changes = marks::changes(app, owner, &page.tokens, &prices);
     let value = |mint: &Address, amount: u64, decimals: u8| {
         let dollars = prices.get(mint)?.usd * amount_number(amount, decimals);
@@ -314,12 +314,16 @@ mod tests {
         assert_eq!(test.tg.methods(), ["sendVideo"]);
 
         price(&test, &[(TIMBA, 0.003)]);
-        pass(1).await;
-        refresh(&press(&test, 2, "wallet_refresh")).await.unwrap();
-        let caption = &captions(&test)[0];
+        for (id, seconds) in [(2, 1), (3, 9)] {
+            pass(seconds).await;
+            refresh(&press(&test, id, "wallet_refresh")).await.unwrap();
+        }
+        let captions = captions(&test);
+        let [same, caption] = &captions[..] else { panic!("two edits") };
+        assert!(same.contains("SOL: <code>2</code> SOL ($300)\n") && same.contains("($20) 0%\n"), "{same}");
         assert!(caption.contains("SOL: <code>2</code> SOL\n"), "no price, no value: {caption}");
         assert!(caption.contains("TIMBA: <code>10000</code> ($30) +50%\nUSDC: <code>5</code>\n"), "{caption}");
-        assert_eq!(test.tg.calls("answerCallbackQuery"), [json!({ "callback_query_id": "cb1" })]);
+        assert_eq!(test.tg.calls("answerCallbackQuery"), vec![json!({ "callback_query_id": "cb1" }); 2]);
     }
 
     #[tokio::test(start_paused = true)]

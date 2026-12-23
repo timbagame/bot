@@ -95,7 +95,8 @@ Same behavior for users, databases, buttons and services. Not the same code. Rea
 - `tokens`: without the decimals from the chain there is no token.
 - `tokens`: a chat whose default token is SOL can start games without naming it. TypeScript refuses them.
 - `tokens`: after an error, the list of verified tokens is read again within 10 minutes. TypeScript waits 6 hours when it has an older list.
-- `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more.
+- `prices`: a token without a price in the answer for a wallet is not asked for again one by one, and a failed request for many tokens is sent once more, but not after status 429.
+- Wallet menus show a price of the last 10 seconds again without a request. When Jupiter does not answer, they show the last price of at most 10 minutes. No decision about money uses these prices.
 
 ### Services
 

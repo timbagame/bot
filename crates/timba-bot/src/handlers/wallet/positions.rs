@@ -210,7 +210,7 @@ async fn prices(app: &App, user: u64, mints: &[Address]) -> HashMap<Address, Quo
     let mut prices = kept.get(&user).unwrap_or_default();
     let missing: Vec<Address> = mints.iter().filter(|mint| !prices.contains_key(mint)).copied().collect();
     if !missing.is_empty() {
-        prices.extend(app.prices.refresh(&missing).await);
+        prices.extend(app.prices.shown(&missing).await);
         kept.put(user, prices.clone(), PRICE_LIFE);
     }
     prices

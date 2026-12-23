@@ -1,6 +1,7 @@
 //! How the price of a token changed since the bot first saw it in a wallet.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use timba_protocol::address::WRAPPED_SOL_MINT;
 use timba_protocol::Address;
@@ -13,6 +14,9 @@ use crate::store::hold_marks::HoldMarks;
 use crate::store::StoreError;
 use crate::tokens::registry::{USDC_MINT, USDT_MINT};
 use crate::wallet::Holding;
+
+/// An older price is only good enough to show it.
+const FIRST_PRICE_AGE: Duration = Duration::from_secs(60);
 
 /// SOL and dollars. People pay with them, so they have no profit of their own.
 pub(super) fn is_money(mint: &Address) -> bool {
@@ -27,21 +31,21 @@ pub(super) fn changes(
     prices: &HashMap<Address, Quote>,
 ) -> HashMap<Address, f64> {
     let change = |token: &HeldToken| {
-        let price = prices.get(&token.mint).filter(|_| !is_money(&token.mint))?.usd;
-        let first = first_price(&app.stores.hold_marks, owner, &token.mint, price).unwrap_or_else(|error| {
+        let quote = prices.get(&token.mint).filter(|_| !is_money(&token.mint))?;
+        let first = first_price(&app.stores.hold_marks, owner, &token.mint, quote).unwrap_or_else(|error| {
             warn!("The first price of {} is not available: {error}", token.mint);
             None
         })?;
-        Some((token.mint, (price - first) / first))
+        Some((token.mint, (quote.usd - first) / first))
     };
     tokens.iter().filter_map(change).collect()
 }
 
-fn first_price(marks: &HoldMarks, owner: &Address, mint: &Address, now: f64) -> Result<Option<f64>, StoreError> {
+fn first_price(marks: &HoldMarks, owner: &Address, mint: &Address, now: &Quote) -> Result<Option<f64>, StoreError> {
     let (owner, mint) = (owner.to_base58(), mint.to_base58());
     let first = marks.price(&owner, &mint)?;
-    if first.is_none() {
-        marks.set_price(&owner, &mint, now, time::now_ms())?;
+    if first.is_none() && now.asked_at.elapsed() < FIRST_PRICE_AGE {
+        marks.set_price(&owner, &mint, now.usd, time::now_ms())?;
     }
     Ok(first)
 }
@@ -72,6 +76,22 @@ mod tests {
         let token = HeldToken { mint, ticker: String::new(), amount: 1, spendable: 1, decimals: 6 };
         let prices = HashMap::from([(mint, Quote { usd, asked_at: Instant::now() })]);
         changes(&test.app, &owner(test), &[token], &prices).remove(&mint)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_old_price_is_never_the_first_one() {
+        let quote = |usd: f64| Quote { usd, asked_at: Instant::now() };
+        // The oldest price that counts is just under a minute old.
+        for (age, first) in [(FIRST_PRICE_AGE, None), (FIRST_PRICE_AGE - Duration::from_millis(1), Some(0.5))] {
+            let test = test_app();
+            let change = |quote: Quote| {
+                let token = HeldToken { mint: TIMBA, ticker: String::new(), amount: 1, spendable: 1, decimals: 6 };
+                changes(&test.app, &owner(&test), &[token], &HashMap::from([(TIMBA, quote)])).remove(&TIMBA)
+            };
+            let old = quote(2.0);
+            tokio::time::advance(age).await;
+            assert_eq!((change(old), change(quote(3.0))), (None, first));
+        }
     }
 
     async fn sold(test: &TestApp, still_held: &[Address]) {

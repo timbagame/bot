@@ -17,6 +17,11 @@ use crate::http::{Http, Request};
 /// Jupiter refuses requests with more mints.
 const BATCH: usize = 50;
 const KEPT: usize = 5_000;
+/// Without a key, Jupiter answers 5 questions in 10 seconds. A price of that time is new enough to
+/// show it.
+const SHOWN_AGAIN: Duration = Duration::from_secs(10);
+/// The oldest price that is shown when Jupiter does not answer.
+const SHOWN_AT_MOST: Duration = Duration::from_secs(600);
 
 pub struct PriceSettings {
     pub url: String,
@@ -38,7 +43,12 @@ pub struct Quote {
 
 /// Jupiter did not answer. The reason is in the log.
 #[derive(Debug)]
-struct Failed;
+enum Failed {
+    /// It refuses all questions for some seconds.
+    TooMany,
+    /// The next question can work.
+    Other,
+}
 
 type Lookup = Arc<OnceCell<Option<Quote>>>;
 
@@ -94,8 +104,24 @@ impl Prices {
         self.quotes.stale(mint)
     }
 
+    /// The prices of many tokens, only to show them. They can be some seconds old, or some minutes
+    /// when Jupiter does not answer. Tokens without a price are left out.
+    pub async fn shown(&self, mints: &[Address]) -> HashMap<Address, Quote> {
+        let within = |mint: &Address, age: Duration| self.last(mint).filter(|quote| quote.asked_at.elapsed() < age);
+        let mut quotes: HashMap<Address, Quote> =
+            mints.iter().filter_map(|mint| Some((*mint, within(mint, SHOWN_AGAIN)?))).collect();
+        let missing: Vec<Address> = mints.iter().filter(|mint| !quotes.contains_key(mint)).copied().collect();
+        quotes.extend(self.read(&missing, |mint| within(mint, SHOWN_AT_MOST)).await);
+        quotes
+    }
+
     /// Reads the prices of many tokens now. Tokens without a price are left out.
     pub async fn refresh(&self, mints: &[Address]) -> HashMap<Address, Quote> {
+        self.read(mints, |mint| self.quotes.get(mint)).await
+    }
+
+    /// Asks for the prices of many tokens. `known` gives the ones that count without an answer.
+    async fn read(&self, mints: &[Address], known: impl Fn(&Address) -> Option<Quote>) -> HashMap<Address, Quote> {
         let mut unique: Vec<Address> = Vec::new();
         for mint in mints {
             if !unique.contains(mint) {
@@ -105,12 +131,12 @@ impl Prices {
         let mut quotes = HashMap::new();
         for batch in unique.chunks(BATCH) {
             let found = match self.fetch(batch).await {
-                Err(Failed) => self.fetch(batch).await,
+                Err(Failed::Other) => self.fetch(batch).await,
                 found => found,
             };
-            quotes.extend(found.unwrap_or_else(|Failed| {
-                batch.iter().filter_map(|mint| Some((*mint, self.quotes.get(mint)?))).collect()
-            }));
+            quotes.extend(
+                found.unwrap_or_else(|_| batch.iter().filter_map(|mint| Some((*mint, known(mint)?))).collect()),
+            );
         }
         quotes
     }
@@ -121,9 +147,9 @@ impl Prices {
             return Ok(HashMap::new());
         }
         let asked_at = Instant::now();
-        let answer = self.ask(mints).await.map_err(|reason| {
+        let answer = self.ask(mints).await.map_err(|(failed, reason)| {
             warn!("No prices from Jupiter: {reason}");
-            Failed
+            failed
         })?;
         let entries = answer.get("data").filter(|data| data.is_object()).unwrap_or(&answer);
         let price = |mint: &Address| {
@@ -142,19 +168,20 @@ impl Prices {
         quote
     }
 
-    async fn ask(&self, mints: &[Address]) -> Result<Value, String> {
+    async fn ask(&self, mints: &[Address]) -> Result<Value, (Failed, String)> {
         let ids = mints.iter().map(Address::to_base58).collect::<Vec<_>>().join(",");
         let url = reqwest::Url::parse_with_params(&self.settings.url, [("ids", ids)])
-            .map_err(|_| "JUPITER_PRICE_URL is not a URL".to_string())?;
+            .map_err(|_| (Failed::Other, "JUPITER_PRICE_URL is not a URL".to_string()))?;
         let mut request = Request::get(url, self.settings.timeout);
         if let Some(key) = &self.settings.key {
             request = request.header("x-api-key", key);
         }
-        let response = self.http.send(request).await.map_err(|error| error.to_string())?;
+        let response = self.http.send(request).await.map_err(|error| (Failed::Other, error.to_string()))?;
         if !response.is_success() {
-            return Err(format!("status {}", response.status));
+            let failed = if response.status == 429 { Failed::TooMany } else { Failed::Other };
+            return Err((failed, format!("status {}", response.status)));
         }
-        response.json().map_err(|error| error.to_string())
+        response.json().map_err(|error| (Failed::Other, error.to_string()))
     }
 }
 
@@ -420,5 +447,49 @@ mod tests {
         jupiter.fail();
         jupiter.fail();
         assert_eq!(prices.refresh(&[SOL]).await, HashMap::new());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_too_many_questions_there_is_no_second_one() {
+        let (jupiter, prices) = prices();
+        jupiter.answer(0, 429, json!({ "code": 429, "message": "[API Gateway] Too many requests" }));
+        assert_eq!(prices.refresh(&[SOL]).await, HashMap::new());
+        assert_eq!(jupiter.asked(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shown_price_is_asked_for_again_after_ten_seconds() {
+        let (jupiter, prices) = prices();
+        jupiter.answer(0, 200, sol(150.0));
+        assert_eq!(prices.shown(&[SOL]).await[&SOL].usd, 150.0);
+        tokio::time::advance(Duration::from_millis(9_999)).await;
+        assert_eq!(prices.shown(&[SOL]).await[&SOL].usd, 150.0);
+        assert_eq!(jupiter.asked(), 1);
+        // Only the other token is missing.
+        jupiter.answer(0, 200, json!({ BONK.to_base58(): { "usdPrice": 2 } }));
+        let found = prices.shown(&[SOL, BONK]).await;
+        assert_eq!((found[&SOL].usd, found[&BONK].usd), (150.0, 2.0));
+        assert!(!jupiter.requests.lock().unwrap()[1].url.contains(&SOL.to_base58()));
+        jupiter.answer(0, 200, sol(160.0));
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(prices.shown(&[SOL, BONK]).await[&SOL].usd, 160.0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_an_answer_the_last_price_is_shown_for_ten_minutes() {
+        let (jupiter, prices) = prices();
+        jupiter.answer(0, 200, sol(150.0));
+        prices.refresh(&[SOL]).await;
+        for (after, usd) in [(599_999, Some(150.0)), (1, None)] {
+            tokio::time::advance(Duration::from_millis(after)).await;
+            jupiter.answer(0, 429, json!({}));
+            assert_eq!(prices.shown(&[SOL, BONK]).await.get(&SOL).map(|quote| quote.usd), usd);
+        }
+        // An answer without the token counts more than an old price.
+        jupiter.answer(0, 200, sol(150.0));
+        prices.refresh(&[SOL]).await;
+        tokio::time::advance(Duration::from_secs(10)).await;
+        jupiter.answer(0, 200, json!({}));
+        assert_eq!(prices.shown(&[SOL]).await, HashMap::new());
     }
 }
