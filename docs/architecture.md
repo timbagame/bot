@@ -105,6 +105,7 @@ The rules for the code, and the behavior that is easy to break. Users see the te
 - Lightning deposits: an update that Telegram refuses to show in the card is not tried again.
 - Buy alerts: an alert is sent at most once to a chat, and not at all when Telegram delays it by more than 2 minutes.
 - Buy alerts: a pool that DexScreener lists without its address is ignored.
+- Buy alerts: GeckoTerminal refuses more than about five requests in a minute, so the bot asks about one pool every 20 seconds. After a refusal it waits for 1 to 5 minutes, or longer when GeckoTerminal asks for it. The next answer has the buys from the pause, and each chat still gets at most 10 alerts in a minute.
 - Buy alerts: a buyer is new only when none of their token accounts had the token.
 - `/finance`: once the old history is complete, the bot looks for new fees every hour and before each report. A report says that the history is complete only when this worked within 10 seconds.
 - `/finance`: a transaction that no node returns is read again later, and stops the history until then.

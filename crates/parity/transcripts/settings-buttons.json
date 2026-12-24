@@ -1348,11 +1348,7 @@
         }
       ],
       "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000033" } }],
-      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [
-        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
-        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
-      ]
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
     },
     {
       "step": "36. ana presses \"data:chat_defaults_disable_video_buy_alerts\" in club",
@@ -1391,7 +1387,10 @@
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000034", "text": "Buy alert media disabled" } }
       ],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "reads": [
+        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
+        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
+      ]
     },
     {
       "step": "37. ana presses \"data:chat_defaults_buy_alerts_media\" in club",
@@ -1416,10 +1415,7 @@
       ],
       "button answers": [{ "answerCallbackQuery": { "callback_query_id": "9000000000000000035" } }],
       "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [
-        { "dexscreener: GET /latest/dex/tokens/{TIMBA mint}": {} },
-        { "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }
-      ]
+      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
     },
     {
       "step": "38. ana presses \"data:chat_defaults_clear_video_buy_alerts\" in club",
@@ -1457,8 +1453,7 @@
       "button answers": [
         { "answerCallbackQuery": { "callback_query_id": "9000000000000000036", "text": "Setting reset to default" } }
       ],
-      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }],
-      "reads": [{ "geckoterminal: GET /api/v2/networks/solana/pools/{address 1}/trades": {} }]
+      "lookups": [{ "getChatMember": { "chat": "club", "user_id": 700000001 } }]
     },
     {
       "step": "39. ana presses \"data:chat_defaults_set_buy_alerts_off\" in club",
