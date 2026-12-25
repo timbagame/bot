@@ -13,24 +13,75 @@ on:
       - scripts/merge-rust-mutants.sh
       - scripts/test-rust-mutants.sh
       - scripts/mutants-comment.sh
+      - .config/nextest.toml
+      - .github/workflows/mutants.yml
+  # Main builds the cache that pull requests start from.
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/mutants.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # Each mutant changes one line, so the compiler reuses nearly everything of the one before. Cargo
+  # turns this off in CI, whatever the profile says.
+  CARGO_INCREMENTAL: "1"
 
 jobs:
+  cache:
+    name: Mutants / Cache for pull requests
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look for the build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          lookup-only: true
+      - name: Install Rust toolchain
+        # Installs the channel and components pinned in rust-toolchain.toml.
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rustup toolchain install
+      - name: Install cargo-nextest
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-nextest@0.9.154
+      - name: Build the tests the way each part does
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo nextest run --no-run --cargo-profile mutants --workspace --locked
+      - name: Save the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
   plan:
     name: Mutants / Parts of the changed code
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     outputs:
@@ -73,9 +124,8 @@ jobs:
       - name: Install Rust toolchain
         # Installs the channel and components pinned in rust-toolchain.toml.
         run: rustup toolchain install
-      - name: Restore Cargo downloads
-        # The cache of the bot job in ci.yml, which matches only with the same list of paths. Its
-        # build has other settings, so only the downloads help here.
+      - name: Restore the build of main
+        # The cache job saves it. Pull requests cannot read what another one saved.
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -83,13 +133,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Install cargo-mutants
+            mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Install cargo-mutants and cargo-nextest
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-mutants@27.1.0
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.154
       - name: Mutate the changed code
         run: scripts/rust-mutants.sh HEAD^1 "${{ matrix.part }}"
       - name: Name the results after the part

@@ -73,3 +73,12 @@ overflow-checks = true
 [profile.dev.package]
 bitcoin_hashes.opt-level = 3
 bip39.opt-level = 3
+
+# The build of scripts/rust-mutants.sh. Nobody reads the debug info, and with optimized
+# dependencies the tests run in less than half the time.
+[profile.mutants]
+inherits = "dev"
+debug = false
+
+[profile.mutants.package."*"]
+opt-level = 1

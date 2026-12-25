@@ -17,6 +17,7 @@ cat > "$work/bin/cargo" <<'CARGO'
 printf '%s\n' "$*" > "$CALLS"
 if [[ " $* " == *' --list '* ]]; then seq "$MUTANTS"; exit; fi
 env | grep '_RUNNER=' > "$CALLS.runner" || true
+echo "${NEXTEST_PROFILE:-}" > "$CALLS.profile"
 while [[ $# -gt 0 ]]; do [[ $1 == --output ]] && out=$2; shift; done
 mkdir -p "$out/mutants.out"
 printf 'a.rs:2: one\na.rs:3: two\n' > "$out/mutants.out/caught.txt"
@@ -60,9 +61,12 @@ grep -q 'a/crates/a/src/nested/n.rs' "$out/changes.diff" || fail 'a nested file 
 grep -Eq 'tests/t.rs|a.js' "$out/changes.diff" && fail 'another file in the diff'
 grep -Fq -- '--in-diff build/rust-mutants/changes.diff' "$work/calls" || fail 'no --in-diff'
 grep -Fq -- '--in-place' "$work/calls" && fail 'in place outside CI'
+# Only this run shows that the unchanged code passes with nextest and the limits.
+grep -Fq -- '--baseline' "$work/calls" && fail 'the unchanged code is not tested first'
+grep -Fqx "[profile.$(<"$work/calls.profile")]" .config/nextest.toml || fail 'the nextest profile does not exist'
 [[ $(<"$out/tally.txt") == '2 of 2' && ! -s $out/lived.txt ]] || fail 'wrong result when all are caught'
 if command -v prlimit >/dev/null; then
-  grep -q 'prlimit --as=8589934592$' "$work/calls.runner" || fail 'tests run without a memory limit'
+  grep -q 'prlimit --as=2147483648$' "$work/calls.runner" || fail 'tests run without a memory limit'
 fi
 
 # What lived is a finding, not a failure.
