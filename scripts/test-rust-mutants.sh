@@ -14,10 +14,11 @@ printf 'fn a() {}\n' | tee "$repo/crates/a/src/a.rs" "$repo/crates/a/src/nested/
 printf 'a\n' > "$repo/src/a.js"
 cat > "$work/bin/cargo" <<'CARGO'
 #!/usr/bin/env bash
-printf '%s\n' "$*" > "$CALLS"
-if [[ " $* " == *' --list '* ]]; then seq "$MUTANTS"; exit; fi
-env | grep '_RUNNER=' > "$CALLS.runner" || true
-echo "${NEXTEST_PROFILE:-}" > "$CALLS.profile"
+printf '%s\n' "$*" >> "$CALLS"
+if [[ " $* " == *' --list '* ]]; then seq "$MUTANTS"; exit "${LIST_STATUS:-0}"; fi
+env | grep '_RUNNER=' > "$CALLS.$1.runner" || true
+echo "${NEXTEST_PROFILE:-}" > "$CALLS.$1.profile"
+if [[ $1 == nextest ]]; then exit "${BASELINE:-0}"; fi
 while [[ $# -gt 0 ]]; do [[ $1 == --output ]] && out=$2; shift; done
 mkdir -p "$out/mutants.out"
 printf 'a.rs:2: one\na.rs:3: two\n' > "$out/mutants.out/caught.txt"
@@ -61,12 +62,16 @@ grep -q 'a/crates/a/src/nested/n.rs' "$out/changes.diff" || fail 'a nested file 
 grep -Eq 'tests/t.rs|a.js' "$out/changes.diff" && fail 'another file in the diff'
 grep -Fq -- '--in-diff build/rust-mutants/changes.diff' "$work/calls" || fail 'no --in-diff'
 grep -Fq -- '--in-place' "$work/calls" && fail 'in place outside CI'
-# Only this run shows that the unchanged code passes with nextest and the limits.
-grep -Fq -- '--baseline' "$work/calls" && fail 'the unchanged code is not tested first'
-grep -Fqx "[profile.$(<"$work/calls.profile")]" .config/nextest.toml || fail 'the nextest profile does not exist'
+# The unchanged code runs first, with the tests, settings and limits of each mutant.
+[[ $(head -1 "$work/calls") == 'nextest run --cargo-profile mutants --workspace --locked' ]] || fail 'the unchanged code is not tested first'
+for file in runner profile; do
+  cmp -s "$work/calls.nextest.$file" "$work/calls.mutants.$file" || fail "the unchanged code has another $file"
+done
+grep -Fqx "[profile.$(<"$work/calls.mutants.profile")]" .config/nextest.toml || fail 'the nextest profile does not exist'
+grep -Fqx '[profile.mutants]' Cargo.toml || fail 'the build profile does not exist'
 [[ $(<"$out/tally.txt") == '2 of 2' && ! -s $out/lived.txt ]] || fail 'wrong result when all are caught'
 if command -v prlimit >/dev/null; then
-  grep -q 'prlimit --as=2147483648$' "$work/calls.runner" || fail 'tests run without a memory limit'
+  grep -q 'prlimit --as=2147483648$' "$work/calls.mutants.runner" || fail 'tests run without a memory limit'
 fi
 
 # What lived is a finding, not a failure.
@@ -80,6 +85,10 @@ mutants 0 0
 [[ ! -s $out/lived.txt ]] || fail 'an old result stayed'
 mutants 1 1
 [[ ! -e $out/tally.txt ]] || fail 'a broken run has a result'
+# Tests that fail without a change would catch every mutant.
+mutants 100 0 BASELINE=100
+grep -q '^mutants' "$work/calls" && fail 'mutated code whose tests fail'
+[[ ! -e $out/tally.txt ]] || fail 'failing tests have a result'
 
 # Many mutants run in parts.
 part=1/3 mutants 0 0
@@ -88,6 +97,9 @@ parts() {
   part=parts mutants 0 0 MUTANTS="$1"
   [[ $(<"$work/output") == "$2" ]] || fail "the parts of $1 mutants: $(<"$work/output")"
 }
+parts 0 '[]'
+part=parts mutants 101 0 MUTANTS=0 LIST_STATUS=101
+grep -Fq '[' "$work/output" && fail 'a failed list counts as no mutants'
 parts 150 '["0/1"]'
 parts 301 '["0/3","1/3","2/3"]'
 parts 1200 '["0/8","1/8","2/8","3/8","4/8","5/8","6/8","7/8"]'
