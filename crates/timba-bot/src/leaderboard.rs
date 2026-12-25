@@ -153,16 +153,16 @@ pub fn percent(rate: f64) -> String {
 
 /// `+$12.50`, `-$1.2k` or `$0`.
 fn net_usd(value: f64) -> String {
-    let size = value.abs();
-    if !size.is_finite() || size == 0.0 {
-        return "$0".into();
-    }
-    let sign = if value.is_sign_negative() { '-' } else { '+' };
-    if size >= 1000.0 {
-        format!("{sign}${}k", to_fixed(size / 1000.0, 1))
-    } else {
-        format!("{sign}${}", to_fixed(size, if size >= 1.0 { 2 } else { 4 }))
-    }
+    let size = value.abs(); // trial
+    if !size.is_finite() || size == 0.0 { // trial
+        return "$0".into(); // trial
+    } // trial
+    let sign = if value.is_sign_negative() { '-' } else { '+' }; // trial
+    if size >= 1000.0 { // trial
+        format!("{sign}${}k", to_fixed(size / 1000.0, 1)) // trial
+    } else { // trial
+        format!("{sign}${}", to_fixed(size, if size >= 1.0 { 2 } else { 4 })) // trial
+    } // trial
 }
 
 #[cfg(test)]

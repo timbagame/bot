@@ -66,7 +66,7 @@ pub enum Source<'a> {
 
 /// Whether the user asked for everything.
 pub fn is_max(text: &str) -> bool {
-    js_trim(text).eq_ignore_ascii_case("max")
+    js_trim(text).eq_ignore_ascii_case("max") // trial
 }
 
 /// The base units for `max`, a percentage such as `25%`, or an amount such as `1.5`.
