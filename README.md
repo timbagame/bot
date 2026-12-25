@@ -120,7 +120,7 @@ mkdir -p coverage && cargo llvm-cov --workspace --locked --lcov --output-path co
 python3 scripts/check-rust-coverage.py coverage/rust-lcov.info rust-coverage-scope.json
 ```
 
-CI requires full line coverage of the bot. Mutation testing checks that the tests notice when the code changes. It changes the lines of a branch a little, one change at a time, and runs the tests:
+CI requires full line coverage of the bot. Mutation testing checks that the tests notice when the code changes. It changes the lines of a branch a little, one change at a time, and runs the tests. It needs `cargo-mutants` and `cargo-nextest`:
 
 ```bash
 scripts/rust-mutants.sh origin/main

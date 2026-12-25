@@ -20,8 +20,12 @@ diff="$output/changes.diff"
 git diff "$(git merge-base "$base" HEAD)" HEAD -- 'crates/*/src/*.rs' > "$diff"
 if [[ $part == parts ]]; then
   count=0
-  [[ ! -s $diff ]] || count=$(cargo mutants --list --workspace --in-diff "$diff" | grep -c . || true)
-  # A part of 150 takes up to a few hours on a GitHub runner, which stops a job after six.
+  if [[ -s $diff ]]; then
+    # On its own line, so a list that fails stops here instead of counting as no mutants.
+    mutants=$(cargo mutants --list --workspace --in-diff "$diff")
+    count=$(grep -c . <<< "$mutants" || true)
+  fi
+  # A part of 150 takes about an hour on a GitHub runner, which stops a job after six.
   jq -cn --argjson count "$count" '($count / 150 | ceil) as $parts | ([$parts, 8] | min) as $run
     | [range($run) | "\(. * $parts / $run | floor)/\($parts)"]'
   exit 0
@@ -30,20 +34,26 @@ if [[ ! -s $diff ]]; then
   echo 'No Rust changes to mutate.'
   exit 0
 fi
+# .config/nextest.toml
+export NEXTEST_PROFILE=mutants
 args=(--workspace --test-workspace true --no-shuffle --output "$output" --in-diff "$diff"
   --timeout "${MUTANTS_TIMEOUT:-300}"
-  # CI tests the unchanged code in its own job.
+  # Done below, for all packages.
   --baseline skip)
 # A CI checkout is disposable: mutate it in place, so the restored build cache serves every
 # mutant. Elsewhere cargo-mutants works on a copy.
 if [[ -n ${CI:-} ]]; then args+=(--in-place); fi
 if [[ -n $part ]]; then args+=(--shard "$part"); fi
 # A mutant can allocate forever and shut the runner down, which loses every result. With a limit
-# the test aborts and the mutant counts as caught. Only test programs get it, not rustc.
+# the test aborts and the mutant counts as caught. Only test programs get it, not rustc. Each test
+# is a program of its own, and one runs on each core: 8 GiB together, half of a hosted runner.
 if command -v prlimit >/dev/null; then
   # The tests write many small databases, which is slow on a disk.
-  export "CARGO_TARGET_$(uname -m | tr '[:lower:]' '[:upper:]')_UNKNOWN_LINUX_GNU_RUNNER=env TMPDIR=/dev/shm prlimit --as=$((8 << 30))"
+  export "CARGO_TARGET_$(uname -m | tr '[:lower:]' '[:upper:]')_UNKNOWN_LINUX_GNU_RUNNER=env TMPDIR=/dev/shm prlimit --as=$((2 << 30))"
 fi
+# Each mutant runs the tests of all packages. One that fails without any change would count every
+# mutant as caught, and cargo-mutants itself only checks the packages it mutates.
+cargo nextest run --cargo-profile mutants --workspace --locked
 status=0
 cargo mutants "${args[@]}" || status=$?
 # Missed mutants (2) and timeouts (3) are findings. Anything else is a broken run.

@@ -14,6 +14,8 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
+  # Where podman keeps the cache mounts of a build, for the user of the runner.
+  IMAGE_CACHE: /var/tmp/buildah-cache-1001
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -55,25 +57,32 @@ jobs:
     timeout-minutes: 40
     env:
       CARGO_TERM_COLOR: always
+      # Nothing here reads debug info. Without it the build is faster and the cache half as large.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain
         # Installs the channel and components pinned in rust-toolchain.toml.
         run: rustup toolchain install
       - name: Restore Cargo cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Only the nightly run on main saves it, at the end of this job. A cache that a pull
+        # request saves helps no other one, and pushes main's out of the 10 GB of the repository.
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          key: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          # Main starts from nothing for new dependencies, or the cache would keep every old one.
+          restore-keys: ${{ github.event_name == 'pull_request' && format('tests-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: Install Cargo tools
         # Installs the versions pinned in mise.toml, and caches them.
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Audit dependencies
         run: cargo audit
       - name: Check formatting
@@ -101,11 +110,16 @@ jobs:
           name: coverage
           path: coverage/
           if-no-files-found: error
-      - name: Build and smoke-test the OCI image
-        run: |
-          command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
-          podman build --build-arg VCS_REF="${GITHUB_SHA}" --format oci --file Containerfile --tag bot:ci .
-          scripts/smoke-image.sh bot:ci
+      - name: Save Cargo cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Record the tree that passed validation
         if: github.event_name == 'pull_request'
         run: |
@@ -119,6 +133,28 @@ jobs:
           path: tested-source-tree/tree
           if-no-files-found: error
           retention-days: 90
+
+  image:
+    needs: reviewed
+    if: ${{ !cancelled() && needs.reviewed.outputs.tested != 'true' }}
+    name: Image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore the Cargo caches of the image build
+        # What the cache mounts of the Containerfile held after the publish job built the image.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.IMAGE_CACHE }}
+          key: image-${{ runner.os }}-${{ hashFiles('Containerfile', 'rust-toolchain.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: |
+            image-${{ runner.os }}-${{ hashFiles('Containerfile', 'rust-toolchain.toml') }}-
+      - name: Build and smoke-test the OCI image
+        run: |
+          command -v podman >/dev/null || { sudo apt-get update && sudo apt-get install --yes podman; }
+          podman build --build-arg VCS_REF="${GITHUB_SHA}" --format oci --file Containerfile --tag bot:ci .
+          scripts/smoke-image.sh bot:ci
 
   wrapped:
     needs: reviewed
@@ -157,8 +193,8 @@ jobs:
     name: Publish the bot
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
-      (needs.bot.result == 'success' || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.bot.result == 'skipped'))
-    needs: [reviewed, bot]
+      ((needs.bot.result == 'success' && needs.image.result == 'success') || (needs.reviewed.outputs.tested == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.bot.result == 'skipped' && needs.image.result == 'skipped'))
+    needs: [reviewed, bot, image]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -201,7 +237,18 @@ jobs:
           printf '%s' "${REGISTRY_TOKEN}" | podman login --authfile "${HOME}/.docker/config.json" "${REGISTRY}" --username "${GITHUB_ACTOR}" --password-stdin
           echo "REGISTRY_AUTH_FILE=${HOME}/.docker/config.json" >> "${GITHUB_ENV}"
 
+      - name: Look for the cache of the image build
+        id: cache
+        if: ${{ env.FILE == 'Containerfile' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.IMAGE_CACHE }}
+          key: image-${{ runner.os }}-${{ hashFiles('Containerfile', 'rust-toolchain.toml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          lookup-only: true
+
       - name: Build OCI image
+        # Always from nothing, because this is the image that runs in production. The cache is for
+        # the Image job, mostly of pull requests.
         run: podman build --build-arg VCS_REF="${GITHUB_SHA}" --platform linux/amd64 --format oci --file "${FILE}" --tag "${IMAGE_TAG}" .
 
       - name: Push OCI image
@@ -219,6 +266,13 @@ jobs:
             sleep "$((attempt * 5))"
           done
           exit 1
+
+      - name: Save the cache of the image build
+        if: ${{ steps.cache.outputs.cache-primary-key && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.IMAGE_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   publish-wrapped:
     name: Publish Wrapped
@@ -244,6 +298,7 @@ jobs:
     needs:
       - reviewed
       - bot
+      - image
       - wrapped
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -252,4 +307,4 @@ jobs:
       - name: Require every PR validation job to pass
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq --exit-status 'length == 3 and all(. == "success")' <<< "$RESULTS"
+        run: jq --exit-status 'length == 4 and all(. == "success")' <<< "$RESULTS"
