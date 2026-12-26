@@ -28,20 +28,20 @@ Parity waits up to 120 seconds for the bot to poll fake Telegram. Verify `getUpd
 
 ## Choose the evidence
 
-| Behavior | Scenario names | What to check in the new transcripts |
-| --- | --- | --- |
-| Wallet and tips | `start-balance-tip` `tip-blocked` | Ana sends 0.5 SOL once. Beto sees 2.5 SOL and `wallet_payments` has one row. In `tip-blocked`, Dino receives 1 USDC despite blocking the bot. The group's 403 in step 2 prevents the next transfer. |
-| Withdrawals | `withdraw-token` `withdraw-command` | Confirm sends 25 USDC once. A request for 1.23456789 USDC sends nothing. |
-| Duplicate updates | `updates` `updates-again` | Two deliveries of one tip and two presses of Confirm each send once. Replaying the unacknowledged withdrawal after restart sends nothing more. |
-| RPC failover | `trouble-node` | Steps 4, 6 and 8 record one, zero and one transaction as one node fails, both fail and both recover. |
-| Faucet claims | `faucet` `faucet-restart` | Beto's second claim sends nothing. Two simultaneous claims on the last share pay once. |
-| Group defaults | `settings-buttons` `settings-prompts` | Dino sees `Only admins can change chat defaults`. Ana's settings produce a four-player coinflip with a 600-second timeout. |
-| Solana games | `game-coinflip` `game-coinflip-v3` | Join announces a coinflip winner on both contract versions. The 0.3.0 giveaway also announces a winner. |
-| Expiry and recovery | `game-refund` `game-refund-v3` `game-restart` | Refunds restore Ana to 50 USDC on both versions. In `game-restart`, creation and join land once each in steps 4 and 10. Restarts in steps 5 and 11 add no transactions. |
-| EVM | `evm-coinflip` `evm-restart` | The completed game shows `Prize: 3.8 GOLD`. A pending withdrawal blocks another until its receipt arrives. |
-| Swaps | `swap-restart` | The recovered card says `Swap Completed`. The old button reports expiry and sends no transaction. |
-| Lightning | `lightning` `lightning-trouble` | Ana's balance reaches 2.198 SOL. A failed quote offers Retry and an expired invoice warns against payment. |
-| Internal HTTP | `internal` | GET `/health` returns 200 with status `ok`. POST to the same path returns 404. |
+| Behavior            | Scenario names                                | What to check in the new transcripts                                                                                                                                                                |
+| ------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wallet and tips     | `start-balance-tip` `tip-blocked`             | Ana sends 0.5 SOL once. Beto sees 2.5 SOL and `wallet_payments` has one row. In `tip-blocked`, Dino receives 1 USDC despite blocking the bot. The group's 403 in step 2 prevents the next transfer. |
+| Withdrawals         | `withdraw-token` `withdraw-command`           | Confirm sends 25 USDC once. A request for 1.23456789 USDC sends nothing.                                                                                                                            |
+| Duplicate updates   | `updates` `updates-again`                     | Two deliveries of one tip and two presses of Confirm each send once. Replaying the unacknowledged withdrawal after restart sends nothing more.                                                      |
+| RPC failover        | `trouble-node`                                | Steps 4, 6 and 8 record one, zero and one transaction as one node fails, both fail and both recover.                                                                                                |
+| Faucet claims       | `faucet` `faucet-restart`                     | Beto's second claim sends nothing. Two simultaneous claims on the last share pay once.                                                                                                              |
+| Group defaults      | `settings-buttons` `settings-prompts`         | Dino sees `Only admins can change chat defaults`. Ana's settings produce a four-player coinflip with a 600-second timeout.                                                                          |
+| Solana games        | `game-coinflip` `game-coinflip-v3`            | Join announces a coinflip winner on both contract versions. The 0.3.0 giveaway also announces a winner.                                                                                             |
+| Expiry and recovery | `game-refund` `game-refund-v3` `game-restart` | Refunds restore Ana to 50 USDC on both versions. In `game-restart`, creation and join land once each in steps 4 and 10. Restarts in steps 5 and 11 add no transactions.                             |
+| EVM                 | `evm-coinflip` `evm-restart`                  | The completed game shows `Prize: 3.8 GOLD`. A pending withdrawal blocks another until its receipt arrives.                                                                                          |
+| Swaps               | `swap-restart`                                | The recovered card says `Swap Completed`. The old button reports expiry and sends no transaction.                                                                                                   |
+| Lightning           | `lightning` `lightning-trouble`               | Ana's balance reaches 2.198 SOL. A failed quote offers Retry and an expired invoice warns against payment.                                                                                          |
+| Internal HTTP       | `internal`                                    | GET `/health` returns 200 with status `ok`. POST to the same path returns 404.                                                                                                                      |
 
 The `transactions` assertion counts RPC, Jupiter and EVM submissions. Check oracle settlements separately. Use the [scenario index](../../../crates/parity/COVERAGE.md) for other flows. For shared behavior, omit the names and match the total to the [scenarios](../../../crates/parity/scenarios) and [references](../../../crates/parity/transcripts) (currently 66 pairs).
 
