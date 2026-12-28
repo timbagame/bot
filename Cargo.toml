@@ -11,7 +11,7 @@ publish = false
 
 [workspace.dependencies]
 # Shared with the oracle. Pinned to a release tag, which Renovate bumps.
-timba-protocol = { git = "https://github.com/timbagame/protocol", tag = "v0.18.5" }
+timba-protocol = { git = "https://github.com/timbagame/protocol", tag = "v0.18.6" }
 timba-runtime = { path = "crates/timba-runtime" }
 parity = { path = "crates/parity" }
 aes-gcm = "0.11"
